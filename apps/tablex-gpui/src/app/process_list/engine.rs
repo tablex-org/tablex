@@ -303,7 +303,8 @@ impl ProcessEngine {
             ConnectionKind::Oracle => Some(&ORACLE),
             ConnectionKind::Mongodb => Some(&MONGO),
             ConnectionKind::Redis => Some(&REDIS),
-            ConnectionKind::Db2 | ConnectionKind::Sqlite | ConnectionKind::Duckdb => None,
+            ConnectionKind::Db2 => Some(&DB2),
+            ConnectionKind::Sqlite | ConnectionKind::Duckdb => None,
         }
     }
 
@@ -1190,6 +1191,92 @@ static REDIS: ProcessEngine = ProcessEngine {
     locks: None,
 };
 
+// ---- Db2 ------------------------------------------------------------------------------------------------------------------------------
+
+/// The connections of the database (`MON_GET_CONNECTION`, all members) with the statement each is running: the longest of its
+/// activities in `SYSIBMADM.MON_CURRENT_SQL`, whose elapsed time is in seconds. A session with no activity waits for its next request.
+/// The app's own session is the one `MON_GET_APPLICATION_HANDLE()` names. Reading them needs EXECUTE on the monitoring functions and
+/// one of DATAACCESS, DBADM, SQLADM or WLMADM; without them the server refuses with its own message.
+const DB2_LIST: &str = "SELECT VARCHAR(c.APPLICATION_HANDLE), COALESCE(c.SESSION_AUTH_ID, ''), COALESCE(c.WORKLOAD_OCCURRENCE_STATE, ''), \
+     COALESCE(c.CLIENT_HOSTNAME, ''), COALESCE(c.APPLICATION_NAME, ''), COALESCE(VARCHAR_FORMAT(c.CONNECTION_START_TIME, 'YYYY-MM-DD HH24:MI:SS'), ''), \
+     VARCHAR(COALESCE(q.ELAPSED_TIME_SEC, 0)), CASE WHEN c.APPLICATION_HANDLE = SYSPROC.MON_GET_APPLICATION_HANDLE() THEN '1' ELSE '0' END, \
+     COALESCE(q.ACTIVITY_STATE, ''), VARCHAR(COALESCE(q.STMT_TEXT, ''), 4000) \
+     FROM TABLE(MON_GET_CONNECTION(CAST(NULL AS BIGINT), -2)) c \
+     LEFT JOIN (SELECT APPLICATION_HANDLE, ELAPSED_TIME_SEC, ACTIVITY_STATE, STMT_TEXT, \
+     ROW_NUMBER() OVER (PARTITION BY APPLICATION_HANDLE ORDER BY ELAPSED_TIME_SEC DESC) AS RN FROM SYSIBMADM.MON_CURRENT_SQL) q \
+     ON q.APPLICATION_HANDLE = c.APPLICATION_HANDLE AND q.RN = 1 ORDER BY c.APPLICATION_HANDLE";
+
+static DB2_COLUMNS: [Column; 9] = [
+    number("Session", 100.0),
+    column("User", 110.0),
+    column("Status", 100.0),
+    number("Elapsed", 90.0),
+    column("Blocked by", BLOCKED_BY_WIDTH),
+    column("Query", QUERY_WIDTH),
+    column("Host", 150.0),
+    column("Application", 130.0),
+    column("Backend start", 150.0),
+];
+
+fn db2_row(row: &Fields) -> Result<ProcessRow, String> {
+    let id = row.id(0)?;
+    let (user, state, activity) = (row.text(1)?, row.text(2)?, row.text(8)?);
+    let seconds = row.seconds(6)?;
+    // No activity: the session waits for its next request, whatever its unit of work holds.
+    let resting = activity.is_empty();
+    let cells = vec![
+        id.to_string(),
+        user.to_owned(),
+        state.to_owned(),
+        if resting { String::new() } else { duration_text(seconds) },
+        String::new(),
+        String::new(),
+        row.text(3)?.to_owned(),
+        row.text(4)?.to_owned(),
+        row.text(5)?.to_owned(),
+    ];
+    Ok(Parts {
+        target: Target::Number(id),
+        cells,
+        summary: t!("process_list.session", p1 = if user.is_empty() { t!("process_list.no_user").into_owned() } else { user.to_owned() }, id = id).into_owned(),
+        user,
+        database: "",
+        query: row.text(9)?,
+        idle: resting,
+        resting,
+        blocked_by: Vec::new(),
+        wait_note: None,
+        own: row.flag(7)?,
+        seconds,
+    }
+    .build(0, 5))
+}
+
+/// Who waits on whom, as seven text columns (see [`ProcessEngine::apply_waits`]): the lock waits of `SYSIBMADM.MON_LOCKWAITS`.
+const DB2_WAITS: &str = "SELECT VARCHAR(REQ_APPLICATION_HANDLE), VARCHAR(HLD_APPLICATION_HANDLE), VARCHAR(COALESCE(LOCK_WAIT_ELAPSED_TIME, 0)), \
+     COALESCE(RTRIM(TABSCHEMA) || '.' || TABNAME, ''), '', COALESCE(LOCK_OBJECT_TYPE, ''), 'row' FROM SYSIBMADM.MON_LOCKWAITS";
+
+/// `FORCE APPLICATION (handle)` ends the session and rolls its unit of work back; the server does it a moment after it answers. Db2 has
+/// no statement that stops the running statement of another session and keeps the session, so only Kill is offered.
+fn db2_kill(target: &Target) -> Option<String> {
+    match target {
+        Target::Number(handle) => Some(format!("CALL SYSPROC.ADMIN_CMD('FORCE APPLICATION ({handle})')")),
+        Target::Text(_) => None,
+    }
+}
+
+static DB2: ProcessEngine = ProcessEngine {
+    label: "Db2",
+    list: DB2_LIST,
+    columns: &DB2_COLUMNS,
+    parse: db2_row,
+    cancel: None,
+    kill: Some(Action { label: "Kill Session", question: "Kill this session? Its open transaction is rolled back.", statement: db2_kill }),
+    blocked_column: Some(4),
+    waits: &[DB2_WAITS],
+    locks: None,
+};
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1649,5 +1736,51 @@ mod tests {
         }
         assert_eq!(engine.kill.as_ref().unwrap().statement(&Target::Number(42)), None);
         assert!(engine.list.contains("v$session"));
+    }
+
+    #[test]
+    fn db2_lists_connections_with_their_longest_statement_and_can_only_end_them() {
+        let engine = ProcessEngine::of(ConnectionKind::Db2).expect("Db2 has a process list");
+        assert!(engine.list.contains("MON_GET_CONNECTION") && engine.list.contains("MON_CURRENT_SQL") && engine.list.contains("MON_GET_APPLICATION_HANDLE()"));
+        // handle, user, state, host, application, connected, elapsed seconds, own, activity state, statement.
+        let rows = engine
+            .rows(&answer(&[
+                &["31", "APP", "UOWWAIT", "10.0.0.5", "java", "2026-12-08 06:00:00", "0", "0", "", ""],
+                &["32", "REPORT", "UOWEXEC", "10.0.0.6", "db2bp", "2026-12-08 06:01:00", "12.5", "0", "EXECUTING", "SELECT * FROM orders"],
+                &["33", "DB2INST1", "UOWEXEC", "10.0.0.7", "tablex", "2026-12-08 06:02:00", "0", "1", "EXECUTING", "SELECT 1 FROM sysibm.sysdummy1"],
+            ]))
+            .unwrap();
+        // The statement that has run longest first, then the one of the app, then the session that waits for a request.
+        assert_eq!(rows.iter().map(ProcessRow::key).collect::<Vec<_>>(), ["32", "33", "31"]);
+        assert!(!rows[0].idle && !rows[0].cells[3].is_empty() && rows[2].idle && rows[2].resting && rows[2].cells[3].is_empty());
+        assert!(rows[1].own && rows[1].cells[0].contains("(this app)"));
+        assert_eq!(rows[0].query.as_ref(), "SELECT * FROM orders");
+        // Kill takes the application handle, nothing else; there is no cancel.
+        assert!(engine.cancel.is_none());
+        assert_eq!(engine.kill.as_ref().unwrap().statement(&Target::Number(32)).as_deref(), Some("CALL SYSPROC.ADMIN_CMD('FORCE APPLICATION (32)')"));
+        assert_eq!(engine.kill.as_ref().unwrap().statement(&Target::Text("32".into())), None);
+        // A handle that is not a number is no row.
+        assert!(engine.rows(&answer(&[&["x", "APP", "UOWWAIT", "", "", "", "0", "0", "", ""]])).is_err());
+    }
+
+    #[test]
+    fn db2_lock_waits_say_who_blocks_whom() {
+        let engine = ProcessEngine::of(ConnectionKind::Db2).unwrap();
+        assert_eq!(engine.waits.len(), 1);
+        assert!(engine.waits[0].contains("SYSIBMADM.MON_LOCKWAITS") && engine.waits[0].contains("HLD_APPLICATION_HANDLE"));
+        let mut rows = engine
+            .rows(&answer(&[
+                &["31", "APP", "UOWWAIT", "", "", "", "0", "0", "", ""],
+                &["32", "REPORT", "UOWEXEC", "", "", "", "8", "0", "EXECUTING", "UPDATE orders SET total = 0"],
+            ]))
+            .unwrap();
+        // Session 32 waits on 31 for a row lock of SHOP.ORDERS.
+        engine.apply_waits(&mut rows, &answer(&[&["32", "31", "8", "SHOP.ORDERS", "", "ROW", "row"]])).unwrap();
+        let waiting = rows.iter().find(|row| row.key() == "32").unwrap();
+        let blocker = rows.iter().find(|row| row.key() == "31").unwrap();
+        assert_eq!(waiting.blocked_by, [31]);
+        assert_eq!(waiting.cells[4].as_ref(), "31");
+        assert_eq!(blocker.blocks, 1);
+        assert!(blocker.cells[4].contains('1'));
     }
 }

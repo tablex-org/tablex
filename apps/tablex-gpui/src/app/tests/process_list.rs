@@ -40,7 +40,7 @@ impl ProcessSession for PlSession {
         let mut state = self.0.lock().unwrap();
         let is_locks = sql.starts_with("SELECT l.locktype") || sql.starts_with("SELECT l.LOCK_TYPE") || sql.starts_with("SELECT l.lock_type") || sql.contains("sys.dm_tran_locks");
         let is_version = sql.contains("server_version_num") || sql.contains("@@version");
-        let is_waits = !is_locks && sql.to_lowercase().contains("lock_waits");
+        let is_waits = !is_locks && (sql.to_lowercase().contains("lock_waits") || sql.contains("MON_LOCKWAITS"));
         if is_locks || is_version || is_waits {
             state.other_sql.push(sql.to_owned());
             if let Some((_, message)) = state.fail_on.iter().find(|(needle, _)| sql.to_lowercase().contains(&needle.to_lowercase())) {
@@ -707,6 +707,66 @@ fn redis_lists_clients_and_kills_one_by_id_after_the_dialog(cx: &mut TestAppCont
     rig.click("process-list-kill");
     assert!(!rig.dialog_open());
     assert_eq!(rig.ran().len(), 1);
+}
+
+#[gpui::test]
+fn db2_lists_its_connections_reads_who_waits_on_whom_and_ends_a_session_with_force_application(cx: &mut TestAppContext) {
+    // handle, user, state, host, application, connected, elapsed seconds, own, activity state, statement.
+    let session = |handle: &str, user: &str, state: &str, seconds: &str, own: &str, activity: &str, query: &str| {
+        pl_row(&[handle, user, state, "10.0.0.5", "java", "2026-12-08 06:00:00", seconds, own, activity, query])
+    };
+    let server = std::sync::Arc::new(std::sync::Mutex::new(PlServer {
+        rows: vec![
+            session("31", "SHOP_APP", "UOWWAIT", "0", "0", "", ""),
+            session("32", "SHOP_APP", "UOWEXEC", "12.5", "0", "LOCK WAIT", "UPDATE shop.orders SET status = 'paid' WHERE id = 1"),
+            session("33", "DB2INST1", "UOWEXEC", "0", "1", "EXECUTING", "SELECT 1 FROM sysibm.sysdummy1"),
+        ],
+        waits_rows: vec![pl_row(&["32", "31", "12", "SHOP.ORDERS", "", "ROW", "row"])],
+        ..PlServer::default()
+    }));
+    let (mut rig, id) = pl_other_rig(cx, ConnectionKind::Db2, server);
+    rig.open(&id);
+    assert!(rig.server.lock().unwrap().list_sql[0].contains("MON_GET_CONNECTION"));
+    // The statement that has run longest first; the session that waits for a request is shown, as the blocker of 32.
+    let snapshot = rig.snapshot();
+    assert_eq!(snapshot.keys, ["32", "33", "31"]);
+    assert_eq!(snapshot.cells[0][4], "31");
+    assert_eq!(snapshot.cells[2][4], "blocks 1");
+    assert!(rig.other_sql().iter().all(|sql| sql.contains("MON_LOCKWAITS")), "the lock waits come after the list: {:?}", rig.other_sql());
+    // Kill only: Db2 cannot stop a statement and keep its session.
+    rig.select_key("32");
+    assert!(!rig.snapshot().cancel_enabled && rig.snapshot().kill_enabled, "Kill Session only");
+    rig.click("process-list-cancel");
+    assert!(!rig.dialog_open(), "Db2 has no cancel");
+    rig.click("process-list-kill");
+    assert_eq!(rig.dialog_sql(), "CALL SYSPROC.ADMIN_CMD('FORCE APPLICATION (32)')");
+    rig.click("process-confirm-run");
+    rig.wait_ran(1);
+    // Kill Blocker ends the session 32 waits on.
+    rig.select_key("32");
+    assert_eq!(rig.snapshot().blocker, Some(("31".to_owned(), true)));
+    rig.click("process-list-kill-blocker");
+    assert_eq!(rig.dialog_sql(), "CALL SYSPROC.ADMIN_CMD('FORCE APPLICATION (31)')");
+    rig.click("process-confirm-run");
+    rig.wait_ran(2);
+    assert_eq!(rig.ran(), ["CALL SYSPROC.ADMIN_CMD('FORCE APPLICATION (32)')", "CALL SYSPROC.ADMIN_CMD('FORCE APPLICATION (31)')"]);
+    // The app's own connection is not ended.
+    rig.select_key("33");
+    rig.click("process-list-kill");
+    assert!(!rig.dialog_open());
+    assert_eq!(rig.ran().len(), 2);
+}
+
+#[gpui::test]
+fn a_db2_that_refuses_the_monitoring_functions_says_so_in_the_tab(cx: &mut TestAppContext) {
+    let message = "SQL0551N  \"APP\" does not have the required authorization or privilege to perform operation \"EXECUTE\" on object \"SYSPROC.MON_GET_CONNECTION\".  SQLSTATE=42501";
+    let server = std::sync::Arc::new(std::sync::Mutex::new(PlServer { list_error: Some(message.into()), ..PlServer::default() }));
+    let (mut rig, id) = pl_other_rig(cx, ConnectionKind::Db2, server);
+    rig.visual.update(|window, cx| rig.app.update(cx, |this, cx| this.open_process_list(&id, window, cx)));
+    settle(rig.visual);
+    rig.wait_idle();
+    assert_eq!(rig.snapshot().error.as_deref(), Some(message));
+    assert!(rig.snapshot().keys.is_empty());
 }
 
 // ---- the clock -------------------------------------------------------------------------------------------------------------
@@ -1397,7 +1457,7 @@ fn the_locks_pane_says_when_only_the_locks_of_a_wait_are_listed(cx: &mut TestApp
 // Each starts a long statement on a second connection of the same user, finds it in the tab by a tag in its text (typed in the filter),
 // cancels it (or kills its session) from the dialog, and checks that the statement really ended long before it would have.
 
-fn pl_live(cx: &mut TestAppContext, kind: ConnectionKind, driver: (&'static str, &'static str), env: &str, sleep: &str, kills_session: bool) {
+fn pl_live(cx: &mut TestAppContext, kind: ConnectionKind, driver: (&'static str, &'static str), env: &str, sleep: &str, kills_session: bool, cancels: bool) {
     use crate::app::accounts::DriverCatalog;
     let Ok(uri) = std::env::var(env) else {
         eprintln!("skipped: set {env} to a dedicated tablex-test-* container URI");
@@ -1410,7 +1470,7 @@ fn pl_live(cx: &mut TestAppContext, kind: ConnectionKind, driver: (&'static str,
     assert!(rig.snapshot().error.is_none(), "{:?}", rig.snapshot());
 
     for (action, button, expect_row_gone) in [("cancel", "process-list-cancel", false), ("kill", "process-list-kill", true)] {
-        if action == "kill" && !kills_session {
+        if (action == "kill" && !kills_session) || (action == "cancel" && !cancels) {
             continue;
         }
         let tag = format!("tagpl{}", &uuid::Uuid::new_v4().to_simple().to_string()[..10]);
@@ -1492,19 +1552,19 @@ fn pl_live(cx: &mut TestAppContext, kind: ConnectionKind, driver: (&'static str,
 #[gpui::test]
 #[ignore = "needs TABLEX_TEST_PG_URI (container tablex-test-pg)"]
 fn live_postgres_a_long_query_is_found_cancelled_and_its_session_killed(cx: &mut TestAppContext) {
-    pl_live(cx, ConnectionKind::Postgres, ("dbengine-postgres", "abi-v2"), "TABLEX_TEST_PG_URI", "SELECT pg_sleep(30) /* TAG */", true);
+    pl_live(cx, ConnectionKind::Postgres, ("dbengine-postgres", "abi-v2"), "TABLEX_TEST_PG_URI", "SELECT pg_sleep(30) /* TAG */", true, true);
 }
 
 #[gpui::test]
 #[ignore = "needs TABLEX_TEST_MARIADB_URI (container tablex-test-mariadb)"]
 fn live_mariadb_a_long_query_is_found_cancelled_and_its_connection_killed(cx: &mut TestAppContext) {
-    pl_live(cx, ConnectionKind::Mariadb, ("dbengine-mariadb", "abi-v2"), "TABLEX_TEST_MARIADB_URI", "SELECT SLEEP(30) /* TAG */", true);
+    pl_live(cx, ConnectionKind::Mariadb, ("dbengine-mariadb", "abi-v2"), "TABLEX_TEST_MARIADB_URI", "SELECT SLEEP(30) /* TAG */", true, true);
 }
 
 #[gpui::test]
 #[ignore = "needs TABLEX_TEST_MYSQL_URI (container tablex-test-mysql)"]
 fn live_mysql_a_long_query_is_found_cancelled_and_its_connection_killed(cx: &mut TestAppContext) {
-    pl_live(cx, ConnectionKind::Mysql, ("dbengine-mysql", "abi-v2"), "TABLEX_TEST_MYSQL_URI", "SELECT SLEEP(30) /* TAG */", true);
+    pl_live(cx, ConnectionKind::Mysql, ("dbengine-mysql", "abi-v2"), "TABLEX_TEST_MYSQL_URI", "SELECT SLEEP(30) /* TAG */", true, true);
 }
 
 #[gpui::test]
@@ -1517,7 +1577,30 @@ fn live_clickhouse_a_long_query_is_found_and_cancelled(cx: &mut TestAppContext) 
         "TABLEX_TEST_CLICKHOUSE_URI",
         "SELECT sleepEachRow(0.5) FROM numbers(30) SETTINGS max_block_size = 1 /* TAG */",
         false,
+        true,
     );
+}
+
+#[gpui::test]
+#[ignore = "needs TABLEX_TEST_DB2_URI (a Db2 server of its own, a user who may FORCE APPLICATION)"]
+fn live_db2_a_long_statement_is_found_and_its_session_killed(cx: &mut TestAppContext) {
+    // Db2 has no cancel of another session's statement that keeps the session: the dialog offers Kill only. The statement is a cross
+    // join of the catalog that runs for minutes.
+    pl_live(
+        cx,
+        ConnectionKind::Db2,
+        ("dbengine-db2", ""),
+        "TABLEX_TEST_DB2_URI",
+        "SELECT /* TAG */ COUNT(*) FROM SYSCAT.COLUMNS a, SYSCAT.COLUMNS b, SYSCAT.COLUMNS c",
+        true,
+        false,
+    );
+}
+
+#[gpui::test]
+#[ignore = "needs TABLEX_TEST_DB2_URI (a Db2 server of its own, a user who may FORCE APPLICATION)"]
+fn live_db2_a_blocked_update_shows_its_blocker_and_kill_blocker_frees_it(cx: &mut TestAppContext) {
+    pl_live_blocking(cx, ConnectionKind::Db2, ("dbengine-db2", ""), "TABLEX_TEST_DB2_URI", false);
 }
 
 // Blocking, live: session A holds a row lock in a transaction, session B updates the same row and waits. The tab must say B waits on A
@@ -1538,7 +1621,7 @@ fn pl_live_blocking(cx: &mut TestAppContext, kind: ConnectionKind, driver: (&'st
     // The table is this test's own: the blocked update and the blocked ALTER of a server run side by side.
     let table = format!("pl_b2_{}", &uuid::Uuid::new_v4().to_simple().to_string()[..10]);
     let drop_table = if mssql { format!("IF OBJECT_ID('{table}') IS NOT NULL DROP TABLE {table}") } else { format!("DROP TABLE IF EXISTS {table}") };
-    for sql in [drop_table.clone(), format!("CREATE TABLE {table} (id int PRIMARY KEY, v int)"), format!("INSERT INTO {table} VALUES (1, 0)")] {
+    for sql in [drop_table.clone(), format!("CREATE TABLE {table} (id int NOT NULL PRIMARY KEY, v int)"), format!("INSERT INTO {table} VALUES (1, 0)")] {
         setup.run(&sql).unwrap_or_else(|error| panic!("{sql}: {error}"));
     }
     rig.open(&key);
@@ -1546,7 +1629,12 @@ fn pl_live_blocking(cx: &mut TestAppContext, kind: ConnectionKind, driver: (&'st
 
     // A: a transaction that holds what B wants.
     let mut a = connect();
-    a.run(if mssql { "BEGIN TRAN" } else { "BEGIN" }).expect("A begins");
+    a.run(match kind {
+        ConnectionKind::Mssql => "BEGIN TRAN",
+        ConnectionKind::Db2 => "BEGIN TRANSACTION",
+        _ => "BEGIN",
+    })
+    .expect("A begins");
     a.run(&if metadata { format!("SELECT * FROM {table}") } else { format!("UPDATE {table} SET v = v + 1 WHERE id = 1") }).expect("A takes its lock");
     // B waits for it, on a second connection.
     let tag = format!("tagpl{}", &uuid::Uuid::new_v4().to_simple().to_string()[..10]);
@@ -1598,7 +1686,7 @@ fn pl_live_blocking(cx: &mut TestAppContext, kind: ConnectionKind, driver: (&'st
     rig.select_key(&b_id);
     // TiDB lists who waits on whom, but has no table of the locks a session holds: no Locks box.
     let locks_offered = rig.visual.debug_bounds("process-list-locks").is_some();
-    assert!(locks_offered || tested_preset().is_some_and(|preset| preset.id == "tidb"), "the Locks box is offered");
+    assert!(locks_offered || kind == ConnectionKind::Db2 || tested_preset().is_some_and(|preset| preset.id == "tidb"), "the Locks box is offered");
     if locks_offered {
         rig.click("process-list-locks");
         rig.wait_locks();
@@ -1672,14 +1760,14 @@ fn live_sql_server_a_blocked_update_shows_its_blocker_and_kill_blocker_frees_it(
 #[ignore = "needs TABLEX_TEST_TIDB_URI (a TiDB server)"]
 fn live_tidb_process_list(cx: &mut TestAppContext) {
     use_preset("tidb");
-    pl_live(cx, ConnectionKind::Mysql, ("dbengine-mysql", "abi-v2"), "TABLEX_TEST_TIDB_URI", "SELECT SLEEP(30) /* TAG */", true);
+    pl_live(cx, ConnectionKind::Mysql, ("dbengine-mysql", "abi-v2"), "TABLEX_TEST_TIDB_URI", "SELECT SLEEP(30) /* TAG */", true, true);
 }
 
 #[gpui::test]
 #[ignore = "needs TABLEX_TEST_YUGABYTE_URI (a YugabyteDB server)"]
 fn live_yugabytedb_process_list(cx: &mut TestAppContext) {
     use_preset("yugabytedb");
-    pl_live(cx, ConnectionKind::Postgres, ("dbengine-postgres", "abi-v2"), "TABLEX_TEST_YUGABYTE_URI", "SELECT pg_sleep(30) /* TAG */", true);
+    pl_live(cx, ConnectionKind::Postgres, ("dbengine-postgres", "abi-v2"), "TABLEX_TEST_YUGABYTE_URI", "SELECT pg_sleep(30) /* TAG */", true, true);
 }
 
 #[gpui::test]
@@ -1693,7 +1781,7 @@ fn live_tidb_a_blocked_update_shows_its_blocker_and_kill_blocker_frees_it(cx: &m
 #[ignore = "needs TABLEX_TEST_TIMESCALE_URI (a TimescaleDB server)"]
 fn live_timescaledb_process_list(cx: &mut TestAppContext) {
     use_preset("timescaledb");
-    pl_live(cx, ConnectionKind::Postgres, ("dbengine-postgres", "abi-v2"), "TABLEX_TEST_TIMESCALE_URI", "SELECT pg_sleep(30) /* TAG */", true);
+    pl_live(cx, ConnectionKind::Postgres, ("dbengine-postgres", "abi-v2"), "TABLEX_TEST_TIMESCALE_URI", "SELECT pg_sleep(30) /* TAG */", true, true);
 }
 
 #[gpui::test]
