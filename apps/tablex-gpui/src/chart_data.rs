@@ -334,19 +334,19 @@ pub enum ChartIssue {
 impl fmt::Display for ChartIssue {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::NoRows => f.write_str("The result has no rows to chart."),
-            Self::NothingToDraw => f.write_str("Every row has a NULL in the chosen columns, so there is nothing to draw."),
-            Self::NoNumericColumn => f.write_str("This result has no numeric column to chart. Choose Count to count rows per category."),
-            Self::NoValueColumn => f.write_str("Choose a numeric value column, or Count to count rows per category."),
-            Self::NotNumeric { column } => write!(f, "Column \"{column}\" is not numeric. Values must be integers, floats or decimals; text is never converted."),
-            Self::ScatterNeedsNumericX { column } => write!(f, "A scatter chart needs numbers or dates along X; \"{column}\" is neither."),
-            Self::NegativePie { column } => write!(f, "A pie cannot show negative values (\"{column}\" has some)."),
-            Self::TooManySeries { at_least, max } => write!(f, "Too many series: at least {at_least} (a chart shows at most {max}). Pick a column with fewer distinct values, or fewer value columns."),
-            Self::TooManySeriesValues { column, max } => write!(f, "Column \"{column}\" has more than {max} distinct values to split the chart by. Pick a column with fewer distinct values."),
-            Self::TooManyPoints { cells } => write!(f, "Too many points to chart ({cells}). Choose an aggregation to group them."),
-            Self::UnknownColumn => f.write_str("The chart refers to a column this result does not have."),
-            Self::Unreadable { column, reason } => write!(f, "Column \"{column}\" cannot be charted: {reason}"),
-            Self::Cancelled => f.write_str("Chart preparation was replaced by a newer request."),
+            Self::NoRows => write!(f, "{}", t!("chart.issue_no_rows")),
+            Self::NothingToDraw => write!(f, "{}", t!("chart.issue_nothing_to_draw")),
+            Self::NoNumericColumn => write!(f, "{}", t!("chart.issue_no_numeric_column")),
+            Self::NoValueColumn => write!(f, "{}", t!("chart.issue_no_value_column")),
+            Self::NotNumeric { column } => write!(f, "{}", t!("chart.issue_not_numeric", column = column)),
+            Self::ScatterNeedsNumericX { column } => write!(f, "{}", t!("chart.issue_scatter_needs_numeric_x", column = column)),
+            Self::NegativePie { column } => write!(f, "{}", t!("chart.issue_negative_pie", column = column)),
+            Self::TooManySeries { at_least, max } => write!(f, "{}", t!("chart.issue_too_many_series", at_least = at_least, max = max)),
+            Self::TooManySeriesValues { column, max } => write!(f, "{}", t!("chart.issue_too_many_series_values", column = column, max = max)),
+            Self::TooManyPoints { cells } => write!(f, "{}", t!("chart.issue_too_many_points", cells = cells)),
+            Self::UnknownColumn => write!(f, "{}", t!("chart.issue_unknown_column")),
+            Self::Unreadable { column, reason } => write!(f, "{}", t!("chart.issue_unreadable", column = column, reason = reason)),
+            Self::Cancelled => write!(f, "{}", t!("chart.issue_cancelled")),
         }
     }
 }
@@ -1359,9 +1359,9 @@ fn prepare_with(
             agg => format!("{}({inner})", agg.sql_name()),
         }
     };
-    let mut title = format!("{y_title} by {}", x_info.name);
+    let mut title = t!("chart.title", y = y_title, x = x_info.name).into_owned();
     if let Some(by) = plan.series_by {
-        title.push_str(&format!(", per {}", columns[by].name));
+        title.push_str(&t!("chart.title_per", column = columns[by].name));
     }
 
     // ---- shape the output ------------------------------------------------------------------------

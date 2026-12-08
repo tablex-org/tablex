@@ -885,3 +885,18 @@ fn the_written_out_conversions_match_arrow_cast() {
         assert_eq!(&ours, cast, "{}", array.data_type());
     }
 }
+
+#[test]
+fn the_issues_and_the_title_follow_the_interface_language() {
+    use crate::i18n::{set, Locale};
+    let source = ChartSource::new(&[batch(vec![("month", text(&[Some("jan")])), ("team", text(&[Some("red")])), ("hours", ints(&[Some(5)]))])]);
+    let spec = spec(ChartKind::Line, 0, &[2], Aggregation::Sum, Some(1));
+    let (english_title, english_issue) = (run(&source, &spec).unwrap().title, ChartIssue::NoRows.to_string());
+    set(Locale::Vi);
+    let (title, issue) = (run(&source, &spec).map(|model| model.title), ChartIssue::TooManyPoints { cells: 7 }.to_string());
+    set(Locale::En);
+    assert_eq!(english_title, "SUM(hours) by month, per team");
+    assert_eq!(english_issue, "The result has no rows to chart.");
+    assert_eq!(title.unwrap(), "SUM(hours) theo month, mỗi team");
+    assert_eq!(issue, "Quá nhiều điểm để vẽ (7). Hãy chọn một phép tổng hợp để gộp chúng.");
+}

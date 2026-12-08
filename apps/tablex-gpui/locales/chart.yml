@@ -126,3 +126,48 @@ chart:
   note_not_split:
     en: this chart type is not split by a series column
     vi: loại biểu đồ này không chia theo cột chuỗi
+  title:
+    en: "%{y} by %{x}"
+    vi: "%{y} theo %{x}"
+  title_per:
+    en: ", per %{column}"
+    vi: ", mỗi %{column}"
+  issue_no_rows:
+    en: The result has no rows to chart.
+    vi: Kết quả không có dòng nào để vẽ biểu đồ.
+  issue_nothing_to_draw:
+    en: Every row has a NULL in the chosen columns, so there is nothing to draw.
+    vi: Mọi dòng đều có NULL ở các cột đã chọn nên không có gì để vẽ.
+  issue_no_numeric_column:
+    en: This result has no numeric column to chart. Choose Count to count rows per category.
+    vi: Kết quả này không có cột số để vẽ biểu đồ. Hãy chọn Đếm để đếm số dòng theo danh mục.
+  issue_no_value_column:
+    en: Choose a numeric value column, or Count to count rows per category.
+    vi: Hãy chọn một cột giá trị là số, hoặc Đếm để đếm số dòng theo danh mục.
+  issue_not_numeric:
+    en: 'Column "%{column}" is not numeric. Values must be integers, floats or decimals; text is never converted.'
+    vi: 'Cột "%{column}" không phải số. Giá trị phải là số nguyên, số thực hoặc số thập phân; văn bản không bao giờ được chuyển đổi.'
+  issue_scatter_needs_numeric_x:
+    en: 'A scatter chart needs numbers or dates along X; "%{column}" is neither.'
+    vi: 'Biểu đồ phân tán cần số hoặc ngày trên trục X; "%{column}" không phải cả hai.'
+  issue_negative_pie:
+    en: 'A pie cannot show negative values ("%{column}" has some).'
+    vi: 'Biểu đồ tròn không thể hiện giá trị âm ("%{column}" có giá trị âm).'
+  issue_too_many_series:
+    en: "Too many series: at least %{at_least} (a chart shows at most %{max}). Pick a column with fewer distinct values, or fewer value columns."
+    vi: "Quá nhiều chuỗi: ít nhất %{at_least} (một biểu đồ hiển thị tối đa %{max}). Hãy chọn cột có ít giá trị khác nhau hơn, hoặc ít cột giá trị hơn."
+  issue_too_many_series_values:
+    en: 'Column "%{column}" has more than %{max} distinct values to split the chart by. Pick a column with fewer distinct values.'
+    vi: 'Cột "%{column}" có hơn %{max} giá trị khác nhau để chia biểu đồ. Hãy chọn cột có ít giá trị khác nhau hơn.'
+  issue_too_many_points:
+    en: "Too many points to chart (%{cells}). Choose an aggregation to group them."
+    vi: "Quá nhiều điểm để vẽ (%{cells}). Hãy chọn một phép tổng hợp để gộp chúng."
+  issue_unknown_column:
+    en: The chart refers to a column this result does not have.
+    vi: Biểu đồ nhắc đến một cột mà kết quả này không có.
+  issue_unreadable:
+    en: 'Column "%{column}" cannot be charted: %{reason}'
+    vi: 'Không thể vẽ biểu đồ cột "%{column}": %{reason}'
+  issue_cancelled:
+    en: Chart preparation was replaced by a newer request.
+    vi: Việc chuẩn bị biểu đồ đã được thay bằng một yêu cầu mới hơn.
