@@ -208,10 +208,13 @@ to a byte limit.
 | | PostgreSQL | MySQL, MariaDB | SQLite, DuckDB | ClickHouse | SQL Server | Oracle | Db2 | MongoDB | Redis |
 |---|---|---|---|---|---|---|---|---|---|
 | table, view | yes | yes | yes | yes | yes | yes | yes | collection | not applicable |
-| routine, trigger, sequence, ... | the kinds the driver lists | yes | yes | no | yes | yes | yes | no | not applicable |
-| index | the server's `CREATE INDEX` | composed from its columns | the stored SQL | composed | composed | composed (or the server's) | the server's | in the collection's JSON | not applicable |
+| function, procedure, sequence, type, ... | the kinds the driver lists | function, procedure, trigger, event | triggers | no | function, sequence, ... | function, sequence, package, ... | the kinds the driver lists | no | not applicable |
+| index | `CREATE INDEX` | the index clause of `CREATE TABLE` (`INDEX name (cols) USING BTREE`) | the stored SQL | in the table's DDL (data-skipping indexes) | `CREATE ... INDEX` | composed from its columns | the driver's text, else composed | in the collection's JSON | not applicable |
 
-A `CREATE INDEX` the engine does not print is composed from the index's columns, and `note` says so.
+Where the driver gives no text for an index (Oracle) a `CREATE INDEX` is composed from the index's columns,
+and `note` says so. Checked against live servers: PostgreSQL 17, MySQL 8.4, MariaDB 11.4, SQL Server 2022,
+Oracle 23, ClickHouse 25.8 (tables and views) and MongoDB 7; Db2 12 only for a catalog view (nothing is
+created on that server).
 MongoDB has no DDL: the result is the collection's options (capped, time series, view source and pipeline),
 its validator and its indexes as JSON text (`format` is `json`). Redis keys have a type and a value, not a
 definition, so `get_ddl` says so.

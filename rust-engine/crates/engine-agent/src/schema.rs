@@ -1231,7 +1231,8 @@ fn spec_for(tool: ToolName, transactions: bool) -> ToolSpec {
                 database gives them), a function, procedure, trigger, event, sequence, type or Oracle package, or an index. \
                 `kind` left out means a table. An index needs `table`; a trigger takes `table` too (MySQL, MariaDB, \
                 SQLite and others name triggers inside their table). PostgreSQL overloads of a function: `arguments`. \
-                A database that does not print an index (MySQL, MariaDB, SQL Server, ClickHouse) gets a `CREATE INDEX` \
+                An index is given as the driver prints it (PostgreSQL, SQL Server and SQLite a `CREATE INDEX`; MySQL and \
+                MariaDB the index clause of `CREATE TABLE`); where the driver has no text for it (Oracle) a `CREATE INDEX` is \
                 composed from its columns, and `note` says so. On MongoDB `kind` is `collection` (or left out): the \
                 collection's options (capped, time series, view source and pipeline), its validator and its indexes, as \
                 JSON text (`format` is `json`). Redis has no objects with a DDL. Needs access `schema_only` or more; \
