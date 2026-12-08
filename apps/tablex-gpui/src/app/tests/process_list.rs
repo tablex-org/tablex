@@ -260,7 +260,8 @@ fn the_connection_menu_opens_one_process_list_tab_and_servers_without_sessions_h
     assert_eq!(rig.app.read_with(rig.visual, |this, _| this.workspace.tabs().iter().filter(|tab| tab.kind == TabKind::ProcessList).count()), 1);
 
     // SQLite runs inside this app: no session to list, no entry, and the palette's way in says why.
-    for connection in [crate::ui_fixture::SQLITE_ID] {
+    {
+        let connection = crate::ui_fixture::SQLITE_ID;
         assert!(!rig.app.read_with(rig.visual, |this, _| this.process_list_supported(connection)), "{connection}");
         rig.app.update(rig.visual, |this, cx| {
             this.sidebar.notice = None;
