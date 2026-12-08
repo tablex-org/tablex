@@ -230,7 +230,7 @@ process_list:
     vi: "Câu trả lời của máy chủ không có cột %{p1}."
   this_app:
     en: " (this app)"
-    vi: "(ứng dụng này)"
+    vi: " (ứng dụng này)"
   session:
     en: "Session %{id} · %{p1}"
     vi: "Phiên %{id} · %{p1}"

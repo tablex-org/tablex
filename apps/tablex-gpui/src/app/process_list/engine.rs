@@ -506,7 +506,7 @@ const POSTGRES_LIST: &str = "SELECT pid::text, COALESCE(usename::text, ''), COAL
 
 /// The ones that say most come first (a narrow window shows PID to Query); the rest follow.
 static POSTGRES_COLUMNS: [Column; 13] = [
-    number("PID", 110.0),
+    number("PID", 150.0),
     column("User", 110.0),
     column("Database", 120.0),
     column("State", 100.0),
@@ -609,7 +609,7 @@ const MYSQL_LIST: &str = "SELECT CAST(ID AS CHAR), COALESCE(USER, ''), COALESCE(
      FROM information_schema.PROCESSLIST ORDER BY ID";
 
 static MYSQL_COLUMNS: [Column; 9] = [
-    number("ID", 100.0),
+    number("ID", 150.0),
     column("User", 110.0),
     column("Database", 120.0),
     column("Command", 90.0),
@@ -1026,7 +1026,7 @@ static ORACLE: ProcessEngine = ProcessEngine {
 const MONGO_LIST: &str = r#"{"aggregate":1,"pipeline":[{"$currentOp":{"allUsers":true,"idleConnections":true}},{"$match":{"opid":{"$exists":true}}}],"cursor":{"batchSize":5000}}"#;
 
 static MONGO_COLUMNS: [Column; 11] = [
-    column("Operation ID", 110.0),
+    column("Operation ID", 160.0),
     column("User", 110.0),
     column("Database", 120.0),
     column("State", 80.0),
@@ -1119,7 +1119,7 @@ static MONGO: ProcessEngine = ProcessEngine {
 const REDIS_LIST: &str = "CLIENT LIST";
 
 static REDIS_COLUMNS: [Column; 9] = [
-    number("ID", 80.0),
+    number("ID", 140.0),
     column("User", 100.0),
     column("Address", 160.0),
     column("Name", 120.0),
