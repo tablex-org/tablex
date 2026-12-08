@@ -40,6 +40,7 @@ fn the_dialog_writes_the_table_in_rust_first_and_the_selects_change_the_language
     let dialog = gc_open(&app, visual, "orders");
     let first = gc_snapshot(&dialog, visual);
     assert_eq!((first.language, first.naming, first.editing), (Language::Rust, Naming::Language, false));
+    assert_eq!(first.language_shown, Some(Language::Rust));
     let text = first.output.clone().expect("the shipped template renders");
     assert!(text.contains("pub struct Orders {") && text.ends_with("}\n"), "{text}");
     assert_eq!(first.preview, text, "the preview shows the text");
@@ -51,7 +52,7 @@ fn the_dialog_writes_the_table_in_rust_first_and_the_selects_change_the_language
     oa_click(visual, "gencode-language");
     click_select_option(visual, "gencode-language", 22.0, 1);
     let go = gc_snapshot(&dialog, visual);
-    assert_eq!(go.language, Language::Go);
+    assert_eq!((go.language, go.language_shown), (Language::Go, Some(Language::Go)));
     assert!(go.output.as_ref().is_ok_and(|text| text.starts_with("package model") && text.contains("type Orders struct {")), "{:?}", go.output);
     assert_eq!(go.preview, go.output.clone().unwrap());
 
@@ -61,6 +62,16 @@ fn the_dialog_writes_the_table_in_rust_first_and_the_selects_change_the_language
     let camel = gc_snapshot(&dialog, visual);
     assert_eq!(camel.naming, Naming::Camel);
     assert_ne!(camel.output, go.output, "the names changed the text");
+}
+
+#[gpui::test]
+fn a_language_chosen_by_code_is_the_one_the_select_shows(cx: &mut TestAppContext) {
+    let (app, visual, ..) = oa_pg(cx);
+    let dialog = gc_open(&app, visual, "orders");
+    visual.update(|window, app| dialog.update(app, |dialog, cx| dialog.choose_language(Language::TypeScript, window, cx)));
+    settle(visual);
+    let shown = gc_snapshot(&dialog, visual);
+    assert_eq!((shown.language, shown.language_shown), (Language::TypeScript, Some(Language::TypeScript)));
 }
 
 #[gpui::test]

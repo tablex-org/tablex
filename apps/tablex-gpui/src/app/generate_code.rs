@@ -116,6 +116,10 @@ impl GenerateCodeDialog {
     pub(in crate::app) fn choose_language(&mut self, language: Language, window: &mut Window, cx: &mut Context<Self>) {
         self.language = language;
         self.notice = None;
+        // The select shows the language the text is of, whoever chose it (the select itself, or a caller).
+        if let Some(row) = Language::ALL.iter().position(|each| *each == language) {
+            self.language_select.update(cx, |select, cx| select.set_selected_index(Some(IndexPath::default().row(row)), window, cx));
+        }
         self.load_template(window, cx);
         self.refresh(window, cx);
     }
@@ -214,7 +218,7 @@ impl GenerateCodeDialog {
 
     #[cfg(test)]
     pub(in crate::app) fn snapshot(&self, cx: &gpui::App) -> Snapshot {
-        Snapshot { language: self.language, naming: self.naming, output: self.output.clone(), preview: self.preview.read(cx).value().to_string(), editing: self.editing, customized: self.templates.get(self.language).is_some(), notice: self.notice.clone() }
+        Snapshot { language: self.language, language_shown: self.language_select.read(cx).selected_index(cx).and_then(|index| Language::ALL.get(index.row).copied()), naming: self.naming, output: self.output.clone(), preview: self.preview.read(cx).value().to_string(), editing: self.editing, customized: self.templates.get(self.language).is_some(), notice: self.notice.clone() }
     }
 
     #[cfg(test)]
@@ -230,6 +234,8 @@ impl GenerateCodeDialog {
 #[derive(Debug, Clone)]
 pub(in crate::app) struct Snapshot {
     pub(in crate::app) language: Language,
+    /// The language the Select shows.
+    pub(in crate::app) language_shown: Option<Language>,
     pub(in crate::app) naming: Naming,
     pub(in crate::app) output: Result<String, String>,
     pub(in crate::app) preview: String,
