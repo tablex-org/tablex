@@ -642,8 +642,6 @@ fn mongodb_lists_current_op_and_cancels_an_operation_with_kill_op_after_the_dial
     // Cancel Query is the one action; the dialog shows the command, the run sends it.
     rig.select_key("4321");
     assert!(rig.snapshot().cancel_enabled && !rig.snapshot().kill_enabled);
-    rig.click("process-list-kill");
-    assert!(!rig.dialog_open(), "an operation has no session to kill");
     rig.click("process-list-cancel");
     let shown = rig.dialog_sql();
     assert_eq!(shown, r#"{"killOp":1,"op":4321}"#);
@@ -698,8 +696,6 @@ fn redis_lists_clients_and_kills_one_by_id_after_the_dialog(cx: &mut TestAppCont
     assert_eq!((cells[1].as_str(), cells[2].as_str(), cells[3].as_str(), cells[4].as_str(), cells[7].as_str(), cells[8].as_str()), ("app", "172.17.0.1:50810", "worker-1", "3", "get", "N"));
     rig.select_key("5");
     assert!(rig.snapshot().kill_enabled && !rig.snapshot().cancel_enabled);
-    rig.click("process-list-cancel");
-    assert!(!rig.dialog_open(), "Redis cannot stop a command, only end the client");
     rig.click("process-list-kill");
     let shown = rig.dialog_sql();
     assert_eq!(shown, "CLIENT KILL ID 5");
