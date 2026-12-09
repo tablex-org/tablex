@@ -254,7 +254,8 @@ mod tests {
     }
 
     // `disk(false)` stands for a case-sensitive disk over the temporary dir: the tests that put `TableX` and `tablex`
-    // side by side need one, so they are left to the other platforms (macOS has `the_lowercase_migration_on_the_real_disk`).
+    // side by side need a real one, so they run where the disk is case-sensitive (not macOS or Windows, whose disks fold the
+    // case: macOS has `the_lowercase_migration_on_the_real_disk`, and `disk(true)` stands for them in the tests that run everywhere).
     /// A disk that treats names case-insensitively and keeps the spelling it was given, over a real
     /// temporary dir; `fail_renames` makes the first renames fail.
     struct FoldingFs {
@@ -342,7 +343,7 @@ mod tests {
         assert_eq!(read(downloads.path(), "tablex", "users.csv"), "old export");
     }
 
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     #[test]
     fn with_both_exports_folders_the_new_one_wins_and_the_old_is_untouched() {
         let downloads = tempfile::tempdir().unwrap();
@@ -395,7 +396,7 @@ mod tests {
         }
     }
 
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     #[test]
     fn a_half_copy_left_by_a_crash_is_removed_by_the_next_attempt() {
         let root = tempfile::tempdir().unwrap();
@@ -493,7 +494,7 @@ mod tests {
         assert_eq!(read(downloads.path(), "TableX", "users.csv"), "old export");
     }
 
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     #[test]
     fn a_config_file_moves_and_a_config_folder_is_copied_into_the_config_dir() {
         let root = tempfile::tempdir().unwrap();
@@ -544,7 +545,7 @@ mod tests {
     /// The config dir of the v0.1.14 set (`fixtures/compat/v0.1.14/config/TableX`, what 0.1.14 wrote under the
     /// brand-cased name): the file is moved to the lowercase folder, the folder is copied and the old one stays
     /// for a version that still looks there.
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     #[test]
     fn the_config_dir_of_v0_1_14_is_adopted_under_the_lowercase_name() {
         let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/compat/v0.1.14/config/TableX");
@@ -563,7 +564,7 @@ mod tests {
         assert_eq!(read(&old, "snowflake", "worker.json"), read(&new, "snowflake", "worker.json"), "a folder is copied: 0.1.14 still finds its own");
     }
 
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     #[test]
     fn a_failed_move_of_a_config_item_keeps_reading_the_old_one() {
         let root = tempfile::tempdir().unwrap();
@@ -576,7 +577,7 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&old).unwrap(), "\"csv\"");
     }
 
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     #[test]
     fn a_failed_copy_of_a_config_folder_keeps_reading_the_old_one_and_leaves_no_half_copy() {
         let root = tempfile::tempdir().unwrap();
