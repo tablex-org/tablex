@@ -652,14 +652,16 @@ fn project_repos() -> (std::path::PathBuf, std::path::PathBuf, std::path::PathBu
     project_git(&mine, &["config", "user.name", "Test"]);
     project_git(&mine, &["config", "user.email", "test@example.invalid"]);
     project_git(&mine, &["config", "commit.gpgsign", "false"]);
-    project_git(&mine, &["remote", "add", "origin", remote.to_str().unwrap()]);
+    // `canonicalize` gives `\\?\C:\...` on Windows, which git reads as a host name: the remote is named without the prefix.
+    let remote_url = remote.to_str().unwrap().trim_start_matches(r"\\?\");
+    project_git(&mine, &["remote", "add", "origin", remote_url]);
     let project = mine.join("db");
     pf::create(&project, "Team DB").unwrap();
     project_write(&project, "queries/a.sql", "select 1;\n");
     project_git(&mine, &["add", "-A"]);
     project_git(&mine, &["commit", "-m", "first"]);
     project_git(&mine, &["push", "-u", "origin", "main"]);
-    project_git(&root, &["clone", remote.to_str().unwrap(), "theirs"]);
+    project_git(&root, &["clone", remote_url, "theirs"]);
     project_git(&theirs, &["config", "user.name", "Mate"]);
     project_git(&theirs, &["config", "user.email", "mate@example.invalid"]);
     project_git(&theirs, &["config", "commit.gpgsign", "false"]);
