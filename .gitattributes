@@ -1,0 +1,3 @@
+# Sources and fixtures are read back byte for byte (include_str! scans, golden files, compat
+# fixtures): never CRLF, also in a checkout on Windows (core.autocrlf is on there by default).
+* text=auto eol=lf
