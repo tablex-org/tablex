@@ -1066,6 +1066,7 @@ mod tests {
     use gpui_component::WindowExt;
 
     include!("tests/aggregate.rs");
+    include!("tests/query_lifecycle.rs");
     include!("tests/presets_live.rs");
     include!("tests/navigator_batch.rs");
     include!("tests/navigator_batch2.rs");
@@ -1285,6 +1286,7 @@ mod tests {
         include!("tests/explain_capture.rs");
         include!("tests/sql_editor_capture.rs");
         include!("tests/shell_capture.rs");
+        include!("tests/query_lifecycle_capture.rs");
         include!("tests/welcome_capture.rs");
         include!("tests/sql_formatter_capture.rs");
         include!("tests/script_run_capture.rs");
