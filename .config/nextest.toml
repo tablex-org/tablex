@@ -8,3 +8,9 @@ slow-timeout = { period = "60s", terminate-after = 5 }
 status-level = "fail"
 final-status-level = "flaky"
 failure-output = "immediate-final"
+
+# Builds the release MongoDB driver inside the test (no pre-build step makes it), which takes
+# longer than 5 minutes on a cold macOS runner.
+[[profile.ci.overrides]]
+filter = 'test(loads_real_mongo_driver_and_validates_capabilities)'
+slow-timeout = { period = "60s", terminate-after = 20 }

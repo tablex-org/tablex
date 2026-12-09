@@ -23,9 +23,10 @@ name: CI
 #   scripts     (ubuntu / macos-15)
 #       python3 -m unittest discover -s scripts/tests
 #
-# Expected run times, cold cache / warm cache (estimates, not yet measured on the runners):
-# app macos ~45 / 25 min, app ubuntu ~40 / 20, app windows ~75 / 50; engine ~ half of app;
-# unload ubuntu ~25, windows ~55. The timeout-minutes below leave headroom on top and include
+# Measured on a cold cache (2026-12-09): app macos > 75 min (57 to build before the first
+# test), app ubuntu > 75 (42 to build), app windows 79, engine 37-42, unload ubuntu 3,
+# windows 64. A job cut by its timeout saves no cache, so the next run is cold again.
+# Warm-cache times are not measured yet. The timeout-minutes below leave headroom on top and include
 # the cache save: a job cancelled by its timeout never saves its cache.
 #
 # Tests run under cargo-nextest (profile `ci`, .config/nextest.toml): one process per
@@ -86,11 +87,11 @@ jobs:
           - name: macos-arm64
             os: macos-15
             experimental: false
-            timeout: 75
+            timeout: 120
           - name: linux
             os: ubuntu-latest
             experimental: true
-            timeout: 75
+            timeout: 130
           - name: windows
             os: windows-latest
             experimental: true
