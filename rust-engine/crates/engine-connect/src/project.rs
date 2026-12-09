@@ -1484,7 +1484,10 @@ remote_host = "db.internal"
         assert_eq!(file.path.as_deref(), Some("/data/dev.db"));
         // A relative path is relative to the project.
         let relative = ConnectionFile { kind: Some("sqlite".into()), path: Some("data/dev.db".into()), ..Default::default() };
-        assert_eq!(relative.build_uri(ConnectionKind::Sqlite, Path::new("/work/shop")).unwrap(), "sqlite:///work/shop/data/dev.db");
+        assert_eq!(
+            relative.build_uri(ConnectionKind::Sqlite, Path::new("/work/shop")).unwrap(),
+            format!("sqlite://{}", Path::new("/work/shop").join("data/dev.db").display()),
+        );
     }
 
     #[test]
@@ -1550,7 +1553,7 @@ remote_host = "db.internal"
         let slugs: Vec<_> = rows.iter().map(|row| row.slug.as_str()).collect();
         assert_eq!(slugs, ["a-broken", "b-ok", "c-no-type", "d-unknown"]);
         assert!(rows[0].error.is_some() && rows[1].error.is_none() && rows[2].error.is_some() && rows[3].error.is_some());
-        assert_eq!(rows[1].record.uri, format!("sqlite://{}/x.db", project.root.display()));
+        assert_eq!(rows[1].record.uri, format!("sqlite://{}", project.root.join("x.db").display()));
     }
 
     #[test]
