@@ -870,7 +870,9 @@ impl Render for AppRoot {
             .child(global_toolbar)
             .child(div().flex().flex_1().min_h_0().child(shell))
             // The card Space shows beside the tree (a layer of its own, above everything).
-            .children(self.render_quick_preview(window));
+            .children(self.render_quick_preview(window))
+            // While a query runs, over its results area (see `results::running`).
+            .children(self.render_running_overlays(cx));
 
         root
     }

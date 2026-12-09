@@ -325,3 +325,10 @@ thread_local! {
     pub(in crate::app) static RENDERS: std::cell::RefCell<HashMap<u64, u64>> =
         std::cell::RefCell::new(HashMap::new());
 }
+
+#[cfg(test)]
+thread_local! {
+    /// How many times each tab's grid pane was built (tests only).
+    pub(in crate::app) static GRID_RENDERS: std::cell::RefCell<HashMap<u64, u64>> =
+        std::cell::RefCell::new(HashMap::new());
+}

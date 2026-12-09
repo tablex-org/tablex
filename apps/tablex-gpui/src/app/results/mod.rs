@@ -259,6 +259,11 @@ pub(super) struct TabView {
     pub(super) script_stats: Option<gpui::Entity<gpui_component::table::TableState<super::script_run::StatsDelegate>>>,
     /// The cached view that renders this tab's result area (see `surface`).
     pub(super) surface: Option<gpui::Entity<surface::TabResults>>,
+    /// The view that draws the running layer over the results (a child of the app's root, not of the results: see
+    /// `running`).
+    pub(super) running_overlay: Option<gpui::Entity<running::RunningOverlay>>,
+    /// Where the results area was last drawn, in window coordinates, while a run is live (see `running`).
+    pub(super) run_area: std::rc::Rc<std::cell::Cell<Option<gpui::Bounds<gpui::Pixels>>>>,
     /// Last measured width of the docked cell-detail panel (0 = not measured).
     pub(super) cell_detail_width: std::rc::Rc<std::cell::Cell<f32>>,
     /// Last measured width of the Mongo toolbar's Filter / Sort lane (0 = not measured).
@@ -300,6 +305,8 @@ impl Default for TabView {
             columns_focus: None,
             script_stats: None,
             surface: None,
+            running_overlay: None,
+            run_area: Default::default(),
             cell_detail_width: Default::default(),
             mongo_lane_width: Default::default(),
             results_bounds: Default::default(),
@@ -332,6 +339,8 @@ impl TabView {
         self.columns_focus = None;
         self.script_stats = None;
         self.surface = None;
+        self.running_overlay = None;
+        self.run_area.set(None);
     }
 
     /// Drops the viewers of the cell detail panel (value box, row JSON): the next render makes them in

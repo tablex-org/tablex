@@ -819,7 +819,7 @@ impl AppRoot {
             }
         };
         // While a run is live the rows stay under a layer with its time and Cancel; after a cancel a notice says so.
-        self.render_run_state(tab_id, results, cx)
+        self.render_run_state(tab_id, results)
     }
 
     fn render_results_inner(

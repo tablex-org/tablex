@@ -1617,6 +1617,8 @@ impl AppRoot {
 
     /// The table grid (header, virtualized rows, scrollbars).
     fn render_grid_pane(&mut self, tab_id: u64, window: &Window, cx: &mut Context<Self>) -> Div {
+        #[cfg(test)]
+        super::surface::GRID_RENDERS.with(|renders| *renders.borrow_mut().entry(tab_id).or_default() += 1);
         // Header type labels resolve once per result/catalog change.
         self.sync_column_type_labels(tab_id);
         // Re-run an open find when the page or visible columns changed.

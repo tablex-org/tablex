@@ -661,3 +661,76 @@ fn a_redis_console_run_is_cancelled_from_its_layer_and_replaced_by_a_new_run(cx:
     // Never let go: a read that goes on would reach the mock's missing Arrow export. The thread ends with the process.
     std::mem::forget(hold);
 }
+
+// --- what a running query costs the results view ---------------------------------------------------------------
+
+/// Frames of the spinner and ticks of the time while a run is live must redraw the layer only: not the tab's results
+/// view and not its grid.
+#[gpui::test]
+fn the_running_layer_redraws_itself_and_not_the_results_or_the_grid(cx: &mut TestAppContext) {
+    let (app, visual) = context_test_app(cx, "result-grid", "populated");
+    visual.simulate_resize(gpui::size(gpui::px(1200.0), gpui::px(800.0)));
+    settle(visual);
+    let tab = app.read_with(visual, |this, _| this.workspace.active_tab().unwrap().id);
+    let results = || results::surface::RENDERS.with(|renders| renders.borrow().get(&tab).copied().unwrap_or(0));
+    let grid = || results::surface::GRID_RENDERS.with(|renders| renders.borrow().get(&tab).copied().unwrap_or(0));
+
+    // Control: the same frames with nothing running draw nothing.
+    visual.run_until_parked();
+    let idle = (results(), grid());
+    for _ in 0..20 {
+        visual.update(|window, cx| {
+            window.simulate_next_frame(cx);
+        });
+        visual.run_until_parked();
+    }
+    eprintln!("idle: results {} grid {}", results() - idle.0, grid() - idle.1);
+
+    app.update(visual, |this, cx| {
+        let run = this.workspace.runtime_mut(tab).unwrap().query.begin().expect("a run begins");
+        this.query_tasks.registry.register(tab, run);
+        let started = std::time::Instant::now().checked_sub(std::time::Duration::from_secs(12)).unwrap();
+        this.query_tasks.started_at.insert(tab, (run, started));
+        this.notify_tab(tab, cx);
+    });
+    settle(visual);
+    assert!(visual.debug_bounds("running-overlay").is_some(), "the layer is up");
+    visual.run_until_parked();
+    let panes = || panes_ui::PANE_RENDERS.with(|renders| renders.borrow().values().sum::<u64>());
+
+    // Control: no animation (reduced motion), same frames.
+    visual.cx.update(|cx| cx.set_reduce_motion(true));
+    visual.run_until_parked();
+    let calm = (results(), grid(), panes());
+    for _ in 0..20 {
+        visual.update(|window, cx| {
+            window.simulate_next_frame(cx);
+        });
+        visual.run_until_parked();
+    }
+    eprintln!("reduced motion: results {} grid {} panes {}", results() - calm.0, grid() - calm.1, panes() - calm.2);
+    visual.cx.update(|cx| cx.set_reduce_motion(false));
+    visual.run_until_parked();
+    let (results_before, grid_before, panes_before) = (results(), grid(), panes());
+
+    // Sixty frames of the animation and three ticks of the clock.
+    for frame in 0..60 {
+        visual.update(|window, cx| {
+            window.simulate_next_frame(cx);
+        });
+        visual.run_until_parked();
+        if frame % 20 == 19 {
+            visual.cx.executor().advance_clock(std::time::Duration::from_secs(1));
+            visual.run_until_parked();
+        }
+    }
+    let (results_after, grid_after) = (results(), grid());
+    eprintln!(
+        "results view renders: {}; grid renders: {}; pane renders: {} (60 frames, 3 ticks)",
+        results_after - results_before,
+        grid_after - grid_before,
+        panes() - panes_before
+    );
+    assert!(visual.debug_bounds("running-overlay").is_some(), "the layer is still up");
+    assert_eq!((results_after - results_before, grid_after - grid_before), (0, 0), "the results view and the grid are not drawn again");
+}

@@ -2,8 +2,11 @@
 //! and once the run has gone on for a moment a spinner, "Running query… 12s" and a Cancel button show over them.
 //! After a cancel the area says so ("Query cancelled") over the rows that were there before.
 //!
-//! The time on the layer follows one timer per running tab ([`AppRoot::ensure_query_ticker`]), never one per row or
-//! cell; it stops when the run ends.
+//! The layer is a view of its own ([`RunningOverlay`]) and a child of the app's root, not of the tab's results: a view
+//! that is notified draws its ancestors again and, with them, every view cached below them. Its spinner asks for a frame
+//! every frame and its time ticks every second; as a child of the root it costs the root's own draw and leaves the
+//! cached results (and their grid) replayed. The time follows one timer per running tab
+//! ([`AppRoot::ensure_query_ticker`]), never one per row or cell; it stops when the run ends.
 
 use super::super::*;
 use std::time::Duration;
@@ -28,6 +31,21 @@ pub(in crate::app) fn running_text(elapsed: Option<Duration>) -> String {
     }
 }
 
+/// The view that draws the running layer of one tab's result area.
+pub(in crate::app) struct RunningOverlay {
+    root: gpui::WeakEntity<AppRoot>,
+    tab_id: u64,
+}
+
+impl Render for RunningOverlay {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let tab_id = self.tab_id;
+        self.root
+            .update(cx, |root, root_cx| root.render_running_overlay(tab_id, root_cx))
+            .unwrap_or_else(|_| div().into_any_element())
+    }
+}
+
 impl AppRoot {
     /// How long the live run of `tab_id` has gone on: `None` when it has none, `Some(None)` while its clock has not
     /// started (it waits for its connection to open).
@@ -47,7 +65,7 @@ impl AppRoot {
 
     /// The result area of `tab_id` (`results`) with what its run state adds: the layer while a run is live, the
     /// cancelled notice above the rows a cancelled run left.
-    pub(in crate::app) fn render_run_state(&mut self, tab_id: u64, results: AnyElement, cx: &mut Context<Self>) -> AnyElement {
+    pub(in crate::app) fn render_run_state(&mut self, tab_id: u64, results: AnyElement) -> AnyElement {
         let status = self.workspace.runtime(tab_id).map(|runtime| runtime.query.status().clone());
         let running = matches!(status, Some(crate::query::QueryStatus::Running { .. }));
         // A cancelled run with no rows before it is told by the empty area itself.
@@ -55,11 +73,25 @@ impl AppRoot {
         if !running {
             // The run ended: its timer goes with it, before it wakes for nothing.
             self.query_tasks.tickers.remove(&tab_id);
+            self.view(tab_id).run_area.set(None);
         }
         if !running && !cancelled {
             return results;
         }
-        let overlay = running.then(|| self.render_running_overlay(tab_id, cx));
+        // Where the results area is, for the layer over it (a sibling view: see `surface`).
+        let area = self.view(tab_id).run_area.clone();
+        let probe = running.then(|| {
+            gpui::canvas(
+                move |bounds, window, _| {
+                    if area.replace(Some(bounds)) != Some(bounds) {
+                        window.refresh();
+                    }
+                },
+                |_, _, _, _| {},
+            )
+            .absolute()
+            .size_full()
+        });
         div()
             .relative()
             .flex()
@@ -85,17 +117,22 @@ impl AppRoot {
                 )
             })
             .child(div().flex().flex_1().min_h_0().min_w_0().child(results))
-            .children(overlay.flatten())
+            .children(probe)
             .into_any_element()
     }
 
     /// The layer of `tab_id`: nothing until the run is due, then the dimmed cover with the spinner, the time and
-    /// Cancel. `None` when the tab has no live run.
-    fn render_running_overlay(&mut self, tab_id: u64, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let elapsed = self.live_run_elapsed(tab_id)?;
+    /// Cancel, placed over the results area inside the surface.
+    fn render_running_overlay(&mut self, tab_id: u64, cx: &mut Context<Self>) -> AnyElement {
+        let Some(elapsed) = self.live_run_elapsed(tab_id) else {
+            return div().into_any_element();
+        };
         self.ensure_query_ticker(tab_id, cx);
+        let Some(area) = self.view(tab_id).run_area.get() else {
+            return div().into_any_element();
+        };
         if elapsed.is_some_and(|elapsed| elapsed < OVERLAY_DELAY) {
-            return None;
+            return div().into_any_element();
         }
         let text = running_text(elapsed);
         let cancel = Button::new(("running-cancel", tab_id))
@@ -110,15 +147,15 @@ impl AppRoot {
         div()
             .debug_selector(|| "running-overlay".into())
             .absolute()
-            .top_0()
-            .left_0()
-            .right_0()
-            .bottom_0()
+            .left(area.origin.x)
+            .top(area.origin.y)
+            .w(area.size.width)
+            .h(area.size.height)
             .flex()
             .items_center()
             .justify_center()
             // A tint, not a wall: the old rows can still be scrolled and read (their editing says why it waits).
-            .bg(theme::background().opacity(0.65))
+            .bg(theme::background().opacity(0.75))
             .child(
                 div()
                     .flex()
@@ -142,7 +179,6 @@ impl AppRoot {
                     .child(cancel),
             )
             .into_any_element()
-            .into()
     }
 
     /// Starts the timer of `tab_id`'s running layer when it has none: it draws the layer again when it is due and at every
@@ -159,14 +195,14 @@ impl AppRoot {
             match wait {
                 Ok(Some(wait)) => {
                     cx.background_executor().timer(wait).await;
-                    if this.update(cx, |this, cx| this.notify_tab(tab_id, cx)).is_err() {
+                    if this.update(cx, |this, cx| this.notify_running_overlay(tab_id, cx)).is_err() {
                         break;
                     }
                 }
                 Ok(None) => {
                     let _ = this.update(cx, |this, cx| {
                         this.query_tasks.tickers.remove(&tab_id);
-                        this.notify_tab(tab_id, cx);
+                        this.notify_running_overlay(tab_id, cx);
                     });
                     break;
                 }
@@ -174,6 +210,52 @@ impl AppRoot {
             }
         });
         self.query_tasks.tickers.insert(tab_id, task);
+    }
+}
+
+impl AppRoot {
+    /// The tabs whose results show in a pane of the window and whose run is live.
+    fn tabs_showing_a_run(&self) -> Vec<u64> {
+        let mut tabs: Vec<u64> = Vec::new();
+        for pane in self.workspace.panes().panes() {
+            let Some(active) = pane.active() else { continue };
+            // A Results tab shows the results of its query tab.
+            let tab = self.results_source(active).unwrap_or(active);
+            let beside = !self.results_movable(tab) || self.results_place(tab).is_beside();
+            let live = self.workspace.runtime(tab).is_some_and(|runtime| !runtime.query.can_run());
+            if live && beside && !self.results_hidden(tab) && !tabs.contains(&tab) {
+                tabs.push(tab);
+            }
+        }
+        tabs
+    }
+
+    /// The running layers of the window: children of the app's root, over the results areas they cover.
+    pub(in crate::app) fn render_running_overlays(&mut self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        use gpui::Styled as _;
+        let root = cx.entity().downgrade();
+        self.tabs_showing_a_run()
+            .into_iter()
+            .map(|tab_id| {
+                let root = root.clone();
+                self.view_mut(tab_id)
+                    .running_overlay
+                    .get_or_insert_with(|| cx.new(|_| RunningOverlay { root, tab_id }))
+                    .clone()
+                    .cached(gpui::StyleRefinement::default().absolute().top_0().left_0().size_full())
+                    .into_any_element()
+            })
+            .collect()
+    }
+
+    /// Draws the running layer of `tab_id` again, and nothing else of the tab.
+    fn notify_running_overlay(&mut self, tab_id: u64, cx: &mut Context<Self>) {
+        let Some(overlay) = self.tab_views.get(&tab_id).and_then(|view| view.running_overlay.as_ref()) else {
+            return;
+        };
+        let id = overlay.entity_id();
+        let app: &mut gpui::App = cx;
+        app.notify(id);
     }
 }
 
