@@ -11,6 +11,10 @@ use super::*;
 /// How long a panel's read may take before it is given up on (the Server Dashboard's limit).
 pub(super) const READ_TIMEOUT: Duration = Duration::from_secs(10);
 
+/// How long a describe of a table (Properties, the folders of a table, Generate Code, the source tab) may take. The driver's describe
+/// cannot be cancelled by an operation id, so past this the call is given up on and its late answer dropped.
+pub(super) const DESCRIBE_TIMEOUT: Duration = Duration::from_secs(30);
+
 /// "Retry", beside the message of a read that was given up on.
 pub(super) fn retry_button(id: impl Into<ElementId>, selector: &'static str) -> Button {
     Button::new(id).debug_selector(move || selector.into()).label(t!("common.retry")).compact().ghost()

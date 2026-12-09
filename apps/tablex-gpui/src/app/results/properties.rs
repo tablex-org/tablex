@@ -272,13 +272,20 @@ impl AppRoot {
             object: key.object.clone(),
         })
         .map_err(DescribeError::Request)?;
+        // The driver's describe has no operation id to cancel it by: a server that does not answer is given up on (the thread
+        // ends when the driver does), with a message, instead of waiting for ever.
+        let timer = cx.background_executor().timer(super::super::stuck::DESCRIBE_TIMEOUT);
         Ok(cx.background_executor().spawn(async move {
-            smol::unblock(move || -> Result<TableProperties, DescribeError> {
+            let describe = smol::unblock(move || -> Result<TableProperties, DescribeError> {
                 let described = session.describe_object(&request)?;
                 serde_json::from_value::<TableProperties>(described)
                     .map_err(DescribeError::Unreadable)
-            })
-            .await
+            });
+            let timeout = async {
+                timer.await;
+                Err(DescribeError::TimedOut(super::super::stuck::DESCRIBE_TIMEOUT.as_secs()))
+            };
+            smol::future::or(describe, timeout).await
         }))
     }
 
@@ -422,7 +429,6 @@ impl AppRoot {
     ) -> Option<AnyElement> {
         let props = &self.workspace.runtime(tab_id)?.columns_panel.props;
         props.key.as_ref()?;
-        let loading = props.status == LoadStatus::Loading;
         Some(
             div()
                 .debug_selector(|| "properties-refresh".into())
@@ -433,7 +439,6 @@ impl AppRoot {
                         .with_size(Size::Small)
                         .compact()
                         .ghost()
-                        .disabled(loading)
                         .tooltip(t!("properties.refresh"))
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.refresh_table_properties(tab_id, cx);
@@ -878,6 +883,8 @@ pub(in crate::app) enum DescribeError {
     /// `driver rejected the request: <code>: <message>` text for the Error Log.
     Driver(engine_driver_host::LoaderError),
     Unreadable(serde_json::Error),
+    /// The server did not answer within this many seconds.
+    TimedOut(u64),
 }
 
 impl std::fmt::Display for DescribeError {
@@ -887,6 +894,7 @@ impl std::fmt::Display for DescribeError {
             Self::Request(error) => std::fmt::Display::fmt(error, f),
             Self::Driver(error) => std::fmt::Display::fmt(error, f),
             Self::Unreadable(error) => f.write_str(&t!("properties.unreadable", error = error)),
+            Self::TimedOut(seconds) => f.write_str(&t!("properties.describe_timed_out", seconds = seconds)),
         }
     }
 }

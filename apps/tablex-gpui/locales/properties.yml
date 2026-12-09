@@ -268,6 +268,10 @@ properties:
     en: "Unreadable table properties: %{error}"
     vi: "Không đọc được thuộc tính bảng: %{error}"
     zh-CN: 无法读取表属性：%{error}
+  describe_timed_out:
+    en: "The server did not answer in %{seconds} s."
+    vi: "Máy chủ không trả lời trong %{seconds} giây."
+    zh-CN: 服务器在 %{seconds} s 内没有应答。
   rail_grid:
     en: "Grid"
     vi: "Lưới"

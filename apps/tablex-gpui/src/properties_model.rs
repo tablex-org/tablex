@@ -535,9 +535,9 @@ impl PropertiesState {
     }
 
     /// Requests a refetch (manual refresh, sidebar refresh); cached data stays
-    /// on screen until the new result arrives. Ignored while one is in flight.
+    /// on screen until the new result arrives. One in flight is replaced by the new fetch (it may be a read that does not return).
     pub fn invalidate(&mut self) {
-        if self.key.is_some() && self.status != LoadStatus::Loading {
+        if self.key.is_some() {
             self.stale = true;
         }
     }
@@ -804,7 +804,9 @@ mod tests {
         assert!(state.data.is_some(), "cached data stays while refreshing");
         assert_eq!(state.fetches, 2);
         state.invalidate();
-        assert!(!state.stale, "ignored while a fetch is in flight");
+        assert!(state.stale, "a refresh replaces a fetch that is still in flight (it may be one that does not return)");
+        state.begin(key(1));
+        assert_eq!(state.fetches, 3);
         // ...and a failure keeps the data too, with the error recorded.
         assert!(state.finish(&key(1), Err("boom".into())));
         assert_eq!(state.status, LoadStatus::Failed("boom".into()));

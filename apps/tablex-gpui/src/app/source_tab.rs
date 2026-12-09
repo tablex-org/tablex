@@ -57,6 +57,8 @@ enum SourceError {
     Request(serde_json::Error),
     Driver(engine_driver_host::LoaderError),
     Unreadable(serde_json::Error),
+    /// The server did not answer within this many seconds.
+    TimedOut(u64),
 }
 
 impl std::fmt::Display for SourceError {
@@ -66,6 +68,7 @@ impl std::fmt::Display for SourceError {
             Self::Request(error) => std::fmt::Display::fmt(error, f),
             Self::Driver(error) => std::fmt::Display::fmt(error, f),
             Self::Unreadable(error) => write!(f, "Unreadable source: {error}"),
+            Self::TimedOut(seconds) => f.write_str(&t!("properties.describe_timed_out", seconds = seconds)),
         }
     }
 }
@@ -238,15 +241,21 @@ impl AppRoot {
                 return self.apply_source(tab_id, fetch, Err(error), cx);
             }
         };
+        // No operation id to cancel the describe by: a server that does not answer is given up on, with a message.
+        let timer = cx.background_executor().timer(super::stuck::DESCRIBE_TIMEOUT);
         let work = cx.background_executor().spawn(async move {
-            smol::unblock(move || -> Result<String, SourceError> {
+            let describe = smol::unblock(move || -> Result<String, SourceError> {
                 let request = serde_json::to_value(&reference).map_err(SourceError::Request)?;
                 let described = session.describe_object(&request)?;
                 serde_json::from_value::<SchemaObjectSource>(described)
                     .map(|described| described.source)
                     .map_err(SourceError::Unreadable)
-            })
-            .await
+            });
+            let timeout = async {
+                timer.await;
+                Err(SourceError::TimedOut(super::stuck::DESCRIBE_TIMEOUT.as_secs()))
+            };
+            smol::future::or(describe, timeout).await
         });
         let task = cx.spawn(async move |this, cx| {
             let result = work.await;
