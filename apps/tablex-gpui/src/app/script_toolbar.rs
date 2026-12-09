@@ -678,7 +678,8 @@ impl AppRoot {
     /// flight, with no menu) with a caret that opens the run variants and their shortcuts.
     /// `primary` is the Mongo toolbar's filled Run, otherwise it is a ghost like the buttons beside it.
     /// No `anchor` (the Redis console, which has only one way to run): the button alone.
-    pub(super) fn render_run_split(&self, tab_id: u64, primary: bool, anchor: Option<gpui::Anchor>, cx: &mut Context<Self>) -> AnyElement {
+    /// `icon_only`: the Cancel of a result toolbar's Run, which has the room of an icon (a stop mark, no words).
+    pub(super) fn render_run_split(&self, tab_id: u64, primary: bool, anchor: Option<gpui::Anchor>, icon_only: bool, cx: &mut Context<Self>) -> AnyElement {
         use super::workspace::RunSpan;
         let running = self
             .workspace
@@ -687,8 +688,9 @@ impl AppRoot {
         let button = Button::new(("run-query", tab_id))
             .small()
             .debug_selector(|| "run-query".into())
-            .icon(Icon::empty().path("icons/play.svg").size(px(12.0)))
-            .label(if running { t!("common.cancel") } else { t!("editor.run") })
+            .when(!(running && icon_only), |button| button.icon(Icon::empty().path("icons/play.svg").size(px(12.0))))
+            .when(running && icon_only, |button| button.icon(Icon::empty().path("icons/stop.svg").size(px(12.0))))
+            .when(!(running && icon_only), |button| button.label(if running { t!("common.cancel") } else { t!("editor.run") }))
             .compact()
             .tooltip(if running { t!("editor.cancel_the_running_query") } else { t!("editor.run_the_statement") })
             .on_click(cx.listener(move |this, _, _, cx| {
@@ -787,7 +789,7 @@ impl AppRoot {
         };
         let root = cx.entity().downgrade();
 
-        let run = self.render_run_split(tab_id, true, Some(gpui::Anchor::TopLeft), cx);
+        let run = self.render_run_split(tab_id, true, Some(gpui::Anchor::TopLeft), false, cx);
         let format = Button::new(("script-format", tab_id))
             .small()
             .debug_selector(|| "script-format".into())

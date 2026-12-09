@@ -638,6 +638,7 @@ impl AppRoot {
                     this.set_sql_table_expanded(tab_id, field, false, window, cx);
                 }));
             let execute = Button::new((field.id(Control::Execute), tab_id))
+                .debug_selector(move || format!("{slug}-execute"))
                 .label(t!("grid.execute"))
                 .compact()
                 .primary()
@@ -956,13 +957,15 @@ impl AppRoot {
             .tooltip(t!("grid.execute_query"))
             .disabled(!can_run)
             .on_click(cx.listener(move |this, _, _, cx| this.submit_sql_table_query(tab_id, cx)));
+        // While a run is live Run is the editor's Cancel (Enter or Execute still replaces the run).
+        let running = self.workspace.runtime(tab_id).is_some_and(|runtime| !runtime.query.can_run());
         let run_control = div()
             .debug_selector(|| "sql-run".into())
             .flex()
             .flex_shrink_0()
             .h(px(24.0))
             .items_center()
-            .child(run_button);
+            .child(if running { self.render_run_split(tab_id, false, None, true, cx) } else { run_button.into_any_element() });
 
         let has_error = error.is_some();
         let error_marker = has_error.then(|| {

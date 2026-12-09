@@ -969,7 +969,7 @@ impl AppRoot {
             .workspace
             .tab(tab_id)
             .is_some_and(|tab| tab.query_mode.is_redis_command());
-        let run = self.render_run_split(tab_id, false, (!redis).then_some(gpui::Anchor::TopRight), cx);
+        let run = self.render_run_split(tab_id, false, (!redis).then_some(gpui::Anchor::TopRight), false, cx);
         div()
             .flex()
             .flex_shrink_0()

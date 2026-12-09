@@ -595,7 +595,7 @@ impl AppRoot {
             .flex_shrink_0()
             .h(px(24.0))
             .items_center()
-            .child(run_button);
+            .child(if running { self.render_run_split(tab_id, false, None, true, cx) } else { run_button.into_any_element() });
         let refused_message = run_block.as_ref().filter(|_| run_refused).map(|block| block.message.clone());
         let query_capsule = div()
             .id(("mongo-query-capsule", tab_id))
