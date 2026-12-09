@@ -408,7 +408,7 @@ pub fn merge_mongo_filters(
         None
     } else {
         let document = shell_value::parse_document(manual_filter.trim(), NumberTyping::Filter)
-            .map_err(|error| format!("Filter is invalid: {error}"))?;
+            .map_err(|error| filter_text_error(manual_filter, &error))?;
         Some(canonical(Bson::Document(document)))
     };
     let mut filtered_rules = rules.iter().filter(|rule| !rule.field.trim().is_empty());
@@ -432,6 +432,26 @@ pub fn merge_mongo_filters(
         (None, Some(structured)) => Ok(structured),
         (None, None) => Ok(serde_json::json!({})),
     }
+}
+
+/// The error of the FILTER text, worded so it is not read as a fault of the rules under it. An
+/// operator written without its braces (`{"a": $in: …}`) gets a hint on how to write it.
+fn filter_text_error(text: &str, error: &shell_value::ShellError) -> String {
+    let mut message = t!("mongo_view.filter_text_invalid", error = error.to_string()).into_owned();
+    let operator = error
+        .message()
+        .strip_prefix("unknown name \"")
+        .and_then(|rest| rest.split('"').next())
+        .filter(|name| name.starts_with('$'));
+    let after_colon = operator.is_some_and(|name| {
+        text.match_indices(name)
+            .any(|(at, _)| text[..at].trim_end().ends_with(':'))
+    });
+    if after_colon {
+        message.push_str(". ");
+        message.push_str(&t!("mongo_view.filter_operator_hint"));
+    }
+    message
 }
 
 /// A merged filter as FILTER text, in the shell syntax the find bar reads.
@@ -1573,6 +1593,21 @@ mod tests {
         );
         // The bar reads its own text back to the same filter.
         assert_eq!(merge_mongo_filters(&text, &[]).expect("read back"), filter);
+    }
+
+    #[test]
+    fn invalid_filter_text_says_it_is_the_text_above() {
+        let error = merge_mongo_filters(r#"{"field": $in: {1}}"#, &[]).expect_err("invalid text");
+        assert!(error.starts_with("The FILTER text above is invalid: "), "{error}");
+        assert!(error.contains(r#"unknown name "$in""#), "{error}");
+        assert!(error.contains(r#"{"field": {"$in": [ … ]}}"#), "hint missing: {error}");
+
+        // An unknown name that is no operator, or not after a colon, gets no hint.
+        for text in [r#"{"field": abc}"#, r#"{"a": [$in]}"#] {
+            let error = merge_mongo_filters(text, &[]).expect_err("invalid text");
+            assert!(error.starts_with("The FILTER text above is invalid: "), "{error}");
+            assert!(!error.contains("[ … ]"), "{text}: {error}");
+        }
     }
 
     #[test]

@@ -84,3 +84,11 @@ mongo_view:
     en: "[%{count} items]"
     vi: "[%{count} phần tử]"
     zh-CN: "[%{count} 项]"
+  filter_text_invalid:
+    en: "The FILTER text above is invalid: %{error}"
+    vi: "Văn bản FILTER ở trên không hợp lệ: %{error}"
+    zh-CN: "上方的 FILTER 文本无效：%{error}"
+  filter_operator_hint:
+    en: 'Write an operator in its own braces: {"field": {"$in": [ … ]}}'
+    vi: 'Viết toán tử trong cặp ngoặc riêng: {"field": {"$in": [ … ]}}'
+    zh-CN: '运算符需要自己的花括号：{"field": {"$in": [ … ]}}'
