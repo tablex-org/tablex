@@ -742,7 +742,7 @@ impl AppRoot {
                         this.driver_runtime
                             .session_uris
                             .insert(connection_key_task.clone(), session_uri);
-                        this.driver_ui.handles.insert(driver_id.clone(), handle);
+                        crate::app::driver_manager::retire_handle(this.driver_ui.handles.insert(driver_id.clone(), handle));
                         // Asked after the connection is reported connected, off the UI thread: a server that
                         // does not answer leaves the connection usable.
                         if asks_session_zone {

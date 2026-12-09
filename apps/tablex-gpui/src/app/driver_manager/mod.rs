@@ -533,6 +533,14 @@ pub(super) struct DriverSessionInfo {
     pub(super) connecting: bool,
 }
 
+/// Lets go of a handle that left the table. When it was the last owner, dropping it stops the driver's runtime (a join, and the
+/// driver's own shutdown): that happens on a worker thread, never on the UI thread.
+pub(in crate::app) fn retire_handle(old: Option<Arc<engine_driver_host::DriverHandle>>) {
+    if let Some(old) = old {
+        std::thread::spawn(move || drop(old));
+    }
+}
+
 /// Version directory a driver generation was loaded from
 /// (`…/<id>/<version>/lib….dylib`).
 fn generation_version(handle: &engine_driver_host::DriverHandle) -> String {
@@ -1412,7 +1420,7 @@ impl AppRoot {
         }
         let ui = &mut self.driver_ui;
         ui.installed.insert(id.to_string());
-        ui.handles.insert(id.to_string(), installed.handle);
+        retire_handle(ui.handles.insert(id.to_string(), installed.handle));
         ui.records.insert(id.to_string(), installed.record);
     }
 
@@ -1798,7 +1806,7 @@ impl AppRoot {
             );
             // The route flips now: nothing may keep serving a removed driver.
             if started {
-                self.driver_ui.handles.remove(&id);
+                retire_handle(self.driver_ui.handles.remove(&id));
                 self.driver_ui.installed.remove(&id);
             }
         } else {
@@ -1841,7 +1849,7 @@ impl AppRoot {
                 // The route flips now: neither the installed set nor a loaded
                 // handle may keep serving a disabled driver.
                 self.driver_ui.installed.remove(&id);
-                self.driver_ui.handles.remove(&id);
+                retire_handle(self.driver_ui.handles.remove(&id));
             } else {
                 self.driver_ui.installed.insert(id);
             }
