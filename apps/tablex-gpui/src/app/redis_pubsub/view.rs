@@ -176,6 +176,17 @@ impl PubSubView {
         self.driver == PanelDriver::Ready && !self.disconnected
     }
 
+    /// Why Subscribe is off, for its tooltip.
+    fn subscribe_block(&self) -> Option<String> {
+        if self.driver == PanelDriver::TooOld {
+            Some(t!("redis.needs_driver", version = PANEL_DRIVER_VERSION).into_owned())
+        } else if self.disconnected {
+            Some(t!("redis.connection_closed").into_owned())
+        } else {
+            None
+        }
+    }
+
     /// Whether the loop has anything to ask the server: a subscription, or an unsubscribe not sent yet.
     fn wants_polling(&self) -> bool {
         self.can_subscribe() && self.error.is_none() && (!self.channels.is_empty() || !self.patterns.is_empty() || !self.unsubscribe.is_empty() || !self.punsubscribe.is_empty())
@@ -694,6 +705,7 @@ impl Render for PubSubView {
                                             .debug_selector(|| "redis-pubsub-subscribe".into())
                                             .label(t!("redis.subscribe"))
                                             .compact()
+                                            .when_some(self.subscribe_block(), |button, reason| button.tooltip(reason))
                                             .disabled(!self.can_subscribe())
                                             .on_click(cx.listener(|this, _, window, cx| this.subscribe(false, window, cx))),
                                     ),
@@ -709,6 +721,7 @@ impl Render for PubSubView {
                                             .debug_selector(|| "redis-pubsub-psubscribe".into())
                                             .label(t!("redis.psubscribe"))
                                             .compact()
+                                            .when_some(self.subscribe_block(), |button, reason| button.tooltip(reason))
                                             .disabled(!self.can_subscribe())
                                             .on_click(cx.listener(|this, _, window, cx| this.subscribe(true, window, cx))),
                                     ),
