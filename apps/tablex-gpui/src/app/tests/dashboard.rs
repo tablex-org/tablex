@@ -223,18 +223,21 @@ impl DbRig<'_> {
         oa_click(self.visual, selector);
     }
 
-    /// Moves the server's clock by `seconds`, lets `change` move its counters, and runs the tab's clock for that long: one sample follows.
+    /// Moves the server's clock by `seconds`, lets `change` move its counters, and runs the tab's clock for one interval:
+    /// exactly one sample follows, and it sees `seconds` of server time since the last one.
     fn tick(&mut self, seconds: u64, change: impl FnOnce(&mut DbServer)) {
-        let before = self.snapshot().samples;
+        let Snapshot { samples: before, interval, .. } = self.snapshot();
         {
             let mut server = self.server.lock().unwrap();
             server.now += seconds as f64;
             change(&mut server);
         }
-        // Exactly one interval: a longer step drifts off the timer, and every tenth step would then pass two of its
-        // deadlines, the second one racing the first sample's thread (it is a second sample when that has answered).
-        self.visual.cx.executor().advance_clock(Duration::from_millis(seconds * 1000));
+        // The tab's step is its own interval, not `seconds`: a longer step passes a second deadline, which starts a second
+        // sample at the same server time (no rate: its interval is 0) when the first one has answered by then, and is skipped
+        // when it has not. Which of the two happens is a race with the first sample's thread, lost on a loaded machine.
+        self.visual.cx.executor().advance_clock(Duration::from_secs(interval));
         self.wait_samples(before + 1);
+        assert_eq!(self.snapshot().samples, before + 1, "one deadline, one sample");
     }
 
     fn statements(&self) -> usize {
