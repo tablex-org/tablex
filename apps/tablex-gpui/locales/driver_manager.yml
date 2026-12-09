@@ -284,6 +284,10 @@ driver_manager:
     en: "Not while a download or another operation is running"
     vi: "Không dùng được khi đang tải hoặc đang chạy thao tác khác"
     zh-CN: 下载或其他操作正在运行时不可用
+  op_busy:
+    en: "Another operation is running (%{status}). Try again when it ends."
+    vi: "Đang chạy thao tác khác (%{status}). Hãy thử lại khi nó xong."
+    zh-CN: 另一项操作正在运行（%{status}）。请在其结束后重试。
   tool_installed:
     en: "Installed %{version}"
     vi: "Đã cài %{version}"

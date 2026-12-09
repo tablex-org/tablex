@@ -2797,6 +2797,23 @@ fn one_predicate_counts_updates_on_every_surface_a_disabled_driver_is_kept_out(c
 }
 
 #[gpui::test]
+fn an_operation_started_while_another_runs_says_so_in_the_footer_until_the_first_ends(cx: &mut TestAppContext) {
+    let mut rig = DmRig::new(cx, TrustPolicy::Developer);
+    rig.install_driver_and_tool();
+    rig.update(|this, cx| {
+        this.clear_driver_download_cache(cx);
+        assert!(this.driver_ui.op_task.is_some() && !this.driver_ui.op_refused);
+        // The second one is not started and not forgotten silently.
+        this.import_local_driver(cx);
+        assert!(this.driver_ui.op_refused, "the refusal is shown");
+    });
+    settle(rig.visual);
+    assert!(rig.rendered("driver-footer"));
+    rig.wait("the first operation", |this| this.driver_ui.op_task.is_none());
+    assert!(!rig.read(|this| this.driver_ui.op_refused), "the note goes with the operation");
+}
+
+#[gpui::test]
 fn update_all_waits_for_a_running_operation_and_a_start_that_fails_drops_the_rest(cx: &mut TestAppContext) {
     let mut rig = DmRig::new(cx, TrustPolicy::Developer);
     rig.install_driver_and_tool();

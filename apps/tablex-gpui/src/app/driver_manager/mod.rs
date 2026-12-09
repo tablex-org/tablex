@@ -236,6 +236,8 @@ pub(super) struct DriverManagerUi {
     /// One non-install operation at a time (uninstall, disable, roll back, …).
     pub(super) op_task: Option<Task<()>>,
     pub(super) op_status: Option<String>,
+    /// A new operation was refused because `op_task` runs: the footer says so until that one ends.
+    pub(super) op_refused: bool,
     pub(super) selected: Option<String>,
     pub(super) search: Option<gpui::Entity<InputState>>,
     pub(super) list_scroll: UniformListScrollHandle,
@@ -282,6 +284,7 @@ impl DriverManagerUi {
             install_task: None,
             op_task: None,
             op_status: None,
+            op_refused: false,
             selected: None,
             search: None,
             list_scroll: UniformListScrollHandle::new(),
@@ -1497,6 +1500,16 @@ impl AppRoot {
 
     // --- operations on installed drivers ---------------------------------------------
 
+    /// Whether the one operation slot is taken. A new operation that finds it so is not queued: the footer names the one that runs.
+    fn operation_running(&mut self, cx: &mut Context<Self>) -> bool {
+        let running = self.driver_ui.op_task.is_some();
+        if running && !self.driver_ui.op_refused {
+            self.driver_ui.op_refused = true;
+            cx.notify();
+        }
+        running
+    }
+
     /// Starts a blocking `work` on the one operation slot.
     fn run_driver_operation(
         &mut self,
@@ -1504,7 +1517,7 @@ impl AppRoot {
         work: impl FnOnce() -> Result<OpResult, String> + Send + 'static,
         cx: &mut Context<Self>,
     ) -> bool {
-        if self.scenario_ui.service.is_some() || self.driver_ui.op_task.is_some() {
+        if self.scenario_ui.service.is_some() || self.operation_running(cx) {
             return false;
         }
         self.driver_ui.op_status = Some(status);
@@ -1516,6 +1529,7 @@ impl AppRoot {
             let _ = this.update(cx, |this, cx| {
                 this.driver_ui.op_task = None;
                 this.driver_ui.op_status = None;
+                this.driver_ui.op_refused = false;
                 match result {
                     Ok(outcome) => this.apply_operation(outcome, cx),
                     Err(error) => {
@@ -2024,7 +2038,7 @@ impl AppRoot {
     /// up front where no signer is pinned; Developer mode asks first, naming the file, because the
     /// file is loaded and run.
     pub(super) fn import_local_driver(&mut self, cx: &mut Context<Self>) {
-        if self.scenario_ui.service.is_some() || self.driver_ui.op_task.is_some() {
+        if self.scenario_ui.service.is_some() || self.operation_running(cx) {
             return;
         }
         if let Some(failure) = import_refusal(

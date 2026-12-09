@@ -1184,6 +1184,7 @@ impl AppRoot {
             .text_color(theme::text_muted())
             .child(
                 div().flex_1().truncate().child(match &ui.op_status {
+                    Some(status) if ui.op_refused => t!("driver_manager.op_busy", status = status).into_owned(),
                     Some(status) => status.clone(),
                     None => t!(
                         "driver_manager.footer_sizes",
