@@ -996,10 +996,14 @@ impl AppRoot {
         let request = self.form_request(&form, original_record.as_ref(), runtime_uri);
         let (retry_form, retry_original, retry_status) =
             (form.clone(), original_record.clone(), status.clone());
+        let profile = form.profile.clone().unwrap_or_default();
         let task = cx.background_executor().spawn(async move {
             smol::unblock(move || {
+                // The connect timeout of the form's own settings (its type and overrides), as a connect of the saved connection has it:
+                // read here, with the settings file, not on the UI thread.
+                let timeout = connector.profile_settings().map(|settings| settings.effective(&profile).connect_timeout_secs).unwrap_or(0);
                 connector
-                    .open_request(request, &prompts)?
+                    .open_request(request.with_connect_timeout(timeout), &prompts)?
                     .close()
                     .map_err(|error| crate::ssh_tunnel::ConnectFailure::Message(error.to_string()))
             })
@@ -2432,6 +2436,7 @@ impl AppRoot {
                         let initial_form_for_test = initial_form.clone();
                         let original_record_for_test = original_record.clone();
                         let root_for_test = root.clone();
+                        let root_for_cancel = root.clone();
                         let status = inputs.test_status.borrow().clone();
                         let running = status == crate::connection_dialog::TestStatus::Running;
                         let test_connection = Button::new("test-connection")
@@ -2471,6 +2476,19 @@ impl AppRoot {
                                 }
                                 window.refresh();
                             });
+                        // While a test runs it can be cancelled: a server that does not answer is not waited for.
+                        let cancel_test = running.then(|| {
+                            let (root, test_status) = (root_for_cancel, inputs.test_status.clone());
+                            Button::new("test-connection-cancel")
+                                .label(t!("common.cancel"))
+                                .debug_selector(|| "test-connection-cancel".into())
+                                .compact()
+                                .ghost()
+                                .on_click(move |_, window, cx| {
+                                    let _ = root.update(cx, |this, cx| this.cancel_connection_test(&test_status, cx));
+                                    window.refresh();
+                                })
+                        });
                         let select_visible = Button::new("select-visible-databases")
                             .debug_selector(|| "select-visible-databases".into())
                             .icon(
@@ -2516,6 +2534,7 @@ impl AppRoot {
                             .child(test_status_label(&status))
                             .child(div().flex_shrink_0().child(select_visible))
                             .child(div().flex_shrink_0().child(test_connection))
+                            .children(cancel_test.map(|cancel| div().flex_shrink_0().child(cancel)))
                             .child(div().flex_shrink_0().child(ok(window, cx)))
                             .into_any_element()]
                     })(_window, _cx);
@@ -2584,6 +2603,14 @@ impl AppRoot {
     pub(super) fn invalidate_connection_test(&mut self) {
         self.connection_ui.test_generation = self.connection_ui.test_generation.wrapping_add(1);
         self.connection_ui.test_in_flight.set(false);
+    }
+
+    /// The dialog's Cancel while a test runs: the answer it may give later is dropped (its worker ends when the server answers or the
+    /// connect timeout runs out), and the dialog is free to test again.
+    pub(super) fn cancel_connection_test(&mut self, status: &std::cell::RefCell<crate::connection_dialog::TestStatus>, cx: &mut Context<Self>) {
+        self.invalidate_connection_test();
+        *status.borrow_mut() = crate::connection_dialog::TestStatus::Idle;
+        cx.notify();
     }
 
     #[cfg(test)]

@@ -288,6 +288,14 @@ impl OpenRequest {
         }
     }
 
+    /// The connect timeout the open applies to a URI that carries none (seconds; `0` leaves the URI alone). A saved connection
+    /// has its effective one from [`OpenRequest::saved`]; a form under test says the one its settings give.
+    #[must_use]
+    pub fn with_connect_timeout(mut self, seconds: u32) -> Self {
+        self.connect_timeout_secs = seconds;
+        self
+    }
+
     /// Tunnel settings that win over the stored ones (UI scenarios and tests have no storage). A
     /// record saved as tunnelled still requires a tunnel.
     #[must_use]

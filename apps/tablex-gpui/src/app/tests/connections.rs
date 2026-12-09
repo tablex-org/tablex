@@ -580,6 +580,30 @@ fn dialog_test_button_reports_success_and_failure_inline(cx: &mut TestAppContext
 }
 
 #[gpui::test]
+fn a_running_test_can_be_cancelled_and_its_late_answer_is_dropped(cx: &mut TestAppContext) {
+    use crate::connection_dialog::TestStatus;
+    let (app, cx) = scenario_dialog_app(cx);
+    let inputs = open_config_step(&app, cx, None);
+    dialog_click(cx, "connection-config-name");
+    cx.simulate_input("fixture-timeout");
+    dialog_click(cx, "connection-config-host");
+    cx.simulate_input("db.local");
+    assert!(cx.debug_bounds("test-connection-cancel").is_none(), "nothing to cancel yet");
+    dialog_click(cx, "test-connection");
+    assert_eq!(*inputs.test_status.borrow(), TestStatus::Running);
+    assert!(cx.debug_bounds("test-connection-cancel").is_some(), "a running test has a Cancel");
+    dialog_click(cx, "test-connection-cancel");
+    assert_eq!(*inputs.test_status.borrow(), TestStatus::Idle, "the test is given up on");
+    assert!(cx.debug_bounds("test-connection-cancel").is_none());
+    // The answer that comes at last changes nothing, and the dialog tests again.
+    cx.executor().advance_clock(Duration::from_secs(60));
+    cx.run_until_parked();
+    assert_eq!(*inputs.test_status.borrow(), TestStatus::Idle, "the late answer is dropped");
+    dialog_click(cx, "test-connection");
+    assert_eq!(*inputs.test_status.borrow(), TestStatus::Running, "it can be tested again at once");
+}
+
+#[gpui::test]
 fn dialog_footer_shows_inline_status_and_save_persists_color(cx: &mut TestAppContext) {
     let (app, cx) = scenario_dialog_app(cx);
     cx.update(|window, cx| {
