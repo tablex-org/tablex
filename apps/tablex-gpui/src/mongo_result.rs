@@ -361,12 +361,28 @@ pub fn build_mongo_filter_condition(rule: &MongoFilterRule) -> Result<serde_json
     let condition = match rule.mode {
         MongoFilterMode::Equals => serde_json::json!({rule.field.clone(): value}),
         MongoFilterMode::NotEquals => serde_json::json!({rule.field.clone(): {"$ne": value}}),
-        MongoFilterMode::Contains => serde_json::json!({rule.field.clone(): {
-            "$regex": regex_escape(rule.value.trim()), "$options": "i"
-        }}),
-        MongoFilterMode::NotContains => serde_json::json!({rule.field.clone(): {
-            "$not": {"$regex": regex_escape(rule.value.trim()), "$options": "i"}
-        }}),
+        MongoFilterMode::Contains | MongoFilterMode::NotContains => {
+            let regex = serde_json::json!({rule.field.clone(): {
+                "$regex": regex_escape(rule.value.trim()), "$options": "i"
+            }});
+            // `$regex` only reads strings. A value that is not one (a number, an ObjectId…) also
+            // matches by equality, which reaches the elements of an array and a scalar field alike.
+            let typed = (rule.value_type != MongoFilterValueType::String)
+                .then_some(value)
+                .flatten()
+                .filter(|value| !value.is_string());
+            match (rule.mode, typed) {
+                (MongoFilterMode::Contains, None) => regex,
+                (MongoFilterMode::Contains, Some(value)) => {
+                    serde_json::json!({"$or": [{rule.field.clone(): value}, regex]})
+                }
+                // A document matches only when neither does, `$nor` holds for arrays too.
+                (_, None) => serde_json::json!({rule.field.clone(): {
+                    "$not": {"$regex": regex_escape(rule.value.trim()), "$options": "i"}
+                }}),
+                (_, Some(value)) => serde_json::json!({"$nor": [{rule.field.clone(): value}, regex]}),
+            }
+        }
         MongoFilterMode::GreaterThan => serde_json::json!({rule.field.clone(): {"$gt": value}}),
         MongoFilterMode::GreaterThanOrEqual => {
             serde_json::json!({rule.field.clone(): {"$gte": value}})
@@ -1465,6 +1481,98 @@ mod tests {
             build_mongo_filter_condition(&rule).expect("contains filter"),
             serde_json::json!({"name": {"$regex": "Ada\\.\\+", "$options": "i"}})
         );
+    }
+
+    fn contains_rule(
+        mode: MongoFilterMode,
+        value_type: MongoFilterValueType,
+        value: &str,
+    ) -> MongoFilterRule {
+        MongoFilterRule {
+            mode,
+            value_type,
+            value: value.into(),
+            ..MongoFilterRule::new("scores")
+        }
+    }
+
+    #[test]
+    fn contains_a_number_also_matches_by_equality() {
+        let rule = contains_rule(MongoFilterMode::Contains, MongoFilterValueType::Auto, "1234");
+        assert_eq!(
+            build_mongo_filter_condition(&rule).expect("contains number"),
+            serde_json::json!({"$or": [
+                {"scores": {"$numberInt": "1234"}},
+                {"scores": {"$regex": "1234", "$options": "i"}},
+            ]})
+        );
+        let rule = contains_rule(MongoFilterMode::NotContains, MongoFilterValueType::Auto, "1234");
+        assert_eq!(
+            build_mongo_filter_condition(&rule).expect("not contains number"),
+            serde_json::json!({"$nor": [
+                {"scores": {"$numberInt": "1234"}},
+                {"scores": {"$regex": "1234", "$options": "i"}},
+            ]})
+        );
+    }
+
+    #[test]
+    fn contains_an_object_id_also_matches_by_equality() {
+        let id = "66d4f84d0000000000000003";
+        let rule = contains_rule(MongoFilterMode::Contains, MongoFilterValueType::ObjectId, id);
+        assert_eq!(
+            build_mongo_filter_condition(&rule).expect("contains object id"),
+            serde_json::json!({"$or": [
+                {"scores": {"$oid": id}},
+                {"scores": {"$regex": id, "$options": "i"}},
+            ]})
+        );
+        let rule = contains_rule(MongoFilterMode::NotContains, MongoFilterValueType::Auto, &format!("ObjectId(\"{id}\")"));
+        let condition = build_mongo_filter_condition(&rule).expect("not contains object id");
+        assert_eq!(condition["$nor"][0], serde_json::json!({"scores": {"$oid": id}}));
+    }
+
+    #[test]
+    fn contains_a_string_keeps_the_plain_regex() {
+        for value_type in [MongoFilterValueType::Auto, MongoFilterValueType::String] {
+            let rule = contains_rule(MongoFilterMode::Contains, value_type, "tag");
+            assert_eq!(
+                build_mongo_filter_condition(&rule).expect("contains string"),
+                serde_json::json!({"scores": {"$regex": "tag", "$options": "i"}})
+            );
+            let rule = contains_rule(MongoFilterMode::NotContains, value_type, "tag");
+            assert_eq!(
+                build_mongo_filter_condition(&rule).expect("not contains string"),
+                serde_json::json!({"scores": {"$not": {"$regex": "tag", "$options": "i"}}})
+            );
+        }
+    }
+
+    #[test]
+    fn contains_a_number_as_string_type_keeps_the_plain_regex() {
+        let rule = contains_rule(MongoFilterMode::Contains, MongoFilterValueType::String, "1234");
+        assert_eq!(
+            build_mongo_filter_condition(&rule).expect("contains string number"),
+            serde_json::json!({"scores": {"$regex": "1234", "$options": "i"}})
+        );
+        let rule = contains_rule(MongoFilterMode::NotContains, MongoFilterValueType::String, "1234");
+        assert_eq!(
+            build_mongo_filter_condition(&rule).expect("not contains string number"),
+            serde_json::json!({"scores": {"$not": {"$regex": "1234", "$options": "i"}}})
+        );
+    }
+
+    #[test]
+    fn contains_filter_text_stays_valid_and_readable() {
+        let rule = contains_rule(MongoFilterMode::Contains, MongoFilterValueType::Auto, "1234");
+        let filter = merge_mongo_filters("", &[rule]).expect("merged filter");
+        let text = mongo_filter_text(&filter);
+        assert_eq!(
+            text,
+            r#"{ "$or": [ { "scores": 1234 }, { "scores": { "$regex": "1234", "$options": "i" } } ] }"#
+        );
+        // The bar reads its own text back to the same filter.
+        assert_eq!(merge_mongo_filters(&text, &[]).expect("read back"), filter);
     }
 
     #[test]
