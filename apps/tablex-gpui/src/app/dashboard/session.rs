@@ -31,6 +31,15 @@ pub(in crate::app) trait DashSession: Send {
 /// Where the cancel of the statement in flight is kept: the tab calls it when the sample has taken too long.
 pub(in crate::app) type Cancel = Arc<Mutex<Option<CancelOperation>>>;
 
+/// Takes the cancel of the statement in flight out of `cancel` and runs it on a worker thread: it can be a network round trip, so
+/// the UI thread never calls it.
+pub(in crate::app) fn cancel_off_thread(cancel: &Cancel) {
+    let taken = cancel.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).take();
+    if let Some(cancel) = taken {
+        std::thread::spawn(move || cancel());
+    }
+}
+
 /// The session and what it has learned about its server.
 pub(in crate::app) struct Live {
     session: Box<dyn DashSession>,

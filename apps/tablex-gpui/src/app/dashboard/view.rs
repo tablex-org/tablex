@@ -267,9 +267,8 @@ impl DashboardView {
             return;
         }
         self.abandoned = true;
-        if let Some(cancel) = self.cancel.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).take() {
-            cancel();
-        }
+        // The cancel is a round trip to the server: off the UI thread.
+        super::session::cancel_off_thread(&self.cancel);
         let at = (self.clock)();
         self.fail(at, t!("dashboard.timed_out", seconds = SAMPLE_TIMEOUT.as_secs()).into_owned(), cx);
     }
@@ -395,6 +394,12 @@ impl DashboardView {
     #[cfg(all(test, feature = "bench"))]
     pub(in crate::app) fn feed_failure(&mut self, at: f64, message: String, cx: &mut Context<Self>) {
         self.fail(at, message, cx);
+    }
+
+    /// Where the cancel of the statement in flight is kept (tests put a cancel there).
+    #[cfg(test)]
+    pub(in crate::app) fn cancel_slot(&self) -> Cancel {
+        Arc::clone(&self.cancel)
     }
 
     #[cfg(test)]

@@ -752,6 +752,41 @@ fn a_sample_that_does_not_answer_is_given_up_on_once_and_never_stacks(cx: &mut T
     assert_eq!((snapshot.error.as_deref(), chart(&snapshot, "locks_waiting").values[0].len()), (None, 3));
 }
 
+#[gpui::test]
+fn giving_up_on_a_sample_does_not_wait_for_the_cancel_round_trip(cx: &mut TestAppContext) {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let mut rig = pg_rig(cx);
+    rig.open_pg_from_the_menu();
+    rig.server.lock().unwrap().hold = true;
+    rig.server.lock().unwrap().now += 5.0;
+    rig.visual.cx.executor().advance_clock(Duration::from_millis(5100));
+    settle(rig.visual);
+    assert!(rig.snapshot().loading);
+    // The cancel is a network round trip that does not return until the test lets it: the tab must not wait for it.
+    let (release, entered, finished) = (std::sync::Arc::new(AtomicBool::new(false)), std::sync::Arc::new(AtomicBool::new(false)), std::sync::Arc::new(AtomicBool::new(false)));
+    let canceller: std::sync::Arc<dyn Fn() + Send + Sync> = {
+        let (release, entered, finished) = (release.clone(), entered.clone(), finished.clone());
+        std::sync::Arc::new(move || {
+            entered.store(true, Ordering::SeqCst);
+            while !release.load(Ordering::SeqCst) {
+                std::thread::sleep(Duration::from_millis(2));
+            }
+            finished.store(true, Ordering::SeqCst);
+        })
+    };
+    let slot = rig.view().read_with(rig.visual, |view, _| view.cancel_slot());
+    *slot.lock().unwrap() = Some(canceller);
+    rig.visual.cx.executor().advance_clock(Duration::from_secs(10));
+    settle(rig.visual);
+    let snapshot = rig.snapshot();
+    assert!(snapshot.error.as_deref().is_some_and(|text| text.contains("did not answer")), "{snapshot:?}");
+    wait_until(rig.visual, "the cancel to start", |_| entered.load(Ordering::SeqCst));
+    assert!(!finished.load(Ordering::SeqCst), "the UI thread returned while the cancel was still blocked");
+    release.store(true, Ordering::SeqCst);
+    rig.server.lock().unwrap().hold = false;
+    wait_until(rig.visual, "the cancel to end", |_| finished.load(Ordering::SeqCst));
+}
+
 // ---- the chart -------------------------------------------------------------------------------------------------------------
 
 #[gpui::test]
