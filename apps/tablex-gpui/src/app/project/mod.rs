@@ -364,9 +364,12 @@ impl AppRoot {
             let found = job.await;
             let _ = this.update(cx, |this, cx| {
                 this.projects.scanning.remove(&root);
-                this.apply_project_snapshot(&root, found, cx);
+                // A change was made while this scan ran: it may have read the files before it, so what it found is dropped
+                // (it would put back a connection that was just deleted) and the folder is read again.
                 if this.projects.rescan_after.remove(&root) {
                     this.rescan_project(root, cx);
+                } else {
+                    this.apply_project_snapshot(&root, found, cx);
                 }
             });
         })
