@@ -398,6 +398,85 @@ fn engine_errors_show_in_the_bar_like_invalid_mongo_json(cx: &mut TestAppContext
     assert_eq!(sql_table_rows(&app, visual), 1);
 }
 
+/// A WHERE or ORDER BY text that cannot be right (a second statement, a comment, an open bracket) marks
+/// its own box as it is typed, with no server and no Error Log entry; Execute says why it is off, and fixing the text clears it.
+#[gpui::test]
+fn a_wrong_where_text_marks_its_box_while_typing_and_says_why_execute_is_off(cx: &mut TestAppContext) {
+    let (app, visual, tab_id) = sql_table_app(cx);
+    let logged = app.read_with(visual, |this, _| this.error_log.log.len());
+    let generation = app.read_with(visual, |this, _| this.workspace.runtime(tab_id).unwrap().query.generation());
+    let block = |app: &gpui::Entity<AppRoot>, visual: &mut gpui::VisualTestContext| {
+        app.update(visual, |this, _| {
+            let tab = this.workspace.tab(tab_id).cloned().unwrap();
+            this.sql_run_block(&tab)
+        })
+    };
+    sql_table_type(visual, "sql-where-field", "id > 1; DROP TABLE orders");
+    assert!(visual.debug_bounds("sql-where-error").is_some(), "the WHERE box is marked as it is typed");
+    assert!(visual.debug_bounds("sql-order-error").is_none(), "ORDER BY is fine");
+    let blocked = block(&app, visual).expect("Execute is off");
+    assert!(blocked.in_text && blocked.message.starts_with("WHERE: "), "{}", blocked.message);
+    assert!(blocked.message.contains("';'"), "{}", blocked.message);
+
+    // Typing sent nothing to the server and wrote nothing to the Error Log.
+    app.read_with(visual, |this, _| {
+        assert_eq!(this.error_log.log.len(), logged, "no entry per keystroke");
+        assert_eq!(this.workspace.runtime(tab_id).unwrap().query.generation(), generation, "nothing ran");
+    });
+
+    // Enter logs the refused run once; the same Enter again joins that entry.
+    visual.simulate_keystrokes("escape");
+    visual.simulate_keystrokes("enter");
+    settle(visual);
+    visual.simulate_keystrokes("enter");
+    settle(visual);
+    app.read_with(visual, |this, _| {
+        assert_eq!(this.error_log.log.len(), logged + 1, "one entry for the run");
+        assert_eq!(this.workspace.runtime(tab_id).unwrap().query.generation(), generation, "still nothing ran");
+    });
+
+    // ORDER BY is marked on its own.
+    sql_table_replace_text(visual, "sql-where-field", "id > 1");
+    assert!(visual.debug_bounds("sql-where-error").is_none(), "fixing the text clears the mark");
+    assert!(block(&app, visual).is_none());
+    sql_table_type(visual, "sql-order-field", "id DESC; --");
+    assert!(visual.debug_bounds("sql-order-error").is_some(), "the ORDER BY box is marked");
+    assert!(visual.debug_bounds("sql-where-error").is_none());
+    let blocked = block(&app, visual).expect("Execute is off");
+    assert!(blocked.message.starts_with("ORDER BY: "), "{}", blocked.message);
+}
+
+/// What the server refused marks the boxes of the query that ran, until their text changes.
+#[gpui::test]
+fn a_server_error_marks_the_where_box_until_its_text_changes(cx: &mut TestAppContext) {
+    let (app, visual, tab_id) = sql_table_app(cx);
+    sql_table_type(visual, "sql-where-field", "nope = 1");
+    assert!(visual.debug_bounds("sql-where-error").is_none(), "nothing wrong before it runs");
+    let logged = app.read_with(visual, |this, _| this.error_log.log.len());
+    visual.simulate_keystrokes("enter");
+    settle(visual);
+    app.read_with(visual, |this, _| {
+        assert!(matches!(
+            this.workspace.runtime(tab_id).unwrap().query.status(),
+            crate::query::QueryStatus::Failed(message) if message.contains("nope")
+        ));
+        assert_eq!(this.error_log.log.len(), logged + 1, "one entry for the failed run");
+    });
+    assert!(visual.debug_bounds("sql-where-error").is_some(), "the WHERE box shows the server's message");
+    assert!(visual.debug_bounds("sql-order-error").is_none(), "ORDER BY was empty: nothing to blame");
+
+    // The next key clears it, with no new entry.
+    visual.simulate_input(" ");
+    settle(visual);
+    assert!(visual.debug_bounds("sql-where-error").is_none(), "a changed text is not what failed");
+    app.read_with(visual, |this, _| assert_eq!(this.error_log.log.len(), logged + 1));
+    sql_table_replace_text(visual, "sql-where-field", "id = 3");
+    visual.simulate_keystrokes("enter");
+    settle(visual);
+    assert!(visual.debug_bounds("sql-where-error").is_none());
+    assert_eq!(sql_table_rows(&app, visual), 1);
+}
+
 #[gpui::test]
 fn header_click_cycles_order_by_and_reruns(cx: &mut TestAppContext) {
     let (app, visual, tab_id) = sql_table_app(cx);

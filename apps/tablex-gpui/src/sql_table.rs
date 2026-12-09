@@ -442,6 +442,48 @@ pub fn normalized_fragments(where_clause: &str, order_by: &str) -> (String, Stri
     )
 }
 
+/// What is wrong with the text of the WHERE box, as far as can be told without a server: a leading
+/// `WHERE` is not part of it (see [`validate_fragment`]). `None` when it is fine, empty included.
+pub fn where_error(dialect: SqlDialect, text: &str) -> Option<String> {
+    validate_fragment(dialect, "WHERE", strip_keyword(text, "WHERE")).err()
+}
+
+/// [`where_error`] for the text of the ORDER BY box.
+pub fn order_by_error(dialect: SqlDialect, text: &str) -> Option<String> {
+    validate_fragment(dialect, "ORDER BY", strip_order_by(text)).err()
+}
+
+/// The text of a WHERE or ORDER BY box and what is wrong with it, kept so the text is read once per
+/// change and not once per frame.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct FragmentCheck {
+    text: String,
+    dialect: Option<SqlDialect>,
+    error: Option<String>,
+}
+
+impl FragmentCheck {
+    /// Reads `text` again unless it (and the dialect) is what was last read; `find` says what is wrong
+    /// with it.
+    pub fn refresh(
+        &mut self,
+        dialect: SqlDialect,
+        text: &str,
+        find: fn(SqlDialect, &str) -> Option<String>,
+    ) {
+        if self.dialect != Some(dialect) || self.text != text {
+            self.error = find(dialect, text);
+            self.dialect = Some(dialect);
+            self.text.clear();
+            self.text.push_str(text);
+        }
+    }
+
+    pub fn error(&self) -> Option<&str> {
+        self.error.as_deref()
+    }
+}
+
 /// Builds the table-data statement. Empty fragments are omitted.
 pub fn build_table_sql(
     dialect: SqlDialect,
@@ -569,6 +611,44 @@ pub fn sort_term(dialect: SqlDialect, column: &str, descending: bool) -> String 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// What the bar marks while it is typed is what Run would refuse: the same rules, a leading keyword
+    /// aside, and the text is read again only when it (or the dialect) changed.
+    #[test]
+    fn the_text_of_a_box_is_checked_as_the_statement_would_be_and_only_when_it_changed() {
+        let postgres = SqlDialect::POSTGRES;
+        assert_eq!(where_error(postgres, ""), None);
+        assert_eq!(where_error(postgres, "WHERE id > 1 AND name = 'a;b'"), None);
+        assert_eq!(where_error(postgres, "id > 1; DROP TABLE t").as_deref(), Some("WHERE: ';' is not allowed (a single statement is run)"));
+        assert_eq!(where_error(postgres, "name = 'a").as_deref(), Some("WHERE: unterminated quoted text"));
+        assert_eq!(where_error(postgres, "(a = 1").as_deref(), Some("WHERE: unbalanced '('"));
+        assert_eq!(order_by_error(postgres, "ORDER BY id DESC, name"), None);
+        assert_eq!(order_by_error(postgres, "id -- x").as_deref(), Some("ORDER BY: comments are not allowed"));
+        for text in ["id > 1; x", "a = 'b", "(a", "a) ", "x -- y", "1 UNION SELECT 1"] {
+            assert_eq!(
+                where_error(postgres, text),
+                build_table_sql(postgres, None, "t", text, "").err(),
+                "{text}"
+            );
+        }
+
+        let mut check = FragmentCheck::default();
+        check.refresh(postgres, "a = 'b", where_error);
+        assert_eq!(check.error(), Some("WHERE: unterminated quoted text"));
+        // The same text and dialect: the answer is kept, not asked again (a stand-in that would say otherwise).
+        check.refresh(postgres, "a = 'b", |_, _| None);
+        assert_eq!(check.error(), Some("WHERE: unterminated quoted text"));
+        check.refresh(postgres, "a = 'b'", where_error);
+        assert_eq!(check.error(), None);
+        // A dialect that reads the text differently is a change too: a backslash is a plain character in
+        // PostgreSQL's strings and an escape in MySQL's.
+        check.refresh(postgres, "a = 'x\\'", where_error);
+        assert_eq!(check.error(), None);
+        check.refresh(SqlDialect::MYSQL, "a = 'x\\'", where_error);
+        assert!(check.error().is_some_and(|error| error.contains("unterminated")));
+        check.refresh(SqlDialect::MYSQL, "a = 'x\\''", where_error);
+        assert_eq!(check.error(), None);
+    }
 
     #[test]
     fn builds_quoted_statement_per_dialect() {

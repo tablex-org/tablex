@@ -11,6 +11,7 @@
 
 use super::super::*;
 use super::mongo::editors::{empty_hint, inline_editor, single_line_editor, single_line_keys};
+use super::mongo::toolbar::RunBlock;
 use crate::sql_table::{self, SqlDialect};
 
 
@@ -75,12 +76,14 @@ impl SqlField {
             (Self::Where, Control::Popover) => "sql-where-popover",
             (Self::Where, Control::Expand) => "sql-where-expand-button",
             (Self::Where, Control::Clear) => "sql-where-clear",
+            (Self::Where, Control::Input) => "sql-where-input",
             (Self::OrderBy, Control::Close) => "sql-order-close",
             (Self::OrderBy, Control::Execute) => "sql-order-execute",
             (Self::OrderBy, Control::Panel) => "sql-order-panel",
             (Self::OrderBy, Control::Popover) => "sql-order-popover",
             (Self::OrderBy, Control::Expand) => "sql-order-expand-button",
             (Self::OrderBy, Control::Clear) => "sql-order-clear",
+            (Self::OrderBy, Control::Input) => "sql-order-input",
         }
     }
 }
@@ -93,6 +96,7 @@ enum Control {
     Popover,
     Expand,
     Clear,
+    Input,
 }
 
 #[derive(Default)]
@@ -219,6 +223,9 @@ impl AppRoot {
             && !self.workspace.tab_has_staged_changes(tab.id)
         {
             if let Err(error) = self.sql_table_draft_statement(&tab) {
+                // A run the user asked for and the text refused is an Error Log entry, as one the server
+                // refused would be; typing alone never is (a repeat of the same error is one entry).
+                self.report_query_failure(tab.id, &error);
                 if let Some(runtime) = self.workspace.runtime_mut(tab.id) {
                     runtime.sql_table.error = Some(error);
                 }
@@ -310,6 +317,17 @@ impl AppRoot {
             tab.sql = base;
         }
         (id, true)
+    }
+
+    /// Why Execute cannot run `tab` now; `None` when it can. A query that still runs is no reason (Execute
+    /// replaces it); the WHERE and ORDER BY text is. The text is read again only when it changed.
+    pub(in crate::app) fn sql_run_block(&mut self, tab: &Tab) -> Option<RunBlock> {
+        let dialect = self.sql_table_dialect(tab);
+        let runtime = self.workspace.runtime_mut(tab.id)?;
+        runtime.sql_table.where_check.refresh(dialect, &tab.table_where, sql_table::where_error);
+        runtime.sql_table.order_check.refresh(dialect, &tab.table_order_by, sql_table::order_by_error);
+        let error = runtime.sql_table.where_check.error().or(runtime.sql_table.order_check.error())?;
+        Some(RunBlock { message: error.to_string(), in_text: true })
     }
 
     /// Enter, Execute and Apply run the table's query; one that still runs is replaced, not waited for.
@@ -595,10 +613,17 @@ impl AppRoot {
         field: SqlField,
         editor: Option<gpui::Entity<EditorState>>,
         trigger: Button,
+        run_block: Option<&RunBlock>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let open = editor.is_some();
+        // Enter still goes to the submit while the text is wrong: it says so in the bar.
         let can_run = self.sql_table_can_run(tab_id);
+        let execute_tip = match run_block {
+            Some(block) => block.message.clone(),
+            None => t!("grid.execute_query").into_owned(),
+        };
+        let blocked = run_block.is_some();
         let slug = field.slug();
         let root = cx.entity().downgrade();
         let panel = if let Some(editor) = editor {
@@ -642,7 +667,8 @@ impl AppRoot {
                 .label(t!("grid.execute"))
                 .compact()
                 .primary()
-                .disabled(!can_run)
+                .tooltip(execute_tip)
+                .disabled(blocked)
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.submit_sql_table_query(tab_id, cx);
                 }));
@@ -788,6 +814,8 @@ impl AppRoot {
         let Some(tab) = self.workspace.tab(tab_id).cloned() else {
             return div().into_any_element();
         };
+        // Why Execute cannot run, from the checks of the text (one scan per change, not per frame).
+        let run_block = self.sql_run_block(&tab);
         let (ui, query_error) = self
             .workspace
             .runtime(tab_id)
@@ -801,9 +829,22 @@ impl AppRoot {
                 )
             })
             .unwrap_or_default();
+        // A box is marked while its text is wrong, and after the server refused the query its text made,
+        // until the text changes: the applied text is what ran.
+        let field_error = |field: SqlField| -> Option<String> {
+            let (check, applied) = match field {
+                SqlField::Where => (ui.where_check.error(), &tab.applied_where),
+                SqlField::OrderBy => (ui.order_check.error(), &tab.applied_order_by),
+            };
+            check.map(str::to_string).or_else(|| {
+                let ran = !applied.trim().is_empty() && applied.as_str() == tab_field(&tab, field);
+                query_error.clone().filter(|_| ran)
+            })
+        };
+        let (where_error, order_error) = (field_error(SqlField::Where), field_error(SqlField::OrderBy));
         let error = ui.error.clone().or(query_error);
         let statement = self.sql_table_draft_statement(&tab);
-        let can_run = self.sql_table_can_run(tab_id);
+        let can_run = run_block.is_none();
         let ratio = self
             .workspace
             .runtime(tab_id)
@@ -819,9 +860,11 @@ impl AppRoot {
             .items_center()
             .child(preview);
 
+        let run_block_ref = run_block.as_ref();
         let mut field_element = |field: SqlField,
                                  expanded: bool,
                                  basis: f32,
+                                 mark: Option<String>,
                                  window: &mut Window,
                                  cx: &mut Context<Self>|
          -> Div {
@@ -838,7 +881,7 @@ impl AppRoot {
                     SqlField::OrderBy => "Expand ORDER BY",
                 });
             let popover =
-                self.render_sql_expand_popover(tab_id, field, editor, expand_button, cx);
+                self.render_sql_expand_popover(tab_id, field, editor, expand_button, run_block_ref, cx);
             let has_text = !tab_field(&tab, field).trim().is_empty();
             let clear = Button::new((field.id(Control::Clear), tab_id))
                 .debug_selector(move || format!("{slug}-clear"))
@@ -889,15 +932,42 @@ impl AppRoot {
                         .child(field.label()),
                 )
                 .child(
-                    single_line_keys(
-                        div().relative().flex_1().min_w(px(0.0)).h(px(24.0)).overflow_hidden(),
-                        &input,
-                        tab_id,
-                        AppRoot::submit_sql_table_query,
-                        cx,
-                    )
-                    .child(inline_editor(&input, expanded, cx))
-                    .children(empty_hint(&input, field.placeholder(), field.hint_selector(), cx)),
+                    div()
+                        .id((field.id(Control::Input), tab_id))
+                        .relative()
+                        .flex()
+                        .flex_1()
+                        .min_w(px(0.0))
+                        .h(px(24.0))
+                        // What is wrong, on hover; the line under the text is the whole mark (no layout shift).
+                        .when_some(mark.clone(), |this, message| {
+                            this.tooltip(move |window, cx| {
+                                gpui_component::tooltip::Tooltip::new(message.clone()).build(window, cx)
+                            })
+                        })
+                        .child(
+                            single_line_keys(
+                                div().relative().flex_1().min_w(px(0.0)).h(px(24.0)).overflow_hidden(),
+                                &input,
+                                tab_id,
+                                AppRoot::submit_sql_table_query,
+                                cx,
+                            )
+                            .child(inline_editor(&input, expanded, cx))
+                            .children(empty_hint(&input, field.placeholder(), field.hint_selector(), cx)),
+                        )
+                        .when(mark.is_some(), |this| {
+                            this.child(
+                                div()
+                                    .debug_selector(move || format!("{slug}-error"))
+                                    .absolute()
+                                    .bottom_0()
+                                    .left_0()
+                                    .right_0()
+                                    .h(px(1.0))
+                                    .bg(theme::danger()),
+                            )
+                        }),
                 )
                 .child(
                     div()
@@ -910,9 +980,16 @@ impl AppRoot {
                         .child(popover),
                 )
         };
-        let where_field = field_element(SqlField::Where, ui.where_expanded, ratio, window, cx);
-        let order_field =
-            field_element(SqlField::OrderBy, ui.order_expanded, 1.0 - ratio, window, cx);
+        let where_field =
+            field_element(SqlField::Where, ui.where_expanded, ratio, where_error, window, cx);
+        let order_field = field_element(
+            SqlField::OrderBy,
+            ui.order_expanded,
+            1.0 - ratio,
+            order_error,
+            window,
+            cx,
+        );
 
         let handle = div()
             .id(("sql-where-order-handle-drag", tab_id))
@@ -954,7 +1031,10 @@ impl AppRoot {
             .icon(Icon::empty().path("icons/play.svg").size(px(11.0)))
             .small()
             .compact()
-            .tooltip(t!("grid.execute_query"))
+            .tooltip(match &run_block {
+                Some(block) => block.message.clone(),
+                None => t!("grid.execute_query").into_owned(),
+            })
             .disabled(!can_run)
             .on_click(cx.listener(move |this, _, _, cx| this.submit_sql_table_query(tab_id, cx)));
         // While a run is live Run is the editor's Cancel (Enter or Execute still replaces the run).

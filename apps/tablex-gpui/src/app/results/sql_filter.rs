@@ -369,6 +369,9 @@ impl AppRoot {
         let generated = match generated {
             Ok(generated) => generated,
             Err(error) => {
+                // An Apply the rules refused is an Error Log entry, as a run the server refused would
+                // be; typing in the rules never is (a repeat of the same error is one entry).
+                self.report_query_failure(tab_id, &error);
                 if let Some(runtime) = self.workspace.runtime_mut(tab_id) {
                     runtime.sql_table.filter_error = Some(error);
                 }

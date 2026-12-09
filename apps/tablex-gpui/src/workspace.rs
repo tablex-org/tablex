@@ -322,6 +322,9 @@ pub struct TabRuntime {
 pub struct SqlTableUi {
     /// Fragment validation failure (nothing was run).
     pub error: Option<String>,
+    /// What is wrong with the WHERE and ORDER BY text, checked while it is typed (no server).
+    pub where_check: crate::sql_table::FragmentCheck,
+    pub order_check: crate::sql_table::FragmentCheck,
     pub where_expanded: bool,
     pub order_expanded: bool,
     pub preview_open: bool,
