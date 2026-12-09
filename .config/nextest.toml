@@ -1,0 +1,10 @@
+# nextest settings. `--profile ci` is what .github/workflows/ci.yml runs; the default profile is
+# untouched, so a local `cargo nextest run` behaves as before.
+[profile.ci]
+fail-fast = false
+# A test that has run for 60 s is reported as slow; after 5 periods (5 min) it is killed and
+# fails, so one stuck test costs 5 minutes of the job, not the rest of it.
+slow-timeout = { period = "60s", terminate-after = 5 }
+status-level = "fail"
+final-status-level = "flaky"
+failure-output = "immediate-final"

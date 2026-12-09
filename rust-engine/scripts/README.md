@@ -169,14 +169,15 @@ environment holds nothing but `PATH`.
 Runs on `pull_request` and pushes to `main`. No secrets, `permissions: contents: read`,
 no `pull_request_target` (safe for fork PRs), actions pinned to full commit SHAs,
 `persist-credentials: false`, superseded runs cancelled. `Swatinem/rust-cache` keeps one
-cache per OS covering both cargo workspaces (`.` and `rust-engine`). This is separate from
+cache per job and OS covering both cargo workspaces (`.` and `rust-engine`). This is separate from
 the tag-only `release-drivers.yml` above.
 
 | Job | Runners | Command (reproduce locally from the repo root) |
 | --- | --- | --- |
-| `rust` check | macos-15, ubuntu-latest, windows-latest | `cargo check --workspace --all-targets` |
-| `rust` app tests | same | `cargo test -p tablex-gpui` |
-| `rust` engine tests | same | `cargo test --manifest-path rust-engine/Cargo.toml --workspace` |
+| `app` check | macos-15, ubuntu-latest, windows-latest | `cargo check --workspace --all-targets` |
+| `app` tests | same | `cargo nextest run --profile ci -p tablex-gpui` (after pre-building the drivers into `target/test-drivers`) |
+| `engine` tests | same | `cargo nextest run --profile ci -p tablex-mcp`, `cargo nextest run --profile ci --config-file .config/nextest.toml --manifest-path rust-engine/Cargo.toml --workspace`, `cargo test --doc` |
+| `unload` | ubuntu-latest, windows-latest | `cargo test --manifest-path rust-engine/Cargo.toml -p engine-driver-host --test unload -- --ignored` (`TABLEX_TEST_DRIVER_UNLOAD=1`) |
 | `scripts` | ubuntu-latest, macos-15 | `python3 -m unittest discover -s scripts/tests` |
 
 - Live-database tests are `#[ignore]` and stay skipped. No `xvfb`: the app tests use
@@ -184,7 +185,7 @@ the tag-only `release-drivers.yml` above.
   compile the Wayland/X11, fontconfig, vulkan, openssl, sqlite and libsecret/dbus (keyring)
   dependencies; install the same on your machine to reproduce it.
 - Linux and Windows are `experimental: true` in the matrix: their `cargo check` fails the
-  job, but the two test steps use `continue-on-error`, because driver loading and
+  job, but the test steps use `continue-on-error`, because driver loading and
   Authenticode verification are typed stubs there and the app crate had never been compiled
   on those OSes. Set `experimental: false` once a run is green. macOS is always strict.
 - Windows enables `core.longpaths` before checkout; no extra toolchain is installed.
