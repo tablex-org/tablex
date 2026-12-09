@@ -1123,6 +1123,7 @@ mod tests {
     include!("tests/chart.rs");
     include!("tests/map.rs");
     include!("tests/live_verify_b.rs");
+    include!("tests/connection_isolation_live.rs");
     include!("tests/live_verify_c.rs");
     include!("tests/live_verify_l.rs");
     include!("tests/live_verify_db2.rs");
