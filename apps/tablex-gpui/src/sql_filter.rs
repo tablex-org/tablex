@@ -548,7 +548,7 @@ pub(crate) fn escape_like(text: &str) -> String {
 }
 
 /// [`escape_like`] with `escape` as the escape character.
-fn escape_like_with(text: &str, escape: char) -> String {
+pub(crate) fn escape_like_with(text: &str, escape: char) -> String {
     let mut out = String::with_capacity(text.len());
     for ch in text.chars() {
         if matches!(ch, '%' | '_') || ch == escape {

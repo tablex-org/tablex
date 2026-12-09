@@ -24,7 +24,7 @@ use engine_driver_api::sql::TableColumn;
 
 use crate::connections::ConnectionKind;
 use crate::sql_ddl::{dialect_for, ident, table_sql, DdlDialect, TableId};
-use crate::sql_filter::{escape_like, is_numeric_literal, sql_string_literal, SqlFilterColumnKind, LIKE_ESCAPE};
+use crate::sql_filter::{escape_like, escape_like_with, is_numeric_literal, sql_string_literal, SqlFilterColumnKind, LIKE_ESCAPE};
 use crate::sql_table::{BinaryLiteral, SqlDialect};
 
 /// The most rows read of one table.
@@ -143,6 +143,10 @@ fn as_text(kind: ConnectionKind, column: &str, col: ColKind) -> String {
 
 /// `prefix` + the needle with a pattern's wildcards escaped + `suffix`, as a literal.
 fn like_pattern(kind: ConnectionKind, prefix: &str, text: &str, suffix: &str) -> String {
+    // ClickHouse has no ESCAPE clause (a syntax error there): its backslash escapes every pattern.
+    if kind == ConnectionKind::Clickhouse {
+        return literal(kind, &format!("{prefix}{}{suffix}", escape_like_with(text, '\\')));
+    }
     let mut escaped = escape_like(text);
     if kind == ConnectionKind::Mssql {
         // `[` starts a character class in T-SQL.
@@ -523,6 +527,17 @@ mod tests {
         assert!(condition(ConnectionKind::Postgres, &options("a\\b", MatchMode::Contains, false)).contains("'%a\\b%'"));
         // ClickHouse's position takes the text, not a pattern: nothing to escape but the quote and the backslash.
         assert_eq!(condition(ConnectionKind::Clickhouse, &options("50%_\\'", MatchMode::Contains, true)), "positionUTF8(note, '50%_\\\\''') > 0");
+    }
+
+    /// ClickHouse takes no ESCAPE clause: the pattern escapes `%`, `_` and itself with a backslash (doubled in the
+    /// literal, as every backslash there). The modes that ask it for a LIKE are the position and regex ones today.
+    #[test]
+    fn a_clickhouse_like_pattern_escapes_with_a_backslash_and_has_no_escape_clause() {
+        assert_eq!(like_pattern(ConnectionKind::Clickhouse, "%", "50%_off\\'", "%"), r"'%50\\%\\_off\\\\''%'");
+        assert_eq!(like_pattern(ConnectionKind::Clickhouse, "", "ab", "%"), "'ab%'");
+        assert_eq!(like(ConnectionKind::Clickhouse, "note", &like_pattern(ConnectionKind::Clickhouse, "% ", "a_", " %"), true), r"note LIKE '% a\\_ %'");
+        // The others still say ESCAPE.
+        assert_eq!(like_pattern(ConnectionKind::Mysql, "%", "a_", "%"), "'%a!_%' ESCAPE '!'");
     }
 
     #[test]
