@@ -31,7 +31,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 
 /// The releases whose fixture sets are checked. Append the version when its fixtures are added.
-const VERSIONS: &[&str] = &["v0.1.10", "v0.1.11", "v0.1.12", "v0.1.13", "v0.1.14", "v0.1.15", "v0.1.16", "v0.1.17", "v0.1.18", "v0.1.19"];
+const VERSIONS: &[&str] = &["v0.1.10", "v0.1.11", "v0.1.12", "v0.1.13", "v0.1.14", "v0.1.15", "v0.1.16", "v0.1.17", "v0.1.18", "v0.1.19", "v0.1.20"];
 
 /// `(version, json path)` of values a later migration rewrites on purpose (a settings migration, say):
 /// the survival checks skip them. Settings migration 7 moves `schema_version` of every release that wrote
@@ -951,7 +951,7 @@ fn named_diagrams_are_added_to_the_database_of_every_release_without_touching_it
         let tablex = dir.path().join("tablex");
         let store = LayoutStore::new(tablex.clone());
         let before = store.list_named().unwrap();
-        assert_eq!(before.is_empty(), !["v0.1.16", "v0.1.17", "v0.1.18", "v0.1.19"].contains(version), "{version}: only a release from 0.1.16 on wrote a named diagram");
+        assert_eq!(before.is_empty(), !["v0.1.16", "v0.1.17", "v0.1.18", "v0.1.19", "v0.1.20"].contains(version), "{version}: only a release from 0.1.16 on wrote a named diagram");
         let layouts = super::results::diagram::store::stored_diagrams(&tablex);
         assert!(layouts > 0, "{version}");
         let mut diagram = NamedDiagram::new(SHOP, "Orders and customers", Some(Home { database: "shop".into(), schema: Some("public".into()) }));
@@ -1284,10 +1284,10 @@ fn the_folder_level_of_v0_1_19_is_read_kept_and_inherited_and_the_sets_before_ha
 
 /// The drivers app keeps the version that made its last catalog check in `Drivers/v2/last-update-check-app`, next to the time (which
 /// an older build still reads): the sets before 0.1.19 have no such file, and the check they hold counts as none (the catalog is read
-/// at once after an update); the v0.1.19 set holds the version it was made by, read as the time of the check only while the app
-/// is that version.
+/// at once after an update); the sets from v0.1.19 on hold the version they were made by (`0.1.19`, `0.1.20`), read as the time of the
+/// check only while the app is that version.
 #[test]
-fn the_update_check_of_a_release_is_due_again_after_an_update_and_the_marker_of_v0_1_19_is_read() {
+fn the_update_check_of_a_release_is_due_again_after_an_update_and_the_marker_of_v0_1_19_and_v0_1_20_is_read() {
     use engine_driver_host::InstalledDriverStore;
     for version in VERSIONS {
         let dir = copy_of(version);
@@ -1297,11 +1297,11 @@ fn the_update_check_of_a_release_is_due_again_after_an_update_and_the_marker_of_
         let seconds: u64 = std::fs::read_to_string(tablex.join("Drivers/v2/last-update-check")).unwrap().trim().parse().unwrap();
         // Another version made the check (or none was recorded): due at once.
         if since(version, "v0.1.19") {
-            assert_eq!(std::fs::read_to_string(&marker).unwrap(), "0.1.19\n", "{version}");
+            assert_eq!(std::fs::read_to_string(&marker).unwrap(), format!("{}\n", &version[1..]), "{version}");
         } else {
             assert!(!marker.exists(), "{version}: an earlier release wrote no marker");
         }
-        assert_eq!(crate::drivers::read_last_update_check(&store).is_some(), env!("CARGO_PKG_VERSION") == "0.1.19" && since(version, "v0.1.19"), "{version}");
+        assert_eq!(crate::drivers::read_last_update_check(&store).is_some(), since(version, "v0.1.19") && env!("CARGO_PKG_VERSION") == &version[1..], "{version}");
         // As this app version: the time of the file stands.
         std::fs::write(&marker, format!("{}\n", env!("CARGO_PKG_VERSION"))).unwrap();
         assert_eq!(crate::drivers::read_last_update_check(&store), Some(std::time::UNIX_EPOCH + std::time::Duration::from_secs(seconds)), "{version}");
@@ -1791,7 +1791,7 @@ fn the_column_time_documents_of_v0_1_16_read_back_and_an_earlier_set_gains_one_w
         let dir = copy_of(version);
         let tablex = dir.path().join("tablex");
         let db = tablex.join(engine_storage::app_db::FILE_NAME);
-        let has = ["v0.1.16", "v0.1.17", "v0.1.18", "v0.1.19"].contains(version);
+        let has = ["v0.1.16", "v0.1.17", "v0.1.18", "v0.1.19", "v0.1.20"].contains(version);
         assert_eq!(documents::count(&db, COLUMN_TIME).unwrap(), if has { 2 } else { 0 }, "{version}");
         let layouts = super::results::diagram::store::stored_diagrams(&tablex);
         if has {
@@ -1840,7 +1840,7 @@ fn the_task_of_v0_1_16_reads_with_its_schedule_and_body_and_keeps_the_keys_it_do
         let dir = copy_of(version);
         let db = dir.path().join("tablex").join(engine_storage::app_db::FILE_NAME);
         let tasks = engine_storage::tasks::list(&db).unwrap();
-        if !["v0.1.16", "v0.1.17", "v0.1.18", "v0.1.19"].contains(version) {
+        if !["v0.1.16", "v0.1.17", "v0.1.18", "v0.1.19", "v0.1.20"].contains(version) {
             assert!(tasks.is_empty(), "{version}");
             continue;
         }

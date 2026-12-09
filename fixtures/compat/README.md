@@ -98,6 +98,10 @@ with the level and the route), `connection_types[].agent_changes` (`never` on th
 (0.1.3 the way back) and `Drivers/v2/last-update-check-app` (`0.1.19`); `tablex-mcp` stays 0.1.13. The schema did not change (still 11,
 `min_reader_version` 5): the set is the v0.1.18 one with more rows.
 
+From v0.1.20 on: nothing new. 0.1.20 is a Windows fix release (a file database of a Git project, tests, CI), and the `v0.1.19..v0.1.20`
+diff touches no setting, no sidebar field, no migration and no stored row, so the set is the v0.1.19 data written by the 0.1.20 build
+(the schema is still 11, `min_reader_version` 5), with `Drivers/v2/last-update-check-app` saying `0.1.20`.
+
 Named (free-form) diagrams, one document each of the kind `named-diagram` in the `documents` table
 of `tablex.db` (name: the diagram's id; no schema change, so `min_reader_version` is what it was). Its JSON is a
 diagram document (`key.named` holds the id, `database` and `schema` of the key are empty) with `name`, `members`
@@ -268,6 +272,19 @@ the folder level and the update-check marker (`the_settings_of_v0_1_19_...`, `ev
 `the_folder_level_of_v0_1_19_...`, `the_update_check_of_a_release_is_due_again_...`, and the approval wait and level tests, which treat
 the v0.1.19 set as the first one that holds a level); the sets before are checked to hold none of them, to read each as its default and to
 keep every value of their own through a save.
+
+### v0.1.20 was generated from the 0.1.20 tree, before its tag
+
+0.1.20 changed no stored format, so its generators hold the data of 0.1.19 and the set is the same data as the v0.1.19 one, written by the
+0.1.20 build: the two generators were run on the Linux box on the tree that became 0.1.20, so `tablex.db`, the settings, the sidebar
+preferences, the session, the audit log, `master.vault` and the documents are what that build writes (as in v0.1.14, only the order of the keys
+of the files made from hash maps and the random parts of the vault and the sealed secrets differ). The vault has a random salt and nonce: do
+not generate the set a second time, edit the files that need it. By hand: `Drivers/v2/` and `tools/tablex-mcp/` are the v0.1.19 ones (no driver
+changed: `tablex-mcp` stays 0.1.13), the two markers moved on and `last-update-check-app` says `0.1.20`. What the set checks:
+`the_v0_1_20_set_is_at_the_schema_of_v0_1_19_and_holds_the_same_rows` (`engine-storage`),
+`the_drivers_and_the_mcp_tool_of_v0_1_20_are_the_v0_1_19_ones_and_the_marker_names_0_1_20` (`engine-driver-host`), and in `tablex-gpui` the
+marker test, which reads the `0.1.20` marker as the time of the check while the app is 0.1.20 (`the_update_check_of_a_release_is_due_again_...`);
+everything else runs over the new set through `VERSIONS` and treats it like the v0.1.19 one.
 
 ### 0.1.17 adds the wallet password of an Oracle connection
 
