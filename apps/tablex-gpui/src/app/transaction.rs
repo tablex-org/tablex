@@ -194,7 +194,7 @@ pub(super) struct TransactionUi {
     auto_open: HashMap<u64, AutoOpen>,
     /// Connections whose shared session is being cleaned up after an auto-commit run: the gate
     /// closes when the cleanup ends, and the runs of that connection wait for it.
-    cleaning: HashMap<String, smol::channel::Receiver<()>>,
+    pub(super) cleaning: HashMap<String, smol::channel::Receiver<()>>,
     /// The toolbar's Commit / Roll Back tooltips with the shortcut labels, for one settings snapshot.
     tooltips: RefCell<Option<(Arc<crate::settings::Settings>, gpui::SharedString, gpui::SharedString)>>,
     /// The request whose result is being reported: which session it ran on.
@@ -224,6 +224,8 @@ pub(super) struct TransactionUi {
 
 /// How long a Commit or Roll Back may take before the tab offers to drop its session.
 pub(super) const END_TIMEOUT: Duration = Duration::from_secs(15);
+/// How long the runs of a connection wait for the cleanup of an auto-commit run before they go on without it.
+pub(super) const CLEANUP_TIMEOUT: Duration = Duration::from_secs(10);
 
 impl TransactionUi {
     /// Notes what is on its way for `tab_id`. `false`: something already is, and it stays.
@@ -876,11 +878,31 @@ impl AppRoot {
     pub(super) fn hold_then_run(&mut self, run: crate::query::QueryRunId, request: SqlRun, cx: &mut Context<Self>) {
         let tab_id = request.tab_id;
         let gate = self.transactions.cleaning.get(&request.connection).cloned();
+        let (timer, connection) = (cx.background_executor().timer(CLEANUP_TIMEOUT), request.connection.clone());
         let task = cx.spawn(async move |this, cx| {
-            if let Some(gate) = gate {
-                let _ = gate.recv().await;
+            let mut ended = true;
+            if let Some(gate) = gate.clone() {
+                ended = smol::future::or(
+                    async move {
+                        let _ = gate.recv().await;
+                        true
+                    },
+                    async {
+                        timer.await;
+                        false
+                    },
+                )
+                .await;
             }
             let _ = this.update(cx, move |this, cx| {
+                if !ended {
+                    // The cleanup has not answered: its gate is dropped, and the runs of the connection go on (they are
+                    // statements the user can cancel, and a cleanup that hangs does not stop them from being tried).
+                    if this.transactions.cleaning.get(&connection).zip(gate.as_ref()).is_some_and(|(held, gate)| held.same_channel(gate)) {
+                        this.transactions.cleaning.remove(&connection);
+                    }
+                    this.report_warning(Area::Query, Some(&connection), t!("editor.tx_cleanup_slow", seconds = CLEANUP_TIMEOUT.as_secs()).into_owned());
+                }
                 if this.query_tasks.registry.owns(tab_id, run) {
                     this.run_driver_sql_query(run, request, TabRoute::Shared, cx);
                 }

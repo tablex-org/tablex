@@ -1134,6 +1134,27 @@ fn a_commit_that_does_not_answer_offers_to_drop_the_session_and_nothing_is_commi
     assert_eq!(db.sql("SELECT count(*) FROM items WHERE name = 'never committed'"), "0");
 }
 
+/// The runs of a connection wait for the cleanup of an auto-commit run, but not for ever.
+#[gpui::test]
+fn a_cleanup_that_never_ends_stops_holding_the_runs_of_its_connection(cx: &mut TestAppContext) {
+    let db = SqliteDb::new(ITEMS_SEED);
+    let mut rig = SqlRig::sqlite(cx, &db);
+    let key = rig.key.clone();
+    // The cleanup's gate: it opens only when the sender goes, and the sender is kept.
+    let (gate, held) = smol::channel::bounded::<()>(1);
+    rig.app.update(rig.visual, |this, _| {
+        this.transactions.cleaning.insert(key.clone(), held);
+    });
+    rig.run("SELECT count(*) FROM items");
+    settle(rig.visual);
+    assert!(matches!(rig.status(), crate::query::QueryStatus::Running { .. }), "the run is held behind the cleanup");
+    rig.visual.cx.executor().advance_clock(super::transaction::CLEANUP_TIMEOUT + Duration::from_secs(1));
+    rig.wait_not_running("the held run to go on");
+    assert!(rig.app.read_with(rig.visual, |this, _| !this.transactions.cleaning.contains_key(&key)), "the gate is dropped");
+    assert!(rig.logged_times("cleanup of an auto-commit run did not end") >= 1, "{:?}", rig.log_messages());
+    drop(gate);
+}
+
 #[gpui::test]
 fn a_cancelled_statement_keeps_commit_and_rollback_waiting_until_its_worker_is_done(cx: &mut TestAppContext) {
     let db = SqliteDb::new(ITEMS_SEED);

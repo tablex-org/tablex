@@ -472,6 +472,10 @@ editor:
     en: "The session was dropped while the Roll Back had no answer: the server ends the transaction, and nothing of it is committed."
     vi: "Đã bỏ phiên khi Roll Back chưa có trả lời: máy chủ sẽ kết thúc giao dịch và không có gì trong đó được commit."
     zh-CN: 回滚尚无应答时会话已被丢弃：服务器将结束事务，其中的内容都不会被提交。
+  tx_cleanup_slow:
+    en: "The cleanup of an auto-commit run did not end in %{seconds} s; the next statements are sent without waiting for it."
+    vi: "Bước dọn dẹp sau lần chạy auto-commit chưa xong sau %{seconds} giây; các câu lệnh tiếp theo được gửi mà không chờ nó."
+    zh-CN: 自动提交运行后的清理在 %{seconds} s 内未结束；后续语句将不再等待它而直接发送。
   tx_committed:
     en: "Committed %{statements} (%{elapsed})"
     vi: "Đã commit %{statements} (%{elapsed})"
