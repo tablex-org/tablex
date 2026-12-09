@@ -214,7 +214,16 @@ pub(super) struct TransactionUi {
     #[cfg(test)]
     pub(super) cleanups: usize,
     ticker: Option<Task<()>>,
+    /// One timer per Commit / Roll Back that is on its way: when it runs out the tab offers to drop its session.
+    end_watchdogs: HashMap<u64, Task<()>>,
+    /// Which end of each tab is on its way (a number per end): the answer of one that was dropped (see `drop_stuck_end`) is not the
+    /// answer of the one after it.
+    end_serial: HashMap<u64, u64>,
+    end_counter: u64,
 }
+
+/// How long a Commit or Roll Back may take before the tab offers to drop its session.
+pub(super) const END_TIMEOUT: Duration = Duration::from_secs(15);
 
 impl TransactionUi {
     /// Notes what is on its way for `tab_id`. `false`: something already is, and it stays.
@@ -224,6 +233,8 @@ impl TransactionUi {
                 slot.insert(ending);
                 if matches!(ending, Ending::Transaction(_)) {
                     self.last_end.remove(&tab_id);
+                    self.end_counter += 1;
+                    self.end_serial.insert(tab_id, self.end_counter);
                 }
                 true
             }
@@ -1690,10 +1701,11 @@ impl AppRoot {
                         this.notify_transaction(tab_id, cx);
                         return Ok(None);
                     }
-                    Ok(this.spawn_end(tab_id, end, cx))
+                    let job = this.spawn_end(tab_id, end, cx);
+                    Ok(job.map(|job| (job, this.transactions.end_serial.get(&tab_id).copied())))
                 });
-                let job = match job {
-                    Ok(Ok(Some(job))) => job,
+                let (job, serial) = match job {
+                    Ok(Ok(Some(started))) => started,
                     Ok(Ok(None)) => continue,
                     _ => {
                         all_ended = false;
@@ -1701,7 +1713,15 @@ impl AppRoot {
                     }
                 };
                 let result = job.await;
-                let ended = this.update(cx, |this, cx| this.finish_end(tab_id, end, result, notice.clone(), cx)).unwrap_or(false);
+                let ended = this
+                    .update(cx, |this, cx| {
+                        // Its session was dropped while it was out: the answer is no news.
+                        if this.transactions.end_serial.get(&tab_id).copied() != serial {
+                            return false;
+                        }
+                        this.finish_end(tab_id, end, result, notice.clone(), cx)
+                    })
+                    .unwrap_or(false);
                 all_ended &= ended;
             }
             let Some(then) = then.filter(|_| all_ended) else { return };
@@ -1722,11 +1742,75 @@ impl AppRoot {
         }
         let (session, database) = (Arc::clone(&own.session), own.database.clone());
         let postgres = failure_aborts_transaction(self.tx_kind(tab_id));
+        self.watch_end(tab_id, end, cx);
         self.notify_transaction(tab_id, cx);
         Some(
             cx.background_executor()
                 .spawn(async move { smol::unblock(move || exec_end(&session, end, &database, postgres)).await }),
         )
+    }
+
+    /// Starts the timer of a Commit or Roll Back that is on its way.
+    pub(super) fn watch_end(&mut self, tab_id: u64, end: TxEnd, cx: &mut Context<Self>) {
+        let task = super::stuck::watchdog(cx, END_TIMEOUT, move |this: &mut Self, cx| this.end_is_slow(tab_id, end, cx));
+        self.transactions.end_watchdogs.insert(tab_id, task);
+    }
+
+    /// The Commit or Roll Back has not answered: the tab says so and offers to drop its session. Nothing is done unasked (a Commit of
+    /// a big transaction may be only slow), and the end keeps running until the answer comes or the session is dropped.
+    fn end_is_slow(&mut self, tab_id: u64, end: TxEnd, cx: &mut Context<Self>) {
+        self.transactions.end_watchdogs.remove(&tab_id);
+        if self.transactions.ending_of(tab_id) != Some(end) {
+            return;
+        }
+        let title = self.tab_title(tab_id);
+        let seconds = END_TIMEOUT.as_secs();
+        let body_text = match end {
+            TxEnd::Commit => t!("editor.tx_commit_slow_body", title = title.clone(), seconds = seconds).into_owned(),
+            TxEnd::Rollback => t!("editor.tx_rollback_slow_body", title = title.clone(), seconds = seconds).into_owned(),
+        };
+        self.report_warning(Area::Query, self.workspace.tab(tab_id).map(|tab| tab.connection_id.clone()).as_deref(), body_text.clone());
+        let root = cx.entity().downgrade();
+        self.with_ui_window(cx, move |window, app| {
+            super::tunnel_ui::open_decision(
+                window,
+                app,
+                super::tunnel_ui::Decision {
+                    title: t!("editor.tx_slow_title", verb = end.verb()).into_owned(),
+                    width: 520.0,
+                    body: std::rc::Rc::new(move || div().debug_selector(|| "tx-slow-body".into()).text_size(px(12.5)).child(body_text.clone()).into_any_element()),
+                    ok: Some((tstatic!("editor.tx_drop_session"), "tx-slow-drop")),
+                    cancel: (tstatic!("editor.tx_keep_waiting"), "tx-slow-wait"),
+                    enter_accepts: false,
+                    on_done: std::rc::Rc::new(|_, _| {}),
+                    focus: None,
+                    on_ok: std::rc::Rc::new(move |_, app| {
+                        let _ = root.update(app, |this, cx| this.drop_stuck_end(tab_id, end, cx));
+                    }),
+                    on_cancel: std::rc::Rc::new(|_, _| {}),
+                },
+            );
+        });
+    }
+
+    /// "Drop the session": the tab's session is closed, so the server ends the transaction (an uncommitted one is rolled back). What the
+    /// Commit did is unknown. The answer of the end, if it comes, is dropped.
+    pub(super) fn drop_stuck_end(&mut self, tab_id: u64, end: TxEnd, cx: &mut Context<Self>) {
+        if self.transactions.ending_of(tab_id) != Some(end) {
+            // It answered while the question was open.
+            return;
+        }
+        self.transactions.ending.remove(&tab_id);
+        self.transactions.end_serial.remove(&tab_id);
+        self.transactions.end_watchdogs.remove(&tab_id);
+        let reason = match end {
+            TxEnd::Commit => t!("editor.tx_dropped_commit").into_owned(),
+            TxEnd::Rollback => t!("editor.tx_dropped_rollback").into_owned(),
+        };
+        self.lose_tab_transaction(tab_id, &reason);
+        // What waited for this end does not go on.
+        self.transactions.last_end.insert(tab_id, false);
+        self.notify_transaction(tab_id, cx);
     }
 
     /// The answer of Commit or Rollback. `true`: the transaction is over. A Commit the server refused
@@ -1742,6 +1826,8 @@ impl AppRoot {
         notice: Option<String>,
         cx: &mut Context<Self>,
     ) -> bool {
+        self.transactions.end_watchdogs.remove(&tab_id);
+        self.transactions.end_serial.remove(&tab_id);
         self.transactions.ending.remove(&tab_id);
         let ended = match result {
             Ok(EndResult::Aborted) => {

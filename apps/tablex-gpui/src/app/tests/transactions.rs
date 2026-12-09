@@ -1089,6 +1089,51 @@ fn what_waited_for_a_commit_that_failed_does_not_go_on(cx: &mut TestAppContext) 
     );
 }
 
+/// A Commit that never answers: the tab offers to drop the session, the server rolls the transaction back with it, and the answer
+/// the dropped end may give later is not taken for the answer of a new one.
+#[gpui::test]
+fn a_commit_that_does_not_answer_offers_to_drop_the_session_and_nothing_is_committed(cx: &mut TestAppContext) {
+    use super::transaction::TxEnd;
+    let db = SqliteDb::new(ITEMS_SEED);
+    let mut rig = SqlRig::sqlite(cx, &db);
+    let a = rig.tab;
+    rig.click("tx-mode-manual");
+    rig.run_on(a, "INSERT INTO items(name) VALUES ('never committed')");
+    rig.run_on(a, "SELECT name FROM items");
+    assert_eq!(rig.pending(a), 2);
+    // The Commit is on its way (its job never returns: the server does not answer), with the timer `spawn_end` starts.
+    rig.app.update(rig.visual, |this, cx| {
+        this.transactions.set_ending(a, true);
+        this.watch_end(a, TxEnd::Commit, cx);
+    });
+    assert!(!rig.rendered_now("tx-slow-drop"), "nothing is asked at once");
+    rig.visual.cx.executor().advance_clock(super::transaction::END_TIMEOUT + Duration::from_secs(1));
+    settle(rig.visual);
+    assert!(rig.rendered_now("tx-slow-body") && rig.rendered_now("tx-slow-drop") && rig.rendered_now("tx-slow-wait"), "the tab offers to drop the session");
+    // Keep waiting leaves everything as it is.
+    rig.click("tx-slow-wait");
+    assert!(rig.app.read_with(rig.visual, |this, _| this.transactions.ending_of(a) == Some(TxEnd::Commit) && this.driver_runtime.tab_sessions.contains_key(&a)));
+    // Asked again, and the session is dropped.
+    rig.app.update(rig.visual, |this, cx| this.watch_end(a, TxEnd::Commit, cx));
+    rig.visual.cx.executor().advance_clock(super::transaction::END_TIMEOUT + Duration::from_secs(1));
+    settle(rig.visual);
+    rig.click("tx-slow-drop");
+    rig.app.read_with(rig.visual, |this, _| {
+        assert!(this.transactions.ending_of(a).is_none(), "Commit and Roll Back are free again");
+        assert!(!this.driver_runtime.tab_sessions.contains_key(&a), "the session is gone");
+        assert!(this.tab_tx(a).is_some_and(|tx| !tx.is_open()), "the transaction is shown as lost");
+    });
+    assert!(rig.logged_times("whether it was applied is unknown") >= 1, "the Commit's result is said to be unknown: {:?}", rig.log_messages());
+    // The server rolled back with the session: nothing was committed.
+    for _ in 0..50 {
+        if db.sql("SELECT count(*) FROM items WHERE name = 'never committed'") == "0" {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    assert_eq!(db.sql("SELECT count(*) FROM items WHERE name = 'never committed'"), "0");
+}
+
 #[gpui::test]
 fn a_cancelled_statement_keeps_commit_and_rollback_waiting_until_its_worker_is_done(cx: &mut TestAppContext) {
     let db = SqliteDb::new(ITEMS_SEED);

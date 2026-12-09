@@ -444,6 +444,34 @@ editor:
     en: "%{statements} · %{modifying} modifying · open for %{elapsed}"
     vi: "%{statements} · %{modifying} thay đổi · mở được %{elapsed}"
     zh-CN: "%{statements} · 修改 %{modifying} · 已打开 %{elapsed}"
+  tx_slow_title:
+    en: "%{verb} is taking long"
+    vi: "%{verb} đang mất nhiều thời gian"
+    zh-CN: "%{verb}耗时过长"
+  tx_commit_slow_body:
+    en: "The server has not answered the Commit of %{title} for %{seconds} s. You can keep waiting, or drop the session: the server then ends the transaction and rolls back whatever is not committed. Whether this Commit was applied is then unknown: check the data before running it again."
+    vi: "Máy chủ chưa trả lời Commit của %{title} sau %{seconds} giây. Bạn có thể chờ tiếp, hoặc bỏ phiên: máy chủ sẽ kết thúc giao dịch và hoàn tác mọi thứ chưa commit. Khi đó không biết Commit này đã được áp dụng hay chưa: hãy kiểm tra dữ liệu trước khi chạy lại."
+    zh-CN: "服务器在 %{seconds} s 内没有应答 %{title} 的提交。你可以继续等待，或丢弃会话：服务器将结束事务并回滚所有未提交的内容。此时无法确定这次提交是否已生效：再次运行前请检查数据。"
+  tx_rollback_slow_body:
+    en: "The server has not answered the Roll Back of %{title} for %{seconds} s. You can keep waiting, or drop the session: the server then ends the transaction, and nothing of it is committed."
+    vi: "Máy chủ chưa trả lời Roll Back của %{title} sau %{seconds} giây. Bạn có thể chờ tiếp, hoặc bỏ phiên: máy chủ sẽ kết thúc giao dịch và không có gì trong đó được commit."
+    zh-CN: "服务器在 %{seconds} s 内没有应答 %{title} 的回滚。你可以继续等待，或丢弃会话：服务器将结束事务，其中的内容都不会被提交。"
+  tx_drop_session:
+    en: "Drop the session"
+    vi: "Bỏ phiên"
+    zh-CN: 丢弃会话
+  tx_keep_waiting:
+    en: "Keep waiting"
+    vi: "Chờ tiếp"
+    zh-CN: 继续等待
+  tx_dropped_commit:
+    en: "The session was dropped while the Commit had no answer: whether it was applied is unknown. Check the data before running it again."
+    vi: "Đã bỏ phiên khi Commit chưa có trả lời: không biết nó đã được áp dụng hay chưa. Hãy kiểm tra dữ liệu trước khi chạy lại."
+    zh-CN: 提交尚无应答时会话已被丢弃：无法确定它是否已生效。再次运行前请检查数据。
+  tx_dropped_rollback:
+    en: "The session was dropped while the Roll Back had no answer: the server ends the transaction, and nothing of it is committed."
+    vi: "Đã bỏ phiên khi Roll Back chưa có trả lời: máy chủ sẽ kết thúc giao dịch và không có gì trong đó được commit."
+    zh-CN: 回滚尚无应答时会话已被丢弃：服务器将结束事务，其中的内容都不会被提交。
   tx_committed:
     en: "Committed %{statements} (%{elapsed})"
     vi: "Đã commit %{statements} (%{elapsed})"
