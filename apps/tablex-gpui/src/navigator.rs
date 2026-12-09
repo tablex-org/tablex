@@ -1874,6 +1874,14 @@ impl NavigatorState {
             .count()
     }
 
+    /// Catalog loads in flight on the connections of `connections`.
+    pub fn loading_count_in(&self, connections: &HashSet<String>) -> usize {
+        self.load_states
+            .iter()
+            .filter(|(id, state)| matches!(state, NodeLoadState::Loading) && node_connection(id).is_some_and(|connection| connections.contains(connection)))
+            .count()
+    }
+
     /// Remote search planning, for the `connected` connections only (a
     /// disconnected one is never connected for a search):
     /// - SQL: the levels down to each object group (databases, schemas) that

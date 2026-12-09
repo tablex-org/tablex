@@ -594,6 +594,10 @@ impl FolderDescribes {
 #[derive(Default)]
 pub(super) struct NavigatorUiState {
     pub(super) pending_loads: HashMap<String, Vec<(LoadRequest, u64)>>,
+    /// One timer per node whose load is out, with the generation it belongs to: when it runs out the node fails with a Retry (see
+    /// `watch_load`). The load itself cannot be cancelled (the driver's navigator call has no operation id): a refresh or a retry starts
+    /// a new generation and what the old one answers is dropped.
+    pub(super) load_watchdogs: HashMap<NavigatorNodeId, (u64, Task<()>)>,
     /// Connections whose "Create Database" waits for the connect it started: the dialog opens when
     /// they are connected, and the wish is dropped when the connect fails or is cancelled.
     pub(super) create_database_after_connect: HashSet<String>,
@@ -3635,6 +3639,7 @@ impl AppRoot {
         children: Result<Vec<navigator::LoadedChild>, String>,
         cx: &mut Context<Self>,
     ) {
+        self.unwatch_load(request, generation);
         let children = children.map_err(|error| crate::sessions::redact_secrets(&error));
         if let Err(error) = &children {
             // A listing that lost its session reconnects and loads again, once: the node keeps loading.
@@ -3654,6 +3659,41 @@ impl AppRoot {
         self.continue_tree_restore(&request.connection_id(), cx);
         self.continue_schema_diagrams(cx);
         self.completion_node_loaded(&request.parent_id(), cx);
+    }
+
+    /// Starts the timer of the load of `request`: past [`LOAD_TIMEOUT`] its node fails with a message, and a Retry on its row.
+    pub(super) fn watch_load(&mut self, request: &LoadRequest, generation: u64, cx: &mut Context<Self>) {
+        let waiting = request.clone();
+        let task = super::stuck::watchdog(cx, super::stuck::LOAD_TIMEOUT, move |this: &mut Self, cx| this.load_timed_out(&waiting, generation, cx));
+        self.navigator_ui.load_watchdogs.insert(request.parent_id(), (generation, task));
+    }
+
+    /// The load landed (or failed): its timer goes. A late answer of an older generation leaves the newer one's timer alone.
+    fn unwatch_load(&mut self, request: &LoadRequest, generation: u64) {
+        let parent = request.parent_id();
+        if self.navigator_ui.load_watchdogs.get(&parent).is_some_and(|(watched, _)| *watched == generation) {
+            self.navigator_ui.load_watchdogs.remove(&parent);
+        }
+    }
+
+    fn load_timed_out(&mut self, request: &LoadRequest, generation: u64, cx: &mut Context<Self>) {
+        self.unwatch_load(request, generation);
+        let parent = request.parent_id();
+        // Only the load this timer was started for, and only while it is out (a refresh or a retry made a newer one).
+        if self.navigator.node_load_generation(&parent) != Some(generation) || self.navigator.load_state(&parent) != Some(&crate::navigator::NodeLoadState::Loading) {
+            return;
+        }
+        let message = t!("sidebar.load_timed_out", seconds = super::stuck::LOAD_TIMEOUT.as_secs()).into_owned();
+        self.report_error(Area::Navigator, Some(&request.connection_id()), &message);
+        if matches!(request, LoadRequest::Provider { .. }) {
+            self.navigator.apply_provider_page(request, generation, Err(message));
+            self.navigator_ui.generation = self.navigator.generation();
+            self.pump_remote_search(cx);
+            cx.notify();
+        } else {
+            self.apply_navigator_load(request, generation, Err(message), cx);
+            cx.notify();
+        }
     }
 
     /// Loads one level of a driver session's catalog: the typed SQL tree for
@@ -3695,12 +3735,14 @@ impl AppRoot {
             return;
         };
         let driver_request = navigator_request_from_load(&request);
+        self.watch_load(&request, generation, cx);
         let task = cx.background_executor().spawn(async move {
             smol::unblock(move || list_driver_nav_nodes(&session, &driver_request)).await
         });
         let task = cx.spawn(async move |this, cx| {
             let result = task.await.map_err(|error| error.to_string());
             let _ = this.update(cx, |this, cx| {
+                this.unwatch_load(&request, generation);
                 let loaded = result.is_ok();
                 if let Err(error) = &result {
                     if this.retry_load_after_loss(&request, error, cx) {
@@ -3839,6 +3881,7 @@ impl AppRoot {
             navigator::sql_driver::exclude_partitions(&mut driver_request);
         }
         let single_page = filter.is_some();
+        self.watch_load(&request, generation, cx);
         let task = cx.background_executor().spawn(async move {
             smol::unblock(move || {
                 navigator::sql_driver::collect_pages(driver_request, single_page, |request| {

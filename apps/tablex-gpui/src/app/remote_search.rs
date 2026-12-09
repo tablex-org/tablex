@@ -108,7 +108,8 @@ impl AppRoot {
                 .filter(|id| scenario || self.driver_runtime.sessions.contains_key(*id))
                 .map(str::to_string)
                 .collect();
-            let budget = MAX_IN_FLIGHT.saturating_sub(self.navigator.loading_count());
+            // Only the loads of the connections being searched count: a node of another connection that waits on its server is not this search's.
+            let budget = MAX_IN_FLIGHT.saturating_sub(self.navigator.loading_count_in(&connected));
             let step = match self.sidebar.remote.filter.clone() {
                 Some(filter) => self.navigator.filter_step(&connected, &filter, budget),
                 None => self.navigator.restore_step(budget),

@@ -15,6 +15,9 @@ pub(super) const READ_TIMEOUT: Duration = Duration::from_secs(10);
 /// cannot be cancelled by an operation id, so past this the call is given up on and its late answer dropped.
 pub(super) const DESCRIBE_TIMEOUT: Duration = Duration::from_secs(30);
 
+/// How long a load of the sidebar tree may take before its node fails with a Retry.
+pub(super) const LOAD_TIMEOUT: Duration = Duration::from_secs(30);
+
 /// "Retry", beside the message of a read that was given up on.
 pub(super) fn retry_button(id: impl Into<ElementId>, selector: &'static str) -> Button {
     Button::new(id).debug_selector(move || selector.into()).label(t!("common.retry")).compact().ghost()

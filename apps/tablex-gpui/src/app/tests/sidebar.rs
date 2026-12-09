@@ -2501,3 +2501,44 @@ fn active_connections_only_with_no_live_connection_says_so_and_offers_every_conn
     assert!(!connected_only(&app, visual));
     assert!(visual.debug_bounds("sidebar-no-active").is_none());
 }
+
+#[gpui::test]
+fn a_load_that_never_answers_fails_its_node_with_a_message_and_retry_loads_it_again(cx: &mut TestAppContext) {
+    let (app, visual) = sidebar_test_app(cx);
+    seeded_postgres_tree(&app, visual);
+    let views = group_node(crate::ui_fixture::POSTGRES_ID, "warehouse", "public", ObjectGroup::Views);
+    // The group is opened and its load goes out; the server never answers it.
+    let (request, generation) = app.update(visual, |this, cx| {
+        let request = this.navigator.toggle_expansion(&views).request.expect("an unloaded group loads when it opens");
+        let generation = this.navigator.load_generation(&request).unwrap();
+        this.watch_load(&request, generation, cx);
+        assert_eq!(this.navigator.load_state(&views), Some(&crate::navigator::NodeLoadState::Loading));
+        (request, generation)
+    });
+    // Another connection's load in flight does not eat this search's budget.
+    app.read_with(visual, |this, _| {
+        assert_eq!(this.navigator.loading_count_in(&std::iter::once(crate::ui_fixture::POSTGRES_ID.to_owned()).collect()), 1);
+        assert_eq!(this.navigator.loading_count_in(&std::iter::once("another-connection".to_owned()).collect()), 0);
+    });
+    visual.cx.executor().advance_clock(super::stuck::LOAD_TIMEOUT + Duration::from_secs(1));
+    settle(visual);
+    app.read_with(visual, |this, _| {
+        let Some(crate::navigator::NodeLoadState::Failed(message)) = this.navigator.load_state(&views) else { panic!("the node failed") };
+        assert!(message.contains("did not answer"), "{message}");
+        assert!(!this.navigator_ui.load_watchdogs.contains_key(&views), "the timer is spent");
+        let row = this.navigator.visible_rows().into_iter().find(|row| row.id == views).expect("the group is listed");
+        assert!(super::navigator_status::row_problem(&row, &ConnectionStatus::Connected).is_some(), "a failed node has the Retry row");
+    });
+    // What the old load says at last is dropped.
+    app.update(visual, |this, cx| this.apply_navigator_load(&request, generation, Ok(Vec::new()), cx));
+    app.read_with(visual, |this, _| assert!(matches!(this.navigator.load_state(&views), Some(crate::navigator::NodeLoadState::Failed(_)))));
+    // Opening the failed node again is the retry: a new load, a new timer.
+    app.update(visual, |this, cx| {
+        let retry = this.navigator.toggle_expansion(&views).request.expect("a failed node loads again");
+        let again = this.navigator.load_generation(&retry).unwrap();
+        assert_ne!(again, generation);
+        this.watch_load(&retry, again, cx);
+        assert_eq!(this.navigator.load_state(&views), Some(&crate::navigator::NodeLoadState::Loading));
+        assert!(this.navigator_ui.load_watchdogs.contains_key(&views));
+    });
+}
