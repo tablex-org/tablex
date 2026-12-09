@@ -453,7 +453,13 @@ impl ConnectionFile {
                 return message("a file database needs a `path`");
             };
             let absolute = path.starts_with('/') || path.starts_with('\\') || path.as_bytes().get(1) == Some(&b':');
-            let full = if absolute { path.to_owned() } else { root.join(path).to_string_lossy().into_owned() };
+            // A canonical root is `\\?\C:\dir` on Windows: that `?` would start the URI's query for the driver.
+            let full = if absolute {
+                path.to_owned()
+            } else {
+                let joined = root.join(path).to_string_lossy().into_owned();
+                crate::platform::without_verbatim_prefix(&joined).unwrap_or(joined)
+            };
             return Ok(format!("{scheme}://{full}"));
         }
         let Some(host) = self.host.as_deref().filter(|host| !host.is_empty()) else {
@@ -1491,6 +1497,13 @@ remote_host = "db.internal"
     }
 
     #[test]
+    fn the_uri_of_a_file_database_in_a_project_has_no_verbatim_prefix_because_its_question_mark_starts_the_query() {
+        let relative = ConnectionFile { kind: Some("sqlite".into()), path: Some("a.db".into()), ..Default::default() };
+        let uri = relative.build_uri(ConnectionKind::Sqlite, Path::new(r"\\?\C:\work\shop")).unwrap();
+        assert!(uri.starts_with("sqlite://C:") && !uri.contains('?'), "{uri}");
+    }
+
+    #[test]
     fn ids_are_stable_per_project_and_slug_and_slugs_are_file_names() {
         let root = Path::new("/work/shop");
         assert_eq!(connection_id("p", root, "a"), connection_id("p", root, "a"));
@@ -1553,7 +1566,7 @@ remote_host = "db.internal"
         let slugs: Vec<_> = rows.iter().map(|row| row.slug.as_str()).collect();
         assert_eq!(slugs, ["a-broken", "b-ok", "c-no-type", "d-unknown"]);
         assert!(rows[0].error.is_some() && rows[1].error.is_none() && rows[2].error.is_some() && rows[3].error.is_some());
-        assert_eq!(rows[1].record.uri, format!("sqlite://{}", project.root.join("x.db").display()));
+        assert_eq!(rows[1].record.uri, format!("sqlite://{}", project.root.join("x.db").to_string_lossy().replacen(r"\\?\", "", 1)));
     }
 
     #[test]

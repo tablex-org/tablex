@@ -25,6 +25,7 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
+use engine_connect::platform::without_verbatim_prefix;
 use engine_driver_api::QueryRequest;
 use engine_storage::connection::SavedConnectionRecord;
 use gpui::{Context, PathPromptOptions, Window};
@@ -110,14 +111,6 @@ fn real_path(path: PathBuf) -> PathBuf {
         Ok(real) => without_verbatim_prefix(&real.to_string_lossy()).map_or(real, PathBuf::from),
         Err(_) => path,
     }
-}
-
-/// `path` without its `\\?\` prefix when that leaves a drive or share path; `None` for any other path.
-fn without_verbatim_prefix(path: &str) -> Option<String> {
-    if let Some(share) = path.strip_prefix(r"\\?\UNC\") {
-        return Some(format!(r"\\{share}"));
-    }
-    path.strip_prefix(r"\\?\").filter(|plain| plain.as_bytes().get(1) == Some(&b':')).map(str::to_owned)
 }
 
 /// `CREATE OR REPLACE VIEW "view" AS SELECT * FROM <reader>('path')`: the path is a string literal

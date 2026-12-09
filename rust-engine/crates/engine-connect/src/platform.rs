@@ -58,6 +58,16 @@ pub fn config_dir() -> Option<PathBuf> {
     }
 }
 
+/// `path` without its `\\?\` prefix when that leaves a drive or share path (`\\?\C:\a` is `C:\a`, `\\?\UNC\host\share` is
+/// `\\host\share`); `None` for any other path. Windows `canonicalize` gives the prefixed form, whose `?` a URI or a glob
+/// reads as its own.
+pub fn without_verbatim_prefix(path: &str) -> Option<String> {
+    if let Some(share) = path.strip_prefix(r"\\?\UNC\") {
+        return Some(format!(r"\\{share}"));
+    }
+    path.strip_prefix(r"\\?\").filter(|plain| plain.as_bytes().get(1) == Some(&b':')).map(str::to_owned)
+}
+
 /// What the OS calls the store holding saved connection passwords, for messages
 /// ("Saved password was not found in Keychain").
 pub const CREDENTIAL_STORE_LABEL: &str = if cfg!(target_os = "macos") {
