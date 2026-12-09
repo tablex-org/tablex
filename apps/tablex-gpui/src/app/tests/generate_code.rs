@@ -6,6 +6,13 @@ use crate::app::generate_code::{last_dialog, GenerateCodeDialog, Snapshot};
 use crate::codegen::{Language, Naming};
 use crate::app::object_actions::ObjectMenuItem;
 
+/// The templates file is one file in the data dir the tests of the process share, and each of these tests starts from no file
+/// (or writes one): they run one at a time.
+fn gc_lock() -> std::sync::MutexGuard<'static, ()> {
+    static TEMPLATES: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    TEMPLATES.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
 fn gc_templates_file() -> std::path::PathBuf {
     crate::platform::app_data_dir().expect("a data dir").join("code-templates.json")
 }
@@ -36,6 +43,7 @@ fn the_menu_offers_generate_code_on_tables_and_views_and_not_on_a_schema(cx: &mu
 
 #[gpui::test]
 fn the_dialog_writes_the_table_in_rust_first_and_the_selects_change_the_language_and_the_field_names(cx: &mut TestAppContext) {
+    let _templates = gc_lock();
     let (app, visual, ..) = oa_pg(cx);
     let dialog = gc_open(&app, visual, "orders");
     let first = gc_snapshot(&dialog, visual);
@@ -66,6 +74,7 @@ fn the_dialog_writes_the_table_in_rust_first_and_the_selects_change_the_language
 
 #[gpui::test]
 fn a_language_chosen_by_code_is_the_one_the_select_shows(cx: &mut TestAppContext) {
+    let _templates = gc_lock();
     let (app, visual, ..) = oa_pg(cx);
     let dialog = gc_open(&app, visual, "orders");
     visual.update(|window, app| dialog.update(app, |dialog, cx| dialog.choose_language(Language::TypeScript, window, cx)));
@@ -76,6 +85,7 @@ fn a_language_chosen_by_code_is_the_one_the_select_shows(cx: &mut TestAppContext
 
 #[gpui::test]
 fn copy_puts_the_text_on_the_clipboard_and_save_writes_it_to_the_chosen_file(cx: &mut TestAppContext) {
+    let _templates = gc_lock();
     let (app, visual, ..) = oa_pg(cx);
     let dialog = gc_open(&app, visual, "orders");
     let text = gc_snapshot(&dialog, visual).output.unwrap();
@@ -98,6 +108,7 @@ fn copy_puts_the_text_on_the_clipboard_and_save_writes_it_to_the_chosen_file(cx:
 
 #[gpui::test]
 fn an_edited_template_is_previewed_saved_with_a_version_used_next_time_and_reset(cx: &mut TestAppContext) {
+    let _templates = gc_lock();
     let (app, visual, ..) = oa_pg(cx);
     let dialog = gc_open(&app, visual, "orders");
     oa_click(visual, "gencode-edit");
@@ -148,6 +159,7 @@ fn an_edited_template_is_previewed_saved_with_a_version_used_next_time_and_reset
 
 #[gpui::test]
 fn a_templates_file_of_a_newer_version_is_left_alone_and_saving_says_why(cx: &mut TestAppContext) {
+    let _templates = gc_lock();
     let (app, visual, ..) = oa_pg(cx);
     let newer = r#"{"version": 99, "templates": {"rust": "from the future"}}"#;
     let _ = std::fs::remove_file(gc_templates_file());
