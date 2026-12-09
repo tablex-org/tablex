@@ -420,3 +420,7 @@ process_list:
     en: "This session holds no locks."
     vi: "Phiên này không giữ khoá nào."
     zh-CN: 此会话没有持有任何锁。
+  read_timed_out:
+    en: "The server did not answer in %{seconds} s; the read was cancelled."
+    vi: "Máy chủ không trả lời trong %{seconds} giây; lần đọc đã bị huỷ."
+    zh-CN: 服务器在 %{seconds} s 内没有应答；本次读取已取消。

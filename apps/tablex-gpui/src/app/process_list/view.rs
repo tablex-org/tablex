@@ -23,6 +23,8 @@ use gpui_component::IndexPath;
 use super::super::*;
 use super::engine::{blocking_tree, head_blocker, parse_version, shown, ActionKind, Head, ProcessEngine, ProcessRow, LOCK_COLUMNS};
 use super::{GateCache, CLOSED};
+use super::super::dashboard::{cancel_off_thread, Cancel};
+use super::super::stuck::{retry_button, watchdog, READ_TIMEOUT};
 use super::session::{release, with_session, ProcessSession, SessionSource, Slot};
 use crate::sql_account::catalog::{ReadError, TextRows};
 
@@ -206,6 +208,16 @@ pub(in crate::app) struct ProcessListView {
     /// The selected row, as a position in `rows`.
     selected: Option<usize>,
     session: Slot,
+    /// The cancel of the statement the read in flight runs, kept for the watchdog.
+    cancel: Cancel,
+    /// Another session for the actions (a Kill or a Cancel Query must not wait behind a read that does not return).
+    action_session: Slot,
+    /// Counts the reads given up on: the answer of an earlier one is dropped.
+    generation: u64,
+    /// One timer for the read in flight.
+    watchdog: Option<Task<()>>,
+    /// The last read was given up on (the message has a Retry).
+    timed_out: bool,
     loading: bool,
     /// A read was asked for while one was running: it follows.
     refresh_queued: bool,
@@ -276,6 +288,11 @@ impl ProcessListView {
             rows: Arc::new(Vec::new()),
             selected: None,
             session: Slot::default(),
+            cancel: Cancel::default(),
+            action_session: Slot::default(),
+            generation: 0,
+            watchdog: None,
+            timed_out: false,
             loading: false,
             refresh_queued: false,
             acting: false,
@@ -319,13 +336,16 @@ impl ProcessListView {
             return;
         }
         self.loading = true;
+        self.timed_out = false;
+        let generation = self.generation;
+        self.watchdog = Some(watchdog(cx, READ_TIMEOUT, move |this: &mut Self, cx| this.read_timed_out(generation, cx)));
         cx.notify();
-        let (slot, engine, choice) = (Arc::clone(&self.session), self.engine, self.waits_choice);
+        let (slot, cancel, engine, choice) = (Arc::clone(&self.session), Arc::clone(&self.cancel), self.engine, self.waits_choice);
         cx.spawn(async move |this, cx| {
             let work = cx.background_executor().spawn(async move {
                 smol::unblock(move || {
                     // One request on the tab's session: the list, then the lock waits. A refusal of the waits is not an error of the read.
-                    let (answer, waits) = with_session(&slot, source, |session| {
+                    let (answer, waits) = with_session(&slot, &cancel, source, |session| {
                         let answer = session.rows(engine.list)?;
                         Ok((answer, read_waits(engine, session, choice)))
                     })?;
@@ -343,16 +363,41 @@ impl ProcessListView {
                 .await
             });
             let result = work.await;
-            let _ = this.update(cx, |this, cx| this.read(result, cx));
+            let _ = this.update(cx, |this, cx| this.read(generation, result, cx));
         })
         .detach();
     }
 
-    fn read(&mut self, result: Result<Read, ReadError>, cx: &mut Context<Self>) {
+    /// The read in flight has taken too long: its statement is cancelled (off the UI thread), the session it holds is left to it,
+    /// and the tab says so, with Retry, on a new session.
+    fn read_timed_out(&mut self, generation: u64, cx: &mut Context<Self>) {
+        if generation != self.generation || !self.loading {
+            return;
+        }
+        self.generation += 1;
+        cancel_off_thread(&self.cancel);
+        self.cancel = Cancel::default();
+        release(&std::mem::take(&mut self.session));
+        self.watchdog = None;
         self.loading = false;
+        self.locks.loading = false;
+        self.refresh_queued = false;
+        self.loaded = true;
+        self.timed_out = true;
+        self.error = Some(t!("process_list.read_timed_out", seconds = READ_TIMEOUT.as_secs()).into_owned());
+        self.apply_view(cx);
+    }
+
+    fn read(&mut self, generation: u64, result: Result<Read, ReadError>, cx: &mut Context<Self>) {
+        if generation != self.generation {
+            // Given up on while it ran: what it says is dropped (its session goes with the thread that held it).
+            return;
+        }
+        self.loading = false;
+        self.watchdog = None;
         if self.disconnected {
             // A read that was running when the connection closed has just opened or kept a session: it goes too.
-            release(&self.session);
+            self.release_sessions();
             self.refresh_queued = false;
         }
         self.loaded = true;
@@ -463,13 +508,14 @@ impl ProcessListView {
         }
         let (key, target, known) = (row.key(), row.target.clone(), self.version);
         self.locks.loading = true;
-        let (slot, source) = (Arc::clone(&self.session), self.source(cx));
+        let generation = self.generation;
+        let (slot, cancel, source) = (Arc::clone(&self.session), Arc::clone(&self.cancel), self.source(cx));
         cx.notify();
         cx.spawn(async move |this, cx| {
             let work = cx.background_executor().spawn(async move {
                 smol::unblock(move || {
                     // A refusal of the lock statement is the pane's message; it does not cost the tab its session.
-                    with_session(&slot, source, |session| {
+                    with_session(&slot, &cancel, source, |session| {
                         let version = match (known, locks.version) {
                             (Some(version), _) => Ok(version),
                             (None, Some(sql)) => session.rows(sql).map(|answer| parse_version(answer.first().and_then(|row| row.first()).and_then(|cell| cell.as_deref()).unwrap_or(""))).map_err(|error| error.to_string()),
@@ -484,12 +530,15 @@ impl ProcessListView {
                 .await
             });
             let result = work.await;
-            let _ = this.update(cx, |this, cx| this.locks_read(key, result, cx));
+            let _ = this.update(cx, |this, cx| this.locks_read(generation, key, result, cx));
         })
         .detach();
     }
 
-    fn locks_read(&mut self, key: String, result: Result<Result<(u32, TextRows), String>, ReadError>, cx: &mut Context<Self>) {
+    fn locks_read(&mut self, generation: u64, key: String, result: Result<Result<(u32, TextRows), String>, ReadError>, cx: &mut Context<Self>) {
+        if generation != self.generation {
+            return;
+        }
         self.locks.loading = false;
         // The answer is of a session that is no longer the selected one: dropped (the read for the new one is queued).
         if self.selected_row().map(ProcessRow::key).as_ref() == Some(&key) {
@@ -510,7 +559,7 @@ impl ProcessListView {
             }
         }
         if self.disconnected {
-            release(&self.session);
+            self.release_sessions();
             self.locks.queued = false;
         }
         if std::mem::take(&mut self.locks.queued) {
@@ -522,10 +571,12 @@ impl ProcessListView {
     /// The connection closed: the tab lets go of its session, stops its clock and says so. What it shows stays as it was read.
     pub(in crate::app) fn connection_released(&mut self, cx: &mut Context<Self>) {
         self.disconnected = true;
+        self.watchdog = None;
+        self.timed_out = false;
         self.timer = None;
         self.paused = false;
         self.refresh_queued = false;
-        release(&self.session);
+        self.release_sessions();
         self.error = Some(CLOSED.to_owned());
         cx.notify();
     }
@@ -783,10 +834,11 @@ impl ProcessListView {
         self.acting = true;
         self.notice = None;
         cx.notify();
-        let (slot, source, statement) = (Arc::clone(&self.session), self.source(cx), pending.statement.clone());
+        // A session of its own: the action does not wait behind a read that does not return (it holds the tab's session).
+        let (slot, source, statement) = (Arc::clone(&self.action_session), self.source(cx), pending.statement.clone());
         let what = format!("{} ({})", pending.label, pending.summary);
         cx.spawn(async move |this, cx| {
-            let work = cx.background_executor().spawn(async move { smol::unblock(move || with_session(&slot, source, |session| session.run(&statement))).await });
+            let work = cx.background_executor().spawn(async move { smol::unblock(move || with_session(&slot, &Cancel::default(), source, |session| session.run(&statement))).await });
             let result = work.await;
             let _ = this.update(cx, |this, cx| this.acted(what, result, cx));
         })
@@ -800,10 +852,16 @@ impl ProcessListView {
             Err(error) => (t!("process_list.failed", what = what, error = error).into_owned(), true),
         });
         if self.disconnected {
-            release(&self.session);
+            self.release_sessions();
             return cx.notify();
         }
         self.refresh(cx);
+    }
+
+    /// Lets go of both sessions, off the UI thread.
+    fn release_sessions(&self) {
+        release(&self.session);
+        release(&self.action_session);
     }
 
     /// Reads the gate and the connection's name again when what they come from changed (settings, the connection's profile, its name).
@@ -894,7 +952,7 @@ pub(in crate::app) struct Snapshot {
 impl Drop for ProcessListView {
     /// Closing the tab ends its session (off the UI thread) and, with the task, its clock.
     fn drop(&mut self) {
-        release(&self.session);
+        self.release_sessions();
     }
 }
 
@@ -1107,11 +1165,15 @@ impl Render for ProcessListView {
                     .flex_shrink_0()
                     .px(px(12.0))
                     .py(px(6.0))
+                    .flex()
+                    .items_center()
+                    .gap(px(8.0))
                     .border_b_1()
                     .border_color(theme::border())
                     .text_size(px(11.5))
                     .text_color(theme::danger())
-                    .child(text)
+                    .child(div().min_w_0().child(text))
+                    .children(self.timed_out.then(|| retry_button(("process-list-retry", tab_id), "process-list-retry").on_click(cx.listener(|this, _, _, cx| this.refresh(cx)))))
             }))
             .children(info.map(|text| {
                 div()

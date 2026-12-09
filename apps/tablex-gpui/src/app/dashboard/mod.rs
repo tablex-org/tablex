@@ -29,6 +29,7 @@ pub(in crate::app) use engine::{Sample, Top};
 pub(in crate::app) use plot::TOOLTIP;
 #[cfg(all(test, feature = "bench"))]
 pub(in crate::app) use series::Raw;
+pub(in crate::app) use session::{cancel_off_thread, Cancel};
 use session::SessionSource;
 #[cfg(test)]
 pub(in crate::app) use session::{DashSession, Injected};

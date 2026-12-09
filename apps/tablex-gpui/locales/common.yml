@@ -16,3 +16,7 @@ common:
     en: Create
     vi: Tạo
     zh-CN: 创建
+  retry:
+    en: Retry
+    vi: Thử lại
+    zh-CN: 重试

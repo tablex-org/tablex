@@ -11,13 +11,14 @@
 
 use std::sync::{Arc, Mutex};
 
-use super::super::accounts::DriverCatalog;
+use super::super::accounts::{CancelOperation, DriverCatalog};
+use super::super::dashboard::Cancel;
 use super::super::redis_session::{node_texts, text_reply, DriverRedisSession};
 use super::super::structure_edit::apply::SessionSpec;
 use super::engine::redis_field;
 use crate::connections::ConnectionKind;
 use crate::grid_arrow::{ArrowCellReader, BinaryDisplay};
-use crate::sql_account::catalog::{CatalogSession, ReadError, TextRows};
+use crate::sql_account::catalog::{ReadError, TextRows};
 
 /// What a Process List asks of its session. The statement is what the engine of the kind says it is: SQL, a MongoDB command (a JSON
 /// document, run on `admin`), or a Redis command line.
@@ -29,13 +30,26 @@ pub(in crate::app) trait ProcessSession: Send {
 }
 
 /// MongoDB: `$currentOp` and `killOp` through the driver's raw commands, as the dashboard's `serverStatus` is.
-struct MongoProcess(DriverCatalog);
+struct MongoProcess(DriverCatalog, Cancel);
+
+/// What the tab calls when a read takes too long: keeps the cancel of the statement in flight in `cancel`.
+fn keep_cancel(cancel: &Cancel) -> impl Fn(CancelOperation) + '_ {
+    move |operation| *cancel.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(operation)
+}
+
+fn forget_cancel(cancel: &Cancel) {
+    cancel.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).take();
+}
 
 impl MongoProcess {
-    /// The reply of `command` (relaxed JSON: plain numbers), an error in the server's own words when it answers `ok: 0`.
+    /// The reply of `command` (relaxed JSON: plain numbers), an error in the server's own words when it answers `ok: 0`. A read can be
+    /// cancelled through the tab's [`Cancel`].
     fn command(&mut self, command: &str, read_only: bool) -> Result<serde_json::Value, ReadError> {
         let command: serde_json::Value = serde_json::from_str(command).map_err(|error| ReadError::Malformed(error.to_string()))?;
-        let reply = crate::cell_value::relaxed_ejson(&self.0.mongo_admin_command(command, read_only, None)?);
+        let started = keep_cancel(&self.1);
+        let reply = self.0.mongo_admin_command(command, read_only, read_only.then_some(&started as &dyn Fn(CancelOperation)));
+        forget_cancel(&self.1);
+        let reply = crate::cell_value::relaxed_ejson(&reply?);
         match reply["ok"].as_f64() {
             Some(ok) if ok != 0.0 => Ok(reply),
             Some(_) => Err(ReadError::from_server(reply["errmsg"].as_str().unwrap_or("the server refused the command").to_owned())),
@@ -124,13 +138,22 @@ fn too_old_for_clients(error: ReadError) -> ReadError {
     if error.to_string().contains("Redis command blocked") { ReadError::Failed(t!("process_list.redis_driver_too_old").into_owned()) } else { error }
 }
 
-impl ProcessSession for DriverCatalog {
+/// SQL: the reads tell the tab how to cancel them; the actions (a `KILL`) are quick and never wait on a lock of their own.
+struct SqlProcess(DriverCatalog, Cancel);
+
+impl ProcessSession for SqlProcess {
     fn rows(&mut self, sql: &str) -> Result<TextRows, ReadError> {
-        CatalogSession::rows(self, sql)
+        let started = |operation: CancelOperation| -> Result<(), ReadError> {
+            keep_cancel(&self.1)(operation);
+            Ok(())
+        };
+        let rows = self.0.rows_with(sql, Some(&started));
+        forget_cancel(&self.1);
+        rows
     }
 
     fn run(&mut self, sql: &str) -> Result<(), ReadError> {
-        DriverCatalog::run(self, sql)
+        DriverCatalog::run(&mut self.0, sql)
     }
 }
 
@@ -147,11 +170,11 @@ pub(in crate::app) enum SessionSource {
 }
 
 impl SessionSource {
-    fn open(self) -> Result<Box<dyn ProcessSession>, ReadError> {
+    fn open(self, cancel: &Cancel) -> Result<Box<dyn ProcessSession>, ReadError> {
         match self {
             Self::Driver(spec, ConnectionKind::Redis) => Ok(Box::new(RedisProcess { redis: DriverRedisSession(DriverCatalog::open(*spec)?), own: None })),
-            Self::Driver(spec, ConnectionKind::Mongodb) => Ok(Box::new(MongoProcess(DriverCatalog::open(*spec)?))),
-            Self::Driver(spec, _) => Ok(Box::new(DriverCatalog::open(*spec)?)),
+            Self::Driver(spec, ConnectionKind::Mongodb) => Ok(Box::new(MongoProcess(DriverCatalog::open(*spec)?, Arc::clone(cancel)))),
+            Self::Driver(spec, _) => Ok(Box::new(SqlProcess(DriverCatalog::open(*spec)?, Arc::clone(cancel)))),
             #[cfg(test)]
             Self::Injected(make) => Ok(make()),
         }
@@ -165,12 +188,13 @@ pub(in crate::app) type Slot = Arc<Mutex<Option<Box<dyn ProcessSession>>>>;
 /// drops the session, so the next one starts from a new connection.
 pub(in crate::app) fn with_session<T>(
     slot: &Slot,
+    cancel: &Cancel,
     source: Result<SessionSource, String>,
     work: impl FnOnce(&mut dyn ProcessSession) -> Result<T, ReadError>,
 ) -> Result<T, ReadError> {
     let mut guard = slot.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     if guard.is_none() {
-        *guard = Some(source.map_err(ReadError::Failed)?.open()?);
+        *guard = Some(source.map_err(ReadError::Failed)?.open(cancel)?);
     }
     let session = guard.as_mut().expect("opened above");
     let result = work(&mut **session);

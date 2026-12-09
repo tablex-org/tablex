@@ -29,6 +29,8 @@ struct PlServer {
     fail_on: Vec<(String, String)>,
     /// The other statements, in order of arrival (waits, version and locks).
     other_sql: Vec<String>,
+    /// A read waits (a server that does not answer) until the test lets it go.
+    hold: bool,
 }
 
 type PlState = std::sync::Arc<std::sync::Mutex<PlServer>>;
@@ -37,6 +39,9 @@ struct PlSession(PlState);
 
 impl ProcessSession for PlSession {
     fn rows(&mut self, sql: &str) -> Result<TextRows, ReadError> {
+        while self.0.lock().unwrap().hold {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
         let mut state = self.0.lock().unwrap();
         let is_locks = sql.starts_with("SELECT l.locktype") || sql.starts_with("SELECT l.LOCK_TYPE") || sql.starts_with("SELECT l.lock_type") || sql.contains("sys.dm_tran_locks");
         let is_version = sql.contains("server_version_num") || sql.contains("@@version");
@@ -452,6 +457,37 @@ fn cancel_and_kill_go_through_the_confirmation_with_the_exact_sql_shown_and_sent
     rig.click("process-confirm-run");
     rig.wait_ran(2);
     assert_eq!(rig.ran(), ["SELECT pg_cancel_backend(101)", "SELECT pg_terminate_backend(104)"]);
+}
+
+#[gpui::test]
+fn a_read_that_does_not_return_is_given_up_on_with_a_retry_and_kill_does_not_wait_behind_it(cx: &mut TestAppContext) {
+    let mut rig = pl_pg_rig(cx);
+    rig.open_pg();
+    rig.select_key("104");
+    // The server stops answering the list; the clock reads it again.
+    rig.server.lock().unwrap().hold = true;
+    rig.click("process-list-refresh");
+    assert!(rig.snapshot().loading);
+    // Kill Session goes through a session of its own, though the tab's is held by the read.
+    rig.click("process-list-kill");
+    rig.click("process-confirm-run");
+    let server = rig.server.clone();
+    wait_until(rig.visual, "the kill to run", |_| !server.lock().unwrap().ran.is_empty());
+    assert_eq!(rig.ran(), ["SELECT pg_terminate_backend(104)"]);
+    assert!(rig.snapshot().loading, "the read is still waiting");
+    // The watchdog gives up on the read: the message, the Retry, and nothing is loading.
+    rig.visual.cx.executor().advance_clock(std::time::Duration::from_secs(11));
+    settle(rig.visual);
+    let snapshot = rig.snapshot();
+    assert!(!snapshot.loading && snapshot.error.as_deref().is_some_and(|text| text.contains("did not answer")), "{snapshot:?}");
+    assert!(rig.visual.debug_bounds("process-list-retry").is_some(), "the message has a Retry");
+    // The server answers again: Retry reads on a new session, and the late answer of the old read changes nothing.
+    rig.server.lock().unwrap().hold = false;
+    rig.click("process-list-retry");
+    rig.wait_idle();
+    let snapshot = rig.snapshot();
+    assert!(snapshot.error.is_none() && snapshot.total == 4, "{snapshot:?}");
+    assert!(rig.visual.debug_bounds("process-list-retry").is_none());
 }
 
 #[gpui::test]

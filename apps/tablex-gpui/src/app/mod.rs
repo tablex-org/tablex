@@ -155,6 +155,7 @@ mod sql_editor;
 mod text_tools;
 mod sql_image;
 mod structure_edit;
+mod stuck;
 mod virtual_keys;
 mod tab_bar;
 mod partitions;
