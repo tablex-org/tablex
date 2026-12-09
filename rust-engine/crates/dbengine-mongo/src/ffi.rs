@@ -467,6 +467,9 @@ unsafe fn open_query_unguarded(
             result.total_count.saturating_sub(skip).min(limit)
         });
     }
+    // The page is built (columns, raw bytes) before the session lock is taken: for wide documents
+    // that takes seconds, and every connection of the driver waits for the lock.
+    let prepared = crate::pages::BsonPageCache::prepare_page(&result.documents);
     let Some(mtx) = SESSION.get() else {
         return error_envelope("query.not_connected", "session not initialized");
     };
@@ -475,18 +478,20 @@ unsafe fn open_query_unguarded(
         return error_envelope("query.stale", "connection changed during query");
     }
     let page = match replacement_page_id {
-        Some(replacement_page_id) => session.pages.insert_replacement_for_connection(
+        Some(replacement_page_id) => session.pages.insert_prepared_replacement_for_connection(
             connection_id,
             replacement_page_id,
             request.operation_id,
             result.documents,
+            prepared,
             Some(result.total_count),
             result.total_is_exact,
         ),
-        None => session.pages.insert_for_connection(
+        None => session.pages.insert_prepared_for_connection(
             connection_id,
             request.operation_id,
             result.documents,
+            prepared,
             Some(result.total_count),
             result.total_is_exact,
         ),
@@ -514,6 +519,7 @@ fn list_indexes_page(connection_id: u64, request: &QueryRequest) -> *mut c_char 
         Err(error) => return error_envelope("query.failed", &crate::admin::redact(&error)),
     };
     let total = documents.len() as u64;
+    let prepared = crate::pages::BsonPageCache::prepare_page(&documents);
     let Some(mtx) = SESSION.get() else {
         return error_envelope("query.not_connected", "session not initialized");
     };
@@ -521,10 +527,11 @@ fn list_indexes_page(connection_id: u64, request: &QueryRequest) -> *mut c_char 
     if session.revisions.get(&connection_id).copied() != Some(revision) {
         return error_envelope("query.stale", "connection changed during query");
     }
-    let Some(page) = session.pages.insert_for_connection(
+    let Some(page) = session.pages.insert_prepared_for_connection(
         connection_id,
         request.operation_id,
         documents,
+        prepared,
         Some(total),
         true,
     ) else {
@@ -995,6 +1002,7 @@ fn aggregate_page(connection_id: u64, request: &QueryRequest) -> *mut c_char {
             return error_envelope("query.failed", &crate::admin::redact(&message))
         }
     };
+    let prepared = crate::pages::BsonPageCache::prepare_page(&output.documents);
     let Some(mtx) = SESSION.get() else {
         return error_envelope("query.not_connected", "session not initialized");
     };
@@ -1003,18 +1011,20 @@ fn aggregate_page(connection_id: u64, request: &QueryRequest) -> *mut c_char {
         return error_envelope("query.stale", "connection changed during query");
     }
     let page = match replacement_page_id {
-        Some(replacement_page_id) => session.pages.insert_replacement_for_connection(
+        Some(replacement_page_id) => session.pages.insert_prepared_replacement_for_connection(
             connection_id,
             replacement_page_id,
             request.operation_id,
             output.documents,
+            prepared,
             Some(output.total_count),
             output.total_is_exact,
         ),
-        None => session.pages.insert_for_connection(
+        None => session.pages.insert_prepared_for_connection(
             connection_id,
             request.operation_id,
             output.documents,
+            prepared,
             Some(output.total_count),
             output.total_is_exact,
         ),
@@ -1398,6 +1408,100 @@ mod tests {
         let json = serde_json::from_str(unsafe { CStr::from_ptr(response) }.to_str().unwrap()).unwrap();
         unsafe { dbengine_free_string(response) };
         (json, listed.load(Ordering::Relaxed))
+    }
+
+    /// A backend that answers a find with wide documents (every one has its own field names, as a
+    /// collection of dynamic keys has): the page the driver builds from them takes a while.
+    struct WideDocuments {
+        found: std::sync::mpsc::Sender<()>,
+    }
+
+    impl MongoBackend for WideDocuments {
+        fn list_database_names(&self) -> Result<Vec<String>, String> {
+            Ok(vec!["fixture_db".into()])
+        }
+        fn create_database(&self, _name: &str) -> Result<(), crate::driver::CreateDatabaseError> {
+            Err(crate::driver::CreateDatabaseError::Rejected("unused".into()))
+        }
+        fn list_collection_names(&self, _database: &str) -> Result<Vec<String>, String> {
+            Err("unused".into())
+        }
+        fn find_documents(
+            &self, _database: &str, _collection: &str, _filter: bson::Document, _sort: bson::Document,
+            _projection: Option<bson::Document>, _offset: u64, _limit: u64,
+        ) -> Result<FindDocuments, String> {
+            let documents = (0..200)
+                .map(|document| {
+                    let mut wide = Document::new();
+                    for field in 0..200 {
+                        wide.insert(format!("k{document}_{field}"), field);
+                    }
+                    wide
+                })
+                .collect();
+            let _ = self.found.send(());
+            Ok(FindDocuments { documents, total_count: 200, total_is_exact: true })
+        }
+        fn insert_document(&self, _database: &str, _collection: &str, _document: bson::Document) -> Result<u64, String> {
+            Err("unused".into())
+        }
+        fn update_document(
+            &self, _database: &str, _collection: &str, _filter: bson::Document, _update: bson::Document,
+        ) -> Result<u64, String> {
+            Err("unused".into())
+        }
+        fn delete_document(&self, _database: &str, _collection: &str, _filter: bson::Document) -> Result<u64, String> {
+            Err("unused".into())
+        }
+    }
+
+    /// Building the result page of one connection (CPU work that takes seconds for wide documents)
+    /// must not hold the session lock every other connection's calls start with.
+    #[test]
+    fn building_a_wide_page_does_not_hold_up_another_connection() {
+        let _serial = test_serial();
+        let init = dbengine_init();
+        unsafe { dbengine_free_string(init) };
+        let wide_id = NEXT_TEST_CONNECTION_ID.fetch_add(1, Ordering::Relaxed);
+        let other_id = NEXT_TEST_CONNECTION_ID.fetch_add(1, Ordering::Relaxed);
+        let _cleanup = TestConnectionCleanup([wide_id, other_id]);
+        let (found, found_rx) = std::sync::mpsc::channel();
+        let other_listed = Arc::new(AtomicU64::new(0));
+        {
+            let mut session = SESSION.get().unwrap().lock().unwrap();
+            session.drivers.insert(wide_id, Arc::new(MongoDriver::from_backend(Box::new(WideDocuments { found }))));
+            session.revisions.insert(wide_id, 0);
+            let backend = ChangingListing { connection_id: other_id, changes: AtomicU64::new(0), listed: other_listed.clone() };
+            session.drivers.insert(other_id, Arc::new(MongoDriver::from_backend(Box::new(backend))));
+            session.revisions.insert(other_id, 0);
+        }
+        let wide = std::thread::spawn(move || {
+            let request = CString::new(serde_json::json!({
+                "kind": "mongo_find", "operation_id": 7, "database": "fixture_db", "object": "wide",
+                "offset": 0, "limit": 200, "payload": {"filter": "{}", "sort": "", "project": ""}
+            }).to_string()).unwrap();
+            let response = unsafe { dbengine_open_query(wide_id, request.as_ptr()) };
+            let json: serde_json::Value = serde_json::from_str(unsafe { CStr::from_ptr(response) }.to_str().unwrap()).unwrap();
+            unsafe { dbengine_free_string(response) };
+            (std::time::Instant::now(), json)
+        });
+        // The documents are in: the page is being built now.
+        found_rx.recv_timeout(std::time::Duration::from_secs(30)).expect("the find ran");
+        let building_since = std::time::Instant::now();
+        let request = CString::new(r#"{"parent":null,"database":null,"cursor":null,"limit":100}"#).unwrap();
+        let response = unsafe { dbengine_list_nav_nodes(other_id, request.as_ptr()) };
+        let listed: serde_json::Value = serde_json::from_str(unsafe { CStr::from_ptr(response) }.to_str().unwrap()).unwrap();
+        unsafe { dbengine_free_string(response) };
+        let listing_took = building_since.elapsed();
+        assert_eq!(listed["ok"], true, "{listed}");
+        let (built_at, built) = wide.join().unwrap();
+        assert_eq!(built["ok"], true, "{built}");
+        assert_eq!(built["value"]["row_count"], 200);
+        let building_took = built_at.duration_since(building_since);
+        assert!(
+            listing_took * 4 < building_took,
+            "the other connection's call took {listing_took:?} of the {building_took:?} the wide page took to build"
+        );
     }
 
     #[test]

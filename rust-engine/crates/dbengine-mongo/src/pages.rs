@@ -25,6 +25,9 @@ pub(crate) struct BsonPageCache {
     logical_bytes: usize,
 }
 
+/// What [`BsonPageCache::prepare_page`] builds for a result: columns, raw bytes, slices, size.
+pub(crate) type PreparedPage = (Vec<PageColumn>, Vec<u8>, Vec<CPageSlice>, usize);
+
 pub(crate) const MAX_PAGE_BYTES: usize = 64 * 1024 * 1024;
 
 struct BsonPage {
@@ -143,6 +146,7 @@ impl BsonPageCache {
         }
     }
 
+    #[cfg(test)]
     pub(crate) fn insert(
         &mut self,
         operation_id: OperationId,
@@ -153,6 +157,7 @@ impl BsonPageCache {
         self.insert_for_connection(0, operation_id, documents, total_count, total_is_exact)
     }
 
+    #[cfg(test)]
     pub(crate) fn insert_for_connection(
         &mut self,
         connection_id: u64,
@@ -161,7 +166,27 @@ impl BsonPageCache {
         total_count: Option<u64>,
         total_is_exact: bool,
     ) -> Option<QueryPage> {
-        let (columns, raw_data, raw_slices, bytes) = Self::prepare_page(&documents);
+        let prepared = Self::prepare_page(&documents);
+        self.insert_prepared_for_connection(
+            connection_id,
+            operation_id,
+            documents,
+            prepared,
+            total_count,
+            total_is_exact,
+        )
+    }
+
+    /// [`Self::prepare_page`] already done (outside the lock the cache sits behind).
+    pub(crate) fn insert_prepared_for_connection(
+        &mut self,
+        connection_id: u64,
+        operation_id: OperationId,
+        documents: Vec<Document>,
+        (columns, raw_data, raw_slices, bytes): PreparedPage,
+        total_count: Option<u64>,
+        total_is_exact: bool,
+    ) -> Option<QueryPage> {
         if self.logical_bytes.saturating_add(bytes) > self.max_bytes {
             return None;
         }
@@ -181,6 +206,7 @@ impl BsonPageCache {
         Some(page)
     }
 
+    #[cfg(test)]
     pub(crate) fn insert_replacement_for_connection(
         &mut self,
         connection_id: u64,
@@ -190,11 +216,35 @@ impl BsonPageCache {
         total_count: Option<u64>,
         total_is_exact: bool,
     ) -> Option<QueryPage> {
+        let prepared = Self::prepare_page(&documents);
+        self.insert_prepared_replacement_for_connection(
+            connection_id,
+            replacement_page_id,
+            operation_id,
+            documents,
+            prepared,
+            total_count,
+            total_is_exact,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)] // the pieces of one prepared replacement page
+    pub(crate) fn insert_prepared_replacement_for_connection(
+        &mut self,
+        connection_id: u64,
+        replacement_page_id: u64,
+        operation_id: OperationId,
+        documents: Vec<Document>,
+        prepared: PreparedPage,
+        total_count: Option<u64>,
+        total_is_exact: bool,
+    ) -> Option<QueryPage> {
         let Some(old_page) = self.pages.get(&replacement_page_id) else {
-            return self.insert_for_connection(
+            return self.insert_prepared_for_connection(
                 connection_id,
                 operation_id,
                 documents,
+                prepared,
                 total_count,
                 total_is_exact,
             );
@@ -207,7 +257,7 @@ impl BsonPageCache {
         }
 
         let old_bytes = old_page.bytes;
-        let (columns, raw_data, raw_slices, bytes) = Self::prepare_page(&documents);
+        let (columns, raw_data, raw_slices, bytes) = prepared;
         let logical_bytes = self
             .logical_bytes
             .saturating_sub(old_bytes)
@@ -232,14 +282,15 @@ impl BsonPageCache {
         Some(page)
     }
 
-    fn prepare_page(documents: &[Document]) -> (Vec<PageColumn>, Vec<u8>, Vec<CPageSlice>, usize) {
+    /// The CPU work of a page (its columns, raw bytes and size): the caller does it before it
+    /// takes the lock the cache sits behind, because for wide documents it takes seconds.
+    pub(crate) fn prepare_page(documents: &[Document]) -> PreparedPage {
         let columns = union_columns(documents);
         let document_bytes = document_bytes(documents);
         let (raw_data, raw_slices) = encode_raw_documents(documents);
         let bytes = document_bytes.saturating_add(raw_data.len());
         (columns, raw_data, raw_slices, bytes)
     }
-
     #[allow(clippy::too_many_arguments)] // the pieces of one prepared page, built once by the caller
     fn insert_prepared(
         &mut self,
