@@ -46,7 +46,8 @@ fn the_filters_column_list_shows_comments_and_searches_them(cx: &mut TestAppCont
     // The comment is searched too: typing a word of it finds the column.
     visual.simulate_input("lifecycle");
     settle(visual);
-    visual.simulate_keystrokes("down enter");
+    // The first match is the highlighted row; the typed text, as a name to use, is the one under it.
+    visual.simulate_keystrokes("enter");
     settle(visual);
     let rules = filter_tab(&app, visual).table_filter.rules;
     assert_eq!(rules[0].column, "status", "found by its comment");
@@ -55,10 +56,10 @@ fn the_filters_column_list_shows_comments_and_searches_them(cx: &mut TestAppCont
 #[test]
 fn a_filter_column_matches_by_name_or_comment() {
     use gpui_component::select::SelectItem as _;
-    let choice = results::sql_filter::ColumnChoice::new("status", Some("Lifecycle state"), true);
+    let choice = results::column_pick::ColumnChoice::new("status", Some("Lifecycle state"), true);
     assert_eq!(choice.title().as_ref(), "status");
     assert_eq!(choice.value(), "status");
     assert!(choice.matches("STAT") && choice.matches("lifecycle") && !choice.matches("price"));
-    let plain = results::sql_filter::ColumnChoice::new("id", None, true);
+    let plain = results::column_pick::ColumnChoice::new("id", None, true);
     assert!(plain.matches("id") && !plain.matches("lifecycle"));
 }

@@ -327,7 +327,6 @@ pub enum MongoFilterConjunction {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MongoFilterMenu {
-    Field(u64),
     Mode(u64),
     ValueType(u64),
     Conjunction(u64),
@@ -1508,8 +1507,8 @@ mod tests {
     fn filter_menu_toggle_is_exclusive_and_can_close() {
         let mut state = MongoResultState::new();
 
-        state.toggle_filter_menu(MongoFilterMenu::Field(1));
-        assert_eq!(state.filter_menu, Some(MongoFilterMenu::Field(1)));
+        state.toggle_filter_menu(MongoFilterMenu::ValueType(1));
+        assert_eq!(state.filter_menu, Some(MongoFilterMenu::ValueType(1)));
 
         state.toggle_filter_menu(MongoFilterMenu::Mode(1));
         assert_eq!(state.filter_menu, Some(MongoFilterMenu::Mode(1)));

@@ -769,6 +769,7 @@ impl AppRoot {
         self.mongo_ui
             .filter_value_editors
             .remove(&(tab_id, rule_id));
+        self.mongo_ui.filter_field_picks.remove(&(tab_id, rule_id));
         self.notify_tab(tab_id, cx);
     }
 
@@ -794,6 +795,9 @@ impl AppRoot {
         self.mongo_ui
             .filter_value_editors
             .retain(|(editor_tab_id, _), _| *editor_tab_id != tab_id);
+        self.mongo_ui
+            .filter_field_picks
+            .retain(|(pick_tab_id, _), _| *pick_tab_id != tab_id);
     }
 }
 

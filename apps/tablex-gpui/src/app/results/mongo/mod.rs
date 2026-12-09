@@ -545,6 +545,8 @@ pub(in crate::app) struct MongoUiState {
     pub(in crate::app) expanded_sort_editors: HashMap<u64, gpui::Entity<EditorState>>,
     pub(in crate::app) filter_field_editors: HashMap<(u64, u64), gpui::Entity<InputState>>,
     pub(in crate::app) filter_value_editors: HashMap<(u64, u64), gpui::Entity<InputState>>,
+    /// The field pickers of the filter builder's rules.
+    pub(in crate::app) filter_field_picks: HashMap<(u64, u64), popovers::FieldPick>,
 }
 
 /// Mongo toolbar / document-view state one tab's `TabView` owns.

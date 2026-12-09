@@ -553,6 +553,9 @@ impl AppRoot {
         self.mongo_ui
             .filter_value_editors
             .retain(|(editor_tab_id, _), _| *editor_tab_id != tab_id);
+        self.mongo_ui
+            .filter_field_picks
+            .retain(|(pick_tab_id, _), _| *pick_tab_id != tab_id);
     }
 
     pub(super) fn confirm_close_tab(

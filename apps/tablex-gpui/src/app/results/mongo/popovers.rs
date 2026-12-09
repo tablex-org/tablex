@@ -1,4 +1,53 @@
 use super::super::super::*;
+use super::super::column_pick::{new_column_pick, set_column_pick, ColumnChoice, ColumnPick, ColumnPickEvent};
+use gpui_component::combobox::Combobox;
+
+/// The field picker of one filter rule, and the names it lists.
+pub(in crate::app) struct FieldPick {
+    pub(in crate::app) pick: ColumnPick,
+    names: Vec<String>,
+}
+
+impl AppRoot {
+    /// The field picker of rule `rule_id`: the known fields and the rule's own (a typed path is no known
+    /// field). Built on first use; its list is renewed only when the names changed.
+    fn mongo_filter_field_pick(
+        &mut self,
+        tab_id: u64,
+        rule_id: u64,
+        field: &str,
+        columns: &[String],
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> ColumnPick {
+        let mut names = columns.to_vec();
+        if !field.is_empty() && !names.iter().any(|name| name == field) {
+            names.push(field.to_owned());
+        }
+        let choices = |names: &[String]| names.iter().map(|name| ColumnChoice::new(name, None, false)).collect::<Vec<_>>();
+        if let Some(entry) = self.mongo_ui.filter_field_picks.get_mut(&(tab_id, rule_id)) {
+            if entry.names != names {
+                set_column_pick(&entry.pick, choices(&names), field, window, cx);
+                entry.names = names;
+            } else if entry.pick.read(cx).selected_value().as_deref().unwrap_or_default() != field {
+                let field = field.to_owned();
+                entry.pick.update(cx, |state, cx| state.set_selected_values(&[field], window, cx));
+            }
+            return entry.pick.clone();
+        }
+        let pick = new_column_pick(choices(&names), field, window, cx);
+        cx.subscribe_in(&pick, window, move |this: &mut Self, _, event: &ColumnPickEvent, window, cx| {
+            if let ColumnPickEvent::Change(picked) = event {
+                if let Some(name) = picked.first().cloned() {
+                    this.select_mongo_filter_field(tab_id, rule_id, name, window, cx);
+                }
+            }
+        })
+        .detach();
+        self.mongo_ui.filter_field_picks.insert((tab_id, rule_id), FieldPick { pick: pick.clone(), names });
+        pick
+    }
+}
 
 impl AppRoot {
     #[allow(clippy::too_many_arguments)] // each parameter is one input of the operation; a parameter struct would only rename the list
@@ -137,47 +186,17 @@ impl AppRoot {
         &self,
         tab_id: u64,
         target: crate::mongo_result::MongoFilterMenu,
-        columns: &[String],
         rule: &crate::mongo_result::MongoFilterRule,
         trigger: Button,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let rule_id = match target {
-            crate::mongo_result::MongoFilterMenu::Field(rule_id)
-            | crate::mongo_result::MongoFilterMenu::Mode(rule_id)
+            crate::mongo_result::MongoFilterMenu::Mode(rule_id)
             | crate::mongo_result::MongoFilterMenu::ValueType(rule_id)
             | crate::mongo_result::MongoFilterMenu::Conjunction(rule_id) => rule_id,
         };
         let root = cx.entity().downgrade();
         match target {
-            crate::mongo_result::MongoFilterMenu::Field(_) => {
-                let selected = rule.field.clone();
-                let columns = columns.to_vec();
-                trigger
-                    .dropdown_menu(move |mut menu, _, _| {
-                        for column in &columns {
-                            let option = column.clone();
-                            let root = root.clone();
-                            menu = menu.item(
-                                PopupMenuItem::new(column.clone())
-                                    .checked(*column == selected)
-                                    .on_click(move |_, window, app| {
-                                        let _ = root.update(app, |this, cx| {
-                                            this.select_mongo_filter_field(
-                                                tab_id,
-                                                rule_id,
-                                                option.clone(),
-                                                window,
-                                                cx,
-                                            );
-                                        });
-                                    }),
-                            );
-                        }
-                        menu.max_w(px(220.0)).max_h(px(240.0)).scrollable(true)
-                    })
-                    .into_any_element()
-            }
             crate::mongo_result::MongoFilterMenu::Mode(_) => {
                 let selected = rule.mode;
                 trigger
@@ -304,12 +323,7 @@ impl AppRoot {
             let value_editor = mode
                 .needs_value()
                 .then(|| self.mongo_filter_rule_editor(tab_id, rule_id, value, false, window, cx));
-            let field_button = mongo_filter_dropdown_button(
-                mongo_filter_element_id("mongo-filter-fields", tab_id, rule_id),
-                field.clone(),
-                px(104.0),
-                format!("mongo-filter-field-label-{rule_id}"),
-            );
+            let field_pick = self.mongo_filter_field_pick(tab_id, rule_id, &field, &columns, window, cx);
             let mode_button = mongo_filter_dropdown_button(
                 mongo_filter_element_id("mongo-filter-mode", tab_id, rule_id),
                 mongo_filter_mode_label(mode),
@@ -345,7 +359,6 @@ impl AppRoot {
                         .child(self.render_mongo_filter_menu(
                             tab_id,
                             target,
-                            &columns,
                             rule,
                             conjunction_button,
                             cx,
@@ -371,14 +384,20 @@ impl AppRoot {
                 .child(
                     div()
                         .debug_selector(|| format!("mongo-filter-field-control-{rule_id}"))
-                        .child(self.render_mongo_filter_menu(
-                            tab_id,
-                            crate::mongo_result::MongoFilterMenu::Field(rule_id),
-                            &columns,
-                            rule,
-                            field_button,
-                            cx,
-                        )),
+                        .w(px(104.0))
+                        .h(px(32.0))
+                        // Searchable, and offers what was typed: a nested path (`a.b`) or a field the sample lacks.
+                        // As tall as the mode and type buttons and the value input beside it.
+                        .child(
+                            <Combobox<_> as Styled>::h(
+                                Combobox::new(&field_pick)
+                                    .with_size(gpui_component::Size::XSmall)
+                                    .placeholder(t!("grid.column"))
+                                    .search_placeholder(t!("grid.search_columns"))
+                                    .menu_width(px(240.0)),
+                                px(32.0),
+                            ),
+                        ),
                 )
                 .child(
                     div()
@@ -386,7 +405,6 @@ impl AppRoot {
                         .child(self.render_mongo_filter_menu(
                             tab_id,
                             crate::mongo_result::MongoFilterMenu::Mode(rule_id),
-                            &columns,
                             rule,
                             mode_button,
                             cx,
@@ -398,7 +416,6 @@ impl AppRoot {
                         .child(self.render_mongo_filter_menu(
                             tab_id,
                             crate::mongo_result::MongoFilterMenu::ValueType(rule_id),
-                            &columns,
                             rule,
                             type_button,
                             cx,
@@ -494,14 +511,20 @@ impl AppRoot {
             // inside it that does not use the key (the action).
             .track_focus(&focus)
             .key_context("MongoFilterBuilder")
+            // A field list that is open takes the key first (it closes), the builder closes on the next one.
             .on_key_down(cx.listener(move |this, event: &gpui::KeyDownEvent, window, cx| {
-                if event.keystroke.key == "escape" {
+                if event.keystroke.key == "escape" && !gpui_component::GlobalState::is_in_deferred_context(cx) {
                     this.close_mongo_filter_builder(tab_id, window, cx);
                     cx.stop_propagation();
                 }
             }))
             .on_action(cx.listener(move |this, _: &gpui_component::input::Escape, window, cx| {
-                this.close_mongo_filter_builder(tab_id, window, cx);
+                if gpui_component::GlobalState::is_in_deferred_context(cx) {
+                    // The key goes on to the list (its Cancel is the next binding): an action stops here otherwise.
+                    cx.propagate();
+                } else {
+                    this.close_mongo_filter_builder(tab_id, window, cx);
+                }
             }))
             .w(px(468.0))
             .p(px(12.0))

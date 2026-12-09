@@ -1306,6 +1306,7 @@ mod tests {
         include!("tests/mongo_document_edit_capture.rs");
         include!("tests/cell_detail_capture.rs");
         include!("tests/find_data_capture.rs");
+        include!("tests/filter_inputs_capture.rs");
         include!("tests/query_history_capture.rs");
         include!("tests/affected_preview_capture.rs");
         include!("tests/approval_dialog_capture.rs");

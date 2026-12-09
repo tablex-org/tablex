@@ -525,7 +525,7 @@ fn restored_filter_rules_reopen_with_their_values(cx: &mut TestAppContext) {
     app.read_with(visual, |this, cx| {
         let tab = this.workspace.active_tab().unwrap();
         let editors = this.sql_table_ui.filter.editors_for_test(tab.id, 2).expect("rule 2 editors");
-        assert_eq!(editors.0.read(cx).selected_value().map(String::as_str), Some("id"));
+        assert_eq!(editors.0.read(cx).selected_value().as_deref(), Some("id"));
         assert_eq!(editors.1.read(cx).selected_value().map(String::as_str), Some(">"));
         assert_eq!(editors.2.read(cx).value().as_ref(), "100");
     });
@@ -612,4 +612,90 @@ fn select_options_clicked_outside_the_panel_apply_without_closing_or_clicking_th
     assert!(visual.debug_bounds("sql-filter-panel").is_none(), "trigger click closes the popover");
     assert!(visual.debug_bounds("sql-filter-overlay").is_none(), "backdrop is removed with it");
     assert_eq!(app.read_with(visual, |this, _| this.av().grid_ui.selection.borrow().range), selection_before);
+}
+
+/// The column picker of the builder: open, see the columns, type to filter, pick one, type a name the
+/// result lacks and commit it, reopen on the pick. Escape and a click outside close only the list.
+#[gpui::test]
+fn the_column_picker_filters_what_is_typed_offers_a_typed_name_and_reopens_on_the_pick(cx: &mut TestAppContext) {
+    cx.dispatcher.allow_parking();
+    let (app, visual, tab) = sql_table_app(cx);
+    open_filter_popover(visual);
+    let columns: Vec<String> = app.read_with(visual, |this, _| {
+        let grid = this.grid(tab);
+        (0..grid.column_count()).filter_map(|column| grid.column_name(column).map(str::to_string)).collect()
+    });
+    let rows = |visual: &mut gpui::VisualTestContext| {
+        open_menu_pitch(visual, "sql-filter-column-1", 240.0, true, SELECT_ITEM_PITCH).map(|menu| menu.rows)
+    };
+    let rule_column = |app: &gpui::Entity<AppRoot>, visual: &mut gpui::VisualTestContext| {
+        filter_tab(app, visual).table_filter.rules[0].column.clone()
+    };
+    let shown = |app: &gpui::Entity<AppRoot>, visual: &mut gpui::VisualTestContext| {
+        let tab = filter_tab(app, visual);
+        app.read_with(visual, |this, cx| {
+            this.sql_table_ui.filter.editors_for_test(tab.id, 1).unwrap().0.read(cx).selected_value()
+        })
+    };
+
+    // Opens on every column, the first picked.
+    click_selector(visual, "sql-filter-column-1");
+    assert_eq!(rows(visual), Some(columns.len()), "every column is listed");
+    assert!(visual.debug_bounds("column-pick-typed").is_none(), "no typed name before anything is typed");
+
+    // Typing narrows the list (the tail of the last column's name is no prefix of anything) and offers it as typed.
+    let last = columns.last().unwrap().clone();
+    visual.simulate_input(&last[1..]);
+    settle(visual);
+    assert_eq!(rows(visual), Some(2), "the match, then the typed text as a name to use");
+    assert!(visual.debug_bounds("column-pick-typed").is_some());
+    // A click on the match picks it and closes the list.
+    click_select_option(visual, "sql-filter-column-1", 48.7, 0);
+    assert_eq!(rule_column(&app, visual), last);
+    assert_eq!(rows(visual), None, "picking closes the list");
+    assert_eq!(shown(&app, visual).as_deref(), Some(last.as_str()));
+
+    // Reopened: the query is gone, every column is back and the pick is the selected one.
+    click_selector(visual, "sql-filter-column-1");
+    assert_eq!(rows(visual), Some(columns.len()), "the search box starts empty");
+    // Escape closes the list and leaves the builder and the pick as they were.
+    visual.simulate_keystrokes("escape");
+    settle(visual);
+    assert_eq!(rows(visual), None);
+    assert!(visual.debug_bounds("sql-filter-panel").is_some(), "Escape closed only the list");
+    assert_eq!(rule_column(&app, visual), last);
+
+    // A name the result does not have: typed, then Enter on the row that offers it.
+    click_selector(visual, "sql-filter-column-1");
+    visual.simulate_input("orders.total");
+    settle(visual);
+    assert_eq!(rows(visual), Some(1), "no column matches: only the typed name is offered");
+    visual.simulate_keystrokes("enter");
+    settle(visual);
+    assert_eq!(rule_column(&app, visual), "orders.total");
+    assert_eq!(shown(&app, visual).as_deref(), Some("orders.total"), "the trigger shows what was typed");
+    assert!(visual.debug_bounds("sql-filter-panel").is_some());
+
+    // The typed name is an ordinary item now, and the selected one.
+    click_selector(visual, "sql-filter-column-1");
+    assert_eq!(rows(visual), Some(columns.len() + 1));
+    // A click outside the list, inside the panel, closes the list and keeps the pick.
+    let panel = visual.debug_bounds("sql-filter-panel").unwrap();
+    visual.simulate_click(gpui::point(panel.center().x, panel.top() + gpui::px(14.0)), Default::default());
+    settle(visual);
+    assert_eq!(rows(visual), None, "a click outside closes the list");
+    assert!(visual.debug_bounds("sql-filter-panel").is_some());
+    assert_eq!(rule_column(&app, visual), "orders.total");
+
+    // Choosing a known column again drops the typed name from the list; the keys do it too.
+    click_selector(visual, "sql-filter-column-1");
+    visual.simulate_input(&columns[0]);
+    settle(visual);
+    visual.simulate_keystrokes("enter");
+    settle(visual);
+    assert_eq!(rule_column(&app, visual), columns[0]);
+    click_selector(visual, "sql-filter-column-1");
+    assert_eq!(rows(visual), Some(columns.len()), "the typed name left with its rule");
+    visual.simulate_keystrokes("escape");
+    settle(visual);
 }

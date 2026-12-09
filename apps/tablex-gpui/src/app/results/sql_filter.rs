@@ -19,72 +19,20 @@ use crate::sql_filter::{
     self, SqlFilterColumnKind, SqlFilterConjunction, SqlFilterMode, SqlFilterRule,
 };
 use crate::sql_table::{self, SqlDialect};
+use super::column_pick::{new_column_pick, set_column_pick, ColumnChoice, ColumnPick, ColumnPickEvent};
+use gpui_component::combobox::Combobox;
 use gpui_component::select::{Select, SelectEvent, SearchableVec, SelectState};
 
 // A searchable Select needs `SearchableVec`: the plain `Vec` delegate shows the
 // search box but never filters.
 type TextSelect = SelectState<SearchableVec<String>>;
 
-/// A column in the filter's column list: its name, and under it the comment the column has (searched too).
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(in crate::app) struct ColumnChoice {
-    name: String,
-    comment: Option<String>,
-    /// Every row has the height of a name with the comment's line under it when any column has a comment: the list
-    /// measures one row and gives all the same height.
-    two_lines: bool,
-}
-
-#[cfg(test)]
-impl ColumnChoice {
-    pub(in crate::app) fn new(name: &str, comment: Option<&str>, two_lines: bool) -> Self {
-        Self { name: name.to_owned(), comment: comment.map(str::to_owned), two_lines }
-    }
-}
-
-impl gpui_component::select::SelectItem for ColumnChoice {
-    type Value = String;
-
-    fn title(&self) -> gpui::SharedString {
-        self.name.clone().into()
-    }
-
-    fn render(&self, _: &mut Window, _: &mut gpui::App) -> impl IntoElement {
-        let mut row = div().flex().flex_col();
-        // A column with no comment takes the height of the comment's line as space above and under its name,
-        // so the name sits in the middle of its row, not against the comment of the row above.
-        if self.two_lines && self.comment.is_none() {
-            row = row.py(px(7.0));
-        }
-        row.child(self.name.clone()).children(self.comment.clone().filter(|_| self.two_lines).map(|comment| {
-            div()
-                .debug_selector(|| "sql-filter-column-comment".into())
-                .h(px(14.0))
-                .text_size(px(11.0))
-                .text_color(theme::text_muted())
-                .truncate()
-                .child(comment)
-        }))
-    }
-
-    fn value(&self) -> &String {
-        &self.name
-    }
-
-    fn matches(&self, query: &str) -> bool {
-        let query = query.to_lowercase();
-        self.name.to_lowercase().contains(&query)
-            || self.comment.as_ref().is_some_and(|comment| comment.to_lowercase().contains(&query))
-    }
-}
-
-type ColumnSelect = SelectState<SearchableVec<ColumnChoice>>;
 
 /// Editors of one rule row. Created lazily while the popover is open and
 /// dropped with the rule, so memory is proportional to the rules shown.
 #[derive(Clone)]
 struct RuleEditors {
-    column: gpui::Entity<ColumnSelect>,
+    column: ColumnPick,
     mode: gpui::Entity<TextSelect>,
     value: gpui::Entity<InputState>,
     end_value: gpui::Entity<InputState>,
@@ -128,7 +76,7 @@ impl SqlFilterUiState {
 
 #[cfg(test)]
 pub(in crate::app) type RuleEditorsView = (
-    gpui::Entity<ColumnSelect>,
+    ColumnPick,
     gpui::Entity<TextSelect>,
     gpui::Entity<InputState>,
 );
@@ -437,25 +385,14 @@ impl AppRoot {
             return editors.clone();
         }
         let rule_id = rule.id;
-        let column_ix = columns.iter().position(|choice| choice.name == rule.column);
-        let column = cx.new(|cx| {
-            SelectState::new(
-                SearchableVec::new(columns.to_vec()),
-                column_ix.map(|row| gpui_component::IndexPath::default().row(row)),
-                window,
-                cx,
-            )
-            .searchable(true)
-        });
-        cx.subscribe(
-            &column,
-            move |this: &mut Self, _, event: &SelectEvent<SearchableVec<ColumnChoice>>, cx| {
-                if let SelectEvent::Confirm(Some(name)) = event {
-                    let name = name.clone();
+        let column = new_column_pick(columns.to_vec(), &rule.column, window, cx);
+        cx.subscribe(&column, move |this: &mut Self, _, event: &ColumnPickEvent, cx| {
+            if let ColumnPickEvent::Change(names) = event {
+                if let Some(name) = names.first().cloned() {
                     this.update_sql_filter_rule(tab_id, rule_id, move |rule| rule.column = name, cx);
                 }
-            },
-        )
+            }
+        })
         .detach();
         let mode_ix = SqlFilterMode::ALL.iter().position(|mode| *mode == rule.mode);
         let mode = cx.new(|cx| {
@@ -572,19 +509,10 @@ impl AppRoot {
                 continue;
             };
             if columns_changed {
-                let items = SearchableVec::new(columns.to_vec());
+                set_column_pick(&editors.column, columns.to_vec(), &rule.column, window, cx);
+            } else if editors.column.read(cx).selected_value().as_deref() != Some(rule.column.as_str()) {
                 let column = rule.column.clone();
-                editors.column.update(cx, |state, cx| {
-                    state.set_items(items, window, cx);
-                    state.set_selected_value(&column, window, cx);
-                });
-            }
-            let current = editors.column.read(cx).selected_value().cloned();
-            if current.as_deref() != Some(rule.column.as_str()) && !columns_changed {
-                let column = rule.column.clone();
-                editors
-                    .column
-                    .update(cx, |state, cx| state.set_selected_value(&column, window, cx));
+                editors.column.update(cx, |state, cx| state.set_selected_values(&[column], window, cx));
             }
             let label = rule.mode.label().to_string();
             if editors.mode.read(cx).selected_value() != Some(&label) {
@@ -666,8 +594,7 @@ impl AppRoot {
             .w(px(168.0))
             .flex_shrink_0()
             .child(
-                Select::new(&editors.column)
-                    .id(id("sql-filter-column-select"))
+                Combobox::new(&editors.column)
                     .with_size(Size::Small)
                     .placeholder(t!("grid.column"))
                     .search_placeholder(t!("grid.search_columns"))
@@ -877,8 +804,8 @@ impl AppRoot {
         let columns: Vec<ColumnChoice> = names
             .into_iter()
             .map(|name| {
-                let comment = comments.get(name.as_str()).map(|comment| (*comment).to_owned());
-                ColumnChoice { name, comment, two_lines }
+                let comment = comments.get(name.as_str()).copied();
+                ColumnChoice::new(&name, comment, two_lines)
             })
             .collect();
         let editors: Vec<RuleEditors> = rules

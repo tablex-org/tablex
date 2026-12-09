@@ -290,7 +290,7 @@ fn mongo_filter_field_selection_synchronizes_cached_editor(cx: &mut TestAppConte
         runtime.mongo.add_filter_rule("old");
         runtime
             .mongo
-            .toggle_filter_menu(crate::mongo_result::MongoFilterMenu::Field(1));
+            .toggle_filter_menu(crate::mongo_result::MongoFilterMenu::Mode(1));
         let editor = this.mongo_filter_rule_editor(tab_id, 1, "old".into(), true, window, cx);
         this.select_mongo_filter_field(tab_id, 1, "new".into(), window, cx);
         (tab_id, editor)
@@ -1544,10 +1544,6 @@ fn mongo_filter_popover_matches_compact_layout(cx: &mut TestAppContext) {
             .height,
         gpui::px(32.0)
     );
-    assert!(
-        cx.debug_bounds("mongo-filter-field-label-1").is_some(),
-        "field control should use the shared dropdown label"
-    );
     assert_eq!(
         cx.debug_bounds("mongo-filter-type-control-1")
             .expect("type control should render")
@@ -2661,4 +2657,81 @@ fn the_filter_builder_offers_the_known_columns_while_a_query_runs(cx: &mut TestA
         ["_id", "name", "tags"],
         "the known columns, whatever the grid holds during a run"
     );
+}
+
+/// The builder's field picker: the known fields, type to filter, a nested path typed and committed, a
+/// reopen on the pick; Escape closes the list first and the builder after.
+#[gpui::test]
+fn the_filter_builders_field_picker_takes_a_typed_nested_path(cx: &mut TestAppContext) {
+    use gpui_component::searchable_list::SearchableListItem as _;
+    cx.update(gpui_component::init);
+    let (root, cx) = cx.add_window_view(|window, cx| {
+        let view = cx.new(AppRoot::new_for_test);
+        gpui_component::Root::new(view, window, cx)
+    });
+    let app = cx.cx.read(|app| root.read(app).view().clone().downcast::<AppRoot>().unwrap());
+    let tab_id = app.update(cx, |this, _| {
+        let tab_id = this.workspace.open_query_tab("order-items");
+        this.workspace.active_tab_mut().unwrap().query_mode = Some(QueryMode::MongoFind);
+        this.workspace.active_tab_mut().unwrap().collection = "order-items".into();
+        let runtime = this.workspace.runtime_mut(tab_id).unwrap();
+        runtime.query.begin();
+        runtime.mongo.known_columns = vec!["_id".into(), "name".into(), "status".into()];
+        runtime.mongo.add_filter_rule("name");
+        tab_id
+    });
+    cx.simulate_resize(gpui::size(gpui::px(900.0), gpui::px(600.0)));
+    settle(cx);
+    let field = |app: &gpui::Entity<AppRoot>, cx: &mut gpui::VisualTestContext| {
+        app.read_with(cx, |this, _| this.workspace.runtime(tab_id).unwrap().mongo.filter_rules[0].field.clone())
+    };
+    let open = |cx: &mut gpui::VisualTestContext| {
+        let control = cx.debug_bounds("mongo-filter-field-control-1").expect("the field control");
+        cx.simulate_click(control.center(), Default::default());
+        settle(cx);
+    };
+    let funnel = cx.debug_bounds("mongo-filter-label").expect("the funnel");
+    cx.simulate_click(funnel.center(), Default::default());
+    settle(cx);
+    assert!(cx.debug_bounds("mongo-filter-panel").is_some());
+    let picker = app.read_with(cx, |this, _| this.mongo_ui.filter_field_picks.get(&(tab_id, 1)).unwrap().pick.clone());
+
+    // Open: the trigger shows the rule's field; the list is the known fields (no typed row yet).
+    assert_eq!(app.read_with(cx, |_, app| picker.read(app).selected_value()).as_deref(), Some("name"));
+    open(cx);
+    assert!(cx.debug_bounds("column-pick-typed").is_none());
+    // Typing filters; the typed text is offered under the match.
+    cx.simulate_input("stat");
+    settle(cx);
+    assert!(cx.debug_bounds("column-pick-typed").is_some());
+    cx.simulate_keystrokes("enter");
+    settle(cx);
+    assert_eq!(field(&app, cx), "status", "Enter takes the first match, a known field");
+    assert!(cx.debug_bounds("mongo-filter-panel").is_some(), "choosing keeps the builder open");
+
+    // A nested path: typed, then Enter on its row.
+    open(cx);
+    cx.simulate_input("address.city");
+    settle(cx);
+    assert!(cx.debug_bounds("column-pick-typed").is_some());
+    cx.simulate_keystrokes("enter");
+    settle(cx);
+    assert_eq!(field(&app, cx), "address.city");
+    assert_eq!(app.read_with(cx, |_, app| picker.read(app).selected_value()).as_deref(), Some("address.city"));
+    assert!(app.read_with(cx, |_, app| picker.read(app).query(app)).is_empty(), "the search box starts empty again");
+    assert!(cx.debug_bounds("column-pick-typed").is_none(), "the list is closed");
+
+    // Reopened: the typed path is an item and the selected one; Escape closes the list, then the builder.
+    open(cx);
+    app.read_with(cx, |_, app| {
+        let selected: Vec<_> = picker.read(app).selection().iter().map(|(_, item)| item.title().to_string()).collect();
+        assert_eq!(selected, ["address.city"]);
+    });
+    cx.simulate_keystrokes("escape");
+    settle(cx);
+    assert!(cx.debug_bounds("mongo-filter-panel").is_some(), "the first Escape closes only the list");
+    assert_eq!(field(&app, cx), "address.city");
+    cx.simulate_keystrokes("escape");
+    settle(cx);
+    assert!(cx.debug_bounds("mongo-filter-panel").is_none(), "the second closes the builder");
 }

@@ -5,6 +5,7 @@ pub(super) mod context_menu;
 pub(super) mod apply_in_place;
 pub(super) mod binary_view;
 pub(super) mod chart;
+pub(super) mod column_pick;
 pub(super) mod column_picker;
 pub(super) mod column_type;
 pub(super) mod columns_view;

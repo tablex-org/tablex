@@ -115,38 +115,6 @@ fn the_toolbar_connection_select_filters_what_is_typed_and_picks_the_matching_co
 }
 
 #[gpui::test]
-fn the_sql_filter_column_select_filters_what_is_typed_and_picks_the_matching_column(cx: &mut TestAppContext) {
-    cx.dispatcher.allow_parking();
-    let (app, visual, tab) = sql_table_app(cx);
-    open_filter_popover(visual);
-    let columns: Vec<String> = app.read_with(visual, |this, _| {
-        let grid = this.grid(tab);
-        (0..grid.column_count()).filter_map(|column| grid.column_name(column).map(str::to_string)).collect()
-    });
-    // The query is the tail of the last column's name: it is no prefix of anything.
-    let last = columns.last().unwrap().clone();
-    let query = last[1..].to_string();
-    let matching = columns.iter().filter(|name| name.to_lowercase().contains(&query)).count();
-    assert_eq!(matching, 1, "{columns:?}: the test needs a query that leaves one column");
-    drive_searchable_select(
-        &app,
-        visual,
-        &SearchableSelect {
-            trigger: "sql-filter-column-1",
-            menu_width: 240.0,
-            pitch: SELECT_ITEM_PITCH,
-            shown: columns.len(),
-            query,
-            matching,
-            pick: 0,
-            pick_in_full: columns.len() - 1,
-            value: &|app, visual| app.read_with(visual, |this, _| this.workspace.active_tab().unwrap().table_filter.rules[0].column.clone()),
-            expected: last,
-        },
-    );
-}
-
-#[gpui::test]
 fn the_ssh_config_select_filters_what_is_typed_and_fills_from_the_matching_host(cx: &mut TestAppContext) {
     cx.dispatcher.allow_parking();
     let (app, visual) = dialog_app(cx);

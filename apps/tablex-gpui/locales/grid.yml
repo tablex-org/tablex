@@ -1052,3 +1052,7 @@ grid:
     en: "%{count} cells"
     vi: "%{count} ô"
     zh-CN: "%{count} 个单元格"
+  use_typed_column:
+    en: 'Use "%{name}"'
+    vi: 'Dùng "%{name}"'
+    zh-CN: '使用 "%{name}"'
