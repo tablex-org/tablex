@@ -2670,6 +2670,15 @@ impl DmRig<'_> {
         bytes
     }
 
+    /// The listed build of driver `id` is fetched from `url` (the next check of the manifest reads it).
+    fn hold_driver_download(&self, id: &str, url: &str) {
+        let path = self.root.join("manifest.json");
+        let mut manifest: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        let entry = manifest["drivers"].as_array_mut().unwrap().iter_mut().find(|entry| entry["id"] == id).unwrap();
+        entry["artifacts"][0]["url"] = url.into();
+        std::fs::write(path, manifest.to_string()).unwrap();
+    }
+
     fn mongodb_version(&self) -> Option<String> {
         engine_driver_host::InstalledDriverStore::new(&self.store_dir).record("mongodb").unwrap().map(|record| record.version)
     }
@@ -2745,6 +2754,11 @@ fn the_add_on_row_under_updates_is_clickable_across_its_long_button(cx: &mut Tes
     use engine_driver_host::MONGO_SHELL_TOOL_ID;
     let mut rig = DmRig::new(cx, TrustPolicy::Developer);
     rig.mongo_shell_and_tool_with_updates();
+    // The driver's new build downloads slowly and stays in flight until released: the job the click queues is still there when it
+    // is looked at, however long the test thread waited for its turn (a quick install would be over by then).
+    let mut slow = SlowArtifact::new(std::fs::read(&rig.dylib).unwrap());
+    rig.hold_driver_download("mongodb", &slow.url);
+    rig.check_for_updates();
     rig.click(DriverFilter::Updates.selector());
     // Listed as a tool row here (not under MongoDB), its button says "Update driver first": wider than a driver's.
     let button = rig.visual.debug_bounds("addon-action").expect("the add-on's button");
@@ -2757,6 +2771,14 @@ fn the_add_on_row_under_updates_is_clickable_across_its_long_button(cx: &mut Tes
     let notice = rig.notice();
     assert!(rig.read(|this| this.driver_ui.queue.job("mongodb").is_some()), "the driver update was queued (button {button:?}, catalog current: {current}, notice: {notice:?})");
     assert_eq!(rig.read(|this| this.driver_ui.tools.after_driver.clone()).as_deref(), Some(MONGO_SHELL_TOOL_ID), "the add-on follows it");
+    // The driver arrives; the add-on, which was only waiting for it, is not waiting any more.
+    slow.release();
+    rig.wait("the driver", |this| {
+        this.driver_ui.queue.job("mongodb").is_none()
+            && this.driver_ui.tools.after_driver.is_none()
+            && this.driver_ui.records.get("mongodb").is_some_and(|record| record.version == "2.0.0")
+    });
+    assert_eq!(rig.mongodb_version().as_deref(), Some("2.0.0"));
 }
 
 #[gpui::test]
