@@ -9,6 +9,13 @@ fn project_write(dir: &std::path::Path, rel: &str, text: &str) {
     std::fs::write(path, text).unwrap();
 }
 
+/// Removes a project folder once the app's scan of it has ended: a scan runs `git` with the folder as its working
+/// directory, and Windows does not remove a folder that is the working directory of a running process.
+fn project_remove(app: &gpui::Entity<AppRoot>, visual: &mut gpui::VisualTestContext, dir: &std::path::Path) {
+    wait_until(visual, "the scan to end", |visual| app.read_with(visual, |this, _| this.projects.idle()));
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
 /// A project folder (made by the same code as File > New Project) with two connections and a few queries.
 fn project_folder() -> std::path::PathBuf {
     let dir = std::fs::canonicalize(std::env::temp_dir()).unwrap().join(format!("tablex-project-{}", uuid::Uuid::new_v4()));
@@ -134,7 +141,7 @@ fn project_open_lists_its_connections_and_its_queries_in_the_sidebar_and_asks_on
     assert!(app.read_with(visual, |this, _| this.saved_connections.iter().all(|saved| saved.name != "Orders")));
     let remembered = pf::ProjectsState::load(&state).unwrap();
     assert!(remembered.open.is_empty() && remembered.recent == [project_key(&dir)], "closed, but still a recent project");
-    std::fs::remove_dir_all(dir).unwrap();
+    project_remove(&app, visual, &dir);
 }
 
 #[gpui::test]
@@ -197,7 +204,7 @@ fn project_clicking_a_query_opens_a_tab_bound_to_its_file_and_to_the_connection_
     wait_until(visual, "the new file in the tree", |visual| project_has_row(&app, visual, "stray.sql"));
     project_click(&app, visual, "stray.sql");
     wait_until(visual, "the third tab", |visual| app.read_with(visual, |this, _| this.workspace.active_tab().is_some_and(|tab| tab.title == "stray.sql")));
-    std::fs::remove_dir_all(dir).unwrap();
+    project_remove(&app, visual, &dir);
 }
 
 #[gpui::test]
@@ -219,7 +226,7 @@ fn project_new_query_writes_a_file_into_queries_bound_to_the_selected_connection
     // A path outside queries/ is not honoured.
     app.update(visual, |this, cx| this.new_project_query(&key, Some("connections"), cx));
     assert!(!dir.join("connections/query.sql").exists() && dir.join("queries/query-2.sql").exists());
-    std::fs::remove_dir_all(dir).unwrap();
+    project_remove(&app, visual, &dir);
 }
 
 #[gpui::test]
@@ -245,7 +252,7 @@ fn project_a_file_changed_on_disk_updates_the_sidebar_when_the_window_comes_back
     std::fs::remove_file(dir.join("connections/billing.toml")).unwrap();
     app.update(visual, |this, cx| this.rescan_projects(cx));
     wait_until(visual, "the connection to go", |visual| !project_has_row(&app, visual, "Billing"));
-    std::fs::remove_dir_all(dir).unwrap();
+    project_remove(&app, visual, &dir);
 }
 
 #[gpui::test]
@@ -267,7 +274,7 @@ fn project_a_query_tab_with_unsaved_edits_whose_file_changed_gets_the_file_chang
     settle(visual);
     visual.update(|window, _| window.activate_window());
     wait_until(visual, "the banner", |visual| visual.debug_bounds("file-changed-banner").is_some());
-    std::fs::remove_dir_all(dir).unwrap();
+    project_remove(&app, visual, &dir);
 }
 
 #[gpui::test]
@@ -307,7 +314,7 @@ fn project_add_to_project_writes_a_file_without_secrets_and_leaves_the_stored_co
     assert_ne!(project_id.to_uppercase(), id);
     assert!(engine_storage::connection::get_connection(&project_id.to_uppercase()).unwrap().is_none());
     engine_storage::connection::delete_connection(&id).unwrap();
-    std::fs::remove_dir_all(dir).unwrap();
+    project_remove(&app, visual, &dir);
 }
 
 #[gpui::test]
@@ -375,7 +382,7 @@ fn project_an_untrusted_project_blocks_its_tunnel_and_a_connect_asks_first(cx: &
         assert!(crate::ssh_tunnel::SshSettings::parse(&record.network_settings_json).unwrap().routed());
         assert_eq!(this.project_stored_ssh(&private).map(|settings| settings.host), Some("bastion.example.com".into()), "the connector gets the route from the file");
     });
-    std::fs::remove_dir_all(dir).unwrap();
+    project_remove(&app, visual, &dir);
 }
 
 #[gpui::test]
@@ -402,7 +409,7 @@ fn project_a_connect_fails_naming_the_environment_variable_that_is_not_set(cx: &
     );
     // A variable that has a default is no problem, and the other connections of the project are not affected.
     assert!(app.read_with(visual, |this, _| this.projects.connection(&project_connection_id_in(this, "Orders")).unwrap().1.error.is_none()));
-    std::fs::remove_dir_all(dir).unwrap();
+    project_remove(&app, visual, &dir);
 }
 
 #[gpui::test]
@@ -423,7 +430,7 @@ fn project_a_connect_refuses_an_environment_variable_that_looks_like_a_secret_an
         matches!(&status, ConnectionStatus::Failed(message) if message.contains("TABLEX_TEST_PROJECT_API_TOKEN") && message.contains("secret")),
         "{status:?}"
     );
-    std::fs::remove_dir_all(dir).unwrap();
+    project_remove(&app, visual, &dir);
 }
 
 fn project_connection_id_in(app: &AppRoot, name: &str) -> String {
@@ -458,7 +465,7 @@ fn project_a_password_typed_for_a_project_connection_is_kept_in_the_credential_s
     assert!(std::fs::read_to_string(dir.join(".gitignore")).unwrap().contains(".tablex-local/"));
     assert!(app.read_with(visual, |this, _| !this.saved_connections.iter().find(|saved| saved.matches_id(&id)).unwrap().expects_password()), "it connects without asking now");
     assert!(engine_storage::connection::get_connection(&id.to_uppercase()).unwrap().is_none());
-    std::fs::remove_dir_all(dir).unwrap();
+    project_remove(&app, visual, &dir);
 }
 
 #[gpui::test]
@@ -483,7 +490,7 @@ fn project_saving_a_project_connection_whose_file_cannot_be_written_back_saves_n
     assert!(error.contains("Nothing was saved"), "{error}");
     assert!(engine_storage::connection::get_connection(&id.to_uppercase()).unwrap().is_none(), "nothing falls back to the connection database");
     assert_eq!(std::fs::read_to_string(dir.join("connections/odd.toml")).unwrap(), before);
-    std::fs::remove_dir_all(dir).unwrap();
+    project_remove(&app, visual, &dir);
 }
 
 #[gpui::test]
@@ -526,7 +533,7 @@ fn project_editing_a_project_connection_writes_its_file_and_not_the_connection_d
     settle(visual);
     assert!(!dir.join("connections/db.toml").exists());
     assert!(!project_has_row(&app, visual, "Db"));
-    std::fs::remove_dir_all(dir).unwrap();
+    project_remove(&app, visual, &dir);
 }
 
 #[gpui::test]
@@ -545,7 +552,7 @@ fn project_a_newer_format_opens_read_only_with_a_message_and_is_never_written(cx
     assert!(!dir.join("queries").exists(), "no file is written into a project of a newer format");
     assert!(pf::add_connection(&dir, "x", &pf::ConnectionFile { kind: Some("sqlite".into()), path: Some("x.db".into()), ..Default::default() }).is_err());
     assert!(std::fs::read_to_string(dir.join(pf::MANIFEST_FILE)).unwrap().contains("new_key = 1"));
-    std::fs::remove_dir_all(dir).unwrap();
+    project_remove(&app, visual, &dir);
 }
 
 #[gpui::test]
@@ -559,7 +566,7 @@ fn project_a_connections_folder_with_too_many_files_says_it_is_cut_off(cx: &mut 
     project_open(&app, visual, &dir);
     let header = project_rows(&app, visual).into_iter().find(|(id, _, _)| matches!(id, NavigatorNodeId::ProjectSection { .. })).unwrap();
     assert!(header.1.contains(&format!("only the first {} connections are read", pf::MAX_CONNECTIONS)), "{}", header.1);
-    std::fs::remove_dir_all(dir).unwrap();
+    project_remove(&app, visual, &dir);
 }
 
 #[gpui::test]
@@ -577,7 +584,7 @@ fn project_a_broken_connection_file_is_listed_with_its_reason_and_the_others_sti
     });
     settle(visual);
     assert!(matches!(app.read_with(visual, |this, _| this.sessions.status(&broken)), ConnectionStatus::Failed(_)));
-    std::fs::remove_dir_all(dir).unwrap();
+    project_remove(&app, visual, &dir);
 }
 
 #[gpui::test]
@@ -606,7 +613,7 @@ fn project_the_welcome_page_and_the_file_menu_open_and_make_projects(cx: &mut Te
         _ => None,
     }).collect();
     assert!(titles.contains(&"Open Project Folder…".to_owned()) && titles.contains(&"New Project…".to_owned()), "{titles:?}");
-    std::fs::remove_dir_all(dir).unwrap();
+    project_remove(&app, visual, &dir);
 }
 
 #[gpui::test]
@@ -620,7 +627,7 @@ fn project_new_project_makes_the_layout_opens_it_trusted_and_ignores_the_local_f
     assert!(std::fs::read_to_string(dir.join(".gitignore")).unwrap().lines().any(|line| line == ".tablex-local/"));
     assert!(app.read_with(visual, |this, _| this.projects.opened_dialogs.is_empty()), "the user's own new folder is not asked about");
     assert!(pf::ProjectsState::load(&state).unwrap().is_trusted(std::path::Path::new(&project_key(&dir)), None));
-    std::fs::remove_dir_all(dir).unwrap();
+    project_remove(&app, visual, &dir);
 }
 
 // ---- the Git panel ---------------------------------------------------------------------------------------------------
@@ -730,7 +737,7 @@ fn project_git_panel_shows_the_branch_and_the_counts_and_pull_commit_and_push_wo
     app.update(visual, |this, cx| this.run_project_git(&key, project::GitOp::Pull, cx));
     wait_until(visual, "the failure in the error log", |visual| app.read_with(visual, |this, _| project_log(this).contains("git pull failed")));
     assert_eq!(project_git(&project, &["rev-parse", "HEAD"]), head);
-    std::fs::remove_dir_all(root).unwrap();
+    project_remove(&app, visual, &root);
 }
 
 #[gpui::test]
@@ -746,7 +753,7 @@ fn project_a_folder_outside_a_repository_has_no_git_panel_and_no_error(cx: &mut 
         assert!(!project_log(this).contains("git"), "{}", project_log(this));
     });
     assert!(!project_header(&app, visual).contains('↑'));
-    std::fs::remove_dir_all(dir).unwrap();
+    project_remove(&app, visual, &dir);
 }
 
 #[gpui::test]
