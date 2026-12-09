@@ -1,10 +1,11 @@
 // Export Data Dictionary: the real dialog, opened from the real navigator menus (SQL schema, MongoDB database) and the palette, over a
 // scripted reader (a fake session that lists the tables, describes them from a state the tests change, and logs every call). The filter,
-// the checkboxes, the format Select, Export and the native save panel, Cancel and the write error are driven with real clicks and keys;
-// what the file says is read back from the path the test chose.
+// the checkboxes, the format Select, Export and the native save panel are driven with real clicks and keys. Export closes the dialog and
+// the run goes on in a tab of its own (progress, Cancel, Open / Reveal, the write error); what the file says is read back from the path
+// the test chose.
 
 use crate::app::command_palette::StaticAction;
-use crate::app::data_dictionary::{InjectedMongo, MongoSource, Snapshot};
+use crate::app::data_dictionary::{DictionaryRunView, InjectedMongo, MongoSource, RunSnapshot, Snapshot};
 use crate::app::schema_compare::{InjectedReader, SchemaReader};
 use crate::mongo_admin::MongoIndexInfo;
 use crate::mongo_sample::{Sample, SampledField};
@@ -177,19 +178,52 @@ impl DdRig<'_> {
         settle(self.visual);
     }
 
-    /// Export…, the panel answered with `path`.
+    /// Export…, the panel answered with `path`: the dialog closes and the run's tab is the active one.
     fn export_to(&mut self, path: &std::path::Path) {
+        let before = self.runs().len();
         self.click("dd-export");
         assert!(self.visual.did_prompt_for_new_path(), "Export asks for a destination");
         let chosen = path.to_path_buf();
         self.visual.simulate_new_path_selection(move |_| Some(chosen.clone()));
         settle(self.visual);
+        assert!(self.visual.debug_bounds("dd-export").is_none(), "Export closes the dialog");
+        let runs = self.runs();
+        assert_eq!(runs.len(), before + 1, "the export runs in a tab of its own");
+        let (tab, _) = runs.last().cloned().unwrap();
+        let (active, kind) = self.app.read_with(self.visual, |this, _| this.workspace.active_tab().map(|tab| (tab.id, tab.kind)).expect("a tab"));
+        assert_eq!((active, kind), (tab, TabKind::DataDictionary), "the run's tab is shown");
     }
 
-    fn wait_phase(&mut self, phase: &'static str) {
-        let dialog = crate::app::data_dictionary::last_dialog().expect("a dialog was opened");
-        wait_until(self.visual, "the phase", |visual| dialog.read_with(visual, |dialog, cx| dialog.snapshot(cx).phase.starts_with(phase)));
+    /// The runs, oldest first: `(tab, view)`.
+    fn runs(&mut self) -> Vec<(u64, gpui::Entity<DictionaryRunView>)> {
+        let mut runs: Vec<_> = self.app.read_with(self.visual, |this, _| this.data_dictionaries.iter().map(|(tab, view)| (*tab, view.clone())).collect());
+        runs.sort_by_key(|(tab, _)| *tab);
+        runs
+    }
+
+    /// The newest run's state.
+    fn run(&mut self) -> RunSnapshot {
+        let (_, view) = self.runs().pop().expect("a run");
+        view.read_with(self.visual, |view, _| view.snapshot())
+    }
+
+    fn run_of(&mut self, tab: u64) -> RunSnapshot {
+        let view = self.app.read_with(self.visual, |this, _| this.data_dictionaries.get(&tab).cloned()).expect("a run");
+        view.read_with(self.visual, |view, _| view.snapshot())
+    }
+
+    fn wait_run(&mut self, phase: &'static str) {
+        let (_, view) = self.runs().pop().expect("a run");
+        wait_until(self.visual, "the phase", |visual| view.read_with(visual, |view, _| view.snapshot().phase.starts_with(phase)));
         settle(self.visual);
+    }
+
+    fn wait_sessions_let_go(&mut self) {
+        let server = self.server.clone();
+        wait_until(self.visual, "every session to be let go of", |_| {
+            let state = server.lock().unwrap();
+            state.closed == state.opened
+        });
     }
 }
 
@@ -202,7 +236,7 @@ fn the_schema_menu_and_the_palette_open_the_dialog_that_lists_the_tables_and_vie
     }
     let snapshot = rig.snapshot();
     assert_eq!(snapshot.names.iter().map(|(name, on)| (name.as_str(), *on)).collect::<Vec<_>>(), [("customers", true), ("daily", true), ("ledger", true), ("orders", true), ("recent", true)]);
-    assert_eq!((snapshot.format, snapshot.include, snapshot.phase.as_str()), ("Markdown", (true, true, true, true), "Choosing"));
+    assert_eq!((snapshot.format, snapshot.include), ("Markdown", (true, true, true, true)));
     // The names were read on a session of their own, which is let go of; nothing was described.
     let state = rig.server.lock().unwrap();
     assert_eq!((state.opened, state.closed, state.described.len()), (1, 1, 0));
@@ -249,7 +283,7 @@ fn the_filter_the_checkboxes_and_export_write_a_markdown_file_of_the_chosen_obje
     assert_eq!((snapshot.names.iter().filter(|(_, on)| *on).count(), snapshot.include), (2, (true, false, true, true)));
     let path = dd_temp("dictionary.md");
     rig.export_to(&path);
-    rig.wait_phase("Done");
+    rig.wait_run("Done");
     let text = std::fs::read_to_string(&path).expect("the file was written");
     assert!(text.starts_with("# Data dictionary: warehouse.public\n"), "{text}");
     assert!(text.contains("- **Connection:** Postgres fixture") && text.contains("- tablex 0."), "{text}");
@@ -263,13 +297,16 @@ fn the_filter_the_checkboxes_and_export_write_a_markdown_file_of_the_chosen_obje
     assert_eq!(state.described, ["orders", "recent"]);
     assert_eq!(state.closed, state.opened, "every session is let go of");
     drop(state);
-    // The end: where it is saved, and Open / Reveal.
-    for selector in ["dd-done", "dd-open", "dd-reveal", "dd-close"] {
+    // The end, in the run's tab: where it is saved, and Open / Reveal.
+    for selector in ["dd-run", "dd-run-title", "dd-done", "dd-open", "dd-reveal", "dd-close"] {
         assert!(rig.visual.debug_bounds(selector).is_some(), "{selector}");
     }
-    assert_eq!(rig.snapshot().done_path.as_deref(), Some(path.as_path()));
+    assert!(rig.visual.debug_bounds("dd-cancel-run").is_none(), "nothing runs: no Cancel");
+    assert_eq!(rig.run().done_path.as_deref(), Some(path.as_path()));
+    // Close ends the tab, which holds nothing to ask about now.
     rig.click("dd-close");
     assert!(rig.visual.debug_bounds("dd-close").is_none());
+    assert!(rig.runs().is_empty() && rig.app.read_with(rig.visual, |this, _| this.workspace.tabs().iter().all(|tab| tab.kind != TabKind::DataDictionary)));
     std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
 }
 
@@ -290,7 +327,7 @@ fn the_format_select_writes_html_and_an_object_that_fails_is_listed_with_its_err
     settle(rig.visual);
     let path = dd_temp("dictionary.html");
     rig.export_to(&path);
-    rig.wait_phase("Done");
+    rig.wait_run("Done");
     let html = std::fs::read_to_string(&path).unwrap();
     assert!(html.starts_with("<!doctype html>") && html.contains("prefers-color-scheme:dark") && !html.contains("<script"), "{html}");
     assert!(html.contains("<section id=\"obj-3\">\n<h2>ledger</h2>") && html.contains("permission denied for table ledger"), "the failed object is listed with its error");
@@ -323,7 +360,7 @@ fn many_objects_are_read_in_pages_and_the_row_estimates_and_comments_come_from_t
     });
     let path = dd_temp("many.md");
     rig.export_to(&path);
-    rig.wait_phase("Done");
+    rig.wait_run("Done");
     let text = std::fs::read_to_string(&path).unwrap();
     assert!((0..10).all(|n| text.contains(&format!("## `t{n:02}`"))));
     assert!(text.contains("> Third table") && text.contains("Rows (estimate): ~1,500"), "{text}");
@@ -332,31 +369,88 @@ fn many_objects_are_read_in_pages_and_the_row_estimates_and_comments_come_from_t
 }
 
 #[gpui::test]
-fn a_write_error_keeps_the_dialog_open_with_the_error_and_cancel_stops_a_slow_read(cx: &mut TestAppContext) {
+fn a_write_error_is_told_in_the_run_tab(cx: &mut TestAppContext) {
     let mut rig = dd_rig(cx);
     rig.open();
-    // A folder that does not exist: the write fails, the dialog stays, the choices stay.
+    // A folder that does not exist: the write fails after the read, and the tab says so.
     let missing = dd_temp("gone").parent().unwrap().join("no-such-folder").join("out.md");
     rig.click("dd-include-rows");
     rig.export_to(&missing);
-    rig.wait_phase("Choosing");
-    let snapshot = rig.snapshot();
-    assert!(snapshot.error.as_deref().is_some_and(|error| error.contains("Could not write") && error.contains("out.md")), "{:?}", snapshot.error);
-    assert_eq!(snapshot.include, (true, true, true, false));
-    assert!(rig.visual.debug_bounds("dd-error").is_some());
-    // Cancel while a description waits: progress is shown, Cancel returns to the choices, and no file is written.
+    rig.wait_run("Failed");
+    let run = rig.run();
+    assert!(run.error.as_deref().is_some_and(|error| error.contains("Could not write") && error.contains("out.md")), "{:?}", run.error);
+    assert!(rig.visual.debug_bounds("dd-run-failed").is_some() && rig.visual.debug_bounds("dd-close").is_some());
+    assert!(rig.visual.debug_bounds("dd-open").is_none(), "there is no file to open");
+    // A new dialog starts from the defaults again.
+    rig.click("dd-close");
+    rig.open();
+    assert_eq!(rig.snapshot().include, (true, true, true, true));
+}
+
+#[gpui::test]
+fn the_app_stays_usable_during_an_export_cancel_stops_it_and_a_second_export_runs_beside_it(cx: &mut TestAppContext) {
+    let mut rig = dd_rig(cx);
     rig.server.lock().unwrap().hold = true;
-    let path = dd_temp("cancelled.md");
-    rig.export_to(&path);
-    assert!(rig.visual.debug_bounds("dd-progress").is_some());
-    assert!(rig.snapshot().phase.starts_with("Working"));
+    rig.open();
+    let first = dd_temp("first.md");
+    rig.export_to(&first);
+    // The run: progress and Cancel, in the tab, and the dialog is gone.
+    for selector in ["dd-run", "dd-progress", "dd-progress-bar", "dd-cancel-run"] {
+        assert!(rig.visual.debug_bounds(selector).is_some(), "{selector}");
+    }
+    assert!(rig.run().phase.starts_with("Working"));
+    assert!(rig.visual.debug_bounds("dd-close").is_none(), "Close comes with the end");
+    // Nothing is behind a modal: the navigator answers, and a second dialog opens and starts a second export in a second tab.
+    rig.open();
+    assert!(rig.visual.debug_bounds("dd-export").is_some());
+    let second = dd_temp("second.md");
+    rig.export_to(&second);
+    let runs = rig.runs();
+    assert_eq!(runs.len(), 2);
+    let (first_tab, second_tab) = (runs[0].0, runs[1].0);
+    assert!(rig.run_of(first_tab).phase.starts_with("Working") && rig.run_of(second_tab).phase.starts_with("Working"));
+    // Cancel on the shown (second) run: it says so at once, the first goes on.
     rig.click("dd-cancel-run");
-    assert_eq!(rig.snapshot().phase, "Choosing");
-    rig.server.lock().unwrap().hold = false;
-    std::thread::sleep(std::time::Duration::from_millis(100));
+    assert_eq!(rig.run_of(second_tab).phase, "Cancelled");
+    assert!(rig.visual.debug_bounds("dd-run-cancelled").is_some() && rig.visual.debug_bounds("dd-cancel-run").is_none() && rig.visual.debug_bounds("dd-close").is_some());
+    assert!(rig.run_of(first_tab).phase.starts_with("Working"));
+    // The first tab is shown again with its Cancel.
+    rig.app.update(rig.visual, |this, cx| this.activate_tab_ui(first_tab, cx));
     settle(rig.visual);
-    assert!(!path.exists(), "a cancelled export writes nothing");
-    assert_eq!(rig.snapshot().phase, "Choosing");
+    assert!(rig.visual.debug_bounds("dd-cancel-run").is_some());
+    // The read goes on after the hold is let go of: the cancelled run's job stops at its next check and writes nothing.
+    rig.server.lock().unwrap().hold = false;
+    wait_until(rig.visual, "the first export", |visual| runs[0].1.read_with(visual, |view, _| view.snapshot().phase == "Done"));
+    rig.wait_sessions_let_go();
+    assert!(first.exists(), "the run that was not cancelled wrote its file");
+    assert!(!second.exists(), "a cancelled export writes nothing");
+    assert_eq!(rig.run_of(second_tab).phase, "Cancelled");
+    std::fs::remove_dir_all(first.parent().unwrap()).unwrap();
+    std::fs::remove_dir_all(second.parent().unwrap()).unwrap();
+}
+
+#[gpui::test]
+fn closing_the_tab_of_a_running_export_asks_and_then_cancels_it(cx: &mut TestAppContext) {
+    let mut rig = dd_rig(cx);
+    rig.server.lock().unwrap().hold = true;
+    rig.open();
+    let path = dd_temp("closed.md");
+    rig.export_to(&path);
+    let tab = rig.runs()[0].0;
+    rig.visual.update(|window, cx| rig.app.update(cx, |this, cx| this.confirm_close_tab(tab, window, cx)));
+    settle(rig.visual);
+    assert!(rig.visual.debug_bounds("discard-pending-body").is_some(), "closing a running export asks");
+    rig.visual.simulate_keystrokes("escape");
+    settle(rig.visual);
+    assert!(rig.app.read_with(rig.visual, |this, _| this.workspace.tab(tab).is_some()), "kept");
+    rig.visual.update(|window, cx| rig.app.update(cx, |this, cx| this.confirm_close_tab(tab, window, cx)));
+    settle(rig.visual);
+    rig.click("discard-pending-confirm");
+    assert!(rig.app.read_with(rig.visual, |this, _| this.workspace.tab(tab).is_none() && this.data_dictionaries.is_empty()));
+    // The read stops at its next check, lets its session go and writes nothing.
+    rig.server.lock().unwrap().hold = false;
+    rig.wait_sessions_let_go();
+    assert!(!path.exists(), "an export whose tab was closed writes nothing");
     std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
 }
 
@@ -460,7 +554,9 @@ fn a_mongodb_database_menu_exports_the_sampled_fields_of_its_collections(cx: &mu
     let chosen = path.clone();
     visual.simulate_new_path_selection(move |_| Some(chosen.clone()));
     settle(visual);
-    wait_until(visual, "the file", |visual| dialog.read_with(visual, |dialog, cx| dialog.snapshot(cx).phase == "Done"));
+    assert!(visual.debug_bounds("dd-export").is_none(), "Export closes the dialog");
+    let run = app.read_with(visual, |this, _| this.data_dictionaries.values().next().cloned()).expect("the export runs in a tab");
+    wait_until(visual, "the file", |visual| run.read_with(visual, |run, _| run.snapshot().phase == "Done"));
     let text = std::fs::read_to_string(&path).unwrap();
     assert!(text.contains("# Data dictionary: fixture_db_0\n") && text.contains("*Collection*") && text.contains("*Sampled, 250 documents*"), "{text}");
     assert!(text.contains("| 2 | `qty` | `int, double` | yes |  |  | 80% of the documents |"), "{text}");

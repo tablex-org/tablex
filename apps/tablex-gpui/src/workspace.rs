@@ -44,6 +44,10 @@ pub enum TabKind {
     /// Test data for a table (Generate Test Data): the connection, database, schema and table are in the tab's identity fields; the
     /// wizard is a `MockView` entity of the app. Never persisted: it holds a running load that a restart does not resume.
     MockData,
+    /// A data dictionary export (Export Data Dictionary…): the connection, database and schema it reads are in the tab's identity fields;
+    /// the progress and the result are a `DictionaryRunView` entity of the app. Never persisted: it holds a running read that a restart
+    /// does not resume.
+    DataDictionary,
     /// A backup with the server's native tool (R6): the connection, database and schema it backs up are in the tab's
     /// identity fields; the wizard is a `BackupView` entity of the app. Never persisted: it holds a running tool that a
     /// restart does not resume.
@@ -778,7 +782,7 @@ fn session_tab(tab: &Tab) -> Option<crate::gpui_session::SessionTab> {
         // Singleton utility tab; reopened on demand.
         TabKind::DriverManager | TabKind::Settings => return None,
         // A wizard over a file and a load in flight: nothing to restore.
-        TabKind::Import | TabKind::Transfer | TabKind::SqlFile | TabKind::MockData | TabKind::Backup | TabKind::Restore | TabKind::Accounts | TabKind::ProcessList | TabKind::Dashboard | TabKind::RedisSlowlog | TabKind::RedisPubSub | TabKind::Compare | TabKind::SchemaCompare | TabKind::FindData | TabKind::Profile | TabKind::DataCompare | TabKind::MultiRun | TabKind::Results | TabKind::CellDetail | TabKind::ErrorLog | TabKind::History | TabKind::Tasks | TabKind::QueryBuilder => return None,
+        TabKind::Import | TabKind::Transfer | TabKind::SqlFile | TabKind::MockData | TabKind::DataDictionary | TabKind::Backup | TabKind::Restore | TabKind::Accounts | TabKind::ProcessList | TabKind::Dashboard | TabKind::RedisSlowlog | TabKind::RedisPubSub | TabKind::Compare | TabKind::SchemaCompare | TabKind::FindData | TabKind::Profile | TabKind::DataCompare | TabKind::MultiRun | TabKind::Results | TabKind::CellDetail | TabKind::ErrorLog | TabKind::History | TabKind::Tasks | TabKind::QueryBuilder => return None,
     };
     Some(SessionTab {
         kind: kind.into(),
@@ -1421,6 +1425,18 @@ impl WorkspaceState {
     /// Opens a tab for generating test data into a table of `schema` in `database` (a new one every time).
     pub fn open_mock_data_tab(&mut self, connection_id: &str, database: &str, schema: Option<&str>, title: &str) -> u64 {
         let id = self.open_tab_with_kind(TabKind::MockData, title.to_string());
+        if let Some(tab) = self.active_tab_mut() {
+            tab.connection_id = connection_id.to_string();
+            tab.database = database.to_string();
+            tab.schema = schema.map(str::to_string);
+        }
+        self.normalize();
+        id
+    }
+
+    /// Opens a tab for the run of a data dictionary export of `schema` in `database` (a new one every time: two can run side by side).
+    pub fn open_data_dictionary_tab(&mut self, connection_id: &str, database: &str, schema: Option<&str>, title: &str) -> u64 {
+        let id = self.open_tab_with_kind(TabKind::DataDictionary, title.to_string());
         if let Some(tab) = self.active_tab_mut() {
             tab.connection_id = connection_id.to_string();
             tab.database = database.to_string();

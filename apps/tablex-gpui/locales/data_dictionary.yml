@@ -256,3 +256,19 @@ data_dictionary:
     en: Unique key
     vi: Khoá duy nhất
     zh-CN: 唯一键
+  failed:
+    en: "The export failed: %{error}"
+    vi: "Xuất không thành công: %{error}"
+    zh-CN: 导出失败：%{error}
+  cancelled:
+    en: Cancelled. No file was written.
+    vi: Đã huỷ. Không có tệp nào được ghi.
+    zh-CN: 已取消。未写入任何文件。
+  cancel_the_export:
+    en: "Cancel the export?"
+    vi: "Huỷ việc xuất?"
+    zh-CN: 取消导出？
+  the_export_is_still_reading:
+    en: "The export is still reading. Closing the tab cancels it."
+    vi: "Việc xuất vẫn đang đọc. Đóng tab sẽ huỷ nó."
+    zh-CN: 导出仍在读取。关闭标签页会取消它。

@@ -527,6 +527,7 @@ impl AppRoot {
         self.file_changes.tab_removed(tab_id);
         self.imports.remove(&tab_id);
         self.mock_datas.remove(&tab_id);
+        self.data_dictionaries.remove(&tab_id);
         self.transfers.remove(&tab_id);
         self.file_runs.remove(&tab_id);
         self.cancel_file_run_of_tab(tab_id);
@@ -660,6 +661,19 @@ impl AppRoot {
             self.open_discard_dialog(
                 t!("mock_data.cancel_the_run").into_owned(),
                 t!("mock_data.the_run_is_still_writing").into_owned(),
+                move |this, _, cx| {
+                    this.close_tab(tab_id, cx);
+                    cx.notify();
+                },
+                window,
+                cx,
+            );
+            return;
+        }
+        if self.data_dictionary_running(tab_id, cx) {
+            self.open_discard_dialog(
+                t!("data_dictionary.cancel_the_export").into_owned(),
+                t!("data_dictionary.the_export_is_still_reading").into_owned(),
                 move |this, _, cx| {
                     this.close_tab(tab_id, cx);
                     cx.notify();
@@ -881,7 +895,8 @@ impl AppRoot {
             None => ClosedTab::Utility { kind: tab.kind, connection_id: tab.connection_id.clone(), database: tab.database.clone(), schema: tab.schema.clone(), object },
         };
         Some(match tab.kind {
-            TabKind::Welcome | TabKind::Query | TabKind::Connection | TabKind::Diagram | TabKind::Source => return None,
+            // A run holds a read that is not resumed, and the dialog that starts it is where a new one is set up.
+            TabKind::Welcome | TabKind::Query | TabKind::Connection | TabKind::Diagram | TabKind::Source | TabKind::DataDictionary => return None,
             TabKind::Results => ClosedTab::Results { owner: self.results_source(tab_id)? },
             TabKind::CellDetail => {
                 let owner = self.cell_detail_source(tab_id)?;
@@ -1103,7 +1118,7 @@ impl AppRoot {
                     None => return Reopened::Skipped,
                 }
             }
-            TabKind::Welcome | TabKind::Query | TabKind::Connection | TabKind::Diagram | TabKind::Source | TabKind::Compare | TabKind::Results | TabKind::CellDetail => return Reopened::Skipped,
+            TabKind::Welcome | TabKind::Query | TabKind::Connection | TabKind::Diagram | TabKind::Source | TabKind::DataDictionary | TabKind::Compare | TabKind::Results | TabKind::CellDetail => return Reopened::Skipped,
         }
         // An opener that refuses (the connection is not open) tells why and opens nothing.
         if singleton || self.workspace.tabs().len() > tabs { Reopened::Back } else { Reopened::Refused }

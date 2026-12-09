@@ -263,6 +263,8 @@ pub struct AppRoot {
     imports: data_import::ImportViews,
     /// The wizard of each Generate Test Data tab (see `mock_data`).
     mock_datas: mock_data::MockViews,
+    /// The run of each Export Data Dictionary tab (see `data_dictionary`).
+    data_dictionaries: data_dictionary::RunViews,
     /// The wizard of each SQL file run tab (see `file_run`).
     file_runs: file_run::FileRunViews,
     /// The tab of each Run on Databases (see `multi_run`), the run each one holds (kept from the moment its worker starts), and the
@@ -660,6 +662,7 @@ impl AppRoot {
             source_tabs: HashMap::new(),
             imports: HashMap::new(),
             mock_datas: HashMap::new(),
+            data_dictionaries: HashMap::new(),
             file_runs: HashMap::new(),
             multi_runs: HashMap::new(),
             multi_run_controls: HashMap::new(),
@@ -1287,6 +1290,7 @@ mod tests {
         include!("tests/sql_editor_capture.rs");
         include!("tests/shell_capture.rs");
         include!("tests/query_lifecycle_capture.rs");
+        include!("tests/data_dictionary_capture.rs");
         include!("tests/welcome_capture.rs");
         include!("tests/sql_formatter_capture.rs");
         include!("tests/script_run_capture.rs");

@@ -306,6 +306,7 @@ impl AppRoot {
         let is_compare = tab.kind == TabKind::Compare;
         let import = (tab.kind == TabKind::Import).then(|| self.imports.get(&tab_id).cloned()).flatten();
         let mock_data = (tab.kind == TabKind::MockData).then(|| self.mock_datas.get(&tab_id).cloned()).flatten();
+        let data_dictionary = (tab.kind == TabKind::DataDictionary).then(|| self.data_dictionaries.get(&tab_id).cloned()).flatten();
         let transfer = (tab.kind == TabKind::Transfer).then(|| self.transfers.get(&tab_id).cloned()).flatten();
         let file_run = (tab.kind == TabKind::SqlFile).then(|| self.file_runs.get(&tab_id).cloned()).flatten();
         let backup = matches!(tab.kind, TabKind::Backup | TabKind::Restore).then(|| self.backups.get(&tab_id).cloned()).flatten();
@@ -601,6 +602,7 @@ impl AppRoot {
             .children(import)
             .children(transfer)
             .children(mock_data.map(|view| div().flex_1().min_h_0().min_w_0().child(view)))
+            .children(data_dictionary.map(|view| div().flex_1().min_h_0().min_w_0().child(view)))
             .children(file_run)
             .children(backup)
             .children(accounts)

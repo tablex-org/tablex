@@ -3,21 +3,23 @@
 //!
 //! * `job`: the read on sessions of its own and the write, off the UI thread (see there);
 //! * this file: "Export Data Dictionary…" in the navigator menu of a schema or database and in the command palette, and the dialog:
-//!   the objects (a filter, all checked), the format, what to include, the MongoDB sample size; then the native save panel, the progress
-//!   with Cancel, and Open / Reveal when the file is written.
+//!   the objects (a filter, all checked), the format, what to include, the MongoDB sample size; then the native save panel. Export closes
+//!   the dialog and starts the run in a tab of its own;
+//! * `run`: that tab: the progress with Cancel, and Open / Reveal when the file is written, or the error (a run is a tab, so the rest of
+//!   the app stays usable, and a second export is a second tab).
 //!
-//! The file is made of `crate::data_dictionary` (no GPUI): no host, port or user name is read into it. A write error keeps the dialog
-//! open with the error. Nothing is sent to the server but the catalog reads Schema Compare and the sidebar's table sizes already send.
+//! The file is made of `crate::data_dictionary` (no GPUI): no host, port or user name is read into it. What cannot start (the window is
+//! closing, the connection is gone) keeps the dialog open with the error. Nothing is sent to the server but the catalog reads Schema
+//! Compare and the sidebar's table sizes already send.
 
 pub(super) mod job;
+mod run;
 // In a `tests` folder: it opens a driver session itself, which `no_app_code_opens_a_driver_session_except_through_the_connector` allows only there.
 #[cfg(test)]
 #[path = "tests/live.rs"]
 mod live;
 
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
 
 use gpui::{uniform_list, Entity, SharedString, Subscription, Task, UniformListScrollHandle, WeakEntity};
 use gpui_component::input::InputEvent;
@@ -25,12 +27,16 @@ use gpui_component::select::{Select, SelectEvent, SelectState};
 use gpui_component::IndexPath;
 
 use super::data_transfer::Namespace;
-use super::schema_compare::read::{ReadFail, ReaderSource};
+use super::schema_compare::read::ReaderSource;
 use super::table_stats::stats_sql;
 use super::*;
 use crate::data_dictionary::{Format, Include, Labels, ObjectKind};
 use crate::mongo_sample;
-use job::{chosen, Done, Header, MongoWork, SessionMongo, Settings, SqlWork, Work};
+use job::{chosen, Header, MongoWork, SessionMongo, Settings, SqlWork, Work};
+use run::RunRequest;
+#[cfg(test)]
+pub(in crate::app) use run::{DictionaryRunView, RunSnapshot};
+pub(in crate::app) use run::RunViews;
 
 /// How the dialog gets the names of the objects.
 enum Listing {
@@ -80,13 +86,6 @@ impl Scope {
 }
 
 const ROW_HEIGHT: f32 = 24.0;
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-enum Phase {
-    Choosing,
-    Working { done: usize, total: usize },
-    Done { path: PathBuf, objects: usize, failed: usize },
-}
 
 enum Objects {
     Loading,
@@ -279,10 +278,8 @@ pub(in crate::app) struct DataDictionaryDialog {
     format_select: Entity<SelectState<Vec<SharedString>>>,
     include: Include,
     sample: Entity<InputState>,
-    phase: Phase,
+    /// Why the export could not start (the dialog stays).
     error: Option<String>,
-    cancel: Arc<AtomicBool>,
-    run: u64,
     tasks: Vec<Task<()>>,
     _subscriptions: Vec<Subscription>,
 }
@@ -294,11 +291,9 @@ pub(in crate::app) struct Snapshot {
     pub(in crate::app) loading: bool,
     pub(in crate::app) names: Vec<(String, bool)>,
     pub(in crate::app) shown: usize,
-    pub(in crate::app) phase: String,
     pub(in crate::app) error: Option<String>,
     pub(in crate::app) format: &'static str,
     pub(in crate::app) include: (bool, bool, bool, bool),
-    pub(in crate::app) done_path: Option<PathBuf>,
 }
 
 impl DataDictionaryDialog {
@@ -337,10 +332,7 @@ impl DataDictionaryDialog {
             format_select,
             include: Include::default(),
             sample,
-            phase: Phase::Choosing,
             error: None,
-            cancel: Arc::new(AtomicBool::new(false)),
-            run: 0,
             tasks: Vec::new(),
             _subscriptions: subscriptions,
         };
@@ -437,15 +429,11 @@ impl DataDictionaryDialog {
         matches!(self.scope, Scope::Mongo { .. })
     }
 
-    fn working(&self) -> bool {
-        matches!(self.phase, Phase::Working { .. })
-    }
-
     // ---- exporting -------------------------------------------------------------------------------------------
 
-    /// Export…: asks where to save, then reads and writes.
-    fn export(&mut self, cx: &mut Context<Self>) {
-        if self.working() || self.checked_count() == 0 {
+    /// Export…: asks where to save, then starts the run in its own tab and closes the dialog.
+    fn export(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.checked_count() == 0 {
             return;
         }
         self.error = None;
@@ -456,13 +444,13 @@ impl DataDictionaryDialog {
         let name = format!("{}.{}", file_stem(&self.label()), self.format.extension());
         let prompt = cx.prompt_for_new_path(&crate::platform::save_dialog_dir(), Some(&name));
         let extension = self.format.extension();
-        self.tasks.push(cx.spawn(async move |this, cx| {
+        self.tasks.push(cx.spawn_in(window, async move |this, cx| {
             let path = match prompt.await {
                 Ok(Ok(Some(path))) => path,
                 _ => return,
             };
             let path = if path.extension().is_none() { path.with_extension(extension) } else { path };
-            let _ = this.update(cx, |this, cx| this.start(path, cx));
+            let _ = this.update_in(cx, |this, window, cx| this.start(path, window, cx));
         }));
     }
 
@@ -471,7 +459,7 @@ impl DataDictionaryDialog {
         self.sample.read(cx).value().trim().parse::<u32>().ok().filter(|size| (1..=mongo_sample::MAX_SIZE).contains(size))
     }
 
-    fn start(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+    pub(in crate::app) fn start(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
         let Objects::Ready { names, kinds, checked } = &self.objects else { return };
         let listed = names.len();
         let all: Vec<(String, ObjectKind)> = names.iter().map(|name| name.to_string()).zip(kinds.iter().copied()).collect();
@@ -497,71 +485,20 @@ impl DataDictionaryDialog {
             sampled,
         };
         let settings = Settings { include: self.include, format: self.format, path, header };
-        self.run += 1;
-        let run = self.run;
-        let cancel = Arc::new(AtomicBool::new(false));
-        self.cancel = Arc::clone(&cancel);
-        let total = collections.len();
-        self.phase = Phase::Working { done: 0, total };
-        let (sender, receiver) = smol::channel::unbounded::<(usize, usize)>();
-        let progress_task = cx.spawn(async move |this, cx| {
-            while let Ok((done, total)) = receiver.recv().await {
-                if this
-                    .update(cx, |this, cx| {
-                        if this.run == run && this.working() {
-                            this.phase = Phase::Working { done, total };
-                            cx.notify();
-                        }
-                    })
-                    .is_err()
-                {
-                    break;
-                }
-            }
-        });
-        let job = cx.background_executor().spawn(async move {
-            smol::unblock(move || {
-                let _guard = &cancel;
-                job::run(work, settings, &cancel, &mut |done, total| {
-                    let _ = sender.send_blocking((done, total));
-                })
-            })
-            .await
-        });
-        let task = cx.spawn(async move |this, cx| {
-            let result = job.await;
-            let _ = this.update(cx, |this, cx| this.finished(run, result, cx));
-        });
-        self.tasks = vec![progress_task, task];
-        cx.notify();
-    }
-
-    fn finished(&mut self, run: u64, result: Result<Done, ReadFail>, cx: &mut Context<Self>) {
-        if run != self.run || !self.working() {
-            return;
-        }
-        self.tasks.clear();
-        match result {
-            Ok(done) => self.phase = Phase::Done { path: done.path, objects: done.objects, failed: done.failed },
-            Err(ReadFail::Cancelled) => self.phase = Phase::Choosing,
-            Err(ReadFail::Failed(message)) => {
-                self.phase = Phase::Choosing;
-                self.error = Some(message);
+        let (database, schema) = match &self.scope {
+            Scope::Sql(namespace) => (namespace.database.clone(), Some(namespace.schema.clone())),
+            Scope::Mongo { database, .. } => (database.clone(), None),
+        };
+        let request = RunRequest { connection_id: self.scope.connection().to_owned(), database, schema, label: self.label(), total: collections.len(), work, settings };
+        let started = self.root.update(cx, |root, cx| root.start_data_dictionary_run(request, cx));
+        match started {
+            // The run is in its tab now: the dialog has nothing left to do.
+            Ok(_) => window.close_dialog(cx),
+            Err(_) => {
+                self.error = Some("The window is closing.".to_owned());
+                cx.notify();
             }
         }
-        cx.notify();
-    }
-
-    /// Cancel while it works: the read stops before its next object and its session goes; the dialog is as it was.
-    fn cancel_run(&mut self, cx: &mut Context<Self>) {
-        if !self.working() {
-            return;
-        }
-        self.cancel.store(true, Ordering::Release);
-        self.run += 1;
-        self.tasks.clear();
-        self.phase = Phase::Choosing;
-        cx.notify();
     }
 
     #[cfg(test)]
@@ -575,23 +512,10 @@ impl DataDictionaryDialog {
             loading,
             names,
             shown: self.shown.len(),
-            phase: match &self.phase {
-                Phase::Choosing => "Choosing".into(),
-                Phase::Working { done, total } => format!("Working {done}/{total}"),
-                Phase::Done { .. } => "Done".into(),
-            },
             error: self.error.clone().or_else(|| if let Objects::Failed(message) = &self.objects { Some(message.clone()) } else { None }),
             format: if self.format == Format::Html { "HTML" } else { "Markdown" },
             include: (self.include.indexes, self.include.foreign_keys, self.include.definitions, self.include.row_estimates),
-            done_path: if let Phase::Done { path, .. } = &self.phase { Some(path.clone()) } else { None },
         }
-    }
-}
-
-impl Drop for DataDictionaryDialog {
-    fn drop(&mut self) {
-        // A dialog closed in the middle of a read stops it.
-        self.cancel.store(true, Ordering::Release);
     }
 }
 
@@ -601,40 +525,7 @@ fn muted(text: impl Into<SharedString>) -> gpui::Div {
 
 impl Render for DataDictionaryDialog {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let body: gpui::AnyElement = match self.phase.clone() {
-            Phase::Choosing => self.render_choosing(cx).into_any_element(),
-            Phase::Working { done, total } => div()
-                .flex()
-                .flex_col()
-                .gap(px(12.0))
-                .child(div().debug_selector(|| "dd-progress".into()).text_size(px(12.0)).child(t!("data_dictionary.progress", done = done, total = total).into_owned()))
-                .child(
-                    div().flex().justify_end().child(
-                        Button::new("dd-cancel-run").debug_selector(|| "dd-cancel-run".into()).label(t!("common.cancel")).compact().ghost().on_click(cx.listener(|this, _, _, cx| this.cancel_run(cx))),
-                    ),
-                )
-                .into_any_element(),
-            Phase::Done { path, objects, failed } => {
-                let (open_path, reveal_path) = (path.clone(), path.clone());
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(12.0))
-                    .child(div().debug_selector(|| "dd-done".into()).text_size(px(12.0)).child(t!("data_dictionary.saved", path = path.display().to_string(), count = objects).into_owned()))
-                    .when(failed > 0, |this| this.child(div().debug_selector(|| "dd-done-failed".into()).text_size(px(11.5)).text_color(theme::danger()).child(t!("data_dictionary.some_failed", count = failed).into_owned())))
-                    .child(
-                        div()
-                            .flex()
-                            .justify_end()
-                            .gap(px(8.0))
-                            .child(Button::new("dd-open").debug_selector(|| "dd-open".into()).label(t!("data_dictionary.open")).compact().outline().on_click(move |_, _, cx| cx.open_with_system(&open_path)))
-                            .child(Button::new("dd-reveal").debug_selector(|| "dd-reveal".into()).label(t!("data_dictionary.reveal")).compact().outline().on_click(move |_, _, cx| cx.reveal_path(&reveal_path)))
-                            .child(Button::new("dd-close").debug_selector(|| "dd-close".into()).label(t!("data_dictionary.close")).compact().primary().on_click(|_, window, cx| window.close_dialog(cx))),
-                    )
-                    .into_any_element()
-            }
-        };
-        div().flex().flex_col().child(body)
+        div().flex().flex_col().child(self.render_choosing(cx))
     }
 }
 
@@ -762,7 +653,7 @@ impl DataDictionaryDialog {
                             .compact()
                             .primary()
                             .disabled(on == 0)
-                            .on_click(cx.listener(|this, _, _, cx| this.export(cx))),
+                            .on_click(cx.listener(|this, _, window, cx| this.export(window, cx))),
                     ),
             )
     }
