@@ -565,9 +565,8 @@ impl AppRoot {
         // would commit, roll back, undo, change rows or re-run wait for its Save or Cancel.
         let editing_document = self.view(tab_id).mongo.document_edit.is_some();
         let commit_running = commit_running || editing_document;
-        // While the tab's query runs the page buttons wait for it; the one that
+        // A page button pressed while the tab's query runs replaces that run; the one that
         // started it spins, so a click visibly took.
-        let query_running = self.query_tasks.tasks.contains_key(&tab_id);
         let paging = self.query_tasks.paging_direction(tab_id);
         let previous = Button::new(("page-previous", tab_id))
             .small()
@@ -581,7 +580,7 @@ impl AppRoot {
             .tooltip(t!("grid.previous"))
             .debug_selector(|| "page-previous".into())
             .when(paging == Some(false), spinning_page_button)
-            .disabled(!pagination.has_previous() || editing_document || query_running)
+            .disabled(!pagination.has_previous() || editing_document)
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.page_tab_query(tab_id, false, cx);
             }));
@@ -593,7 +592,7 @@ impl AppRoot {
             .tooltip(t!("grid.next"))
             .debug_selector(|| "page-next".into())
             .when(paging == Some(true), spinning_page_button)
-            .disabled(!pagination.has_next() || editing_document || query_running)
+            .disabled(!pagination.has_next() || editing_document)
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.page_tab_query(tab_id, true, cx);
             }));
@@ -1132,8 +1131,8 @@ impl AppRoot {
                 can_delete,
                 sql_busy: self.workspace.runtime(tab_id).is_some_and(|runtime| runtime.sql_apply_running),
                 can_insert: !tab.collection.is_empty(),
-                can_previous: pagination.has_previous() && !editing_document && !query_running,
-                can_next: pagination.has_next() && !editing_document && !query_running,
+                can_previous: pagination.has_previous() && !editing_document,
+                can_next: pagination.has_next() && !editing_document,
                 can_undo,
                 can_redo,
                 record_on: self.record_view_active(tab_id),

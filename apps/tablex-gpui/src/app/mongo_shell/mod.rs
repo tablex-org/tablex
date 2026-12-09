@@ -251,6 +251,7 @@ impl AppRoot {
             .tab(tab_id)
             .map(|tab| tab.connection_id.clone())
             .unwrap_or_default();
+        self.supersede_live_run(tab_id, cx);
         let Some(run) = self
             .workspace
             .runtime_mut(tab_id)
@@ -424,6 +425,7 @@ impl AppRoot {
         } else {
             None
         };
+        self.supersede_live_run(tab_id, cx);
         let Some(run) = self
             .workspace
             .runtime_mut(tab_id)

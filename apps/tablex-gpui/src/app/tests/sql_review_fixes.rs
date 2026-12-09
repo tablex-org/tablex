@@ -115,10 +115,10 @@ fn a_withdrawn_confirmation_keeps_the_pagination_of_the_rows_on_screen(cx: &mut 
     assert_eq!(rig.last_executed().as_deref(), Some("DELETE FROM items"));
 }
 
-// --- finding 5: a refused begin() changes nothing -----------------------------
+// --- finding 5: a cancelled or replaced run changes neither statement nor page on screen ----
 
 #[gpui::test]
-fn a_run_refused_while_another_is_live_changes_neither_statement_nor_page(cx: &mut TestAppContext) {
+fn a_run_replaced_while_another_is_live_starts_from_the_shown_page_of_its_own_statement(cx: &mut TestAppContext) {
     let db = SqliteDb::new(ITEMS_SEED);
     let mut rig = SqlRig::sqlite(cx, &db);
     rig.set_page_size(2);
@@ -131,11 +131,28 @@ fn a_run_refused_while_another_is_live_changes_neither_statement_nor_page(cx: &m
 
     rig.run(LONG_QUERY);
     assert!(matches!(rig.status(), crate::query::QueryStatus::Running { .. }));
-    // A third statement while the long one runs: begin() refuses it.
+    // A third statement while the long one runs replaces it, and starts from its own first page.
     rig.run("SELECT 2");
-    assert_eq!(rig.paging(), (1, true), "the refused run did not reset paging");
-    assert_eq!(rig.last_executed().as_deref(), Some(shown), "nor record its statement");
+    rig.wait_not_running("the replacing statement");
+    assert_eq!(rig.paging(), (0, false));
+    assert_eq!(rig.last_executed().as_deref(), Some("SELECT 2"));
+    rig.wait_driver_idle();
+}
 
+#[gpui::test]
+fn a_cancelled_run_leaves_the_shown_page_and_statement_alone(cx: &mut TestAppContext) {
+    let db = SqliteDb::new(ITEMS_SEED);
+    let mut rig = SqlRig::sqlite(cx, &db);
+    rig.set_page_size(2);
+    let shown = "SELECT id, name FROM items ORDER BY id";
+    rig.run(shown);
+    rig.wait_not_running("the first page");
+    rig.next_page();
+    rig.wait_not_running("the second page");
+    assert_eq!(rig.paging(), (1, true));
+
+    rig.run(LONG_QUERY);
+    assert!(matches!(rig.status(), crate::query::QueryStatus::Running { .. }));
     rig.app.update(rig.visual, |this, cx| this.cancel_active_tab_query(cx));
     rig.wait_driver_idle();
     settle(rig.visual);

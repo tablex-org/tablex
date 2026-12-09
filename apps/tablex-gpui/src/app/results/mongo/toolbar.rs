@@ -587,6 +587,8 @@ impl AppRoot {
             })
             .disabled(!can_run)
             .on_click(cx.listener(move |this, _, _, cx| this.run_tab_query_explicit(tab_id, cx)));
+        // While a run is live Run is the editor's Cancel (an Enter or a click on a page still replaces the run).
+        let running = self.workspace.runtime(tab_id).is_some_and(|runtime| !runtime.query.can_run());
         let run_control = div()
             .debug_selector(|| "mongo-run".into())
             .flex()
@@ -707,8 +709,6 @@ impl AppRoot {
             (error.to_string(), true)
         } else if let Some(error) = &mongo.filter_error {
             (error.clone(), false)
-        } else if !runtime.query.can_run() {
-            (t!("mongo_view.run_blocked_running").into_owned(), false)
         } else {
             return None;
         };

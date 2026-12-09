@@ -939,12 +939,8 @@ impl AppRoot {
         if self.shell_view(tab_id).is_some() {
             return;
         }
-        if runtime.sql_apply_running
-            || matches!(
-                runtime.query.status(),
-                crate::query::QueryStatus::Running { .. }
-            )
-        {
+        // A query that still runs is replaced by the refresh (`rerun_shown_result`); a staged Apply is not.
+        if runtime.sql_apply_running {
             window.open_alert_dialog(cx, |dialog, _, _| {
                 dialog
                     .title(t!("grid.refresh_unavailable"))

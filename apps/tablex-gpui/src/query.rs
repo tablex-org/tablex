@@ -294,7 +294,8 @@ impl Default for QueryState {
 
 impl QueryState {
     /// Starts a new run. Returns the run id, or `None` when a run is already
-    /// active (duplicate-run guard).
+    /// active (duplicate-run guard). A caller that means to replace the live
+    /// run cancels it first (`AppRoot::supersede_live_run`).
     pub fn begin(&mut self) -> Option<QueryRunId> {
         if matches!(self.status, QueryStatus::Running { .. }) {
             return None;

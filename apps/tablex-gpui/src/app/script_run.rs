@@ -41,6 +41,8 @@ impl AppRoot {
             Vec::new()
         };
         if ranges.len() < 2 {
+            // The run it replaces ends first: ending a run forgets that the editor started the next one.
+            self.supersede_live_run(tab_id, cx);
             // A new result of its own: it replaces the script's tabs when it lands.
             if let Some(runtime) = self.workspace.runtime_mut(tab_id) {
                 runtime.editor_run_pending = true;

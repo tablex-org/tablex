@@ -1079,6 +1079,8 @@ impl AppRoot {
     /// Resends a confirmed statement as a new run of its tab.
     fn run_confirmed_sql(&mut self, mut request: SqlRun, cx: &mut Context<Self>) {
         self.drop_preview_handoff();
+        // The user confirmed this statement: it replaces whatever the tab runs by now.
+        self.supersede_live_run(request.tab_id, cx);
         let Some(run) = self
             .workspace
             .runtime_mut(request.tab_id)

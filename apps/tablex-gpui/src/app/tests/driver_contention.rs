@@ -832,9 +832,9 @@ fn a_cancel_between_staged_requests_stops_the_batch_and_keeps_the_unsent_changes
     });
 }
 
-/// A click on Next shows that it took: while the page loads, Next spins and both
-/// page buttons wait (a second click does not page twice); once it lands they
-/// are back. The run is held at the session lock so "loading" lasts.
+/// A click on Next shows that it took: while the page loads, Next spins and a second click on it
+/// does not page twice; Previous replaces the load (the page goes back); once a page lands the
+/// buttons are back. The run is held at the session lock so "loading" lasts.
 #[gpui::test]
 fn next_page_spins_and_waits_while_the_page_loads(cx: &mut TestAppContext) {
     // A find tab (the "View Data" one) with its first page shown.
@@ -869,21 +869,28 @@ fn next_page_spins_and_waits_while_the_page_loads(cx: &mut TestAppContext) {
     app.update(visual, |this, cx| this.page_tab_query(tab, true, cx));
     assert_eq!(page(&app, visual), first + 1, "Next while the page loads does not page twice");
     app.update(visual, |this, cx| this.page_tab_query(tab, false, cx));
-    assert_eq!(page(&app, visual), first + 1, "Previous waits too");
+    assert_eq!(page(&app, visual), first, "Previous replaces the load: back where it was");
+    assert_eq!(app.read_with(visual, |this, _| this.query_tasks.paging_direction(tab)), Some(false), "Previous spins now");
 
     holder.release();
-    wait_until(visual, "the second page", |visual| {
+    wait_until(visual, "the first page again", |visual| {
         app.read_with(visual, |this, _| !this.query_tasks.tasks.contains_key(&tab))
     });
     visual.run_until_parked();
     assert_eq!(app.read_with(visual, |this, _| this.query_tasks.paging_direction(tab)), None);
-    assert_eq!(page(&app, visual), first + 1);
-    // Back to normal: Previous pages again.
-    click_debug_button(visual, "page-previous");
-    wait_until(visual, "the first page again", |visual| {
+    assert_eq!(page(&app, visual), first);
+    // Back to normal: Next pages again.
+    app.update(visual, |this, cx| {
+        let pagination = &mut this.workspace.runtime_mut(tab).unwrap().pagination;
+        let full = pagination.page_size() as usize;
+        pagination.set_result_count(full);
+        cx.notify();
+    });
+    click_debug_button(visual, "page-next");
+    wait_until(visual, "the second page", |visual| {
         app.read_with(visual, |this, _| !this.query_tasks.tasks.contains_key(&tab))
     });
-    assert_eq!(page(&app, visual), first);
+    assert_eq!(page(&app, visual), first + 1);
 }
 
 #[gpui::test]

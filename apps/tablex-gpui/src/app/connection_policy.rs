@@ -295,6 +295,8 @@ impl AppRoot {
         message: String,
         cx: &mut Context<Self>,
     ) {
+        // The refusal is the tab's newest run: it replaces the one still running.
+        self.supersede_live_run(tab_id, cx);
         let tab = self.workspace.tab(tab_id);
         let connection = tab.map(|tab| tab.connection_id.clone());
         let context = tab.map(|tab| crate::query::RunContext {

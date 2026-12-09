@@ -1243,6 +1243,15 @@ impl AppRoot {
         );
     }
 
+    /// A new run of `tab_id` replaces the one still running: the live run is cancelled through the
+    /// normal cancel path (its driver operation off the UI thread) and, no longer the tab's live run,
+    /// its late result is dropped. Call it right before a run begins, once nothing refuses the run.
+    pub(super) fn supersede_live_run(&mut self, tab_id: u64, cx: &mut Context<Self>) {
+        if self.workspace.runtime(tab_id).is_some_and(|runtime| !runtime.query.can_run()) {
+            self.cancel_tab_query(tab_id, cx);
+        }
+    }
+
     pub(super) fn cancel_tab_query(&mut self, tab_id: u64, cx: &mut Context<Self>) {
         // A MongoDB shell script waiting for its plugin is forgotten; a running one is stopped.
         self.stop_shell_run(tab_id, cx);
@@ -1331,9 +1340,9 @@ impl AppRoot {
     /// executed statement there is nothing to page. Mongo tabs and the scenario
     /// fixture keep their own query state and re-run through the common path.
     pub(super) fn page_tab_query(&mut self, tab_id: u64, forward: bool, cx: &mut Context<Self>) {
-        // A page that is still loading: another click (or key) waits for it
-        // instead of moving the page counter twice.
-        if self.query_tasks.tasks.contains_key(&tab_id) {
+        // The page that is already loading: the same click (or key) again would only restart it.
+        // The other direction replaces the run.
+        if self.query_tasks.paging_direction(tab_id) == Some(forward) {
             return;
         }
         self.page_tab_query_inner(tab_id, forward, cx);
@@ -1407,17 +1416,21 @@ impl AppRoot {
         if self.shell_view(tab_id).is_some() {
             return;
         }
+        // A Redis key tab re-reads the key it shows, also while its first read is still running.
         if tab.query_mode.is_mongo()
             || tab.query_mode.is_table_data()
+            || tab.query_mode.is_redis_key()
             || self.scenario_ui.service.is_some()
         {
             self.run_tab_query(tab_id, cx);
             return;
         }
         let Some((sql, page)) = self.workspace.runtime(tab_id).and_then(|runtime| {
+            // A first run that has not landed yet is the statement on its way to the screen.
             let sql = runtime
                 .last_executed_query
                 .clone()
+                .or_else(|| runtime.pending_sql.clone())
                 .filter(|sql| !sql.is_empty())?;
             Some((
                 sql,
@@ -1848,15 +1861,17 @@ impl AppRoot {
         {
             self.release_dead_session(&tab_connection, cx);
         }
+        // Staged Mongo changes refuse the run before anything is replaced.
+        if self.workspace.runtime(tab_id).is_none_or(|runtime| runtime.mongo.has_pending_mutations()) {
+            self.driver_runtime.preview_handoff = None;
+            return;
+        }
+        self.supersede_live_run(tab_id, cx);
         let (run, offset) = {
             let Some(runtime) = self.workspace.runtime_mut(tab_id) else {
                 self.driver_runtime.preview_handoff = None;
                 return;
             };
-            if runtime.mongo.has_pending_mutations() {
-                self.driver_runtime.preview_handoff = None;
-                return;
-            }
             let Some(run) = runtime.query.begin() else {
                 self.driver_runtime.preview_handoff = None;
                 return;

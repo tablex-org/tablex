@@ -110,9 +110,6 @@ impl AppRoot {
         explicit: bool,
         cx: &mut Context<Self>,
     ) {
-        if pending_run.is_none() && self.query_tasks.pending_runs.contains_key(&tab_id) {
-            return;
-        }
         let Some(tab) = self
             .workspace
             .tabs()
@@ -283,6 +280,9 @@ impl AppRoot {
             ConnectionStatus::Connecting
         ) {
             if let Some(epoch) = self.sessions.generation(&tab.connection_id) {
+                if pending_run.is_none() {
+                    self.supersede_live_run(tab_id, cx);
+                }
                 queue_pending_mongo_script(
                     &mut self.workspace,
                     &mut self.query_tasks,

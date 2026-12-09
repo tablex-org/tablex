@@ -312,10 +312,9 @@ impl AppRoot {
         (id, true)
     }
 
+    /// Enter, Execute and Apply run the table's query; one that still runs is replaced, not waited for.
     pub(in crate::app) fn sql_table_can_run(&self, tab_id: u64) -> bool {
-        self.workspace
-            .runtime(tab_id)
-            .is_some_and(|runtime| runtime.query.can_run())
+        self.workspace.runtime(tab_id).is_some()
     }
 
     pub(in crate::app) fn sql_table_input(

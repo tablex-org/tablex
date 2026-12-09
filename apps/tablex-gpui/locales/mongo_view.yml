@@ -100,7 +100,3 @@ mongo_view:
     en: "Commit or discard %{count} staged change%{s} to run"
     vi: "Hãy commit hoặc bỏ %{count} thay đổi%{s} đang chờ để chạy"
     zh-CN: "提交或放弃 %{count} 项暂存更改%{s}后才能运行"
-  run_blocked_running:
-    en: "A query is running"
-    vi: "Một truy vấn đang chạy"
-    zh-CN: 有查询正在运行

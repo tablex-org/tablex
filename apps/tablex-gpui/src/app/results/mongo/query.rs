@@ -119,6 +119,10 @@ impl AppRoot {
         let Some(limit) = normalize_mongo_page(&mut self.workspace, tab_id) else {
             return;
         };
+        // A run the user starts replaces the one the tab runs; a queued one (`pending_run`) is that run.
+        if pending_run.is_none() {
+            self.supersede_live_run(tab_id, cx);
+        }
         let (run, offset) = {
             let Some(runtime) = self.workspace.runtime_mut(tab_id) else {
                 return;
