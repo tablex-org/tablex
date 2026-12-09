@@ -7,18 +7,23 @@
 // `TABLEX_TEST_MYSQL_URI` and `TABLEX_TEST_MARIADB_URI` (the dedicated
 // `tablex-test-*` containers; nothing else is ever touched).
 
-/// Builds `package` (once per process) and returns its cdylib.
+/// Builds `package` (once per process) and returns its cdylib. Each package has a lock of its
+/// own: a build waits only for another build of the same package, never for an unrelated one.
 fn built_driver(package: &'static str, features: &'static str) -> std::path::PathBuf {
-    static BUILT: std::sync::OnceLock<
-        std::sync::Mutex<std::collections::HashMap<&'static str, std::path::PathBuf>>,
-    > = std::sync::OnceLock::new();
-    let mut built = BUILT
-        .get_or_init(Default::default)
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-    built
-        .entry(package)
-        .or_insert_with(|| {
+    type Cell = std::sync::Arc<std::sync::OnceLock<std::path::PathBuf>>;
+    static BUILT: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<&'static str, Cell>>> =
+        std::sync::OnceLock::new();
+    // Only the lookup is under the map's lock; the build runs under the package's cell.
+    let cell = Cell::clone(
+        BUILT
+            .get_or_init(Default::default)
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .entry(package)
+            .or_default(),
+    );
+    cell
+        .get_or_init(|| {
             let manifest =
                 std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../rust-engine/Cargo.toml");
             // Under the workspace `target/`, not the OS temp dir: macOS purges
