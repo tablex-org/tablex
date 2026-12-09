@@ -592,6 +592,10 @@ redis:
     en: "The slowlog could not be read."
     vi: "Không đọc được slowlog."
     zh-CN: 无法读取慢日志。
+  slowlog_read_timed_out:
+    en: "The server did not answer in %{seconds} s; the read was given up on."
+    vi: "Máy chủ không trả lời trong %{seconds} giây; đã bỏ lần đọc."
+    zh-CN: 服务器在 %{seconds} s 内没有应答；已放弃本次读取。
   slowlog_last:
     en: "Last"
     vi: "Gần nhất"

@@ -19,6 +19,7 @@ use gpui_component::table::{Column, ColumnSort, DataTable, TableDelegate, TableE
 use gpui_component::IndexPath;
 
 use super::super::redis_session::{release, with_session, PanelDriver, PanelGate, SessionSource, Slot, SlowlogEntry, SlowlogSummary, PANEL_DRIVER_VERSION};
+use super::super::stuck::{retry_button, watchdog, READ_TIMEOUT};
 use super::super::*;
 use crate::sql_account::catalog::ReadError;
 
@@ -198,6 +199,12 @@ pub(in crate::app) struct SlowlogView {
     /// The selected entry's id.
     selected: Option<i64>,
     session: Slot,
+    /// Counts the reads given up on or replaced: the answer of an earlier one is dropped.
+    generation: u64,
+    /// One timer for the read in flight.
+    watchdog: Option<Task<()>>,
+    /// The last read was given up on (the message has a Retry).
+    timed_out: bool,
     loading: bool,
     /// A read was asked for while one was running: it follows.
     refresh_queued: bool,
@@ -266,6 +273,9 @@ impl SlowlogView {
             summary: None,
             selected: None,
             session: Slot::default(),
+            generation: 0,
+            watchdog: None,
+            timed_out: false,
             loading: false,
             refresh_queued: false,
             acting: false,
@@ -315,6 +325,9 @@ impl SlowlogView {
             return;
         }
         self.loading = true;
+        self.timed_out = false;
+        let generation = self.generation;
+        self.watchdog = Some(watchdog(cx, READ_TIMEOUT, move |this: &mut Self, cx| this.read_timed_out(generation, cx)));
         cx.notify();
         let (slot, count) = (Arc::clone(&self.session), self.count);
         cx.spawn(async move |this, cx| {
@@ -329,13 +342,47 @@ impl SlowlogView {
                 .await
             });
             let result = work.await;
-            let _ = this.update(cx, |this, cx| this.read(result, cx));
+            let _ = this.update(cx, |this, cx| this.read(generation, result, cx));
         })
         .detach();
     }
 
-    fn read(&mut self, result: Result<(SlowlogSummary, Vec<SlowlogEntry>), ReadError>, cx: &mut Context<Self>) {
+    /// Lets go of the read in flight: its answer is dropped, the session it holds is left to its thread, and the next read opens a
+    /// new one (Redis has no statement to cancel; the thread ends when the server or the driver gives up).
+    fn abandon_read(&mut self) {
+        self.generation += 1;
+        release(&std::mem::take(&mut self.session));
+        self.watchdog = None;
         self.loading = false;
+        self.refresh_queued = false;
+    }
+
+    /// The read in flight has taken too long: the tab says so, with Retry.
+    fn read_timed_out(&mut self, generation: u64, cx: &mut Context<Self>) {
+        if generation != self.generation || !self.loading {
+            return;
+        }
+        self.abandon_read();
+        self.loaded = true;
+        self.timed_out = true;
+        self.error = Some(t!("redis.slowlog_read_timed_out", seconds = READ_TIMEOUT.as_secs()).into_owned());
+        self.apply_view(cx);
+    }
+
+    /// The Refresh button: a read that has not come back is replaced by a new one (the clock's refresh waits for it instead).
+    fn refresh_replacing(&mut self, cx: &mut Context<Self>) {
+        if self.loading {
+            self.abandon_read();
+        }
+        self.refresh(cx);
+    }
+
+    fn read(&mut self, generation: u64, result: Result<(SlowlogSummary, Vec<SlowlogEntry>), ReadError>, cx: &mut Context<Self>) {
+        if generation != self.generation {
+            return;
+        }
+        self.loading = false;
+        self.watchdog = None;
         if self.disconnected {
             // A read that was running when the connection closed has just opened or kept a session: it goes too.
             release(&self.session);
@@ -394,6 +441,8 @@ impl SlowlogView {
     /// The connection closed: the tab lets go of its session, stops its clock and says so. What it shows stays as it was read.
     pub(in crate::app) fn connection_released(&mut self, cx: &mut Context<Self>) {
         self.disconnected = true;
+        self.watchdog = None;
+        self.timed_out = false;
         self.timer = None;
         self.paused = false;
         self.refresh_queued = false;
@@ -790,7 +839,7 @@ impl Render for SlowlogView {
                                 .tooltip(t!("process_list.refresh"))
                                 .compact()
                                 .ghost()
-                                .on_click(cx.listener(|this, _, _, cx| this.refresh(cx))),
+                                .on_click(cx.listener(|this, _, _, cx| this.refresh_replacing(cx))),
                         )
                         .child(div().text_size(px(11.0)).text_color(theme::text_muted()).child(t!("redis.slowlog_last")))
                         .child(div().debug_selector(|| "redis-slowlog-count".into()).w(px(80.0)).child(Select::new(&self.count_select).small().w_full()))
@@ -805,11 +854,15 @@ impl Render for SlowlogView {
                         .flex_shrink_0()
                         .px(px(12.0))
                         .py(px(6.0))
+                        .flex()
+                        .items_center()
+                        .gap(px(8.0))
                         .border_b_1()
                         .border_color(theme::border())
                         .text_size(px(11.5))
                         .text_color(theme::danger())
-                        .child(text)
+                        .child(div().min_w_0().child(text))
+                        .children(self.timed_out.then(|| retry_button(("redis-slowlog-retry", tab_id), "redis-slowlog-retry").on_click(cx.listener(|this, _, _, cx| this.refresh(cx)))))
                 }))
                 .children(info.map(|text| {
                     div()

@@ -36,6 +36,8 @@ struct RpServer {
     published: Vec<(String, String)>,
     receivers: i64,
     publish_error: Option<String>,
+    /// A slowlog read waits (a server that does not answer) until the test lets it go.
+    hold: bool,
 }
 
 type RpState = std::sync::Arc<std::sync::Mutex<RpServer>>;
@@ -44,6 +46,9 @@ struct RpSession(RpState);
 
 impl RedisSession for RpSession {
     fn slowlog_summary(&mut self) -> Result<SlowlogSummary, ReadError> {
+        while self.0.lock().unwrap().hold {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
         let mut state = self.0.lock().unwrap();
         state.reads += 1;
         match &state.read_error {
@@ -328,6 +333,35 @@ fn a_failed_read_keeps_the_rows_and_says_why_and_the_next_read_recovers(cx: &mut
     rig.wait_slowlog_idle();
     assert!(rig.sl().error.is_none());
     assert_eq!(rig.server.lock().unwrap().opened, 2, "the session a failed read used was dropped, so the next one connected again");
+}
+
+#[gpui::test]
+fn a_slowlog_read_that_does_not_return_is_given_up_on_with_a_retry_and_refresh_replaces_it(cx: &mut TestAppContext) {
+    let mut rig = rp_rig(cx);
+    rig.open_slowlog();
+    rig.server.lock().unwrap().hold = true;
+    rig.click("redis-slowlog-refresh");
+    assert!(rig.sl().loading);
+    // Nothing answers: the watchdog gives up on the read, says so and offers Retry.
+    rig.visual.cx.executor().advance_clock(std::time::Duration::from_secs(11));
+    settle(rig.visual);
+    let snapshot = rig.sl();
+    assert!(!snapshot.loading && snapshot.error.as_deref().is_some_and(|text| text.contains("did not answer")), "{snapshot:?}");
+    assert!(rig.visual.debug_bounds("redis-slowlog-retry").is_some());
+    assert_eq!(snapshot.ids.len(), 3, "what was read stays");
+    // The server is back: Retry reads on a new session.
+    rig.server.lock().unwrap().hold = false;
+    rig.click("redis-slowlog-retry");
+    rig.wait_slowlog_idle();
+    assert!(rig.sl().error.is_none() && rig.visual.debug_bounds("redis-slowlog-retry").is_none());
+    // A read that is stuck is replaced by Refresh, without waiting for the watchdog.
+    rig.server.lock().unwrap().hold = true;
+    rig.click("redis-slowlog-refresh");
+    assert!(rig.sl().loading);
+    rig.server.lock().unwrap().hold = false;
+    rig.click("redis-slowlog-refresh");
+    rig.wait_slowlog_idle();
+    assert!(rig.sl().error.is_none() && !rig.sl().loading);
 }
 
 #[gpui::test]
