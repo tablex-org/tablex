@@ -28,3 +28,35 @@ pub(super) fn watchdog<V: 'static>(cx: &mut gpui::Context<V>, after: Duration, o
         let _ = this.update(cx, on_timeout);
     })
 }
+
+/// What cancels a driver operation, kept by the view that waits for it (see `DriverQueryOperation`, which the worker owns).
+/// Cancelling is a round trip to the server, so it runs on a worker thread; and the handle it holds is let go there too, since the
+/// last owner of a driver handle stops the driver's runtime.
+pub(super) struct OperationCancel {
+    handle: Option<std::sync::Arc<engine_driver_host::DriverHandle>>,
+    connection_id: u64,
+    operation_id: OperationId,
+}
+
+impl OperationCancel {
+    pub(super) fn of(operation: &super::drivers::DriverQueryOperation) -> Self {
+        Self { handle: Some(std::sync::Arc::clone(&operation.handle)), connection_id: operation.connection_id, operation_id: operation.operation_id }
+    }
+
+    /// Cancels the operation off the UI thread. A driver without the capability, or an operation that already ended, is not an error.
+    pub(super) fn cancel(self) {
+        std::thread::spawn(move || {
+            if let Some(handle) = &self.handle {
+                let _ = handle.cancel_operation(self.connection_id, &engine_driver_api::CancelRequest { operation_id: self.operation_id });
+            }
+        });
+    }
+}
+
+impl Drop for OperationCancel {
+    fn drop(&mut self) {
+        if let Some(handle) = self.handle.take() {
+            std::thread::spawn(move || drop(handle));
+        }
+    }
+}

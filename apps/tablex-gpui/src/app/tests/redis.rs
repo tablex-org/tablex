@@ -897,6 +897,30 @@ fn load_more_pages_the_scan_and_the_filter_dialog_narrows_the_list(cx: &mut Test
 }
 
 #[gpui::test]
+fn a_key_tab_whose_info_read_failed_says_so_with_a_retry_and_its_buttons_wait(cx: &mut TestAppContext) {
+    let (app, visual) = redis_scenario_app(cx);
+    let tab = app.read_with(visual, |this, _| this.workspace.active_tab().map(|tab| tab.id).unwrap());
+    // The read of the key's info timed out: no info, the error the watchdog leaves, nothing loading.
+    app.update(visual, |this, cx| {
+        let runtime = this.workspace.runtime_mut(tab).unwrap();
+        runtime.redis.info = None;
+        runtime.redis.info_loading = false;
+        runtime.redis.info_error = Some(t!("redis.key_info_timed_out", seconds = 10).into_owned());
+        this.notify_tab(tab, cx);
+    });
+    settle(visual);
+    assert!(visual.debug_bounds("redis-key-error").is_some() && visual.debug_bounds("redis-key-retry").is_some(), "the error has a Retry");
+    // TTL, Rename, Download and Delete do not act on a key nobody has read: clicking them opens nothing.
+    for selector in ["redis-key-ttl", "redis-key-rename", "redis-key-delete"] {
+        click_button(visual, selector);
+        assert!(visual.debug_bounds("redis-confirm").is_none() && visual.debug_bounds("redis-rename-input").is_none(), "{selector} is off");
+    }
+    // Retry reads again (the fixture has no driver to ask: the error stays, nothing breaks).
+    click_button(visual, "redis-key-retry");
+    assert!(visual.debug_bounds("redis-key-toolbar").is_some());
+}
+
+#[gpui::test]
 fn clicking_a_key_opens_a_typed_value_tab_for_every_type(cx: &mut TestAppContext) {
     let (app, visual) = redis_scenario_app(cx);
     // The scenario opened user:1001; its header and fields are on screen.

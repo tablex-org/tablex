@@ -32,6 +32,17 @@ pub(super) struct RedisUi {
     pub(super) ttl_labels: HashMap<u64, String>,
     /// Counts the TTL of the visible key tabs down; absent while none counts.
     ticker: Option<Task<()>>,
+    /// The key info read in flight per tab: its watchdog and the way to cancel it.
+    info_reads: HashMap<u64, InfoRead>,
+    /// Numbers the key info reads (the answer of one that was given up on is dropped).
+    info_serial: u64,
+}
+
+/// One key info read that has not come back.
+struct InfoRead {
+    serial: u64,
+    cancel: super::stuck::OperationCancel,
+    _watchdog: Task<()>,
 }
 
 impl RedisUi {
@@ -41,6 +52,7 @@ impl RedisUi {
         self.string_baseline.remove(&tab_id);
         self.string_subscriptions.remove(&tab_id);
         self.ttl_labels.remove(&tab_id);
+        self.info_reads.remove(&tab_id);
     }
 }
 
@@ -315,6 +327,10 @@ impl AppRoot {
         if let Some(runtime) = self.workspace.runtime_mut(tab_id) {
             runtime.redis.info_loading = true;
         }
+        self.redis_ui.info_serial += 1;
+        let serial = self.redis_ui.info_serial;
+        let watchdog = super::stuck::watchdog(cx, super::stuck::READ_TIMEOUT, move |this: &mut Self, cx| this.redis_key_info_timed_out(tab_id, serial, cx));
+        self.redis_ui.info_reads.insert(tab_id, InfoRead { serial, cancel: super::stuck::OperationCancel::of(&prepared.operation), _watchdog: watchdog });
         let PreparedDriverQuery { session, runner, operation } = prepared;
         let request = engine_driver_api::QueryRequest {
             kind: redis::KIND_KEY_INFO.into(),
@@ -330,19 +346,40 @@ impl AppRoot {
         cx.spawn(async move |this, cx| {
             let result = task.await;
             let _ = this.update(cx, |this, cx| {
-                this.finish_redis_key_info(tab_id, &key_raw, result, cx);
+                this.finish_redis_key_info(tab_id, serial, &key_raw, result, cx);
             });
         })
         .detach();
     }
 
+    /// The key info read has taken too long: it is cancelled (off the UI thread), the tab says so, and Refresh or Retry reads again.
+    fn redis_key_info_timed_out(&mut self, tab_id: u64, serial: u64, cx: &mut Context<Self>) {
+        if self.redis_ui.info_reads.get(&tab_id).is_none_or(|read| read.serial != serial) {
+            return;
+        }
+        if let Some(read) = self.redis_ui.info_reads.remove(&tab_id) {
+            read.cancel.cancel();
+        }
+        if let Some(runtime) = self.workspace.runtime_mut(tab_id) {
+            runtime.redis.info_loading = false;
+            runtime.redis.info_error = Some(t!("redis.key_info_timed_out", seconds = super::stuck::READ_TIMEOUT.as_secs()).into_owned());
+        }
+        self.notify_tab(tab_id, cx);
+    }
+
     fn finish_redis_key_info(
         &mut self,
         tab_id: u64,
+        serial: u64,
         key_raw: &str,
         result: Result<Option<KeyInfo>, DriverQueryError>,
         cx: &mut Context<Self>,
     ) {
+        // Given up on while it ran (a timeout, or the key was changed): what it says is dropped.
+        if self.redis_ui.info_reads.get(&tab_id).is_none_or(|read| read.serial != serial) {
+            return;
+        }
+        self.redis_ui.info_reads.remove(&tab_id);
         // The tab may have closed, or been repointed, while the call ran.
         if self.redis_tab_key(tab_id).is_none_or(|(_, _, current)| current != key_raw) {
             return;
@@ -608,12 +645,20 @@ impl AppRoot {
             .text_color(type_color(key_type))
             .text_size(px(10.5))
             .child(type_name);
+        // Why the key's buttons are off while there is nothing read of it: they act on what the read says.
+        let waiting: Option<String> = info.is_none().then(|| {
+            if error.is_some() {
+                t!("redis.key_actions_error").into_owned()
+            } else {
+                t!("redis.key_actions_reading").into_owned()
+            }
+        });
         let ttl_button = Button::new(("redis-ttl", tab_id))
             .debug_selector(|| "redis-key-ttl".into())
             .compact()
             .ghost()
             .label(ttl_text)
-            .tooltip(t!("redis.set_or_remove_the_expiry"))
+            .tooltip(waiting.clone().unwrap_or_else(|| t!("redis.set_or_remove_the_expiry").into_owned()))
             .disabled(info.is_none())
             .on_click(cx.listener(move |this, _, window, cx| this.open_redis_ttl_dialog(tab_id, window, cx)));
         let rename = Button::new(("redis-rename", tab_id))
@@ -621,6 +666,7 @@ impl AppRoot {
             .compact()
             .ghost()
             .label(t!("redis.rename_2"))
+            .when_some(waiting.clone(), |button, reason| button.tooltip(reason))
             .disabled(info.is_none())
             .on_click(cx.listener(move |this, _, window, cx| this.open_redis_rename_dialog(tab_id, window, cx)));
         let download = Button::new(("redis-download", tab_id))
@@ -629,7 +675,7 @@ impl AppRoot {
             .ghost()
             .label(t!("redis.download"))
             .dropdown_caret(true)
-            .tooltip(t!("redis.download_tooltip"))
+            .tooltip(waiting.clone().unwrap_or_else(|| t!("redis.download_tooltip").into_owned()))
             .disabled(info.is_none())
             .dropdown_menu({
                 let root = cx.entity().downgrade();
@@ -652,6 +698,7 @@ impl AppRoot {
             .compact()
             .ghost()
             .label(t!("redis.delete_2"))
+            .when_some(waiting, |button, reason| button.tooltip(reason))
             .disabled(info.is_none())
             .on_click(cx.listener(move |this, _, window, cx| this.confirm_delete_redis_key(tab_id, window, cx)));
         div()
@@ -681,8 +728,12 @@ impl AppRoot {
             .children(error.map(|error| {
                 div()
                     .debug_selector(|| "redis-key-error".into())
+                    .flex()
+                    .items_center()
+                    .gap(px(6.0))
                     .text_color(theme::danger())
                     .child(error)
+                    .child(super::stuck::retry_button(("redis-key-retry", tab_id), "redis-key-retry").on_click(cx.listener(move |this, _, _, cx| this.load_redis_key_info(tab_id, cx))))
             }))
             .when(!facts.is_empty(), |this| {
                 this.child(
@@ -1031,6 +1082,10 @@ impl AppRoot {
             .map(|tab| tab.id)
             .collect();
         for tab_id in tabs {
+            // A read of the old key state that is still out is dropped: this refresh asks again.
+            if let Some(read) = self.redis_ui.info_reads.remove(&tab_id) {
+                read.cancel.cancel();
+            }
             if let Some(runtime) = self.workspace.runtime_mut(tab_id) {
                 runtime.redis.info_loading = false;
             }

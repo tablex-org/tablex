@@ -596,6 +596,18 @@ redis:
     en: "The server did not answer in %{seconds} s; the read was given up on."
     vi: "Máy chủ không trả lời trong %{seconds} giây; đã bỏ lần đọc."
     zh-CN: 服务器在 %{seconds} s 内没有应答；已放弃本次读取。
+  key_info_timed_out:
+    en: "The server did not answer in %{seconds} s reading this key."
+    vi: "Máy chủ không trả lời trong %{seconds} giây khi đọc key này."
+    zh-CN: 服务器在 %{seconds} s 内没有应答，未能读取此键。
+  key_actions_reading:
+    en: "Available when the key has been read"
+    vi: "Dùng được khi đã đọc xong key"
+    zh-CN: 读取完键后可用
+  key_actions_error:
+    en: "The key could not be read: use Retry or Refresh"
+    vi: "Không đọc được key: dùng Thử lại hoặc Làm mới"
+    zh-CN: 无法读取该键：请使用“重试”或“刷新”
   slowlog_last:
     en: "Last"
     vi: "Gần nhất"
