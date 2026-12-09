@@ -2753,7 +2753,9 @@ fn the_add_on_row_under_updates_is_clickable_across_its_long_button(cx: &mut Tes
     // A click near the button's LEFT edge (outside the 84 px of a plain button) presses it.
     rig.visual.simulate_click(gpui::point(button.left() + gpui::px(6.0), button.center().y), Default::default());
     settle(rig.visual);
-    assert!(rig.read(|this| this.driver_ui.queue.job("mongodb").is_some()), "the driver update was queued");
+    let current = rig.read(|this| this.driver_ui.catalog_is_current());
+    let notice = rig.notice();
+    assert!(rig.read(|this| this.driver_ui.queue.job("mongodb").is_some()), "the driver update was queued (button {button:?}, catalog current: {current}, notice: {notice:?})");
     assert_eq!(rig.read(|this| this.driver_ui.tools.after_driver.clone()).as_deref(), Some(MONGO_SHELL_TOOL_ID), "the add-on follows it");
 }
 
