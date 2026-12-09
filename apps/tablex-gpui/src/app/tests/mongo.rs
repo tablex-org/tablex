@@ -2567,11 +2567,15 @@ fn an_invalid_filter_text_marks_its_box_and_says_why_run_is_off(cx: &mut TestApp
     settle(visual);
     let tab_id = app.read_with(visual, |this, _| this.workspace.active_tab().unwrap().id);
     let filter = app.update_in(visual, |this, window, cx| this.mongo_filter_editor(tab_id, window, cx));
+    // Typed, as a person does: `set_value` sends no change event.
+    app.update_in(visual, |_, window, cx| filter.update(cx, |state, cx| state.focus(window, cx)));
     let set = |visual: &mut gpui::VisualTestContext, text: &'static str| {
-        app.update_in(visual, |_, window, cx| filter.update(cx, |state, cx| state.set_value(text, window, cx)));
+        visual.simulate_keystrokes("secondary-a backspace");
+        visual.simulate_input(text);
         settle(visual);
     };
     set(visual, r#"{"tags": {"$in": [1]}}"#);
+    assert_eq!(app.read_with(visual, |this, _| this.workspace.runtime(tab_id).unwrap().mongo.filter.clone()), r#"{"tags": {"$in": [1]}}"#);
     assert!(visual.debug_bounds("mongo-filter-error").is_none(), "a valid text has no mark");
     assert!(app.update(visual, |this, _| this.mongo_run_block(tab_id)).is_none());
 
@@ -2610,10 +2614,7 @@ fn staged_changes_say_why_run_is_off_and_enter_shows_it(cx: &mut TestAppContext)
     let tab_id = app.read_with(visual, |this, _| this.workspace.active_tab().unwrap().id);
     let filter = app.update_in(visual, |this, window, cx| this.mongo_filter_editor(tab_id, window, cx));
     app.update_in(visual, |this, window, cx| {
-        filter.update(cx, |state, cx| {
-            state.set_value(r#"{"tags": {"$in": [1]}}"#, window, cx);
-            state.focus(window, cx);
-        });
+        filter.update(cx, |state, cx| state.focus(window, cx));
         this.workspace.runtime_mut(tab_id).unwrap().mongo.mutations.stage(crate::mongo_result::PendingMongoMutation::Delete {
             request: engine_driver_api::MutationRequest {
                 operation_id: engine_driver_api::OperationId(1),
@@ -2626,6 +2627,8 @@ fn staged_changes_say_why_run_is_off_and_enter_shows_it(cx: &mut TestAppContext)
             row: 0,
         });
     });
+    visual.simulate_keystrokes("secondary-a backspace");
+    visual.simulate_input(r#"{"tags": {"$in": [1]}}"#);
     settle(visual);
     let block = app.update(visual, |this, _| this.mongo_run_block(tab_id)).expect("Run is off");
     assert_eq!(block.message, "Commit or discard 1 staged change to run");
