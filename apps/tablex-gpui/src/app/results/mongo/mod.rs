@@ -306,18 +306,6 @@ pub(in crate::app) fn mongo_json_display_value(value: &serde_json::Value) -> Str
     }
 }
 
-/// Whether `input` is a document the driver will read: JSON5, shell
-/// constructors and Extended JSON are all accepted. Blank text is valid: an
-/// empty filter, sort or projection means "none" (see [`mongo_query_payload`]).
-pub(in crate::app) fn mongo_json_object_is_valid(input: &str) -> bool {
-    input.trim().is_empty()
-        || engine_mongo_script::shell_value::parse_document(
-            input,
-            engine_mongo_script::shell_value::NumberTyping::Filter,
-        )
-        .is_ok()
-}
-
 /// What a grid cell shows while its field is staged for `$unset`.
 pub(in crate::app) const UNSET_DISPLAY: &str = "(unset)";
 
@@ -647,9 +635,9 @@ impl AppRoot {
                         cx.propagate();
                         return;
                     }
-                    if can_run && !this.view(tab_id).mongo.find_enter_held {
+                    if !this.view(tab_id).mongo.find_enter_held {
                         this.view_mut(tab_id).mongo.find_enter_held = true;
-                        this.run_tab_query(tab_id, cx);
+                        this.run_mongo_find_bar(tab_id, cx);
                     }
                 }))
                 .on_key_up(cx.listener(move |this, event: &gpui::KeyUpEvent, _, _| {
@@ -767,9 +755,9 @@ impl AppRoot {
                         cx.propagate();
                         return;
                     }
-                    if can_run && !this.view(tab_id).mongo.sort_enter_held {
+                    if !this.view(tab_id).mongo.sort_enter_held {
                         this.view_mut(tab_id).mongo.sort_enter_held = true;
-                        this.run_tab_query(tab_id, cx);
+                        this.run_mongo_find_bar(tab_id, cx);
                     }
                 }))
                 .on_key_up(cx.listener(move |this, event: &gpui::KeyUpEvent, _, _| {

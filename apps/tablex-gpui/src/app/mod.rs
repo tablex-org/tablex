@@ -204,7 +204,7 @@ use results::mongo::{
     build_inline_mongo_update, mongo_columns_button_label, mongo_detail_value, mongo_edit_refusal,
     mongo_document_preview, mongo_filter_conjunction_label, mongo_filter_dropdown_button,
     mongo_filter_element_id, mongo_filter_mode_label, mongo_filter_type_label,
-    mongo_json_display_value, mongo_json_object_is_valid, mongo_query_payload,
+    mongo_json_display_value, mongo_query_payload,
     mongo_query_signature, mongo_query_signature_from_parts, mongo_tree_value_color,
     rebuild_mongo_pending_overlay,
 };

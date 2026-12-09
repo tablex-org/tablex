@@ -2275,13 +2275,13 @@ fn an_empty_inline_filter_and_sort_box_shows_a_hint_until_it_has_text(cx: &mut T
 #[test]
 fn blank_filter_sort_and_projection_mean_none_in_the_request() {
     for blank in ["", "  ", "\n"] {
-        assert!(mongo_json_object_is_valid(blank), "{blank:?} is valid");
+        assert!(crate::mongo_result::mongo_text_error(blank).is_none(), "{blank:?} is valid");
         let payload = mongo_query_payload(blank, blank, blank);
         assert_eq!(payload["filter"], "{}");
         assert_eq!(payload["sort"], "");
         assert_eq!(payload["project"], "");
     }
-    assert!(!mongo_json_object_is_valid("{ nope"));
+    assert!(crate::mongo_result::mongo_text_error("{ nope").is_some());
     let payload = mongo_query_payload(r#"{"a":1}"#, r#" {"b":-1} "#, "");
     assert_eq!((payload["filter"].as_str(), payload["sort"].as_str()), (Some(r#"{"a":1}"#), Some(r#"{"b":-1}"#)));
 }
@@ -2556,4 +2556,83 @@ fn escape_closes_the_filter_builder_and_the_next_click_on_query_opens_the_previe
         settle(cx);
         assert_eq!(state(&app, cx), (false, false), "and the next one closes it");
     }
+}
+
+/// An invalid FILTER or SORT text marks its own box (a line under the text, the message on hover) and
+/// Run says why it is off; fixing the text clears both. Enter puts the same message in the Error Log.
+#[gpui::test]
+fn an_invalid_filter_text_marks_its_box_and_says_why_run_is_off(cx: &mut TestAppContext) {
+    let (app, visual) = context_test_app(cx, "mongo-grid", "populated");
+    visual.simulate_resize(gpui::size(gpui::px(1400.0), gpui::px(850.0)));
+    settle(visual);
+    let tab_id = app.read_with(visual, |this, _| this.workspace.active_tab().unwrap().id);
+    let filter = app.update_in(visual, |this, window, cx| this.mongo_filter_editor(tab_id, window, cx));
+    let set = |visual: &mut gpui::VisualTestContext, text: &'static str| {
+        app.update_in(visual, |_, window, cx| filter.update(cx, |state, cx| state.set_value(text, window, cx)));
+        settle(visual);
+    };
+    set(visual, r#"{"tags": {"$in": [1]}}"#);
+    assert!(visual.debug_bounds("mongo-filter-error").is_none(), "a valid text has no mark");
+    assert!(app.update(visual, |this, _| this.mongo_run_block(tab_id)).is_none());
+
+    set(visual, r#"{"field": $in: {1}}"#);
+    assert!(visual.debug_bounds("mongo-filter-error").is_some(), "the FILTER box is marked");
+    assert!(visual.debug_bounds("mongo-sort-error").is_none(), "SORT is fine");
+    let block = app.update(visual, |this, _| this.mongo_run_block(tab_id)).expect("Run is off");
+    assert!(block.in_text);
+    assert!(block.message.starts_with("FILTER: "), "{}", block.message);
+    assert!(block.message.contains(r#"unknown name "$in""#) && block.message.contains("line 1, column"), "{}", block.message);
+    assert!(block.message.contains(r#"{"field": {"$in": [ … ]}}"#), "the hint: {}", block.message);
+
+    // Enter says it again, and logs it once for the attempt.
+    let logged = app.read_with(visual, |this, _| this.error_log.log.len());
+    visual.simulate_keystrokes("enter");
+    settle(visual);
+    app.read_with(visual, |this, _| {
+        assert!(this.workspace.runtime(tab_id).unwrap().mongo.run_refused);
+        assert_eq!(this.error_log.log.len(), logged + 1);
+        assert!(this.error_log.log.last().unwrap().first_line.as_ref().starts_with("FILTER: "));
+    });
+
+    set(visual, r#"{"tags": {"$in": [1]}}"#);
+    assert!(visual.debug_bounds("mongo-filter-error").is_none(), "fixing the text clears the mark");
+    assert!(app.update(visual, |this, _| this.mongo_run_block(tab_id)).is_none());
+    assert!(!app.read_with(visual, |this, _| this.workspace.runtime(tab_id).unwrap().mongo.run_refused), "and the refusal");
+}
+
+/// Staged changes keep Run off: its tooltip says how many, and Enter in FILTER shows the reason (the bar's
+/// frame turns red) instead of doing nothing.
+#[gpui::test]
+fn staged_changes_say_why_run_is_off_and_enter_shows_it(cx: &mut TestAppContext) {
+    let (app, visual) = context_test_app(cx, "mongo-grid", "populated");
+    visual.simulate_resize(gpui::size(gpui::px(1400.0), gpui::px(850.0)));
+    settle(visual);
+    let tab_id = app.read_with(visual, |this, _| this.workspace.active_tab().unwrap().id);
+    let filter = app.update_in(visual, |this, window, cx| this.mongo_filter_editor(tab_id, window, cx));
+    app.update_in(visual, |this, window, cx| {
+        filter.update(cx, |state, cx| {
+            state.set_value(r#"{"tags": {"$in": [1]}}"#, window, cx);
+            state.focus(window, cx);
+        });
+        this.workspace.runtime_mut(tab_id).unwrap().mongo.mutations.stage(crate::mongo_result::PendingMongoMutation::Delete {
+            request: engine_driver_api::MutationRequest {
+                operation_id: engine_driver_api::OperationId(1),
+                kind: "delete".into(),
+                database: Some("app".into()),
+                object: Some("users".into()),
+                identity: serde_json::json!({"_id": 1}),
+                payload: serde_json::json!({}),
+            },
+            row: 0,
+        });
+    });
+    settle(visual);
+    let block = app.update(visual, |this, _| this.mongo_run_block(tab_id)).expect("Run is off");
+    assert_eq!(block.message, "Commit or discard 1 staged change to run");
+    assert!(!block.in_text);
+    visual.simulate_keystrokes("enter");
+    settle(visual);
+    app.read_with(visual, |this, _| {
+        assert!(this.workspace.runtime(tab_id).unwrap().mongo.run_refused, "Enter said why");
+    });
 }

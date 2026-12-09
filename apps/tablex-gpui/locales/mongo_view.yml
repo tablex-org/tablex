@@ -92,3 +92,15 @@ mongo_view:
     en: 'Write an operator in its own braces: {"field": {"$in": [ … ]}}'
     vi: 'Viết toán tử trong cặp ngoặc riêng: {"field": {"$in": [ … ]}}'
     zh-CN: '运算符需要自己的花括号：{"field": {"$in": [ … ]}}'
+  run_blocked_saving:
+    en: "Saving changes…"
+    vi: "Đang lưu thay đổi…"
+    zh-CN: 正在保存更改…
+  run_blocked_staged:
+    en: "Commit or discard %{count} staged change%{s} to run"
+    vi: "Hãy commit hoặc bỏ %{count} thay đổi%{s} đang chờ để chạy"
+    zh-CN: "提交或放弃 %{count} 项暂存更改%{s}后才能运行"
+  run_blocked_running:
+    en: "A query is running"
+    vi: "Một truy vấn đang chạy"
+    zh-CN: 有查询正在运行

@@ -62,7 +62,6 @@ impl AppRoot {
         let (
             view,
             pending,
-            commit_status,
             filter,
             sort,
             known_columns,
@@ -87,7 +86,6 @@ impl AppRoot {
                 (
                     runtime.mongo.view,
                     runtime.mongo.mutations.len(),
-                    runtime.mongo.commit_status.clone(),
                     runtime.mongo.filter.clone(),
                     runtime.mongo.sort.clone(),
                     runtime.mongo.known_columns.clone(),
@@ -123,7 +121,6 @@ impl AppRoot {
                 (
                     crate::mongo_result::MongoResultView::Table,
                     0,
-                    crate::mongo_result::MongoCommitStatus::Idle,
                     "{}".into(),
                     r#"{"_id":1}"#.into(),
                     Vec::new(),
@@ -143,24 +140,27 @@ impl AppRoot {
                     Vec::new(),
                 )
             });
-        let commit_running = matches!(
-            &commit_status,
-            crate::mongo_result::MongoCommitStatus::Running
-        );
         let filter_input = self.mongo_filter_editor(tab_id, window, cx);
         let sort_input = self.mongo_sort_editor(tab_id, window, cx);
         let expanded_find_editor =
             find_expanded.then(|| self.mongo_expanded_find_editor(tab_id, window, cx));
-        let can_run = pending == 0
-            && !commit_running
-            && mongo_json_object_is_valid(&filter)
-            && mongo_json_object_is_valid(&sort)
-            && filter_error.is_none()
-            && self
-                .workspace
-                .runtime(tab_id)
-                .map(|runtime| runtime.query.can_run())
-                .unwrap_or(false);
+        // Why Run cannot run, from the checks of the text (one parse per change, not per frame).
+        let run_block = self.mongo_run_block(tab_id);
+        let can_run = run_block.is_none();
+        let (filter_text_error, sort_text_error, run_refused) = self
+            .workspace
+            .runtime_mut(tab_id)
+            .map(|runtime| {
+                if can_run {
+                    runtime.mongo.run_refused = false;
+                }
+                (
+                    runtime.mongo.filter_check.error().map(str::to_string),
+                    runtime.mongo.sort_check.error().map(str::to_string),
+                    runtime.mongo.run_refused,
+                )
+            })
+            .unwrap_or_default();
         let lane_width = self.view(tab_id).mongo_lane_width.clone();
         let fit = MongoBarFit::for_lane(lane_width.get());
         // The funnel opens the filter builder, as in a SQL table's bar.
@@ -177,12 +177,12 @@ impl AppRoot {
             .selected(filter_open)
             .tooltip(t!("editor.build_filter"));
         let grid = self.grid(tab_id);
-        let result_columns: Vec<String> = (0..grid.column_count())
+        let field_names: Vec<String> = (0..grid.column_count())
             .filter_map(|column| grid.column_name(column).map(str::to_string))
             .collect();
         let filter_popover = self.render_mongo_filter_popover(
             tab_id,
-            result_columns.clone(),
+            field_names,
             filter_rules,
             filter_error,
             filter_open,
@@ -430,23 +430,50 @@ impl AppRoot {
                 )
             })
             .child(
-                super::editors::single_line_keys(
-                    div()
-                        .debug_selector(|| "mongo-filter-input".into())
-                        .relative()
-                        .flex_1()
-                        .min_w(px(MongoBarFit::INPUT_MIN))
-                        .h(px(24.0))
-                        .overflow_hidden(),
-                    &filter_input,
-                    tab_id,
-                    AppRoot::run_tab_query,
-                    cx,
-                )
-                .child(
-                    super::editors::inline_editor(&filter_input, find_expanded, cx),
-                )
-                .children(super::editors::empty_hint(&filter_input, super::editors::FILTER_HINT, "mongo-filter-hint", cx)),
+                div()
+                    .id(("mongo-filter-input-tip", tab_id))
+                    .relative()
+                    .flex()
+                    .flex_1()
+                    .min_w(px(MongoBarFit::INPUT_MIN))
+                    .h(px(24.0))
+                    // Why Run is off, on hover; the line under the text is the whole mark (no layout shift).
+                    .when_some(filter_text_error.clone(), |this, message| {
+                        this.tooltip(move |window, cx| {
+                            gpui_component::tooltip::Tooltip::new(message.clone()).build(window, cx)
+                        })
+                    })
+                    .child(
+                        super::editors::single_line_keys(
+                            div()
+                                .debug_selector(|| "mongo-filter-input".into())
+                                .relative()
+                                .flex_1()
+                                .min_w(px(MongoBarFit::INPUT_MIN))
+                                .h(px(24.0))
+                                .overflow_hidden(),
+                            &filter_input,
+                            tab_id,
+                            AppRoot::run_mongo_find_bar,
+                            cx,
+                        )
+                        .child(
+                            super::editors::inline_editor(&filter_input, find_expanded, cx),
+                        )
+                        .children(super::editors::empty_hint(&filter_input, super::editors::FILTER_HINT, "mongo-filter-hint", cx)),
+                    )
+                    .when(filter_text_error.is_some(), |this| {
+                        this.child(
+                            div()
+                                .debug_selector(|| "mongo-filter-error".into())
+                                .absolute()
+                                .bottom_0()
+                                .left_0()
+                                .right_0()
+                                .h(px(1.0))
+                                .bg(theme::danger()),
+                        )
+                    }),
             )
             .when(fit == MongoBarFit::Full || find_expanded, |this| this.child(find_control));
         let sort_field = div()
@@ -471,23 +498,50 @@ impl AppRoot {
                 )
             })
             .child(
-                super::editors::single_line_keys(
-                    div()
-                        .debug_selector(|| "mongo-sort-input".into())
-                        .relative()
-                        .flex_1()
-                        .min_w(px(MongoBarFit::INPUT_MIN))
-                        .h(px(24.0))
-                        .overflow_hidden(),
-                    &sort_input,
-                    tab_id,
-                    AppRoot::run_tab_query,
-                    cx,
-                )
-                .child(
-                    super::editors::inline_editor(&sort_input, sort_expanded, cx),
-                )
-                .children(super::editors::empty_hint(&sort_input, super::editors::SORT_HINT, "mongo-sort-hint", cx)),
+                div()
+                    .id(("mongo-sort-input-tip", tab_id))
+                    .relative()
+                    .flex()
+                    .flex_1()
+                    .min_w(px(MongoBarFit::INPUT_MIN))
+                    .h(px(24.0))
+                    // Why Run is off, on hover; the line under the text is the whole mark (no layout shift).
+                    .when_some(sort_text_error.clone(), |this, message| {
+                        this.tooltip(move |window, cx| {
+                            gpui_component::tooltip::Tooltip::new(message.clone()).build(window, cx)
+                        })
+                    })
+                    .child(
+                        super::editors::single_line_keys(
+                            div()
+                                .debug_selector(|| "mongo-sort-input".into())
+                                .relative()
+                                .flex_1()
+                                .min_w(px(MongoBarFit::INPUT_MIN))
+                                .h(px(24.0))
+                                .overflow_hidden(),
+                            &sort_input,
+                            tab_id,
+                            AppRoot::run_mongo_find_bar,
+                            cx,
+                        )
+                        .child(
+                            super::editors::inline_editor(&sort_input, sort_expanded, cx),
+                        )
+                        .children(super::editors::empty_hint(&sort_input, super::editors::SORT_HINT, "mongo-sort-hint", cx)),
+                    )
+                    .when(sort_text_error.is_some(), |this| {
+                        this.child(
+                            div()
+                                .debug_selector(|| "mongo-sort-error".into())
+                                .absolute()
+                                .bottom_0()
+                                .left_0()
+                                .right_0()
+                                .h(px(1.0))
+                                .bg(theme::danger()),
+                        )
+                    }),
             )
             .when(fit == MongoBarFit::Full || sort_expanded, |this| this.child(sort_control));
         let filter_sort_handle = div()
@@ -530,7 +584,10 @@ impl AppRoot {
             .icon(Icon::empty().path("icons/play.svg").size(px(11.0)))
             .small()
             .compact()
-            .tooltip(t!("editor.execute_query"))
+            .tooltip(match &run_block {
+                Some(block) => block.message.clone(),
+                None => t!("editor.execute_query").into_owned(),
+            })
             .disabled(!can_run)
             .on_click(cx.listener(move |this, _, _, cx| this.run_tab_query_explicit(tab_id, cx)));
         let run_control = div()
@@ -540,7 +597,9 @@ impl AppRoot {
             .h(px(24.0))
             .items_center()
             .child(run_button);
+        let refused_message = run_block.as_ref().filter(|_| run_refused).map(|block| block.message.clone());
         let query_capsule = div()
+            .id(("mongo-query-capsule", tab_id))
             .debug_selector(|| "mongo-query-capsule".into())
             .flex()
             .flex_1()
@@ -552,7 +611,12 @@ impl AppRoot {
             .rounded(px(7.0))
             .bg(theme::background())
             .border_1()
-            .border_color(theme::border())
+            .border_color(if refused_message.is_some() { theme::danger() } else { theme::border() })
+            .when_some(refused_message, |this, message| {
+                this.tooltip(move |window, cx| {
+                    gpui_component::tooltip::Tooltip::new(message.clone()).build(window, cx)
+                })
+            })
             .child(query_preview_control)
             // Filter and sort shrink and clip inside their own lane, so a
             // narrow pane never pushes Run out of the capsule.
@@ -603,5 +667,61 @@ impl AppRoot {
             .child(query_capsule)
             .child(div().flex_shrink_0().child(column_control));
         toolbar.into_any_element()
+    }
+}
+
+/// What keeps a Mongo collection tab from running its query.
+pub(in crate::app) struct RunBlock {
+    /// Said on Run's tooltip and, when Enter is pressed, in the bar.
+    pub message: String,
+    /// The FILTER or SORT text does not parse: pressing Enter also puts the message in the Error Log.
+    pub in_text: bool,
+}
+
+impl AppRoot {
+    /// Why `tab_id`'s query cannot run now; `None` when it can. Checks the FILTER and SORT text only
+    /// when it changed.
+    pub(in crate::app) fn mongo_run_block(&mut self, tab_id: u64) -> Option<RunBlock> {
+        let runtime = self.workspace.runtime_mut(tab_id)?;
+        runtime.mongo.refresh_text_checks(&t!("editor.filter"), &t!("editor.sort"));
+        let mongo = &runtime.mongo;
+        let pending = mongo.mutations.len();
+        let (message, in_text) = if mongo.commit_status == crate::mongo_result::MongoCommitStatus::Running {
+            (t!("mongo_view.run_blocked_saving").into_owned(), false)
+        } else if pending > 0 {
+            (
+                t!("mongo_view.run_blocked_staged", count = pending, s = crate::i18n::inflect(pending, "", "s"))
+                    .into_owned(),
+                false,
+            )
+        } else if let Some(error) = mongo.filter_check.error().or_else(|| mongo.sort_check.error()) {
+            (error.to_string(), true)
+        } else if let Some(error) = &mongo.filter_error {
+            (error.clone(), false)
+        } else if !runtime.query.can_run() {
+            (t!("mongo_view.run_blocked_running").into_owned(), false)
+        } else {
+            return None;
+        };
+        Some(RunBlock { message, in_text })
+    }
+
+    /// Enter in FILTER or SORT: runs the query, or says in the bar why it cannot. An invalid text is
+    /// also an Error Log entry, as a run the server refused would be.
+    pub(in crate::app) fn run_mongo_find_bar(&mut self, tab_id: u64, cx: &mut Context<Self>) {
+        let Some(block) = self.mongo_run_block(tab_id) else {
+            if let Some(runtime) = self.workspace.runtime_mut(tab_id) {
+                runtime.mongo.run_refused = false;
+            }
+            self.run_tab_query(tab_id, cx);
+            return;
+        };
+        if let Some(runtime) = self.workspace.runtime_mut(tab_id) {
+            runtime.mongo.run_refused = true;
+        }
+        if block.in_text {
+            self.report_query_failure(tab_id, &block.message);
+        }
+        self.notify_tab(tab_id, cx);
     }
 }

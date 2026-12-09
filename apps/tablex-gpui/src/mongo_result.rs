@@ -408,7 +408,10 @@ pub fn merge_mongo_filters(
         None
     } else {
         let document = shell_value::parse_document(manual_filter.trim(), NumberTyping::Filter)
-            .map_err(|error| filter_text_error(manual_filter, &error))?;
+            .map_err(|error| {
+                let text = manual_filter.trim();
+                t!("mongo_view.filter_text_invalid", error = describe_text_error(text, &error)).into_owned()
+            })?;
         Some(canonical(Bson::Document(document)))
     };
     let mut filtered_rules = rules.iter().filter(|rule| !rule.field.trim().is_empty());
@@ -434,10 +437,19 @@ pub fn merge_mongo_filters(
     }
 }
 
-/// The error of the FILTER text, worded so it is not read as a fault of the rules under it. An
-/// operator written without its braces (`{"a": $in: …}`) gets a hint on how to write it.
-fn filter_text_error(text: &str, error: &shell_value::ShellError) -> String {
-    let mut message = t!("mongo_view.filter_text_invalid", error = error.to_string()).into_owned();
+/// What is wrong with a FILTER or SORT text (blank is fine): the parser's message with its line and
+/// column and, for an operator written without its braces (`{"a": $in: …}`), how to write it. The
+/// one wording the bar, Run, the builder and the Error Log all show.
+pub fn mongo_text_error(text: &str) -> Option<String> {
+    if text.trim().is_empty() {
+        return None;
+    }
+    let error = shell_value::parse_document(text, NumberTyping::Filter).err()?;
+    Some(describe_text_error(text, &error))
+}
+
+fn describe_text_error(text: &str, error: &shell_value::ShellError) -> String {
+    let mut message = error.to_string();
     let operator = error
         .message()
         .strip_prefix("unknown name \"")
@@ -978,12 +990,39 @@ impl RowFieldsCache {
     }
 }
 
+/// A FILTER or SORT text and what is wrong with it, kept so the text is parsed once per change and not
+/// once per frame.
+#[derive(Debug, Clone, Default)]
+pub struct MongoTextCheck {
+    text: String,
+    error: Option<String>,
+}
+
+impl MongoTextCheck {
+    /// Parses `text` unless it is the text last checked; `label` names the box in the message.
+    fn refresh(&mut self, text: &str, label: &str) {
+        if self.text != text {
+            self.error = mongo_text_error(text).map(|detail| format!("{label}: {detail}"));
+            self.text.clear();
+            self.text.push_str(text);
+        }
+    }
+
+    pub fn error(&self) -> Option<&str> {
+        self.error.as_deref()
+    }
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct MongoResultState {
     pub view: MongoResultView,
     pub document_view: MongoDocumentView,
     pub filter: String,
     pub sort: String,
+    pub filter_check: MongoTextCheck,
+    pub sort_check: MongoTextCheck,
+    /// Enter or Run was pressed while something stopped the query; the bar says what until it clears.
+    pub run_refused: bool,
     pub project: String,
     pub known_columns: Vec<String>,
     pub visible_columns: HashSet<String>,
@@ -1024,6 +1063,12 @@ impl MongoResultState {
             filter_sort_ratio: 0.5,
             ..Default::default()
         }
+    }
+
+    /// Checks FILTER and SORT again when their text changed (a compare, no parse, otherwise).
+    pub fn refresh_text_checks(&mut self, filter_label: &str, sort_label: &str) {
+        self.filter_check.refresh(&self.filter, filter_label);
+        self.sort_check.refresh(&self.sort, sort_label);
     }
 
     pub fn observe_result_columns(&mut self, columns: impl IntoIterator<Item = String>) {
