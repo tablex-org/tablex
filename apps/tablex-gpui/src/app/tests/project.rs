@@ -36,7 +36,7 @@ fn project_app(cx: &mut TestAppContext) -> (gpui::Entity<AppRoot>, &mut gpui::Vi
     visual.dispatcher.allow_parking();
     let state = test_data::private_file("projects.json");
     app.update(visual, |this, _| this.projects = project::ProjectUi::for_test(state.clone()));
-    settle(visual);
+    project_settle(&app, visual);
     (app, visual, state)
 }
 
@@ -53,7 +53,13 @@ fn project_open(app: &gpui::Entity<AppRoot>, visual: &mut gpui::VisualTestContex
         this.open_project_at(dir.to_owned(), cx);
         assert!(!this.projects.idle(), "the folder is read off the UI thread");
     });
-    wait_until(visual, "the project to be read", |visual| app.read_with(visual, |this, _| this.projects.idle()));
+    project_settle(app, visual);
+}
+
+/// Waits for the reads the app started (a folder opened, a scan after a change of its files: both run on a thread of
+/// their own, which `run_until_parked` does not wait for), then lets the window catch up with what they found.
+fn project_settle(app: &gpui::Entity<AppRoot>, visual: &mut gpui::VisualTestContext) {
+    wait_until(visual, "the project reads to end", |visual| app.read_with(visual, |this, _| this.projects.idle()));
     settle(visual);
 }
 
@@ -68,13 +74,13 @@ fn project_connection_id(app: &gpui::Entity<AppRoot>, visual: &mut gpui::VisualT
 fn project_click(app: &gpui::Entity<AppRoot>, visual: &mut gpui::VisualTestContext, label: &str) {
     let row = app.read_with(visual, |this, _| this.navigator.visible_rows().into_iter().find(|row| row.label == label)).unwrap_or_else(|| panic!("a row {label}"));
     app.update(visual, |this, cx| this.handle_navigator_row_click(&row, cx));
-    settle(visual);
+    project_settle(app, visual);
 }
 
 fn project_trust(app: &gpui::Entity<AppRoot>, visual: &mut gpui::VisualTestContext, dir: &std::path::Path) {
     let root = std::fs::canonicalize(dir).unwrap();
     app.update(visual, |this, cx| this.trust_project(&root, cx));
-    settle(visual);
+    project_settle(app, visual);
 }
 
 fn project_secret(this: &AppRoot, account: &str) -> Option<String> {
@@ -116,14 +122,14 @@ fn project_open_lists_its_connections_and_its_queries_in_the_sidebar_and_asks_on
     // The first open asks once; the folder is remembered.
     assert_eq!(app.read_with(visual, |this, _| this.projects.opened_dialogs.clone()), ["project-trust"]);
     click_debug_button(visual, "project-trust-ok");
-    settle(visual);
+    project_settle(&app, visual);
     let remembered = pf::ProjectsState::load(&state).unwrap();
     assert_eq!(remembered.open, [project_key(&dir)]);
     assert!(remembered.is_trusted(std::path::Path::new(&project_key(&dir)), None));
     assert!(!project_rows(&app, visual).iter().any(|(_, text, _)| text.contains("not trusted")));
     // Opening it again selects it and asks nothing.
     app.update(visual, |this, cx| this.open_project_at(dir.clone(), cx));
-    settle(visual);
+    project_settle(&app, visual);
     assert_eq!(app.read_with(visual, |this, _| (this.projects.open.len(), this.projects.opened_dialogs.len())), (1, 1));
 
     // A header and a folder open and close, as a group does.
@@ -139,7 +145,7 @@ fn project_open_lists_its_connections_and_its_queries_in_the_sidebar_and_asks_on
 
     // Closing it takes its items out of the sidebar and the list, and out of what is open at the next start.
     app.update(visual, |this, cx| this.close_project(&project_key(&dir), cx));
-    settle(visual);
+    project_settle(&app, visual);
     assert!(!project_has_row(&app, visual, "Orders") && !project_has_row(&app, visual, "Shop"));
     assert!(app.read_with(visual, |this, _| this.saved_connections.iter().all(|saved| saved.name != "Orders")));
     let remembered = pf::ProjectsState::load(&state).unwrap();
@@ -163,7 +169,7 @@ fn project_open_projects_come_back_at_the_next_start(cx: &mut TestAppContext) {
         this.rescan_projects(cx);
     });
     wait_until(visual, "the scan to end", |visual| app.read_with(visual, |this, _| this.projects.idle()));
-    settle(visual);
+    project_settle(&app, visual);
     let (trusted, names) = app.read_with(visual, |this, _| (this.projects.open[0].trusted, this.projects.records().into_iter().map(|record| record.name).collect::<Vec<_>>()));
     assert!(trusted);
     assert_eq!(names, ["Orders", "Reports"]);
@@ -259,7 +265,7 @@ fn project_a_file_changed_on_disk_updates_the_sidebar_when_the_window_comes_back
     project_write(&dir, "connections/billing.toml", "name = \"Billing\"\ntype = \"sqlite\"\npath = \"billing.db\"\n");
     std::fs::remove_file(dir.join("queries/loose.sql")).unwrap();
     visual.cx.add_empty_window().update(|window, _| window.activate_window());
-    settle(visual);
+    project_settle(&app, visual);
     visual.update(|window, _| window.activate_window());
     wait_until(visual, "the sidebar to follow the folder", |visual| project_has_row(&app, visual, "fresh.sql") && project_has_row(&app, visual, "Billing"));
     assert!(!project_has_row(&app, visual, "loose.sql"));
@@ -280,7 +286,7 @@ fn project_a_query_tab_with_unsaved_edits_whose_file_changed_gets_the_file_chang
     project_open(&app, visual, &dir);
     project_click(&app, visual, "loose.sql");
     wait_until(visual, "the tab", |visual| app.read_with(visual, |this, _| this.workspace.active_tab().is_some_and(|tab| tab.file.is_some())));
-    settle(visual);
+    project_settle(&app, visual);
     let tab = app.read_with(visual, |this, _| this.workspace.active_tab().unwrap().id);
     app.update(visual, |this, cx| {
         this.workspace.tab_mut(tab).unwrap().sql = "select 2; -- my edit".into();
@@ -288,7 +294,7 @@ fn project_a_query_tab_with_unsaved_edits_whose_file_changed_gets_the_file_chang
     });
     project_write(&dir, "queries/loose.sql", "select 22; -- somebody else\n");
     visual.cx.add_empty_window().update(|window, _| window.activate_window());
-    settle(visual);
+    project_settle(&app, visual);
     visual.update(|window, _| window.activate_window());
     wait_until(visual, "the banner", |visual| visual.debug_bounds("file-changed-banner").is_some());
     project_remove(&app, visual, &dir);
@@ -314,7 +320,7 @@ fn project_add_to_project_writes_a_file_without_secrets_and_leaves_the_stored_co
 
     let key = project_key(&dir);
     app.update(visual, |this, cx| this.add_connection_to_project(&id.to_lowercase(), &key, cx));
-    settle(visual);
+    project_settle(&app, visual);
     let text = std::fs::read_to_string(dir.join("connections/warehouse.toml")).unwrap();
     for secret in ["hunter2", "hunter3", "sshsecret42"] {
         assert!(!text.contains(secret), "{secret} leaked into the project file:\n{text}");
@@ -353,14 +359,14 @@ fn project_an_untrusted_project_blocks_its_tunnel_and_a_connect_asks_first(cx: &
     assert!(!route_on, "the tunnel is off until the folder is trusted");
     assert!(flagged, "and the connection still counts as tunnelled, so nothing can connect to it directly");
     click_debug_button(visual, "project-trust-cancel");
-    settle(visual);
+    project_settle(&app, visual);
 
     // A connect asks again, parks, opens no tunnel and no session.
     app.update(visual, |this, cx| {
         this.scenario_ui.service = None;
         this.ensure_connected(private.clone(), None, cx);
     });
-    settle(visual);
+    project_settle(&app, visual);
     assert_eq!(app.read_with(visual, |this, _| this.projects.opened_dialogs.clone()), ["project-trust", "project-trust"]);
     app.read_with(visual, |this, _| {
         assert!(matches!(this.sessions.status(&private), ConnectionStatus::Connecting), "parked on the question");
@@ -368,7 +374,7 @@ fn project_an_untrusted_project_blocks_its_tunnel_and_a_connect_asks_first(cx: &
     });
     // "Not now": the connection stays disconnected and nothing was opened.
     click_debug_button(visual, "project-trust-cancel");
-    settle(visual);
+    project_settle(&app, visual);
     app.read_with(visual, |this, _| {
         assert!(matches!(this.sessions.status(&private), ConnectionStatus::Disconnected));
         assert!(this.tunnel_ui.live.is_empty() && this.driver_runtime.sessions.is_empty());
@@ -381,7 +387,7 @@ fn project_an_untrusted_project_blocks_its_tunnel_and_a_connect_asks_first(cx: &
         this.ensure_connected(private.clone(), None, cx);
         this.connection_ui.background_connect = false;
     });
-    settle(visual);
+    project_settle(&app, visual);
     let status = app.read_with(visual, |this, _| this.sessions.status(&private));
     assert!(matches!(&status, ConnectionStatus::Failed(message) if message.contains("not trusted")), "{status:?}");
 
@@ -390,9 +396,9 @@ fn project_an_untrusted_project_blocks_its_tunnel_and_a_connect_asks_first(cx: &
         this.sessions.disconnect(&private);
         this.ensure_connected(private.clone(), None, cx);
     });
-    settle(visual);
+    project_settle(&app, visual);
     click_debug_button(visual, "project-trust-ok");
-    settle(visual);
+    project_settle(&app, visual);
     app.read_with(visual, |this, _| {
         assert!(this.projects.project(&project_key(&dir)).unwrap().trusted);
         let record = this.project_record(&private).unwrap();
@@ -418,7 +424,7 @@ fn project_a_connect_fails_naming_the_environment_variable_that_is_not_set(cx: &
         this.scenario_ui.service = None;
         this.ensure_connected(envy.clone(), None, cx);
     });
-    settle(visual);
+    project_settle(&app, visual);
     let status = app.read_with(visual, |this, _| this.sessions.status(&envy));
     assert!(
         matches!(&status, ConnectionStatus::Failed(message) if message.contains("TABLEX_TEST_PROJECT_HOST_NOT_SET") && message.contains("connections/envy.toml")),
@@ -441,7 +447,7 @@ fn project_a_connect_refuses_an_environment_variable_that_looks_like_a_secret_an
         this.scenario_ui.service = None;
         this.ensure_connected(leak.clone(), None, cx);
     });
-    settle(visual);
+    project_settle(&app, visual);
     let status = app.read_with(visual, |this, _| this.sessions.status(&leak));
     assert!(
         matches!(&status, ConnectionStatus::Failed(message) if message.contains("TABLEX_TEST_PROJECT_API_TOKEN") && message.contains("secret")),
@@ -468,7 +474,7 @@ fn project_a_password_typed_for_a_project_connection_is_kept_in_the_credential_s
         let saved = this.saved_connections.iter().find(|saved| saved.matches_id(&id)).cloned().unwrap();
         this.keep_typed_password(&saved, "s3cret-pw", true, cx);
     });
-    settle(visual);
+    project_settle(&app, visual);
     // The password is in the (fake) credential store under the project connection's id; the user's choice to keep it
     // is in their local file, which is ignored by git; the shared file has neither.
     let record_id = app.read_with(visual, |this, _| this.project_record(&id).unwrap().id);
@@ -538,7 +544,7 @@ fn project_editing_a_project_connection_writes_its_file_and_not_the_connection_d
     assert!(after.contains("host = \"${DB_HOST:-db.example.com}\"") && after.contains("custom = \"kept\""), "the reference and the unknown key stay:\n{after}");
     assert_ne!(before, after);
     app.update(visual, |this, cx| this.project_saved(&id, cx));
-    settle(visual);
+    project_settle(&app, visual);
     assert!(app.read_with(visual, |this, _| this.saved_connections.iter().find(|saved| saved.matches_id(&id)).unwrap().uri.contains("/app_v2")));
     assert!(engine_storage::connection::get_connection(&id.to_uppercase()).unwrap().is_none(), "the connection database is not touched");
 
@@ -547,7 +553,7 @@ fn project_editing_a_project_connection_writes_its_file_and_not_the_connection_d
         this.scenario_ui.service = None;
         this.delete_connection(&id, cx).unwrap();
     });
-    settle(visual);
+    project_settle(&app, visual);
     assert!(!dir.join("connections/db.toml").exists());
     assert!(!project_has_row(&app, visual, "Db"));
     project_remove(&app, visual, &dir);
@@ -599,7 +605,7 @@ fn project_a_broken_connection_file_is_listed_with_its_reason_and_the_others_sti
         this.scenario_ui.service = None;
         this.ensure_connected(broken.clone(), None, cx);
     });
-    settle(visual);
+    project_settle(&app, visual);
     assert!(matches!(app.read_with(visual, |this, _| this.sessions.status(&broken)), ConnectionStatus::Failed(_)));
     project_remove(&app, visual, &dir);
 }
@@ -612,14 +618,14 @@ fn project_the_welcome_page_and_the_file_menu_open_and_make_projects(cx: &mut Te
         this.workspace.activate_tab(welcome);
         cx.notify();
     });
-    settle(visual);
+    project_settle(&app, visual);
     assert!(rendered(visual, "welcome-open-project".into()) && rendered(visual, "welcome-new-project".into()));
     // A project that was open before and is not now is offered, and one click opens it.
     let dir = project_folder();
     project_trust(&app, visual, &dir);
     project_open(&app, visual, &dir);
     app.update(visual, |this, cx| this.close_project(&project_key(&dir), cx));
-    settle(visual);
+    project_settle(&app, visual);
     assert!(rendered(visual, "welcome-recent-project-0".into()));
     click_debug_button(visual, "welcome-recent-project-0");
     wait_until(visual, "the project to open again", |visual| project_has_row(&app, visual, "Orders"));
@@ -639,7 +645,7 @@ fn project_new_project_makes_the_layout_opens_it_trusted_and_ignores_the_local_f
     let dir = std::fs::canonicalize(std::env::temp_dir()).unwrap().join(format!("tablex-project-{}", uuid::Uuid::new_v4()));
     app.update(visual, |this, cx| this.create_project_at(dir.clone(), cx));
     wait_until(visual, "the project to open", |visual| app.read_with(visual, |this, _| this.projects.open.len() == 1));
-    settle(visual);
+    project_settle(&app, visual);
     assert!(dir.join(pf::MANIFEST_FILE).exists() && dir.join("connections").is_dir() && dir.join("queries").is_dir());
     assert!(std::fs::read_to_string(dir.join(".gitignore")).unwrap().lines().any(|line| line == ".tablex-local/"));
     assert!(app.read_with(visual, |this, _| this.projects.opened_dialogs.is_empty()), "the user's own new folder is not asked about");
@@ -763,7 +769,7 @@ fn project_a_folder_outside_a_repository_has_no_git_panel_and_no_error(cx: &mut 
     let dir = project_folder();
     project_trust(&app, visual, &dir);
     project_open(&app, visual, &dir);
-    settle(visual);
+    project_settle(&app, visual);
     app.read_with(visual, |this, _| {
         let open = this.projects.project(&project_key(&dir)).unwrap();
         assert!(open.git.is_none(), "not in a work tree: nothing to show");
