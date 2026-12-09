@@ -419,6 +419,18 @@ fn row_glyph(
 /// Flex shrink of a table item's detail: far above the name's 1, so the detail narrows first.
 const DETAIL_SHRINK: f32 = 1000.0;
 
+/// What `load` answers, or `None` when `timer` ends first (the load is dropped then, whatever it waits for).
+pub(super) async fn before<T>(timer: impl std::future::Future<Output = ()>, load: impl std::future::Future<Output = T>) -> Option<T> {
+    smol::future::or(async { Some(load.await) }, async {
+        timer.await;
+        None
+    })
+    .await
+}
+
+/// How long a table's column load may take before the tab gives up on it (the filter builder and editing stop waiting).
+const STRUCTURE_LOAD_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(20);
+
 fn table_folder_icon(folder: crate::navigator::TableFolder) -> &'static str {
     use crate::navigator::TableFolder;
     match folder {
@@ -1003,19 +1015,25 @@ impl AppRoot {
         };
         runtime.structure_loading = true;
         let task = cx.spawn(async move |this, cx| {
-            let result = cx
-                .background_executor()
-                .spawn(async move {
-                    smol::unblock(move || {
-                        navigator::sql_driver::collect_pages(request, false, |request| {
-                            list_driver_nav_nodes(&session, request)
-                        })
+            let load = cx.background_executor().spawn(async move {
+                smol::unblock(move || {
+                    navigator::sql_driver::collect_pages(request, false, |request| {
+                        list_driver_nav_nodes(&session, request)
                     })
-                    .await
                 })
                 .await
-                .map(|nodes| navigator::sql_driver::catalog_columns(&nodes))
-                .map_err(|error| error.to_string());
+            });
+            // A describe that hangs must not leave the tab "loading" for good: it ends with a message, and a
+            // refresh (or the next result) reads the columns again.
+            let timer = cx.background_executor().timer(STRUCTURE_LOAD_TIMEOUT);
+            let result = before(timer, load).await.map_or_else(
+                || Err(t!("grid.structure_load_timed_out", seconds = STRUCTURE_LOAD_TIMEOUT.as_secs()).into_owned()),
+                |nodes| {
+                    nodes
+                        .map(|nodes| navigator::sql_driver::catalog_columns(&nodes))
+                        .map_err(|error| error.to_string())
+                },
+            );
             let _ = this.update(cx, |this, cx| {
                 if let Err(error) = &result {
                     this.report_error(Area::Navigator, Some(&connection), error);
@@ -1059,18 +1077,31 @@ impl AppRoot {
     /// load leaves nothing behind. Editing needs the table's keys and types.
     /// A no-op while a load is in flight or when the connection is not open.
     pub(super) fn ensure_table_structure(&mut self, tab_id: u64, cx: &mut Context<Self>) {
+        // Only behind rows on screen: a failed or running query shows none.
+        if self
+            .workspace
+            .runtime(tab_id)
+            .is_none_or(|runtime| !matches!(runtime.query.status(), crate::query::QueryStatus::Ready { .. }))
+        {
+            return;
+        }
+        self.start_table_structure(tab_id, cx);
+    }
+
+    /// `ensure_table_structure` without waiting for rows: a table's first run starts the load beside it, so the
+    /// filter builder has the table's columns while the first query still runs.
+    pub(super) fn start_table_structure(&mut self, tab_id: u64, cx: &mut Context<Self>) {
         let Some(tab) = self.workspace.tab(tab_id) else {
             return;
         };
         if !tab.query_mode.is_table_data() || tab.connection_id.is_empty() {
             return;
         }
-        // Only behind rows on screen: a failed or running query shows none.
-        if self.workspace.runtime(tab_id).is_none_or(|runtime| {
-            runtime.structure_loading
-                || !runtime.structure_columns.is_empty()
-                || !matches!(runtime.query.status(), crate::query::QueryStatus::Ready { .. })
-        }) {
+        if self
+            .workspace
+            .runtime(tab_id)
+            .is_none_or(|runtime| runtime.structure_loading || !runtime.structure_columns.is_empty())
+        {
             return;
         }
         self.reload_table_structure(tab_id, cx);

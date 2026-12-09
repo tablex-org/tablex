@@ -1953,6 +1953,8 @@ impl AppRoot {
         if needs_connect {
             self.connect_then_run_sql(run, request, cx);
         } else {
+            // A table opens with its columns loading beside its first query (the filter builder offers them at once).
+            self.start_table_structure(tab_id, cx);
             self.start_driver_sql_run(run, request, cx);
         }
     }
