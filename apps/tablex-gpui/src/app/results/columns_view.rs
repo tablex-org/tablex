@@ -803,19 +803,23 @@ impl AppRoot {
             self.view(tab_id).results_bounds.set(None);
             return placeholder;
         }
-        let Some(banner) = self.render_connection_state_banner(tab_id, cx) else {
-            return self.render_results_inner(tab_id, window, cx);
+        let results = match self.render_connection_state_banner(tab_id, cx) {
+            None => self.render_results_inner(tab_id, window, cx),
+            Some(banner) => {
+                let results = self.render_results_inner(tab_id, window, cx);
+                div()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_h_0()
+                    .min_w_0()
+                    .child(banner)
+                    .child(div().flex().flex_1().min_h_0().min_w_0().child(results))
+                    .into_any_element()
+            }
         };
-        let results = self.render_results_inner(tab_id, window, cx);
-        div()
-            .flex()
-            .flex_col()
-            .flex_1()
-            .min_h_0()
-            .min_w_0()
-            .child(banner)
-            .child(div().flex().flex_1().min_h_0().min_w_0().child(results))
-            .into_any_element()
+        // While a run is live the rows stay under a layer with its time and Cancel; after a cancel a notice says so.
+        self.render_run_state(tab_id, results, cx)
     }
 
     fn render_results_inner(

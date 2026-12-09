@@ -194,6 +194,8 @@ pub(super) struct QueryTaskState {
     /// The run a page button started, and its direction (`true` = next): the
     /// footer spins that button while the run is the tab's current one.
     pub(super) paging: HashMap<u64, (crate::query::QueryRunId, bool)>,
+    /// One timer per tab that shows its run's elapsed time (see `results::running`); it ends with the run.
+    pub(super) tickers: HashMap<u64, Task<()>>,
 }
 
 impl QueryTaskState {
@@ -931,6 +933,7 @@ impl AppRoot {
         self.auto_refresh.tasks.remove(&tab_id);
         self.query_tasks.started_at.remove(&tab_id);
         self.query_tasks.stages.remove(&tab_id);
+        self.query_tasks.tickers.remove(&tab_id);
         if self
             .shell
             .tab_bar
@@ -1106,6 +1109,7 @@ impl AppRoot {
     pub(super) fn finish_query_task(&mut self, tab_id: u64, run: crate::query::QueryRunId) {
         if self.query_tasks.registry.clear(tab_id, run) {
             self.query_tasks.tasks.remove(&tab_id);
+            self.query_tasks.tickers.remove(&tab_id);
             self.driver_runtime.query_operations.remove(&tab_id);
         }
     }
@@ -1253,6 +1257,8 @@ impl AppRoot {
     }
 
     pub(super) fn cancel_tab_query(&mut self, tab_id: u64, cx: &mut Context<Self>) {
+        // The timer of the run's elapsed time ends with it.
+        self.query_tasks.tickers.remove(&tab_id);
         // A MongoDB shell script waiting for its plugin is forgotten; a running one is stopped.
         self.stop_shell_run(tab_id, cx);
         if self.query_tasks.pending_runs.remove(&tab_id).is_some() {

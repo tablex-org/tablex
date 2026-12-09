@@ -96,6 +96,10 @@ grid:
     en: Running query…
     vi: Đang chạy truy vấn…
     zh-CN: 正在运行查询…
+  running_query_elapsed:
+    en: "Running query… %{elapsed}"
+    vi: "Đang chạy truy vấn… %{elapsed}"
+    zh-CN: "正在运行查询… %{elapsed}"
   query_cancelled:
     en: Query cancelled
     vi: Truy vấn đã bị huỷ

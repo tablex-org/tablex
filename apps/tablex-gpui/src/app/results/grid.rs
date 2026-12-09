@@ -1514,7 +1514,8 @@ impl AppRoot {
         let message = match status {
             _ if shell_failed => t!("grid.no_result_script_failed").into_owned(),
             Some(QueryStatus::Ready { .. }) => t!("grid.no_rows_returned").into_owned(),
-            Some(QueryStatus::Running { .. }) => t!("grid.running_query").into_owned(),
+            // The running layer over the area says it (after a moment, with the time and Cancel).
+            Some(QueryStatus::Running { .. }) => String::new(),
             Some(QueryStatus::Failed(error)) => failed_query_text(error),
             Some(QueryStatus::Cancelled) => t!("grid.query_cancelled").into_owned(),
             _ if browse => t!("grid.load_the_data_to_see_rows").into_owned(),
