@@ -2636,3 +2636,26 @@ fn staged_changes_say_why_run_is_off_and_enter_shows_it(cx: &mut TestAppContext)
         assert!(this.workspace.runtime(tab_id).unwrap().mongo.run_refused, "Enter said why");
     });
 }
+
+/// The builder's field list is the columns known from the results so far, also while a run replaces the grid
+/// (it opened empty then, next to a Columns list that still showed them).
+#[gpui::test]
+fn the_filter_builder_offers_the_known_columns_while_a_query_runs(cx: &mut TestAppContext) {
+    let (app, visual) = context_test_app(cx, "mongo-grid", "populated");
+    let (tab_id, grid_columns) = app.update(visual, |this, _| {
+        let tab_id = this.workspace.active_tab().unwrap().id;
+        let grid = this.grid(tab_id);
+        (tab_id, (0..grid.column_count()).filter_map(|c| grid.column_name(c).map(str::to_string)).collect::<Vec<_>>())
+    });
+    assert_eq!(app.read_with(visual, |this, _| this.mongo_filter_fields(tab_id)), grid_columns, "before any are known: the grid's");
+    app.update(visual, |this, _| {
+        let runtime = this.workspace.runtime_mut(tab_id).unwrap();
+        runtime.mongo.known_columns = vec!["_id".into(), "name".into(), "tags".into()];
+        runtime.query.begin();
+    });
+    assert_eq!(
+        app.read_with(visual, |this, _| this.mongo_filter_fields(tab_id)),
+        ["_id", "name", "tags"],
+        "the known columns, whatever the grid holds during a run"
+    );
+}

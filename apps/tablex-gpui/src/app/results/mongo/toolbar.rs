@@ -176,10 +176,7 @@ impl AppRoot {
             // Grey only while the builder is open: an applied filter shows in the icon and badge.
             .selected(filter_open)
             .tooltip(t!("editor.build_filter"));
-        let grid = self.grid(tab_id);
-        let field_names: Vec<String> = (0..grid.column_count())
-            .filter_map(|column| grid.column_name(column).map(str::to_string))
-            .collect();
+        let field_names = self.mongo_filter_fields(tab_id);
         let filter_popover = self.render_mongo_filter_popover(
             tab_id,
             field_names,
@@ -679,6 +676,18 @@ pub(in crate::app) struct RunBlock {
 }
 
 impl AppRoot {
+    /// The fields the filter builder offers: the columns known from the results so far, as the Columns list
+    /// has them (the grid itself is empty while a run replaces its page); the grid's own before any are known.
+    pub(in crate::app) fn mongo_filter_fields(&self, tab_id: u64) -> Vec<String> {
+        if let Some(runtime) = self.workspace.runtime(tab_id).filter(|runtime| !runtime.mongo.known_columns.is_empty()) {
+            return runtime.mongo.known_columns.clone();
+        }
+        let grid = self.grid(tab_id);
+        (0..grid.column_count())
+            .filter_map(|column| grid.column_name(column).map(str::to_string))
+            .collect()
+    }
+
     /// Why `tab_id`'s query cannot run now; `None` when it can. Checks the FILTER and SORT text only
     /// when it changed.
     pub(in crate::app) fn mongo_run_block(&mut self, tab_id: u64) -> Option<RunBlock> {
