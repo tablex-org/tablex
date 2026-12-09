@@ -180,6 +180,21 @@ pub(crate) trait MongoBackend: Send + Sync {
 /// Message of the error a cancelled operation returns.
 pub(crate) const CANCELLED_MESSAGE: &str = "operation cancelled";
 /// Time the client waits beyond the server-side `maxTimeMS` before giving up.
+/// How long the total count of a find may run on the server. Past it the page is shown with a total that
+/// is not exact (like an aggregate's), instead of staying "running" for as long as a full scan takes.
+const COUNT_BUDGET: std::time::Duration = std::time::Duration::from_secs(3);
+
+/// The exact total of a find page that is the last one (shorter than `limit`, or empty at the start),
+/// without asking the server to count; `None` when the page is full or lies past the end.
+fn page_total(offset: u64, limit: u64, found: u64) -> Option<u64> {
+    (found < limit && (found > 0 || offset == 0)).then(|| offset.saturating_add(found))
+}
+
+/// `MaxTimeMSExpired`: the count hit [`COUNT_BUDGET`].
+fn count_ran_out_of_time(error: &mongodb::error::Error) -> bool {
+    matches!(error.kind.as_ref(), mongodb::error::ErrorKind::Command(command) if command.code == 50)
+}
+
 const CLIENT_DEADLINE_GRACE: std::time::Duration = std::time::Duration::from_secs(5);
 
 /// Cooperative per-operation cancellation shared by the FFI registry and the
@@ -400,10 +415,11 @@ impl MongoBackend for MongoClientBackend {
         limit: u64,
         control: &AggControl,
     ) -> Result<FindDocuments, String> {
-        // No client deadline: a count over a big collection may legitimately run
-        // long; the user cancels it.
+        // No client deadline on the find: the user cancels it. The total count is another matter:
+        // on an unindexed filter it is a second full scan, and the page must not wait for it.
         crate::RUNTIME.block_on(run_controlled(
             async {
+                use std::future::IntoFuture;
                 let collection = self
                     .client
                     .database(database)
@@ -416,18 +432,48 @@ impl MongoBackend for MongoClientBackend {
                 options.projection = projection;
                 // Tags the operation in `currentOp` so a cancel can `killOp` it.
                 options.comment = control.comment.clone().map(bson::Bson::String);
-                let (cursor, total_count) = tokio::try_join!(
-                    collection.find(filter.clone()).with_options(options),
-                    collection.count_documents(filter),
-                )
-                .map_err(|error| error.to_string())?;
-                let documents = futures::TryStreamExt::try_collect(cursor)
-                    .await
-                    .map_err(|error| error.to_string())?;
+                let count = collection
+                    .count_documents(filter.clone())
+                    .max_time(COUNT_BUDGET)
+                    .into_future();
+                let find = async {
+                    let cursor = collection
+                        .find(filter)
+                        .with_options(options)
+                        .await
+                        .map_err(|error| error.to_string())?;
+                    futures::TryStreamExt::try_collect::<Vec<Document>>(cursor)
+                        .await
+                        .map_err(|error| error.to_string())
+                };
+                tokio::pin!(count, find);
+                let mut counted = None;
+                let documents = loop {
+                    tokio::select! {
+                        found = &mut find => break found?,
+                        result = &mut count, if counted.is_none() => counted = Some(result),
+                    }
+                };
+                let (total_count, total_is_exact) = match page_total(offset, limit, documents.len() as u64) {
+                    // A page that is not full (and not past the end) is the last one: no count needed.
+                    Some(total) => (total, true),
+                    None => match counted {
+                        Some(result) => result,
+                        None => count.await,
+                    }
+                    .map(|total| (total, true))
+                    .or_else(|error| {
+                        if count_ran_out_of_time(&error) {
+                            Ok((offset.saturating_add(documents.len() as u64), false))
+                        } else {
+                            Err(error.to_string())
+                        }
+                    })?,
+                };
                 Ok(FindDocuments {
                     documents,
                     total_count,
-                    total_is_exact: true,
+                    total_is_exact,
                 })
             },
             control.cancel.as_ref(),
@@ -2072,6 +2118,15 @@ mod tests {
             .block_on(collect_cursor(futures::stream::iter(vec![ok(1)]), Some(&token)))
             .unwrap_err();
         assert_eq!(cancelled, CANCELLED_MESSAGE);
+    }
+
+    #[test]
+    fn a_short_page_is_the_last_one_and_needs_no_count() {
+        assert_eq!(page_total(0, 200, 0), Some(0), "an empty first page: nothing matches");
+        assert_eq!(page_total(0, 200, 37), Some(37));
+        assert_eq!(page_total(400, 200, 37), Some(437));
+        assert_eq!(page_total(0, 200, 200), None, "a full page may have more behind it");
+        assert_eq!(page_total(400, 200, 0), None, "past the end: only a count knows how far");
     }
 
     #[test]
