@@ -161,11 +161,15 @@ impl Render for RuleDrag {
 const STAGED_BLOCK_MESSAGE: &str = "Apply or discard staged SQL changes before filtering.";
 const PANEL_WIDTH: f32 = 580.0;
 
-fn column_kind_of(type_name: Option<&str>) -> SqlFilterColumnKind {
-    use super::column_type::{column_type_category, ColumnTypeCategory as Category};
+pub(in crate::app) fn column_kind_of(type_name: Option<&str>) -> SqlFilterColumnKind {
+    use super::column_type::{array_element_type, column_type_category, ColumnTypeCategory as Category};
     let Some(type_name) = type_name else {
         return SqlFilterColumnKind::Unknown;
     };
+    if let Some(element) = array_element_type(type_name) {
+        let numeric = matches!(column_type_category(element), Category::Number);
+        return SqlFilterColumnKind::Array { numeric };
+    }
     match column_type_category(type_name) {
         Category::Number => SqlFilterColumnKind::Number,
         Category::Boolean => SqlFilterColumnKind::Boolean,
@@ -359,7 +363,16 @@ impl AppRoot {
             return;
         }
         let dialect: SqlDialect = self.sql_table_dialect(&tab);
-        let generated = sql_filter::build_where(dialect, &tab.table_filter.rules, |column| {
+        // The engine's own cast of a non-text column to text, for "contains".
+        let cast = self
+            .saved_connections
+            .iter()
+            .find(|saved| saved.matches_id(&tab.connection_id))
+            .map_or_else(
+                || sql_filter::TextCast::of_flags(dialect),
+                |saved| sql_filter::TextCast::for_connection(saved.kind, dialect),
+            );
+        let generated = sql_filter::build_where_with(dialect, cast, &tab.table_filter.rules, |column| {
             self.sql_filter_column_kind(tab_id, column)
         })
         .and_then(|generated| {

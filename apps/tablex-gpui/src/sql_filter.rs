@@ -32,16 +32,115 @@
 //!   literal (`[+-]digits[.digits][e[+-]digits]`) and the column is numeric
 //!   (or its type is unknown); anything else is quoted;
 //! * `LIKE` patterns escape `%`, `_` and the escape character itself with an
-//!   explicit `ESCAPE '!'` (one approach for all three dialects, independent
-//!   of the dialect's default LIKE escape);
-//! * a NUL character is rejected (PostgreSQL cannot store it in text).
+//!   explicit `ESCAPE '!'` (one approach for the dialects, independent of the
+//!   dialect's default LIKE escape), except on ClickHouse, which has no such
+//!   clause and takes a backslash;
+//! * a NUL character is rejected (PostgreSQL cannot store it in text);
+//! * "contains" (`LIKE`) is a text operator: on a column that is not text it
+//!   is written over the column cast to text, in the engine's own syntax
+//!   ([`TextCast`]), and over an array column as a match of its elements. A
+//!   text column keeps the plain `LIKE`, so its index can still be used.
 
+use crate::connections::ConnectionKind;
 use crate::sql_table::SqlDialect;
 use serde::{Deserialize, Serialize};
 
 /// Character that escapes `%` and `_` in generated `LIKE` patterns.
 pub(crate) const LIKE_ESCAPE: char = '!';
 
+/// How an engine reads a column as text for a `LIKE`, and matches the elements of an array. The
+/// dialect flags cannot tell the engines apart (SQLite's and SQL Server's are the same, as are
+/// Oracle's and Db2's), so it comes from the connection's kind ([`Self::for_connection`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TextCast {
+    /// `LIKE` takes any operand (SQLite converts it).
+    None,
+    /// `col::text`; an array is matched with `'v' = ANY(col)`.
+    Postgres,
+    /// `CAST(col AS VARCHAR)`; an array is read as its text.
+    DuckDb,
+    /// `CAST(col AS CHAR)`.
+    MySql,
+    /// `CAST(col AS NVARCHAR(MAX))`.
+    SqlServer,
+    /// `TO_CHAR(col)`.
+    Oracle,
+    /// `VARCHAR(col)`.
+    Db2,
+    /// `toString(col)`; an array is matched with `has(col, v)`.
+    ClickHouse,
+}
+
+impl TextCast {
+    /// The cast of `kind`'s engine; a kind with no cast of its own (PostgreSQL and the engines that
+    /// speak it) follows what the driver advertises.
+    pub fn for_connection(kind: ConnectionKind, dialect: SqlDialect) -> Self {
+        match kind {
+            ConnectionKind::Sqlite => Self::None,
+            ConnectionKind::Mysql | ConnectionKind::Mariadb => Self::MySql,
+            ConnectionKind::Mssql => Self::SqlServer,
+            ConnectionKind::Oracle => Self::Oracle,
+            ConnectionKind::Db2 => Self::Db2,
+            ConnectionKind::Clickhouse => Self::ClickHouse,
+            ConnectionKind::Duckdb => Self::DuckDb,
+            _ => Self::of_flags(dialect),
+        }
+    }
+
+    /// What the dialect flags say, for a dialect whose engine is not known: `LIKE` takes text only
+    /// (PostgreSQL) or anything.
+    pub fn of_flags(dialect: SqlDialect) -> Self {
+        if dialect.like_requires_text_cast {
+            Self::Postgres
+        } else {
+            Self::None
+        }
+    }
+
+    /// `col` (of `kind`) as text.
+    fn text(self, col: &str, kind: SqlFilterColumnKind) -> String {
+        match self {
+            Self::None => col.to_string(),
+            Self::Postgres => format!("{col}::text"),
+            Self::DuckDb => format!("CAST({col} AS VARCHAR)"),
+            Self::MySql => format!("CAST({col} AS CHAR)"),
+            // A legacy `datetime` casts to `Jan 31 2024 10:00AM`; style 121 is ISO for every date and time type.
+            Self::SqlServer if kind == SqlFilterColumnKind::Temporal => {
+                format!("CONVERT(NVARCHAR(MAX), {col}, 121)")
+            }
+            Self::SqlServer => format!("CAST({col} AS NVARCHAR(MAX))"),
+            Self::Oracle => format!("TO_CHAR({col})"),
+            Self::Db2 => format!("VARCHAR({col})"),
+            Self::ClickHouse => format!("toString({col})"),
+        }
+    }
+
+    /// The character that escapes `%` and `_` in a pattern: written with `ESCAPE` everywhere, except
+    /// on ClickHouse, which has no such clause and always takes a backslash.
+    fn like_escape(self) -> char {
+        if self == Self::ClickHouse {
+            '\\'
+        } else {
+            LIKE_ESCAPE
+        }
+    }
+
+    /// Whether a column of unknown type is cast too. Only where it always was: elsewhere the column
+    /// is most likely text, and a cast would keep its index from being used.
+    fn casts_unknown(self) -> bool {
+        self == Self::Postgres
+    }
+
+    /// The test that `value` (a literal) is among the elements of the array `col`; `None` where the
+    /// engine has none (the array is then matched as its text).
+    fn element_match(self, col: &str, value: &str) -> Option<String> {
+        match self {
+            Self::Postgres => Some(format!("{value} = ANY({col})")),
+            Self::ClickHouse => Some(format!("has({col}, {value})")),
+            _ => None,
+        }
+    }
+}
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum SqlFilterMode {
@@ -165,8 +264,10 @@ pub enum SqlFilterColumnKind {
     Number,
     Boolean,
     Temporal,
-    /// uuid, json, binary, arrays: always quoted, never blank-compared to `''`.
+    /// uuid, json, binary: always quoted, never blank-compared to `''`.
     Other,
+    /// An array column (`integer[]`, `Array(String)`); `numeric` when its elements are numbers.
+    Array { numeric: bool },
 }
 
 impl SqlFilterColumnKind {
@@ -443,10 +544,15 @@ fn literal_of(dialect: SqlDialect, kind: SqlFilterColumnKind, text: &str) -> Str
 
 /// `%`, `_` and the escape character escaped for use inside a LIKE pattern.
 pub(crate) fn escape_like(text: &str) -> String {
+    escape_like_with(text, LIKE_ESCAPE)
+}
+
+/// [`escape_like`] with `escape` as the escape character.
+fn escape_like_with(text: &str, escape: char) -> String {
     let mut out = String::with_capacity(text.len());
     for ch in text.chars() {
-        if matches!(ch, '%' | '_') || ch == LIKE_ESCAPE {
-            out.push(LIKE_ESCAPE);
+        if matches!(ch, '%' | '_') || ch == escape {
+            out.push(escape);
         }
         out.push(ch);
     }
@@ -455,31 +561,75 @@ pub(crate) fn escape_like(text: &str) -> String {
 
 fn like_condition(
     dialect: SqlDialect,
+    cast: TextCast,
     kind: SqlFilterColumnKind,
     column: &str,
     negated: bool,
-    prefix: &str,
+    (prefix, suffix): (&str, &str),
     value: &str,
-    suffix: &str,
 ) -> String {
-    let subject = if dialect.like_requires_text_cast && !matches!(kind, SqlFilterColumnKind::Text) {
-        // LIKE is a text operator in PostgreSQL (`integer ~~ unknown` fails).
-        format!("{column}::text")
-    } else {
-        column.to_string()
+    // LIKE is a text operator (PostgreSQL: `integer ~~ unknown` fails; ClickHouse and Db2 refuse a
+    // number; a date reads in the server's own format): any other column goes through the cast.
+    let subject = match kind {
+        SqlFilterColumnKind::Text => column.to_string(),
+        SqlFilterColumnKind::Unknown if !cast.casts_unknown() => column.to_string(),
+        _ => cast.text(column, kind),
     };
-    let pattern = format!("{prefix}{}{suffix}", escape_like(&unwrap_quotes(value)));
+    let escape = cast.like_escape();
+    let pattern = format!("{prefix}{}{suffix}", escape_like_with(&unwrap_quotes(value), escape));
+    // ClickHouse has no ESCAPE clause: its backslash is the escape of every pattern.
+    let clause = if cast == TextCast::ClickHouse {
+        String::new()
+    } else {
+        format!(" ESCAPE {}", sql_string_literal(dialect, &escape.to_string()))
+    };
     format!(
-        "{subject} {}LIKE {} ESCAPE {}",
+        "{subject} {}LIKE {}{clause}",
         if negated { "NOT " } else { "" },
         sql_string_literal(dialect, &pattern),
-        sql_string_literal(dialect, &LIKE_ESCAPE.to_string()),
     )
 }
 
-/// The condition of one rule, `None` when it is not [`SqlFilterRule::is_active`].
+/// "Contains" / "does not contain": over an array column, a test of its elements where the engine
+/// has one; otherwise a `LIKE` (over the column cast to text unless it is text).
+fn contains_condition(
+    dialect: SqlDialect,
+    cast: TextCast,
+    kind: SqlFilterColumnKind,
+    column: &str,
+    negated: bool,
+    value: &str,
+) -> String {
+    if let SqlFilterColumnKind::Array { numeric } = kind {
+        // PostgreSQL takes an untyped literal for any element type; ClickHouse needs the element's.
+        let element = if numeric && cast == TextCast::ClickHouse {
+            literal(dialect, SqlFilterColumnKind::Number, value)
+        } else {
+            sql_string_literal(dialect, &unwrap_quotes(value))
+        };
+        if let Some(found) = cast.element_match(column, &element) {
+            return if negated { format!("NOT ({found})") } else { found };
+        }
+    }
+    like_condition(dialect, cast, kind, column, negated, ("%", "%"), value)
+}
+
+/// The condition of one rule, `None` when it is not [`SqlFilterRule::is_active`]. `LIKE` follows the
+/// dialect's flags, as for a connection that is not known; [`rule_condition_with`] says which engine's
+/// cast to use.
+#[cfg(test)]
 pub fn rule_condition(
     dialect: SqlDialect,
+    kind: SqlFilterColumnKind,
+    rule: &SqlFilterRule,
+) -> Option<String> {
+    rule_condition_with(dialect, TextCast::of_flags(dialect), kind, rule)
+}
+
+/// [`rule_condition`] for an engine whose cast to text is `cast`.
+pub fn rule_condition_with(
+    dialect: SqlDialect,
+    cast: TextCast,
     kind: SqlFilterColumnKind,
     rule: &SqlFilterRule,
 ) -> Option<String> {
@@ -507,12 +657,14 @@ pub fn rule_condition(
             format!("({col} IS NOT NULL AND {col} <> '')")
         }
         SqlFilterMode::IsNotBlank => format!("{col} IS NOT NULL"),
-        SqlFilterMode::Like => like_condition(dialect, kind, col, false, "%", &rule.value, "%"),
-        SqlFilterMode::NotLike => like_condition(dialect, kind, col, true, "%", &rule.value, "%"),
+        SqlFilterMode::Like => contains_condition(dialect, cast, kind, col, false, &rule.value),
+        SqlFilterMode::NotLike => contains_condition(dialect, cast, kind, col, true, &rule.value),
         SqlFilterMode::BeginsWith => {
-            like_condition(dialect, kind, col, false, "", &rule.value, "%")
+            like_condition(dialect, cast, kind, col, false, ("", "%"), &rule.value)
         }
-        SqlFilterMode::EndsWith => like_condition(dialect, kind, col, false, "%", &rule.value, ""),
+        SqlFilterMode::EndsWith => {
+            like_condition(dialect, cast, kind, col, false, ("%", ""), &rule.value)
+        }
         SqlFilterMode::In | SqlFilterMode::NotIn => {
             let negated = rule.mode == SqlFilterMode::NotIn;
             let mut has_null = false;
@@ -553,8 +705,19 @@ pub fn rule_condition(
 }
 
 /// WHERE fragment (no keyword) for all active rules; empty when none is.
+#[cfg(test)]
 pub fn build_where(
     dialect: SqlDialect,
+    rules: &[SqlFilterRule],
+    kind_of: impl Fn(&str) -> SqlFilterColumnKind,
+) -> Result<String, String> {
+    build_where_with(dialect, TextCast::of_flags(dialect), rules, kind_of)
+}
+
+/// [`build_where`] for an engine whose cast to text is `cast`.
+pub fn build_where_with(
+    dialect: SqlDialect,
+    cast: TextCast,
     rules: &[SqlFilterRule],
     kind_of: impl Fn(&str) -> SqlFilterColumnKind,
 ) -> Result<String, String> {
@@ -570,7 +733,7 @@ pub fn build_where(
     let conditions: Vec<(SqlFilterConjunction, String)> = rules
         .iter()
         .filter_map(|rule| {
-            rule_condition(dialect, kind_of(&rule.column), rule)
+            rule_condition_with(dialect, cast, kind_of(&rule.column), rule)
                 .map(|condition| (rule.conjunction, condition))
         })
         .collect();
@@ -726,6 +889,160 @@ mod tests {
         );
     }
 
+    /// Every engine with the cast of its own kind, as the builder gets them from the connection.
+    fn engines() -> [(&'static str, SqlDialect, TextCast); 8] {
+        let for_kind = |kind, dialect| TextCast::for_connection(kind, dialect);
+        [
+            ("postgres", POSTGRES, for_kind(ConnectionKind::Postgres, POSTGRES)),
+            ("mysql", MYSQL, for_kind(ConnectionKind::Mysql, MYSQL)),
+            ("mssql", SqlDialect::MSSQL, for_kind(ConnectionKind::Mssql, SqlDialect::MSSQL)),
+            ("oracle", SqlDialect::ORACLE, for_kind(ConnectionKind::Oracle, SqlDialect::ORACLE)),
+            ("db2", SqlDialect::DB2, for_kind(ConnectionKind::Db2, SqlDialect::DB2)),
+            ("sqlite", SQLITE, for_kind(ConnectionKind::Sqlite, SQLITE)),
+            ("duckdb", POSTGRES, for_kind(ConnectionKind::Duckdb, POSTGRES)),
+            ("clickhouse", SqlDialect::CLICKHOUSE, for_kind(ConnectionKind::Clickhouse, SqlDialect::CLICKHOUSE)),
+        ]
+    }
+
+    fn cond_with(
+        (dialect, cast): (SqlDialect, TextCast),
+        kind: Kind,
+        mode: SqlFilterMode,
+        value: &str,
+    ) -> String {
+        rule_condition_with(dialect, cast, kind, &rule("c", mode, value)).expect("complete rule")
+    }
+
+    #[test]
+    fn contains_casts_a_non_text_column_to_text_in_each_engines_syntax() {
+        use SqlFilterMode::{Like, NotLike};
+        // (engine, the column as text); SQL Server reads a date or time in ISO (style 121), not as its `datetime` casts.
+        let text_of = |name: &str, q: &str, kind: Kind| match name {
+            "postgres" => format!("{q}::text"),
+            "mysql" => format!("CAST({q} AS CHAR)"),
+            "mssql" if kind == Kind::Temporal => format!("CONVERT(NVARCHAR(MAX), {q}, 121)"),
+            "mssql" => format!("CAST({q} AS NVARCHAR(MAX))"),
+            "oracle" => format!("TO_CHAR({q})"),
+            "db2" => format!("VARCHAR({q})"),
+            "sqlite" => q.to_string(),
+            "duckdb" => format!("CAST({q} AS VARCHAR)"),
+            "clickhouse" => format!("toString({q})"),
+            other => panic!("{other}"),
+        };
+        // ClickHouse has no ESCAPE clause (a syntax error there): its patterns escape with a backslash.
+        let escape = |name: &str| if name == "clickhouse" { "" } else { " ESCAPE '!'" };
+        for (name, dialect, cast) in engines() {
+            let q = dialect.quote("c");
+            let tail = escape(name);
+            // Integers, numerics, dates and timestamps, uuid, json, booleans: all but the text column.
+            for kind in [Kind::Number, Kind::Temporal, Kind::Boolean, Kind::Other] {
+                assert_eq!(
+                    cond_with((dialect, cast), kind, Like, "7"),
+                    format!("{} LIKE '%7%'{tail}", text_of(name, &q, kind)),
+                    "{name} {kind:?}"
+                );
+                assert_eq!(
+                    cond_with((dialect, cast), kind, NotLike, "7"),
+                    format!("{} NOT LIKE '%7%'{tail}", text_of(name, &q, kind)),
+                    "{name} {kind:?}"
+                );
+            }
+            // A text column keeps the plain LIKE: its index can still be used.
+            assert_eq!(
+                cond_with((dialect, cast), Kind::Text, Like, "ab"),
+                format!("{q} LIKE '%ab%'{tail}"),
+                "{name} text"
+            );
+            assert_eq!(
+                cond_with((dialect, cast), Kind::Text, SqlFilterMode::BeginsWith, "ab"),
+                format!("{q} LIKE 'ab%'{tail}"),
+                "{name} text"
+            );
+            // The cast is part of Begins with / Ends with too.
+            assert_eq!(
+                cond_with((dialect, cast), Kind::Number, SqlFilterMode::BeginsWith, "1"),
+                format!("{} LIKE '1%'{tail}", text_of(name, &q, Kind::Number)),
+                "{name} begins"
+            );
+        }
+        // A column of unknown type is cast only where it always was (PostgreSQL).
+        for (name, dialect, cast) in engines() {
+            let q = dialect.quote("c");
+            let expected = if name == "postgres" { format!("{q}::text") } else { q.clone() };
+            assert_eq!(
+                cond_with((dialect, cast), Kind::Unknown, Like, "x"),
+                format!("{expected} LIKE '%x%'{}", escape(name)),
+                "{name} unknown"
+            );
+        }
+    }
+
+    /// ClickHouse takes a backslash as the escape of its patterns (and of its string literals, so it is doubled
+    /// in the text); the others say theirs with ESCAPE.
+    #[test]
+    fn clickhouse_escapes_a_pattern_with_a_backslash_and_no_escape_clause() {
+        use SqlFilterMode::{BeginsWith, Like};
+        let clickhouse = (SqlDialect::CLICKHOUSE, TextCast::ClickHouse);
+        assert_eq!(cond_with(clickhouse, Kind::Text, Like, r"50%_off\"), r"`c` LIKE '%50\\%\\_off\\\\%'");
+        assert_eq!(cond_with(clickhouse, Kind::Number, BeginsWith, "1_"), r"toString(`c`) LIKE '1\\_%'");
+        // MySQL, spelling its backslashes the same way, still says ESCAPE.
+        assert_eq!(
+            cond_with((MYSQL, TextCast::MySql), Kind::Text, Like, r"50%_off\"),
+            r"`c` LIKE '%50!%!_off\\%' ESCAPE '!'"
+        );
+    }
+
+    #[test]
+    fn contains_on_an_array_matches_its_elements_where_the_engine_can() {
+        use SqlFilterMode::{Like, NotLike};
+        let text_array = Kind::Array { numeric: false };
+        let number_array = Kind::Array { numeric: true };
+        for (name, dialect, cast) in engines() {
+            let q = dialect.quote("c");
+            let on = |kind, mode, value: &str| cond_with((dialect, cast), kind, mode, value);
+            match name {
+                // `= ANY` takes an untyped literal, so a quoted '5' fits an integer[] and a text[].
+                "postgres" => {
+                    assert_eq!(on(text_array, Like, "a'b"), format!("'a''b' = ANY({q})"));
+                    assert_eq!(on(number_array, Like, "5"), format!("'5' = ANY({q})"));
+                    assert_eq!(on(text_array, NotLike, "x"), format!("NOT ('x' = ANY({q}))"));
+                }
+                // ClickHouse's `has` needs the element's own type.
+                "clickhouse" => {
+                    assert_eq!(on(text_array, Like, "a'b"), format!("has({q}, 'a''b')"));
+                    assert_eq!(on(number_array, Like, "5"), format!("has({q}, 5)"));
+                    assert_eq!(on(number_array, Like, "x"), format!("has({q}, 'x')"));
+                    assert_eq!(on(text_array, NotLike, "5"), format!("NOT (has({q}, '5'))"));
+                }
+                // No element test: the array is read as its text.
+                _ => {
+                    let like = on(text_array, Like, "x");
+                    assert!(like.ends_with("LIKE '%x%' ESCAPE '!'"), "{name}: {like}");
+                    assert!(like.contains(&q), "{name}: {like}");
+                    // SQLite's LIKE reads any value as text; the others cast.
+                    assert_eq!(like == format!("{q} LIKE '%x%' ESCAPE '!'"), name == "sqlite", "{name}: {like}");
+                }
+            }
+        }
+        // Begins with / Ends with on an array are not an element match: they stay a LIKE over its text.
+        assert_eq!(
+            cond_with((POSTGRES, TextCast::Postgres), text_array, SqlFilterMode::BeginsWith, "a"),
+            "\"c\"::text LIKE 'a%' ESCAPE '!'"
+        );
+    }
+
+    #[test]
+    fn a_dialect_alone_casts_only_where_it_says_like_needs_text() {
+        // `rule_condition` has no connection: it follows the flag, as it did before the engines had a cast.
+        assert_eq!(TextCast::of_flags(POSTGRES), TextCast::Postgres);
+        for dialect in [SQLITE, MYSQL, SqlDialect::MSSQL, SqlDialect::ORACLE, SqlDialect::CLICKHOUSE] {
+            assert_eq!(TextCast::of_flags(dialect), TextCast::None);
+        }
+        // Engines that speak PostgreSQL's dialect (and any kind with no cast of its own) keep its cast.
+        assert_eq!(TextCast::for_connection(ConnectionKind::Postgres, POSTGRES), TextCast::Postgres);
+        assert_eq!(TextCast::for_connection(ConnectionKind::Mongodb, POSTGRES), TextCast::Postgres);
+    }
+
     #[test]
     fn in_list_handles_null_quotes_duplicates_and_empty_items() {
         use SqlFilterMode::*;
@@ -879,13 +1196,22 @@ mod tests {
             "line1 line2",
             "tab\there",
         ];
-        for dialect in [POSTGRES, SQLITE, MYSQL] {
-            for kind in [Kind::Text, Kind::Number, Kind::Unknown, Kind::Boolean, Kind::Temporal] {
+        for (_, dialect, cast) in engines() {
+            for kind in [
+                Kind::Text,
+                Kind::Number,
+                Kind::Unknown,
+                Kind::Boolean,
+                Kind::Temporal,
+                Kind::Other,
+                Kind::Array { numeric: false },
+                Kind::Array { numeric: true },
+            ] {
                 for mode in SqlFilterMode::ALL {
                     for value in nasty {
                         let mut r = rule("na\"me`x", mode, value);
                         r.end_value = value.into();
-                        let Some(sql) = rule_condition(dialect, kind, &r) else {
+                        let Some(sql) = rule_condition_with(dialect, cast, kind, &r) else {
                             continue; // e.g. a list of nothing
                         };
                         crate::sql_table::validate_fragment(dialect, "WHERE", &sql)

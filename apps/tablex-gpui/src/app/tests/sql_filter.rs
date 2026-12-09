@@ -404,6 +404,43 @@ fn popover_dismisses_on_outside_click_and_does_not_click_through(cx: &mut TestAp
     open_filter_popover(visual);
 }
 
+/// An array column is told from its type name, in each engine's spelling, with the kind of its elements.
+#[test]
+fn array_columns_are_told_by_their_type_names_with_the_kind_of_their_elements() {
+    use crate::sql_filter::SqlFilterColumnKind::{Array, Number, Other, Temporal, Text, Unknown};
+    use results::column_type::array_element_type;
+    use results::sql_filter::column_kind_of;
+    for (name, element) in [
+        ("integer[]", "integer"),
+        ("text[]", "text"),
+        ("INT[3]", "INT"),
+        ("character varying(20)[]", "character varying(20)"),
+        ("_int4", "int4"),
+        ("_text", "text"),
+        ("Array(UInt8)", "UInt8"),
+        ("Array(Nullable(String))", "Nullable(String)"),
+        ("ARRAY", ""),
+    ] {
+        assert_eq!(array_element_type(name), Some(element), "{name}");
+    }
+    for name in ["integer", "text", "json", "[dbo].[type]", "_", "Map(String, UInt8)", "interval"] {
+        assert_eq!(array_element_type(name), None, "{name}");
+    }
+    assert_eq!(column_kind_of(Some("integer[]")), Array { numeric: true });
+    assert_eq!(column_kind_of(Some("_int4")), Array { numeric: true });
+    assert_eq!(column_kind_of(Some("Array(Float64)")), Array { numeric: true });
+    assert_eq!(column_kind_of(Some("text[]")), Array { numeric: false });
+    assert_eq!(column_kind_of(Some("Array(String)")), Array { numeric: false });
+    assert_eq!(column_kind_of(Some("ARRAY")), Array { numeric: false });
+    // Everything else is as it was.
+    assert_eq!(column_kind_of(Some("integer")), Number);
+    assert_eq!(column_kind_of(Some("timestamp with time zone")), Temporal);
+    assert_eq!(column_kind_of(Some("jsonb")), Other);
+    assert_eq!(column_kind_of(Some("uuid")), Other);
+    assert_eq!(column_kind_of(Some("varchar(20)")), Text);
+    assert_eq!(column_kind_of(None), Unknown);
+}
+
 #[gpui::test]
 fn dragging_a_rule_handle_reorders_rules(cx: &mut TestAppContext) {
     cx.dispatcher.allow_parking();

@@ -32,6 +32,25 @@ pub(in crate::app) enum ColumnTypeCategory {
     Text,
 }
 
+/// The element type of an array column's type name, `None` when it is no array: `integer[]` and
+/// `INT[3]` (PostgreSQL, DuckDB), `_int4` (a PostgreSQL array's `udt_name`), `Array(UInt8)`
+/// (ClickHouse) and a bare `ARRAY` (the element is not told: `""`).
+pub(in crate::app) fn array_element_type(type_name: &str) -> Option<&str> {
+    let name = type_name.trim();
+    let lower = name.to_ascii_lowercase();
+    if lower == "array" {
+        return Some("");
+    }
+    if lower.ends_with(']') {
+        // A bracketed name (`[dbo].[type]`) has no element in front of its bracket.
+        return name.find('[').filter(|open| *open > 0).map(|open| name[..open].trim());
+    }
+    if lower.starts_with("array(") && lower.ends_with(')') {
+        return Some(name["array(".len()..name.len() - 1].trim());
+    }
+    lower.strip_prefix('_').filter(|rest| !rest.is_empty()).map(|_| &name[1..])
+}
+
 pub(in crate::app) fn column_type_category(type_name: &str) -> ColumnTypeCategory {
     use ColumnTypeCategory::*;
     let lower = type_name.to_ascii_lowercase();
