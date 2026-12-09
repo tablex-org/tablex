@@ -552,17 +552,9 @@ impl AppRoot {
         }
     }
 
-    /// Reads the project's files now (they are small) and puts what they say in the list; the queries and Git state
-    /// follow from a scan.
+    /// The project's files were changed (by this app): they are read again off the UI thread, and what they say goes in
+    /// the list (with the queries and Git state) when the scan ends.
     pub(in crate::app) fn reload_project_now(&mut self, root: &Path, cx: &mut Context<Self>) {
-        let state = self.projects.state.clone();
-        if let Some(open) = self.projects.project_mut(root) {
-            let fresh = read_project(root, &state);
-            open.project = fresh.project;
-            open.trusted = fresh.trusted;
-            open.connections = fresh.connections;
-        }
-        self.apply_project_connections(cx);
         self.rescan_project(root.to_owned(), cx);
     }
 
@@ -602,15 +594,14 @@ impl AppRoot {
 
     /// Delete on a project connection: its file (and this user's overrides of it) goes; the rest of "delete
     /// connection" (sessions, secrets, tabs) is the same as for a stored one.
-    pub(in crate::app) fn remove_project_connection_file(&mut self, id: &str) -> Result<(), String> {
+    pub(in crate::app) fn remove_project_connection_file(&mut self, id: &str, cx: &mut Context<Self>) -> Result<(), String> {
         let (root, slug) = self.projects.connection(id).map(|(project, connection)| (project.root.clone(), connection.slug.clone())).ok_or("not a project connection")?;
         files::remove_connection(&root, &slug).map_err(|error| error.to_string())?;
-        let state = self.projects.state.clone();
+        // The row goes now; the scan that follows reads the folder again, off the UI thread.
         if let Some(open) = self.projects.project_mut(&root) {
-            let fresh = read_project(&root, &state);
-            open.project = fresh.project;
-            open.connections = fresh.connections;
+            open.connections.retain(|connection| connection.slug != slug);
         }
+        self.rescan_project(root, cx);
         Ok(())
     }
 }

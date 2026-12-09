@@ -1816,7 +1816,7 @@ impl AppRoot {
         let storage_id = crate::connections::storage_connection_id(connection_id);
         // A project's connection is a file of its project; any other is a row of the connection database.
         let removed = if self.is_project_connection(connection_id) {
-            self.remove_project_connection_file(connection_id)
+            self.remove_project_connection_file(connection_id, cx)
         } else {
             engine_storage::connection::delete_connection(&storage_id).map_err(|error| error.to_string())
         };

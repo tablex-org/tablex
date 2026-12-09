@@ -49,7 +49,10 @@ fn project_has_row(app: &gpui::Entity<AppRoot>, visual: &mut gpui::VisualTestCon
 }
 
 fn project_open(app: &gpui::Entity<AppRoot>, visual: &mut gpui::VisualTestContext, dir: &std::path::Path) {
-    app.update(visual, |this, cx| this.open_project_at(dir.to_owned(), cx));
+    app.update(visual, |this, cx| {
+        this.open_project_at(dir.to_owned(), cx);
+        assert!(!this.projects.idle(), "the folder is read off the UI thread");
+    });
     wait_until(visual, "the project to be read", |visual| app.read_with(visual, |this, _| this.projects.idle()));
     settle(visual);
 }
@@ -151,20 +154,34 @@ fn project_open_projects_come_back_at_the_next_start(cx: &mut TestAppContext) {
     project_trust(&app, visual, &dir);
     project_open(&app, visual, &dir);
     // A second run reads the same state file: the project is open again with its connections (queries and Git follow).
+    // The start reads only the state file: the folder is read by the first scan, off the UI thread.
     let reopened = project::ProjectUi::load(Some(state.clone()));
     assert_eq!(reopened.open.len(), 1);
-    assert!(reopened.open[0].trusted && reopened.open[0].connections.len() == 2);
-    let names: Vec<_> = reopened.records().into_iter().map(|record| record.name).collect();
+    assert!(reopened.records().is_empty(), "nothing of the folder is read at load");
+    app.update(visual, |this, cx| {
+        this.projects = reopened;
+        this.rescan_projects(cx);
+    });
+    wait_until(visual, "the scan to end", |visual| app.read_with(visual, |this, _| this.projects.idle()));
+    settle(visual);
+    let (trusted, names) = app.read_with(visual, |this, _| (this.projects.open[0].trusted, this.projects.records().into_iter().map(|record| record.name).collect::<Vec<_>>()));
+    assert!(trusted);
     assert_eq!(names, ["Orders", "Reports"]);
     // A state file that cannot be read is reported and never written over.
     std::fs::write(&state, "{ not json").unwrap();
     let damaged = project::ProjectUi::load(Some(state.clone()));
     assert!(damaged.open.is_empty() && damaged.load_error.is_some());
     assert_eq!(std::fs::read_to_string(&state).unwrap(), "{ not json");
-    // A folder that went away is not opened.
-    std::fs::remove_dir_all(&dir).unwrap();
+    // A folder that went away is not opened: the first scan finds it gone and drops it.
+    project_remove(&app, visual, &dir);
     std::fs::write(&state, serde_json::json!({ "open": [project_key_of_missing(&dir)] }).to_string()).unwrap();
-    assert!(project::ProjectUi::load(Some(state)).open.is_empty());
+    app.update(visual, |this, cx| {
+        this.projects = project::ProjectUi::load(Some(state));
+        assert_eq!(this.projects.open.len(), 1, "remembered, until it is looked at");
+        this.rescan_projects(cx);
+    });
+    wait_until(visual, "the scan to end", |visual| app.read_with(visual, |this, _| this.projects.idle()));
+    assert!(app.read_with(visual, |this, _| this.projects.open.is_empty()));
 }
 
 fn project_key_of_missing(dir: &std::path::Path) -> String {

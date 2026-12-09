@@ -44,6 +44,10 @@ pub(super) struct OpenProject {
     pub(super) git_busy: Option<String>,
     /// What the folder looked like at the last scan (see [`scan`]).
     fingerprint: u64,
+    /// The repository the folder is in, as the last scan found it (the trust of a folder is per repository).
+    pub(super) repo: Option<PathBuf>,
+    /// Remembered from the last run and not read yet: the first scan fills it in (or drops it, when the folder is gone).
+    loading: bool,
 }
 
 impl OpenProject {
@@ -65,11 +69,11 @@ impl OpenProject {
     /// The text of the project's header in the tree: name, what is wrong with it, its Git state.
     fn label(&self) -> String {
         let mut label = self.name();
-        if self.project.is_err() {
+        if self.project.is_err() && !self.loading {
             label.push_str(&format!(" · {}", t!("project.unreadable")));
         } else if self.read_only() {
             label.push_str(&format!(" · {}", t!("project.read_only")));
-        } else if !self.trusted {
+        } else if !self.trusted && !self.loading {
             label.push_str(&format!(" · {}", t!("project.not_trusted")));
         }
         if self.project.as_ref().is_ok_and(|project| project.too_many) {
@@ -105,13 +109,17 @@ pub(super) struct ProjectUi {
     activation: Option<gpui::Subscription>,
     /// The projects with a scan in flight.
     scanning: HashSet<PathBuf>,
+    /// The projects asked to be read again while a scan of theirs was running (it may have read the files before the change).
+    rescan_after: HashSet<PathBuf>,
+    /// Folders being opened (read off the UI thread, not in the list yet).
+    opening: usize,
     #[cfg(test)]
     pub(super) opened_dialogs: Vec<&'static str>,
 }
 
 impl ProjectUi {
-    /// The remembered projects, read from `state_path`: the folders that were open come back (their files are
-    /// read here, their queries and Git state a moment later, off the UI thread).
+    /// The remembered projects, read from `state_path`: the folders that were open come back as entries that wait for
+    /// their first scan (files, queries and Git state are read off the UI thread, from the first frame on).
     pub(super) fn load(state_path: Option<PathBuf>) -> Self {
         let mut ui = Self { state_path: state_path.clone(), ..Self::default() };
         let Some(path) = state_path else { return ui };
@@ -123,10 +131,7 @@ impl ProjectUi {
             }
         }
         for open in ui.state.open.clone() {
-            let root = PathBuf::from(open);
-            if root.join(files::MANIFEST_FILE).exists() {
-                ui.open.push(read_project(&root, &ui.state));
-            }
+            ui.open.push(OpenProject::pending(PathBuf::from(open)));
         }
         ui
     }
@@ -203,29 +208,48 @@ impl ProjectUi {
     }
 }
 
-fn read_project(root: &Path, state: &files::ProjectsState) -> OpenProject {
-    let project = files::load(root).map_err(|error| error.to_string());
-    let trusted = state.is_trusted(root, files::repo_root(root).as_deref());
-    let connections = project.as_ref().map(|project| project.connections(trusted, &files::process_env)).unwrap_or_default();
-    OpenProject { root: root.to_owned(), project, trusted, connections, entries: Vec::new(), git: None, git_busy: None, fingerprint: 0 }
+impl OpenProject {
+    /// A remembered project that no scan has read yet.
+    fn pending(root: PathBuf) -> Self {
+        Self { root, project: Err(String::new()), trusted: false, connections: Vec::new(), entries: Vec::new(), git: None, git_busy: None, fingerprint: 0, repo: None, loading: true }
+    }
+
+    /// A project whose manifest was read (off the UI thread) and the repository its folder is in.
+    fn read(root: PathBuf, project: Result<files::Project, String>, repo: Option<PathBuf>, state: &files::ProjectsState) -> Self {
+        let trusted = state.is_trusted(&root, repo.as_deref());
+        let connections = project.as_ref().map(|project| project.connections(trusted, &files::process_env)).unwrap_or_default();
+        Self { root, project, trusted, connections, entries: Vec::new(), git: None, git_busy: None, fingerprint: 0, repo, loading: false }
+    }
 }
 
 // ---- reading the folder (off the UI thread) -----------------------------------------------------
 
 /// What one look at a project's folder found.
 struct Snapshot {
+    /// The manifest is there.
+    present: bool,
+    repo: Option<PathBuf>,
     project: Result<files::Project, String>,
     entries: Vec<ProjectEntry>,
     fingerprint: u64,
     git: Option<git::Status>,
 }
 
-/// `trusted`: git runs only for a folder the user trusts, since a folder from elsewhere can carry a
-/// `.git/config` that has git run a command of its own (`core.fsmonitor` and the like).
-fn snapshot(root: &Path, trusted: bool) -> Snapshot {
+/// Git runs only for a folder `state` trusts, since a folder from elsewhere can carry a `.git/config` that has git run a
+/// command of its own (`core.fsmonitor` and the like).
+fn snapshot(root: &Path, state: &files::ProjectsState) -> Snapshot {
+    let repo = files::repo_root(root);
+    let trusted = state.is_trusted(root, repo.as_deref());
     let (entries, fingerprint) = scan(root);
     let git = (trusted && git::is_work_tree(root)).then(|| git::status(root).ok()).flatten();
-    Snapshot { project: files::load(root).map_err(|error| error.to_string()), entries, fingerprint, git }
+    Snapshot {
+        present: root.join(files::MANIFEST_FILE).exists(),
+        repo,
+        project: files::load(root).map_err(|error| error.to_string()),
+        entries,
+        fingerprint,
+        git,
+    }
 }
 
 /// The `queries/` tree in tree order (folders first, then files, each by name; hidden names and symlinks
@@ -327,18 +351,23 @@ impl AppRoot {
 
     pub(super) fn rescan_project(&mut self, root: PathBuf, cx: &mut Context<Self>) {
         if !self.projects.scanning.insert(root.clone()) {
+            // The scan in flight may have read the files before whatever asks for this one changed them.
+            self.projects.rescan_after.insert(root);
             return;
         }
-        let trusted = self.projects.state.is_trusted(&root, files::repo_root(&root).as_deref());
+        let state = self.projects.state.clone();
         let job = cx.background_executor().spawn({
             let root = root.clone();
-            async move { smol::unblock(move || snapshot(&root, trusted)).await }
+            async move { smol::unblock(move || snapshot(&root, &state)).await }
         });
         cx.spawn(async move |this, cx| {
             let found = job.await;
             let _ = this.update(cx, |this, cx| {
                 this.projects.scanning.remove(&root);
                 this.apply_project_snapshot(&root, found, cx);
+                if this.projects.rescan_after.remove(&root) {
+                    this.rescan_project(root, cx);
+                }
             });
         })
         .detach();
@@ -349,13 +378,23 @@ impl AppRoot {
         let Some(open) = self.projects.project_mut(root) else {
             return;
         };
+        if open.loading && !found.present {
+            // Remembered from the last run, and the folder is gone: it is not opened.
+            self.projects.open.retain(|open| open.root != root);
+            self.apply_project_connections(cx);
+            cx.notify();
+            return;
+        }
         let same = |a: &[files::ProjectConnection], b: &[files::ProjectConnection]| {
             a.len() == b.len() && a.iter().zip(b).all(|(a, b)| (&a.slug, &a.record, &a.error, a.routed) == (&b.slug, &b.record, &b.error, b.routed))
         };
-        open.trusted = trusted_state.is_trusted(root, files::repo_root(root).as_deref());
+        open.trusted = trusted_state.is_trusted(root, found.repo.as_deref());
+        open.repo = found.repo;
+        let was_loading = std::mem::take(&mut open.loading);
         let connections = found.project.as_ref().map(|project| project.connections(open.trusted, &files::process_env)).unwrap_or_default();
         let connections_changed = !same(&connections, &open.connections);
         let changed = connections_changed
+            || was_loading
             || open.fingerprint != found.fingerprint
             || open.git != found.git
             || open.entries != found.entries
@@ -449,17 +488,40 @@ impl AppRoot {
 
     /// Opens the project in `path`. A project that is open already is selected.
     pub(super) fn open_project_at(&mut self, path: PathBuf, cx: &mut Context<Self>) {
-        let root = match std::fs::canonicalize(&path) {
-            Ok(root) => root,
-            Err(error) => return self.project_failed(&t!("project.cannot_open", path = path.display().to_string(), error = error.to_string()), cx),
+        // The folder is looked at off the UI thread (a network drive may be slow); the project joins the list when it is read.
+        self.projects.opening += 1;
+        let state = self.projects.state.clone();
+        let job = cx.background_executor().spawn(async move {
+            smol::unblock(move || {
+                let root = std::fs::canonicalize(&path).map_err(|error| (path, error.to_string()))?;
+                let project = files::load(&root).map_err(|error| error.to_string());
+                let repo = files::repo_root(&root);
+                Ok(OpenProject::read(root, project, repo, &state))
+            })
+            .await
+        });
+        cx.spawn(async move |this, cx| {
+            let read = job.await;
+            let _ = this.update(cx, |this, cx| {
+                this.projects.opening -= 1;
+                this.finish_open_project(read, cx);
+            });
+        })
+        .detach();
+    }
+
+    fn finish_open_project(&mut self, read: Result<OpenProject, (PathBuf, String)>, cx: &mut Context<Self>) {
+        let open = match read {
+            Ok(open) => open,
+            Err((path, error)) => return self.project_failed(&t!("project.cannot_open", path = path.display().to_string(), error = error), cx),
         };
+        let root = open.root.clone();
         if self.projects.open.iter().any(|open| open.root == root) {
             self.shell.sidebar_collapsed = false;
             self.navigator.select_visible(&NavigatorNodeId::ProjectSection { project: root.to_string_lossy().into_owned() }, false, false);
             cx.notify();
             return;
         }
-        let open = read_project(&root, &self.projects.state);
         if let Err(error) = &open.project {
             let message = t!("project.cannot_open", path = root.display().to_string(), error = error.clone()).into_owned();
             return self.project_failed(&message, cx);
@@ -495,7 +557,11 @@ impl AppRoot {
 
     /// The user trusts this folder (in this repository): its tunnel and proxy come on, its connections connect.
     pub(super) fn trust_project(&mut self, root: &Path, cx: &mut Context<Self>) {
-        let repo = files::repo_root(root);
+        // The scan knows the repository; a project not scanned yet (remembered from the last run) is looked at here.
+        let repo = match self.projects.project_mut(root) {
+            Some(open) if !open.loading => open.repo.clone(),
+            _ => files::repo_root(root),
+        };
         self.projects.state.trust(root, repo.as_deref());
         self.save_projects_state();
         self.rescan_project(root.to_owned(), cx);
@@ -550,6 +616,6 @@ impl ProjectUi {
 
     /// No scan is running.
     pub(super) fn idle(&self) -> bool {
-        self.scanning.is_empty()
+        self.scanning.is_empty() && self.opening == 0
     }
 }
