@@ -364,6 +364,55 @@ fn oracle_ddl() {
     });
 }
 
+/// Firebird: no schemas, so the namespace is empty. The routine goes in as one statement (the driver runs a block whole); the
+/// dependencies come from `RDB$DEPENDENCIES` (a view and a procedure that read the table) and `RDB$TRIGGERS`.
+#[test]
+#[ignore = "needs TABLEX_TEST_FIREBIRD_URI"]
+fn firebird_ddl() {
+    ddl_case(Case {
+        kind: ConnectionKind::Firebird,
+        package: "dbengine-firebird",
+        features: "",
+        env: "TABLEX_TEST_FIREBIRD_URI",
+        namespace: json!({}),
+        setup: vec![
+            "CREATE TABLE TX_LIVE_CAT_T (ID BIGINT NOT NULL PRIMARY KEY, NOTE VARCHAR(40) NOT NULL)",
+            "CREATE INDEX TX_LIVE_CAT_I ON TX_LIVE_CAT_T (NOTE)",
+            "CREATE VIEW TX_LIVE_CAT_V AS SELECT ID FROM TX_LIVE_CAT_T",
+            "CREATE SEQUENCE TX_LIVE_CAT_S",
+            "CREATE FUNCTION TX_LIVE_CAT_F RETURNS INTEGER AS BEGIN RETURN 1; END",
+            "CREATE TABLE TX_LIVE_CAT_C (ID BIGINT NOT NULL PRIMARY KEY, T_ID BIGINT REFERENCES TX_LIVE_CAT_T (ID))",
+            "CREATE PROCEDURE TX_LIVE_CAT_P RETURNS (N BIGINT) AS BEGIN SELECT COUNT(*) FROM TX_LIVE_CAT_T INTO :N; SUSPEND; END",
+            "CREATE TRIGGER TX_LIVE_CAT_G FOR TX_LIVE_CAT_T ACTIVE BEFORE INSERT POSITION 0 AS BEGIN NEW.NOTE = UPPER(NEW.NOTE); END",
+        ],
+        cleanup: vec![
+            "DROP TRIGGER TX_LIVE_CAT_G",
+            "DROP PROCEDURE TX_LIVE_CAT_P",
+            "DROP TABLE TX_LIVE_CAT_C",
+            "DROP FUNCTION TX_LIVE_CAT_F",
+            "DROP SEQUENCE TX_LIVE_CAT_S",
+            "DROP VIEW TX_LIVE_CAT_V",
+            "DROP TABLE TX_LIVE_CAT_T",
+        ],
+        expect: vec![
+            Expect { kind: "table", name: "TX_LIVE_CAT_T", table: None, word: "create table" },
+            Expect { kind: "view", name: "TX_LIVE_CAT_V", table: None, word: "select" },
+            Expect { kind: "index", name: "TX_LIVE_CAT_I", table: Some("TX_LIVE_CAT_T"), word: "create index" },
+            Expect { kind: "sequence", name: "TX_LIVE_CAT_S", table: None, word: "sequence" },
+            Expect { kind: "function", name: "TX_LIVE_CAT_F", table: None, word: "function" },
+            Expect { kind: "procedure", name: "TX_LIVE_CAT_P", table: None, word: "procedure" },
+            Expect { kind: "trigger", name: "TX_LIVE_CAT_G", table: Some("TX_LIVE_CAT_T"), word: "trigger" },
+        ],
+        deps: vec![
+            ("TX_LIVE_CAT_T", "used_by", "view", "TX_LIVE_CAT_V"),
+            ("TX_LIVE_CAT_T", "used_by", "routine", "TX_LIVE_CAT_P"),
+            ("TX_LIVE_CAT_T", "used_by", "trigger", "TX_LIVE_CAT_G"),
+            ("TX_LIVE_CAT_T", "used_by", "foreign_key", "TX_LIVE_CAT_C"),
+            ("TX_LIVE_CAT_V", "uses", "table", "TX_LIVE_CAT_T"),
+        ],
+    });
+}
+
 /// Db2: reads only. A catalog view of the server is read, nothing is created.
 #[test]
 #[ignore = "needs TABLEX_TEST_DB2_URI"]

@@ -80,6 +80,19 @@ pub(super) fn classify(raw: &str, server: ConnectionKind) -> Kind {
     let base = base.split_whitespace().collect::<Vec<_>>().join(" ");
     let int = |bits: u8| Kind::Int { bits, unsigned };
     let mysql = matches!(server, ConnectionKind::MySql | ConnectionKind::MariaDb);
+    // Firebird writes the character set and the sub type of a blob after the type: `varchar(30) character set utf8`,
+    // `blob sub_type text` (1) or `binary` (0).
+    if server == ConnectionKind::Firebird {
+        if let Some(sub_type) = base.strip_prefix("blob sub_type ") {
+            let sub_type = sub_type.split_whitespace().next().unwrap_or_default();
+            return if matches!(sub_type, "text" | "1") { Kind::Text } else { Kind::Bytes };
+        }
+    }
+    let base = if server == ConnectionKind::Firebird {
+        base.split(" character set ").next().unwrap_or(&base).to_owned()
+    } else {
+        base
+    };
     // Db2 keeps bytes in character types marked `for bit data`.
     if base.ends_with("for bit data") {
         return Kind::Bytes;
@@ -517,6 +530,17 @@ mod tests {
         assert_eq!(kind("DBCLOB(1M)", Db2), Kind::Text);
         assert_eq!(kind("DECFLOAT(34)", Db2), Kind::Decimal);
         assert_eq!(kind("TIMESTAMP(12)", Db2), Kind::DateTime);
+        // Firebird writes the character set and the blob's sub type after the type.
+        assert_eq!(kind("VARCHAR(30) CHARACTER SET UTF8", Firebird), Kind::Text);
+        assert_eq!(kind("BLOB SUB_TYPE TEXT", Firebird), Kind::Text);
+        assert_eq!(kind("BLOB SUB_TYPE TEXT CHARACTER SET UTF8", Firebird), Kind::Text);
+        assert_eq!(kind("BLOB SUB_TYPE BINARY", Firebird), Kind::Bytes);
+        assert_eq!(kind("VARBINARY(16)", Firebird), Kind::Bytes);
+        assert_eq!(kind("NUMERIC(10,2)", Firebird), Kind::Decimal);
+        assert_eq!(kind("INT128", Firebird), Kind::Decimal);
+        assert_eq!(kind("DOUBLE PRECISION", Firebird), Kind::Float64);
+        assert_eq!(kind("TIMESTAMP WITH TIME ZONE", Firebird), Kind::DateTimeTz);
+        assert_eq!(kind("BOOLEAN", Firebird), Kind::Bool);
     }
 
     #[test]

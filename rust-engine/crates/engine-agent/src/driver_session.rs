@@ -655,7 +655,7 @@ impl Session for DriverSessionAdapter {
     fn control(&self, action: TxControl, cancel: &CancelToken) -> Result<(), AgentError> {
         if !self.kind.supports_transactions() {
             return Err(AgentError::Unsupported(
-                "transactions are available on PostgreSQL, MySQL, MariaDB, SQLite, DuckDB, SQL Server, Oracle and Db2 connections".into(),
+                "transactions are available on PostgreSQL, MySQL, MariaDB, SQLite, DuckDB, SQL Server, Oracle, Db2 and Firebird connections".into(),
             ));
         }
         self.run(

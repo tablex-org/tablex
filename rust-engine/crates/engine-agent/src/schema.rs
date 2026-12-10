@@ -88,7 +88,7 @@ const DDL_KINDS: [&str; 12] = [
     "index",
     "collection",
 ];
-const KINDS: [&str; 11] = [
+const KINDS: [&str; 12] = [
     "postgresql",
     "mysql",
     "mariadb",
@@ -100,6 +100,7 @@ const KINDS: [&str; 11] = [
     "mssql",
     "oracle",
     "db2",
+    "firebird",
 ];
 
 fn name_item() -> Value {
@@ -110,7 +111,7 @@ fn name_item() -> Value {
                 "kind",
                 string("database, schema, table, view, materialized_view, ..."),
             ),
-            ("comment", string("The comment of a table or view, where the database has one (PostgreSQL, MySQL, MariaDB, ClickHouse, SQL Server, Oracle, Db2).")),
+            ("comment", string("The comment of a table or view, where the database has one (PostgreSQL, MySQL, MariaDB, ClickHouse, SQL Server, Oracle, Db2, Firebird).")),
         ],
         &["name", "kind"],
     )
@@ -700,7 +701,7 @@ fn spec_for(tool: ToolName, transactions: bool) -> ToolSpec {
                 description: if transactions {
                     concat!(
                         execute_batch_text!(),
-                        " With `use_transaction` the script is one transaction on a PostgreSQL, MySQL, MariaDB, SQLite, DuckDB, SQL Server, Oracle or Db2 \
+                        " With `use_transaction` the script is one transaction on a PostgreSQL, MySQL, MariaDB, SQLite, DuckDB, SQL Server, Oracle, Db2 or Firebird \
                         connection: it is committed when every statement succeeded, and when one fails \
                         everything is rolled back (`transaction` is `rolled_back`, and the failed \
                         statement is named); the user approves the changes once, with the script. With \
@@ -919,7 +920,7 @@ fn spec_for(tool: ToolName, transactions: bool) -> ToolSpec {
         },
         ToolName::BeginTransaction => ToolSpec {
             name: tool.as_str(),
-            description: concat!("Begin a transaction on a PostgreSQL, MySQL, MariaDB, SQLite, DuckDB, SQL Server, Oracle or Db2 connection, on a session of its own. \
+            description: concat!("Begin a transaction on a PostgreSQL, MySQL, MariaDB, SQLite, DuckDB, SQL Server, Oracle, Db2 or Firebird connection, on a session of its own. \
                 Needs access `read_write` and the user's permission to change data through this front end. \
                 Run statements in it with execute_query and `transaction_id`; nothing a write does is \
                 committed until commit_transaction, and the user is asked to approve the commit with the list \

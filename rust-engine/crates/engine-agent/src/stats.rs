@@ -46,6 +46,8 @@ pub(crate) fn not_available(kind: ConnectionKind) -> Option<&'static str> {
         ConnectionKind::Sqlite | ConnectionKind::DuckDb => {
             Some("SQLite and DuckDB run inside the process that opened them: there is no server load to show")
         }
+        // The monitoring tables (`MON$DATABASE`, `MON$ATTACHMENTS`, `MON$IO_STATS`) are read by no tool yet.
+        ConnectionKind::Firebird => Some("the server load of Firebird is not available yet"),
         _ => None,
     }
 }

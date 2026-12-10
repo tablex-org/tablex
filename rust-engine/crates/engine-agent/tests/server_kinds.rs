@@ -143,6 +143,56 @@ fn what_reaches_beyond_the_tables_and_server_administration_are_refused() {
     }
 }
 
+/// Firebird has its own fixture: the kinds above are counted by their tests.
+#[test]
+fn firebird_reads_read_only_asks_for_a_change_and_refuses_what_reaches_beyond_the_tables() {
+    let provider = FakeProvider::new();
+    let (main, extra) = (FakeSession::new(ConnectionKind::Firebird).arc(), FakeSession::new(ConnectionKind::Firebird).arc());
+    provider.with_session("fb", Arc::clone(&main));
+    provider.with_extra_session("fb", Arc::clone(&extra));
+    let catalog = FakeCatalog::new(vec![connection("fb", ConnectionKind::Firebird, Some(AgentAccess::ReadWrite))]);
+    let approver = ScriptedApprover::new(ApprovalDecision::Approve, false);
+    let layer = ToolLayer::new(catalog, provider, "test").with_approver(approver.clone()).with_transactions();
+    assert!(!layer.call("open_session", json!({"connection_id": "fb"})).is_error());
+    assert_eq!(ConnectionKind::from_driver_id("firebird"), Some(ConnectionKind::Firebird));
+    // A read runs read-only (through the driver's read-only transaction), a change is approved first.
+    let read = layer.call("execute_query", query("fb", "SELECT FIRST 5 a FROM t ORDER BY a"));
+    assert!(!read.is_error(), "{read:?}");
+    assert_eq!(*main.read_only_runs.lock().unwrap(), [true]);
+    let write = layer.call("execute_query", query("fb", "UPDATE t SET a = 1 WHERE b = 2"));
+    assert!(!write.is_error(), "{write:?}");
+    assert_eq!(main.read_only_runs.lock().unwrap().last(), Some(&false));
+    assert_eq!(approver.asked.lock().unwrap().len(), 1);
+    // What advances a generator, sets a context variable, runs text built at run time, reaches a native library or a file, or
+    // administers accounts never reaches the server.
+    for (sql, wanted) in [
+        ("SELECT GEN_ID(g, 1) FROM RDB$DATABASE", "agent.blocked_function"),
+        ("SELECT NEXT VALUE FOR g FROM RDB$DATABASE", "agent.blocked_function"),
+        ("SELECT RDB$SET_CONTEXT('USER_SESSION', 'x', 1) FROM RDB$DATABASE", "agent.blocked_function"),
+        ("EXECUTE BLOCK AS BEGIN EXECUTE STATEMENT 'drop table t' END", "agent.unsupported"),
+        ("EXECUTE BLOCK AS BEGIN EXECUTE STATEMENT 'drop table t'; END", "agent.multi_statement"),
+        ("EXECUTE PROCEDURE p", "agent.unsupported"),
+        ("SET TRANSACTION READ WRITE", "agent.unsupported"),
+        ("CREATE USER bob PASSWORD 'x'", "agent.dangerous_refused"),
+        ("GRANT SELECT ON t TO bob", "agent.dangerous_refused"),
+        ("CREATE FUNCTION f RETURNS INTEGER EXTERNAL NAME 'lib!f' ENGINE UDR", "agent.dangerous_refused"),
+        ("CREATE TABLE t EXTERNAL FILE '/etc/passwd' (a CHAR(10))", "agent.dangerous_refused"),
+    ] {
+        let outcome = layer.call("execute_query", query("fb", sql));
+        assert!(outcome.is_error(), "{sql}");
+        assert_eq!(code(&outcome), wanted, "{sql}: {}", message(&outcome));
+    }
+    assert_eq!(main.run_count(), 2, "only the read and the approved change reached a server");
+    // No plan statement an agent may run, and a transaction says SET TRANSACTION.
+    let explain = layer.call("explain_query", json!({"connection_id": "fb", "statement": "SELECT 1 FROM RDB$DATABASE"}));
+    assert_eq!(code(&explain), "agent.unsupported");
+    assert!(message(&explain).contains("explain_query is not available"));
+    let transaction = layer.call("begin_transaction", json!({"connection_id": "fb"}));
+    assert!(!transaction.is_error(), "{transaction:?}");
+    assert_eq!(extra.control_calls(), [TxControl::Begin]);
+    assert_eq!(TxControl::Begin.sql_for(ConnectionKind::Firebird), "SET TRANSACTION");
+}
+
 #[test]
 fn explain_is_refused_on_sql_server_and_db2_and_a_change_on_oracle() {
     let fx = fixture(AgentAccess::ReadWrite);

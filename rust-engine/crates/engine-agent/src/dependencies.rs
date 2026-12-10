@@ -80,7 +80,7 @@ pub struct Item {
 pub struct Subject {
     pub kind: ConnectionKind,
     /// The namespace the server's catalog names it by: the schema (PostgreSQL, SQL Server, Oracle,
-    /// Db2, DuckDB; SQLite's `main`), the database for MySQL, MariaDB and ClickHouse.
+    /// Db2, DuckDB; SQLite's `main`; none for Firebird, which has no schemas), the database for MySQL, MariaDB and ClickHouse.
     pub place: String,
     pub name: String,
     pub is_view: bool,
@@ -149,6 +149,7 @@ pub fn queries(subject: &Subject) -> Result<Vec<Query>, AgentError> {
         ConnectionKind::Mssql => mssql(subject, &place, column.as_deref()),
         ConnectionKind::Oracle => oracle(subject, &place, &name),
         ConnectionKind::Db2 => db2(subject, &place, &name),
+        ConnectionKind::Firebird => firebird(subject, &name),
         ConnectionKind::MongoDb | ConnectionKind::Redis => return Ok(Vec::new()),
     };
     if let Some(column) = &column {
@@ -363,6 +364,33 @@ fn db2(subject: &Subject, place: &str, name: &str) -> Vec<Query> {
     out
 }
 
+/// Firebird records what a view, a procedure, a function or a package reads in `RDB$DEPENDENCIES` (a table or view is
+/// type 0 or 1 there, whichever of them it is: `RDB$RELATIONS` says), and a table's triggers in `RDB$TRIGGERS`. Names are
+/// `CHAR`, so they are trimmed; there is no schema.
+fn firebird(subject: &Subject, name: &str) -> Vec<Query> {
+    let mut out = vec![
+        required(format!(
+            // A `CASE` of literals is typed CHAR of the longest one, so its answer is trimmed.
+            "SELECT DISTINCT 'used_by', TRIM(CASE WHEN d.RDB$DEPENDENT_TYPE = 1 THEN 'view' ELSE 'routine' END), '', TRIM(d.RDB$DEPENDENT_NAME), 'catalog', '' \
+             FROM RDB$DEPENDENCIES d WHERE d.RDB$DEPENDED_ON_NAME = {name} AND d.RDB$DEPENDED_ON_TYPE IN (0, 1) AND d.RDB$DEPENDENT_TYPE IN (1, 5, 18) \
+             AND d.RDB$DEPENDENT_NAME <> {name} FETCH FIRST {LIMIT} ROWS ONLY"
+        )),
+        required(format!(
+            "SELECT 'used_by', 'trigger', '', TRIM(RDB$TRIGGER_NAME), 'catalog', '' FROM RDB$TRIGGERS WHERE RDB$RELATION_NAME = {name} \
+             AND COALESCE(RDB$SYSTEM_FLAG, 0) = 0 FETCH FIRST {LIMIT} ROWS ONLY"
+        )),
+    ];
+    if subject.is_view {
+        out.push(required(format!(
+            "SELECT DISTINCT 'uses', TRIM(CASE WHEN d.RDB$DEPENDED_ON_TYPE = 5 THEN 'routine' WHEN r.RDB$VIEW_BLR IS NOT NULL THEN 'view' ELSE 'table' END), '', \
+             TRIM(d.RDB$DEPENDED_ON_NAME), 'catalog', '' FROM RDB$DEPENDENCIES d LEFT JOIN RDB$RELATIONS r ON r.RDB$RELATION_NAME = d.RDB$DEPENDED_ON_NAME \
+             WHERE d.RDB$DEPENDENT_NAME = {name} AND d.RDB$DEPENDENT_TYPE = 1 AND d.RDB$DEPENDED_ON_TYPE IN (0, 1, 5) \
+             AND d.RDB$DEPENDED_ON_NAME <> {name} FETCH FIRST {LIMIT} ROWS ONLY"
+        )));
+    }
+    out
+}
+
 /// Columns of the same name in other tables: only the name is the same.
 fn same_name(kind: ConnectionKind, place: &str, name: &str, column: &str) -> String {
     match kind {
@@ -393,6 +421,11 @@ fn same_name(kind: ConnectionKind, place: &str, name: &str, column: &str) -> Str
         ConnectionKind::Db2 => format!(
             "SELECT 'related', 'column', tabschema, tabname, 'name', colname FROM syscat.columns \
              WHERE colname = {column} AND NOT (tabschema = {place} AND tabname = {name}) AND tabschema NOT LIKE 'SYS%' FETCH FIRST {LIMIT} ROWS ONLY"
+        ),
+        ConnectionKind::Firebird => format!(
+            "SELECT DISTINCT 'related', 'column', '', TRIM(f.RDB$RELATION_NAME), 'name', TRIM(f.RDB$FIELD_NAME) FROM RDB$RELATION_FIELDS f \
+             JOIN RDB$RELATIONS r ON r.RDB$RELATION_NAME = f.RDB$RELATION_NAME WHERE f.RDB$FIELD_NAME = {column} AND f.RDB$RELATION_NAME <> {name} \
+             AND COALESCE(r.RDB$SYSTEM_FLAG, 0) = 0 FETCH FIRST {LIMIT} ROWS ONLY"
         ),
         ConnectionKind::MongoDb | ConnectionKind::Redis => String::new(),
     }

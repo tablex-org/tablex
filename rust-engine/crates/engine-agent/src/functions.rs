@@ -177,6 +177,13 @@ const ORACLE: &[Pattern] = &["bfilename", "httpuritype", "xdburitype", "dburityp
 /// modules that reach files and the network are judged by the module name, see [`package_blocked`].
 const DB2: &[Pattern] = &["admin_cmd"];
 
+/// Firebird: `GEN_ID` advances a generator for everybody, whatever the transaction does (`GEN_ID(g, 0)` only reads it, and
+/// is as good as refused: a script that needs the value reads `RDB$GENERATORS` / `RDB$GET_CONTEXT`'s catalog instead), and
+/// `RDB$SET_CONTEXT` writes the session's context variables, which is session state an agent may not set. `NEXT VALUE FOR`
+/// is refused as a clause. Calling a procedure or an external function is a call like any other (the driver's read-only
+/// transaction refuses a write); what administers the server is in [`crate::server_sql`].
+const FIREBIRD: &[Pattern] = &["gen_id", "rdb$set_context"];
+
 /// Oracle and Db2 packages (modules) that read or write files, call out to the network, run text or
 /// schedule jobs: any `NAME.` of these, wherever it appears, is refused. `DBMS_*` is refused except
 /// the packages below, which only compute or read the catalog.
@@ -209,6 +216,7 @@ fn table(kind: ConnectionKind) -> &'static [Pattern] {
         ConnectionKind::Mssql => MSSQL,
         ConnectionKind::Oracle => ORACLE,
         ConnectionKind::Db2 => DB2,
+        ConnectionKind::Firebird => FIREBIRD,
         ConnectionKind::ClickHouse => CLICKHOUSE,
         ConnectionKind::PostgreSql => POSTGRESQL,
         ConnectionKind::MySql | ConnectionKind::MariaDb => MYSQL,
@@ -566,7 +574,7 @@ pub fn blocked_function(
                 ),
                 ("FROM", Some("INFILE")) => kind == ConnectionKind::ClickHouse,
                 // A sequence advances for everybody, whatever the transaction does.
-                ("NEXT", Some("VALUE")) => matches!(kind, ConnectionKind::Mssql | ConnectionKind::Db2),
+                ("NEXT", Some("VALUE")) => matches!(kind, ConnectionKind::Mssql | ConnectionKind::Db2 | ConnectionKind::Firebird),
                 ("NEXTVAL", _) => matches!(kind, ConnectionKind::Oracle | ConnectionKind::Db2),
                 ("LOAD", Some("DATA" | "XML")) => {
                     matches!(kind, ConnectionKind::MySql | ConnectionKind::MariaDb)

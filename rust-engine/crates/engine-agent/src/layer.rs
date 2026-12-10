@@ -2962,12 +2962,14 @@ impl ToolLayer {
         let (slot, _pinned) = self.session_slot(&info, trace)?;
         Self::require_sql(&slot, ToolName::ExplainQuery)?;
         Self::require_locked_file_access(&slot, ToolName::ExplainQuery)?;
-        if matches!(slot.info.kind, ConnectionKind::Mssql | ConnectionKind::Db2) {
+        if matches!(slot.info.kind, ConnectionKind::Mssql | ConnectionKind::Db2 | ConnectionKind::Firebird) {
             return Err(AgentError::Unsupported(format!(
                 "explain_query is not available on {} connections: {}",
                 slot.info.kind.display_name(),
                 if slot.info.kind == ConnectionKind::Mssql {
                     "the server shows a plan only through SET SHOWPLAN, which is session state an agent may not set"
+                } else if slot.info.kind == ConnectionKind::Firebird {
+                    "the server has no plan statement: the plan comes from the driver's describe call, which no agent tool makes yet"
                 } else {
                     "the server writes a plan into explain tables that a database may not have"
                 }
@@ -4429,7 +4431,7 @@ impl ToolLayer {
 
     /// Why a connection cannot have a transaction, whatever its access.
     fn transactions_unsupported(info: &ConnectionInfo) -> Option<&'static str> {
-        const ONLY: &str = "transactions are available on PostgreSQL, MySQL, MariaDB, SQLite, DuckDB, SQL Server, Oracle and Db2 connections";
+        const ONLY: &str = "transactions are available on PostgreSQL, MySQL, MariaDB, SQLite, DuckDB, SQL Server, Oracle, Db2 and Firebird connections";
         if !info.kind.supports_transactions() {
             return Some(ONLY);
         }

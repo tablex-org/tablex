@@ -1,7 +1,7 @@
-//! What an agent may not send to SQL Server, Oracle or Db2 without a person looking at it, beyond
+//! What an agent may not send to SQL Server, Oracle, Db2 or Firebird without a person looking at it, beyond
 //! what the drivers' own classifier asks about (`DROP`, `TRUNCATE`, `DELETE` without `WHERE`).
 //!
-//! Those three engines have verbs that administer the server, its files, its accounts or its
+//! Those engines have verbs that administer the server, its files, its accounts or its
 //! security by plain SQL (`BACKUP`, `ALTER SYSTEM`, `CALL SYSPROC.ADMIN_CMD`, `GRANT`, a stored
 //! procedure such as `xp_cmdshell`). Each is a **dangerous** statement: it is put to the user every
 //! time, whatever the access level, and a front end that does not allow dangerous statements
@@ -142,6 +142,66 @@ const DB2: &[&[&str]] = &[
     &["CREATE", "FUNCTION", "MAPPING"],
 ];
 
+/// Firebird: accounts and roles (`CREATE USER`, `ALTER USER`, `GRANT`, `REVOKE`, the Windows / trusted-user mappings), the
+/// database itself and its security classes, character sets and external connection pool. Code that runs native
+/// libraries or reaches another database or a file (`EXTERNAL NAME`, `EXTERNAL FILE`, `EXECUTE STATEMENT`, the legacy
+/// `DECLARE EXTERNAL FUNCTION`) is found by the words anywhere in the text, see [`firebird_words`].
+const FIREBIRD: &[&[&str]] = &[
+    &["GRANT"],
+    &["REVOKE"],
+    &["CREATE", "USER"],
+    &["ALTER", "USER"],
+    &["DROP", "USER"],
+    &["CREATE", "ROLE"],
+    &["ALTER", "ROLE"],
+    &["DROP", "ROLE"],
+    &["CREATE", "MAPPING"],
+    &["ALTER", "MAPPING"],
+    &["DROP", "MAPPING"],
+    &["CREATE", "GLOBAL", "MAPPING"],
+    &["ALTER", "GLOBAL", "MAPPING"],
+    &["DROP", "GLOBAL", "MAPPING"],
+    &["CREATE", "DATABASE"],
+    &["ALTER", "DATABASE"],
+    &["DROP", "DATABASE"],
+    &["CREATE", "SCHEMA"],
+    &["ALTER", "EXTERNAL"],
+    &["ALTER", "CHARACTER"],
+    &["ALTER", "SESSION"],
+    &["CREATE", "COLLATION"],
+    &["DROP", "COLLATION"],
+    &["CREATE", "FILTER"],
+    &["DECLARE", "FILTER"],
+    &["DROP", "FILTER"],
+    &["DECLARE", "EXTERNAL"],
+    &["SET", "TRUSTED"],
+    &["SET", "ROLE"],
+];
+
+/// Words that, anywhere in a Firebird text, run code of the server's machine or reach beyond the database: `EXTERNAL` (an
+/// external function or table, `EXECUTE STATEMENT ... ON EXTERNAL DATA SOURCE`, a UDR's `EXTERNAL NAME`) and `ENGINE` (the
+/// plugin a UDR runs on).
+fn firebird_words(sql: &str, tokens: &[SqlToken]) -> Option<String> {
+    let mut previous = String::new();
+    for token in tokens {
+        let Some(word) = word_text(sql, token) else {
+            previous.clear();
+            continue;
+        };
+        if word == "EXTERNAL" || (word == "STATEMENT" && previous == "EXECUTE") {
+            return Some(
+                if word == "EXTERNAL" {
+                    "EXTERNAL names a native library, a file of the server's machine or another database".to_owned()
+                } else {
+                    "EXECUTE STATEMENT runs text built at run time, possibly on another database".to_owned()
+                },
+            );
+        }
+        previous = word;
+    }
+    None
+}
+
 /// Words skipped between the verb and what it makes.
 const MODIFIERS: &[&str] = &[
     "OR", "REPLACE", "PUBLIC", "GLOBAL", "TEMPORARY", "SHARED", "EDITIONABLE", "NONEDITIONABLE", "FORCE", "NOFORCE",
@@ -262,6 +322,7 @@ pub fn danger(sql: &str, kind: ConnectionKind, options: &SqlLexOptions) -> Optio
         ConnectionKind::Mssql => MSSQL,
         ConnectionKind::Oracle => ORACLE,
         ConnectionKind::Db2 => DB2,
+        ConnectionKind::Firebird => FIREBIRD,
         _ => return None,
     };
     let scan = tokens(sql, options);
@@ -294,6 +355,11 @@ pub fn danger(sql: &str, kind: ConnectionKind, options: &SqlLexOptions) -> Optio
                     word.to_ascii_lowercase()
                 ));
             }
+        }
+    }
+    if kind == ConnectionKind::Firebird {
+        if let Some(reason) = firebird_words(sql, &scan.tokens) {
+            return Some(reason);
         }
     }
     if kind == ConnectionKind::Oracle {

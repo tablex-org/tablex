@@ -84,7 +84,8 @@ pub(crate) fn modes(kind: ConnectionKind) -> &'static [KillMode] {
         Mssql | Db2 | Redis => &[Terminate],
         // `killOp` stops an operation; the client's connection stays.
         MongoDb => &[Cancel],
-        Sqlite | DuckDb => &[],
+        // Firebird: the monitoring tables (`MON$ATTACHMENTS`) are not read yet.
+        Sqlite | DuckDb | Firebird => &[],
     }
 }
 
@@ -94,6 +95,8 @@ pub(crate) fn not_applicable(kind: ConnectionKind) -> Option<&'static str> {
         ConnectionKind::Sqlite | ConnectionKind::DuckDb => {
             Some("SQLite and DuckDB run inside the process that opened them: there is no server with other sessions")
         }
+        // The monitoring tables are `MON$ATTACHMENTS` and `MON$STATEMENTS`; no tool reads them yet.
+        ConnectionKind::Firebird => Some("the process list of Firebird is not available yet"),
         _ => None,
     }
 }
@@ -174,7 +177,7 @@ pub(crate) fn list_sql(kind: ConnectionKind, database: Option<&str>) -> Result<O
                  ORDER BY c.APPLICATION_HANDLE"
             )
         }
-        ConnectionKind::Sqlite | ConnectionKind::DuckDb | ConnectionKind::MongoDb | ConnectionKind::Redis => return Ok(None),
+        ConnectionKind::Sqlite | ConnectionKind::DuckDb | ConnectionKind::Firebird | ConnectionKind::MongoDb | ConnectionKind::Redis => return Ok(None),
     }))
 }
 
@@ -509,9 +512,9 @@ mod tests {
     fn every_sql_engine_has_a_list_that_answers_nine_columns_and_the_others_say_why() {
         for kind in ConnectionKind::ALL {
             let sql = list_sql(kind, None).unwrap();
-            let sql_engine = !matches!(kind, ConnectionKind::Sqlite | ConnectionKind::DuckDb | ConnectionKind::MongoDb | ConnectionKind::Redis);
+            let sql_engine = !matches!(kind, ConnectionKind::Sqlite | ConnectionKind::DuckDb | ConnectionKind::Firebird | ConnectionKind::MongoDb | ConnectionKind::Redis);
             assert_eq!(sql.is_some(), sql_engine, "{kind:?}");
-            if kind == ConnectionKind::Sqlite || kind == ConnectionKind::DuckDb {
+            if matches!(kind, ConnectionKind::Sqlite | ConnectionKind::DuckDb | ConnectionKind::Firebird) {
                 assert!(not_applicable(kind).is_some());
             }
             // Nine selected expressions: eight commas at the top level of the select list.

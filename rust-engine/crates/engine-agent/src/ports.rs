@@ -32,13 +32,15 @@ pub enum ConnectionKind {
     Mssql,
     Oracle,
     Db2,
+    /// Firebird 3 and later (driver id `firebird`).
+    Firebird,
 }
 
 impl ConnectionKind {
     /// Every kind, in declaration order. The test that walks the app's own connection kinds
     /// (`engine-connect`) maps each of them to one of these, so a kind added to the app cannot be
     /// forgotten here.
-    pub const ALL: [Self; 11] = [
+    pub const ALL: [Self; 12] = [
         Self::PostgreSql,
         Self::MySql,
         Self::MariaDb,
@@ -50,6 +52,7 @@ impl ConnectionKind {
         Self::Mssql,
         Self::Oracle,
         Self::Db2,
+        Self::Firebird,
     ];
 
     pub const fn driver_id(self) -> &'static str {
@@ -65,6 +68,7 @@ impl ConnectionKind {
             Self::Mssql => "mssql",
             Self::Oracle => "oracle",
             Self::Db2 => "db2",
+            Self::Firebird => "firebird",
         }
     }
 
@@ -81,6 +85,7 @@ impl ConnectionKind {
             "mssql" => Self::Mssql,
             "oracle" => Self::Oracle,
             "db2" => Self::Db2,
+            "firebird" => Self::Firebird,
             _ => return None,
         })
     }
@@ -96,7 +101,8 @@ impl ConnectionKind {
             | Self::DuckDb
             | Self::Mssql
             | Self::Oracle
-            | Self::Db2 => Language::Sql,
+            | Self::Db2
+            | Self::Firebird => Language::Sql,
             Self::Redis => Language::Redis,
             Self::MongoDb => Language::Mongo,
         }
@@ -116,13 +122,14 @@ impl ConnectionKind {
             Self::Mssql => SqlLexOptions::mssql(),
             Self::Oracle => SqlLexOptions::oracle(),
             Self::Db2 => SqlLexOptions::db2(),
+            Self::Firebird => SqlLexOptions::firebird(),
             Self::MongoDb | Self::Redis => return None,
         })
     }
 
     /// The engine keeps a transaction on the one session that began it, so `begin_transaction`
     /// can give an agent a session of its own (PostgreSQL, MySQL, MariaDB, SQLite, DuckDB, SQL
-    /// Server, Oracle, Db2). ClickHouse, MongoDB and Redis have none that fits.
+    /// Server, Oracle, Db2, Firebird). ClickHouse, MongoDB and Redis have none that fits.
     pub const fn supports_transactions(self) -> bool {
         matches!(
             self,
@@ -134,6 +141,7 @@ impl ConnectionKind {
                 | Self::Mssql
                 | Self::Oracle
                 | Self::Db2
+                | Self::Firebird
         )
     }
 
@@ -151,6 +159,7 @@ impl ConnectionKind {
             Self::Mssql => "SQL Server",
             Self::Oracle => "Oracle",
             Self::Db2 => "Db2",
+            Self::Firebird => "Firebird",
         }
     }
 }
@@ -391,11 +400,13 @@ impl TxControl {
     /// PL/SQL block on Oracle, and Db2 starts a unit of work with the first statement, so those
     /// three say it the way their drivers read it: SQL Server `BEGIN TRANSACTION`; Oracle `SET
     /// TRANSACTION READ WRITE` (the driver then leaves the commit to the agent); Db2 `BEGIN
-    /// TRANSACTION` (the driver stops committing after each statement).
+    /// TRANSACTION` (the driver stops committing after each statement). Firebird has no `BEGIN`
+    /// statement either: `SET TRANSACTION` opens the one the driver then keeps open.
     pub const fn sql_for(self, kind: ConnectionKind) -> &'static str {
         match (self, kind) {
             (Self::Begin, ConnectionKind::Mssql | ConnectionKind::Db2) => "BEGIN TRANSACTION",
             (Self::Begin, ConnectionKind::Oracle) => "SET TRANSACTION READ WRITE",
+            (Self::Begin, ConnectionKind::Firebird) => "SET TRANSACTION",
             _ => self.sql(),
         }
     }
