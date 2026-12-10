@@ -410,13 +410,12 @@ impl AppRoot {
         let (true, Ok(plan)) = (applied, outcome) else {
             return;
         };
+        // The plan opens the way the user left the Tree | Diagram switch.
+        let diagram = self.settings.results.plan_diagram;
         if let Some(runtime) = self.workspace.runtime_mut(tab_id) {
-            runtime.plan = Some(crate::plan_view::PlanView::new(
-                plan,
-                explain.dialect,
-                explain.mode,
-                request.sql,
-            ));
+            let mut view = crate::plan_view::PlanView::new(plan, explain.dialect, explain.mode, request.sql);
+            view.diagram = diagram;
+            runtime.plan = Some(view);
             runtime.columns_panel.presentation = Presentation::Plan;
         }
         self.view_mut(tab_id)

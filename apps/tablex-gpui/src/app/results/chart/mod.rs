@@ -739,7 +739,7 @@ pub(in crate::app) fn write_chart(
 
 /// Writes `bytes` to a temporary file next to `path` and renames it over `path`, so a failed or
 /// interrupted export never leaves a half-written file under the chosen name.
-fn write_beside(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
+pub(in crate::app) fn write_beside(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
     let name = path.file_name().map_or_else(|| "chart".into(), |name| name.to_string_lossy().into_owned());
     let temp = path.with_file_name(format!(".{name}.tmp-{}", uuid::Uuid::new_v4()));
     let result = std::fs::write(&temp, bytes).and_then(|()| std::fs::rename(&temp, path));

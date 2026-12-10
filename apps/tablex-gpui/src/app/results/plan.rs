@@ -9,7 +9,7 @@
 
 use super::super::*;
 use crate::columns_panel::Presentation;
-use crate::plan_view::{fmt_cost, fmt_ms, fmt_rows, PlanView};
+use crate::plan_view::{fmt_cost, fmt_ms, fmt_rows, fmt_share, PlanView};
 use engine_plan::ExplainMode;
 use gpui::{relative, ClipboardItem, MouseButton, MouseDownEvent};
 use gpui_component::button::ButtonGroup;
@@ -77,6 +77,8 @@ impl AppRoot {
             self.view(tab_id)
                 .plan_scroll
                 .scroll_to_item(position, gpui::ScrollStrategy::Nearest);
+            // The diagram follows the selection too (a no-op while the tree is on screen).
+            self.reveal_in_plan_diagram(tab_id, node);
         }
         self.notify_tab(tab_id, cx);
     }
@@ -86,6 +88,19 @@ impl AppRoot {
         if self.plan_of_mut(tab_id).is_some_and(|view| view.toggle(node)) {
             self.notify_tab(tab_id, cx);
         }
+    }
+
+    /// The Tree | Diagram switch: kept in the settings, so the next plan opens the same way.
+    pub(in crate::app) fn set_plan_diagram(&mut self, tab_id: u64, diagram: bool, cx: &mut Context<Self>) {
+        if let Some(view) = self.plan_of_mut(tab_id) {
+            view.diagram = diagram;
+        }
+        if self.settings.results.plan_diagram != diagram {
+            let mut next = (**self.settings).clone();
+            next.results.plan_diagram = diagram;
+            self.apply_settings(next, None, cx);
+        }
+        self.notify_tab(tab_id, cx);
     }
 
     pub(in crate::app) fn set_plan_raw(&mut self, tab_id: u64, raw: bool, cx: &mut Context<Self>) {
@@ -109,7 +124,7 @@ impl AppRoot {
 
     /// Keyboard navigation of the node list: up / down move the selection, left collapses (or
     /// selects the parent), right expands (or enters the first child).
-    fn plan_key(&mut self, tab_id: u64, key: &str, cx: &mut Context<Self>) -> bool {
+    pub(in crate::app) fn plan_key(&mut self, tab_id: u64, key: &str, cx: &mut Context<Self>) -> bool {
         let Some(view) = self.plan_of_mut(tab_id) else {
             return false;
         };
@@ -217,8 +232,11 @@ impl AppRoot {
         };
         let show_raw = view.show_raw;
         let header = self.render_plan_header(tab_id, view, cx);
+        let diagram = view.diagram;
         let body = if show_raw {
             self.render_plan_raw(tab_id)
+        } else if diagram {
+            self.render_plan_diagram(tab_id, cx)
         } else {
             self.render_plan_nodes(tab_id, cx)
         };
@@ -272,6 +290,35 @@ impl AppRoot {
                     let _ = root.update(app, |this, cx| this.set_plan_raw(tab_id, *index == 1, cx));
                 }
             });
+        // Tree | Diagram: how the nodes are shown (the Raw text has neither).
+        let diagram = view.diagram;
+        let layout = (!raw).then(|| {
+            ButtonGroup::new(("plan-layout", tab_id))
+                .outline()
+                .compact()
+                .with_size(Size::XSmall)
+                .children(
+                    [
+                        ("plan-layout-tree", t!("explain.view_tree").into_owned(), !diagram),
+                        ("plan-layout-diagram", t!("explain.view_diagram").into_owned(), diagram),
+                    ]
+                    .map(|(selector, label, selected)| {
+                        Button::new((selector, tab_id))
+                            .debug_selector(move || selector.into())
+                            .label(label)
+                            .selected(selected)
+                    }),
+                )
+                .on_click({
+                    let root = cx.entity().downgrade();
+                    move |selected, _, app| {
+                        let Some(index) = selected.first() else {
+                            return;
+                        };
+                        let _ = root.update(app, |this, cx| this.set_plan_diagram(tab_id, *index == 1, cx));
+                    }
+                })
+        });
         let copy = Button::new(("plan-copy", tab_id))
             .debug_selector(|| "plan-copy".into())
             .icon(Icon::empty().path("icons/copy.svg").size(px(12.0)))
@@ -347,6 +394,7 @@ impl AppRoot {
                     .items_center()
                     .gap(px(10.0))
                     .child(summary)
+                    .children(layout)
                     .child(toggle)
                     .child(copy),
             )
@@ -482,7 +530,7 @@ impl AppRoot {
     }
 
     /// Every field of the selected node, then the server's own properties.
-    fn render_plan_detail(&self, view: &PlanView) -> AnyElement {
+    pub(super) fn render_plan_detail(&self, view: &PlanView) -> AnyElement {
         let pane = div()
             .debug_selector(|| "plan-detail".into())
             .w(px(DETAIL_WIDTH))
@@ -723,13 +771,7 @@ fn plan_row(view: &PlanView, index: usize) -> Option<AnyElement> {
 /// share (the node and everything under it) in a lighter one, with the own share as a percentage.
 fn cost_cell(view: &PlanView, node: &engine_plan::PlanNode) -> impl IntoElement {
     let (own, cumulative) = view.cost_shares(node).unwrap_or_default();
-    let label = if own <= 0.0 {
-        String::new()
-    } else if own < 0.01 {
-        "<1%".to_string()
-    } else {
-        format!("{:.0}%", own * 100.0)
-    };
+    let label = fmt_share(own);
     div()
         .w(px(COST_WIDTH))
         .flex_shrink_0()

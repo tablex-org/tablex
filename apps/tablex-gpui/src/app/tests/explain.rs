@@ -808,6 +808,350 @@ fn a_ten_thousand_node_plan_builds_only_the_rows_in_the_viewport(cx: &mut TestAp
     assert!(built.contains(&9_999) && built.len() <= 60 && !built.contains(&0), "{built:?}");
 }
 
+// ---- The plan's Diagram ---------------------------------------------------------------
+
+use super::results::diagram::layout::Viewport;
+use super::results::plan_diagram_view::{PaintStats, PLAN_PAINT};
+
+impl ExplainRig<'_> {
+    /// Settles frames until `done` holds (a bounded number of them: the conditions are the app's own state, not time).
+    fn until(&mut self, what: &str, done: impl Fn(&mut Self) -> bool) {
+        for _ in 0..40 {
+            if done(self) {
+                return;
+            }
+            settle(self.visual);
+        }
+        panic!("never happened: {what}");
+    }
+
+    fn diagram<T>(&self, tab: u64, read: impl FnOnce(&super::results::plan_diagram_view::DiagramState) -> T) -> T {
+        self.app.read_with(self.visual, |this, _| read(&this.view(tab).plan_diagram))
+    }
+
+    /// Opens the Diagram of the tab's plan with the switch and waits until the area is measured and the plan fitted.
+    fn show_diagram(&mut self, tab: u64) {
+        if !self.with_plan(tab, |view| view.diagram) {
+            self.click("plan-layout-diagram");
+        }
+        self.until("the diagram is fitted", |rig| rig.diagram(tab, |state| state.is_fitted()));
+        settle(self.visual);
+    }
+
+    /// What the last frame of the diagram drew.
+    fn paint(&self) -> PaintStats {
+        PLAN_PAINT.with(|paint| paint.get())
+    }
+
+    /// The window position of the middle of the box of plan node `node`.
+    fn box_center(&self, tab: u64, node: usize) -> gpui::Point<gpui::Pixels> {
+        self.diagram(tab, |state| {
+            let layout = state.layout().expect("a layout");
+            let rect = layout.rect(layout.position_of(node).expect("the node has a box"));
+            let at = state.viewport.to_screen(rect.center());
+            state.area.get().origin + gpui::point(gpui::px(at.x), gpui::px(at.y))
+        })
+    }
+
+    fn press(&mut self, position: gpui::Point<gpui::Pixels>, clicks: usize) {
+        self.visual.simulate_event(gpui::MouseDownEvent {
+            position,
+            modifiers: Default::default(),
+            button: gpui::MouseButton::Left,
+            click_count: clicks,
+            first_mouse: false,
+        });
+        self.visual.simulate_event(gpui::MouseUpEvent {
+            position,
+            modifiers: Default::default(),
+            button: gpui::MouseButton::Left,
+            click_count: clicks,
+        });
+        settle(self.visual);
+    }
+
+    fn click_box(&mut self, tab: u64, node: usize, clicks: usize) {
+        let at = self.box_center(tab, node);
+        self.press(at, clicks);
+    }
+
+    fn selected(&self, tab: u64) -> Option<usize> {
+        self.with_plan(tab, |view| view.selected)
+    }
+
+    /// Shows the diagram at `zoom`, the point (`x`, `y`) of the plan at its top left.
+    fn view_at(&mut self, tab: u64, zoom: f32, x: f32, y: f32) {
+        self.app.update(self.visual, |this, cx| {
+            let state = &mut this.view_mut(tab).plan_diagram;
+            let min_zoom = state.viewport.min_zoom;
+            state.set_viewport(Viewport { origin: DiagramPoint { x, y }, zoom, min_zoom });
+            this.notify_tab(tab, cx);
+        });
+        settle(self.visual);
+    }
+}
+
+#[gpui::test]
+fn the_tree_diagram_switch_is_remembered_and_the_next_plan_opens_that_way(cx: &mut TestAppContext) {
+    let mut rig = ExplainRig::new(cx);
+    let tab = rig.connected_tab(ConnectionKind::Postgres);
+    rig.show_fixture(tab, ExplainDialect::Postgres, ExplainMode::Analyze, "postgres/join_analyze.json");
+    assert!(rig.rendered("plan-layout-tree") && rig.rendered("plan-layout-diagram"), "the switch is in the toolbar");
+    assert!(rig.rendered("plan-list") && !rig.rendered("plan-diagram"), "Tree is the default");
+    let remembered = |rig: &ExplainRig| rig.app.read_with(rig.visual, |this, _| this.settings.results.plan_diagram);
+    assert!(!remembered(&rig));
+
+    rig.click("plan-layout-diagram");
+    assert!(rig.rendered("plan-diagram") && !rig.rendered("plan-list"), "the diagram replaced the list");
+    assert!(rig.with_plan(tab, |view| view.diagram));
+    assert!(remembered(&rig), "the choice is a setting");
+    // The setting is written (saved after the debounce) as one key, and only while it is on.
+    let written = |rig: &ExplainRig| {
+        let settings = rig.app.read_with(rig.visual, |this, _| this.settings.clone());
+        serde_json::from_slice::<serde_json::Value>(&crate::settings::store::encode(&settings).unwrap()).unwrap()
+    };
+    assert_eq!(written(&rig)["results"]["plan_diagram"], true);
+
+    // The next plan, on another tab, opens as a diagram.
+    let other = rig.connected_tab(ConnectionKind::Mysql);
+    rig.show_fixture(other, ExplainDialect::MySql, ExplainMode::Estimate, "mysql/join_estimate.json");
+    assert!(rig.with_plan(other, |view| view.diagram));
+    assert!(rig.rendered("plan-diagram") && !rig.rendered("plan-list"));
+    // The Raw text has no layout to switch.
+    rig.click("plan-view-raw");
+    assert!(!rig.rendered("plan-layout-tree") && !rig.rendered("plan-diagram"));
+    rig.click("plan-view-tree");
+    assert!(rig.rendered("plan-diagram"), "back from Raw, the diagram is as it was");
+
+    rig.click("plan-layout-tree");
+    assert!(rig.rendered("plan-list") && !rig.rendered("plan-diagram"));
+    assert!(!remembered(&rig));
+    assert!(written(&rig)["results"].get("plan_diagram").is_none(), "off is the default and not written");
+    let third = rig.connected_tab(ConnectionKind::Sqlite);
+    rig.show_fixture(third, ExplainDialect::Sqlite, ExplainMode::Estimate, "sqlite/join_estimate.tsv");
+    assert!(rig.rendered("plan-list"), "a new plan opens as a tree again");
+}
+
+#[gpui::test]
+fn the_diagram_draws_a_box_for_every_node_with_its_texts_and_the_misestimate_marker(cx: &mut TestAppContext) {
+    let mut rig = ExplainRig::new(cx);
+    let tab = rig.connected_tab(ConnectionKind::Mysql);
+    rig.show_fixture(tab, ExplainDialect::MySql, ExplainMode::Analyze, "mysql/union_analyze.txt");
+    rig.show_diagram(tab);
+    let (nodes, flagged) = rig.with_plan(tab, |view| {
+        (view.plan.nodes.len(), view.plan.nodes.iter().filter(|node| node.misestimate.is_some()).count())
+    });
+    assert_eq!(flagged, 3, "the engine flags three nodes of this plan, as in the tree");
+    let painted = rig.paint();
+    assert_eq!((painted.boxes, painted.flagged), (nodes, flagged), "a fitted plan is drawn whole, with the same nodes marked");
+    assert!(rig.rendered("plan-diagram-toolbar") && rig.rendered("plan-diagram-fit"));
+    // At natural size the boxes carry their text.
+    rig.view_at(tab, 1.0, -20.0, -20.0);
+    let painted = rig.paint();
+    assert!(painted.boxes > 0 && painted.texts == painted.boxes, "{painted:?}");
+    // A plan without flagged nodes marks none.
+    let other = rig.connected_tab(ConnectionKind::Postgres);
+    rig.show_fixture(other, ExplainDialect::Postgres, ExplainMode::Analyze, "postgres/cte_analyze.json");
+    rig.show_diagram(other);
+    assert_eq!(rig.paint().flagged, 0);
+}
+
+#[gpui::test]
+fn every_dialect_with_an_explain_renders_as_a_diagram(cx: &mut TestAppContext) {
+    let mut rig = ExplainRig::new(cx);
+    let plans = [
+        (ConnectionKind::Postgres, ExplainDialect::Postgres, ExplainMode::Analyze, "postgres/join_analyze.json"),
+        (ConnectionKind::Postgres, ExplainDialect::Postgres, ExplainMode::Estimate, "postgres/nested_estimate.json"),
+        (ConnectionKind::Mysql, ExplainDialect::MySql, ExplainMode::Estimate, "mysql/join_estimate.json"),
+        (ConnectionKind::Mariadb, ExplainDialect::MariaDb, ExplainMode::Analyze, "mariadb/cte_analyze.json"),
+        (ConnectionKind::Sqlite, ExplainDialect::Sqlite, ExplainMode::Estimate, "sqlite/union_estimate.tsv"),
+        (ConnectionKind::Clickhouse, ExplainDialect::ClickHouse, ExplainMode::Estimate, "clickhouse/join_estimate.json"),
+        (ConnectionKind::Duckdb, ExplainDialect::DuckDb, ExplainMode::Analyze, "duckdb/join_analyze.json"),
+        (ConnectionKind::Oracle, ExplainDialect::Oracle, ExplainMode::Estimate, "oracle/join_estimate.tsv"),
+        (ConnectionKind::Db2, ExplainDialect::Db2, ExplainMode::Estimate, "db2/join_estimate.tsv"),
+    ];
+    for (kind, dialect, mode, fixture) in plans {
+        let tab = rig.connected_tab(kind);
+        rig.show_fixture(tab, dialect, mode, fixture);
+        rig.show_diagram(tab);
+        let nodes = rig.with_plan(tab, |view| view.plan.nodes.len());
+        assert!(rig.rendered("plan-diagram"), "{fixture}");
+        let painted = rig.paint();
+        assert_eq!(painted.boxes, nodes, "{fixture}: a box for every node, all in view once fitted");
+        assert_eq!(painted.edges, nodes - 1, "{fixture}: an edge for every child");
+        rig.view_at(tab, 1.0, -20.0, -20.0);
+        assert!(rig.paint().texts > 0, "{fixture}: the boxes have text at natural size");
+    }
+}
+
+#[gpui::test]
+fn the_diagram_and_the_tree_share_the_selection_the_collapsed_nodes_and_the_keys(cx: &mut TestAppContext) {
+    let mut rig = ExplainRig::new(cx);
+    let tab = rig.connected_tab(ConnectionKind::Postgres);
+    rig.show_fixture(tab, ExplainDialect::Postgres, ExplainMode::Estimate, "postgres/cte_estimate.json");
+    let nodes = rig.with_plan(tab, |view| view.plan.nodes.len());
+    // Selected in the tree, drawn selected in the diagram.
+    rig.click_at("plan-row-3".into());
+    rig.show_diagram(tab);
+    assert_eq!(rig.paint().selected, Some(3));
+    assert_eq!(rig.paint().boxes, nodes);
+    assert!(rig.rendered("plan-detail-field-0"), "the detail pane is the tree's");
+
+    // A click on a box selects its node: the same selection the tree has.
+    rig.click_box(tab, 2, 1);
+    assert_eq!(rig.selected(tab), Some(2));
+    assert_eq!(rig.paint().selected, Some(2));
+    // The arrow keys are the tree's: down and up step through the nodes in order, left collapses, right expands.
+    rig.visual.simulate_keystrokes("down");
+    settle(rig.visual);
+    assert_eq!(rig.selected(tab), Some(3));
+    rig.visual.simulate_keystrokes("up");
+    settle(rig.visual);
+    assert_eq!(rig.selected(tab), Some(2));
+    rig.visual.simulate_keystrokes("left");
+    settle(rig.visual);
+    assert_eq!(rig.selected(tab), Some(1), "left on a leaf selects the parent");
+    rig.visual.simulate_keystrokes("left");
+    settle(rig.visual);
+    assert!(rig.with_plan(tab, |view| view.is_collapsed(1)), "left on a parent collapses it");
+    rig.until("the diagram drew the collapse", |rig| rig.paint().boxes < nodes);
+    assert_eq!(rig.paint().boxes, nodes - 1, "node 2 is under node 1, which is collapsed");
+    rig.visual.simulate_keystrokes("right");
+    settle(rig.visual);
+    rig.until("the diagram drew the expand", |rig| rig.paint().boxes == nodes);
+
+    // A double click on a box collapses it, as in the tree; the tree shows the same.
+    rig.click_box(tab, 1, 2);
+    assert!(rig.with_plan(tab, |view| view.is_collapsed(1)));
+    rig.until("the diagram drew the collapse", |rig| rig.paint().boxes < nodes);
+    let layout = rig.diagram(tab, |state| state.layout().unwrap());
+    assert_eq!(layout.len(), nodes - 1);
+    assert!(layout.position_of(2).is_none(), "the hidden node has no box");
+    assert_eq!(layout.hidden(layout.position_of(1).unwrap()), Some(1));
+    rig.click("plan-layout-tree");
+    assert!(!rig.rendered("plan-row-2") && rig.rendered("plan-row-3"), "the tree hides what the diagram hid");
+    // Expanded in the tree, whole again in the diagram.
+    rig.click_at("plan-disclosure-1".into());
+    rig.click("plan-layout-diagram");
+    rig.until("the diagram drew the expand", |rig| rig.paint().boxes == nodes);
+    assert_eq!(rig.diagram(tab, |state| state.layout().unwrap().len()), nodes);
+    // Collapsing above the selection selects the collapsed node.
+    rig.click_box(tab, 2, 1);
+    rig.click_box(tab, 1, 2);
+    assert_eq!(rig.selected(tab), Some(1));
+}
+
+#[gpui::test]
+fn the_diagram_pans_zooms_and_fits(cx: &mut TestAppContext) {
+    let mut rig = ExplainRig::new(cx);
+    let tab = rig.connected_tab(ConnectionKind::Postgres);
+    rig.show_fixture(tab, ExplainDialect::Postgres, ExplainMode::Analyze, "postgres/nested_analyze.json");
+    rig.show_diagram(tab);
+    let fitted = rig.diagram(tab, |state| state.viewport);
+    assert!(fitted.zoom > 0.0 && fitted.zoom <= 1.0, "a fit never enlarges: {}", fitted.zoom);
+    let nodes = rig.with_plan(tab, |view| view.plan.nodes.len());
+    assert_eq!(rig.paint().boxes, nodes);
+
+    rig.click("plan-diagram-zoom-in");
+    let zoomed = rig.diagram(tab, |state| state.viewport.zoom);
+    assert!((zoomed / fitted.zoom - 1.25).abs() < 1e-3, "{zoomed} from {}", fitted.zoom);
+    rig.click("plan-diagram-zoom-out");
+    assert!((rig.diagram(tab, |state| state.viewport.zoom) - fitted.zoom).abs() < 1e-4);
+
+    // Dragging on the background pans; a wheel pans too, Cmd+wheel zooms round the pointer.
+    let area = rig.diagram(tab, |state| state.area.get());
+    let corner = gpui::point(area.right() - gpui::px(6.0), area.bottom() - gpui::px(6.0));
+    let before = rig.diagram(tab, |state| state.viewport);
+    rig.visual.simulate_event(gpui::MouseDownEvent {
+        position: corner,
+        modifiers: Default::default(),
+        button: gpui::MouseButton::Left,
+        click_count: 1,
+        first_mouse: false,
+    });
+    settle(rig.visual);
+    assert!(rig.diagram(tab, |state| state.is_panning()), "a press on the background starts a pan");
+    rig.visual.simulate_event(gpui::MouseMoveEvent {
+        position: corner + gpui::point(gpui::px(-40.0), gpui::px(-20.0)),
+        pressed_button: Some(gpui::MouseButton::Left),
+        modifiers: Default::default(),
+    });
+    settle(rig.visual);
+    let panned = rig.diagram(tab, |state| state.viewport);
+    assert!((panned.origin.x - (before.origin.x + 40.0 / before.zoom)).abs() < 1e-2, "{panned:?} {before:?}");
+    assert!((panned.origin.y - (before.origin.y + 20.0 / before.zoom)).abs() < 1e-2);
+    rig.visual.simulate_event(gpui::MouseUpEvent {
+        position: corner,
+        modifiers: Default::default(),
+        button: gpui::MouseButton::Left,
+        click_count: 1,
+    });
+    settle(rig.visual);
+    assert!(!rig.diagram(tab, |state| state.is_panning()));
+    let scroll = |delta: f32, modifiers: gpui::Modifiers| gpui::ScrollEvent {
+        position: area.center(),
+        delta: gpui::ScrollDelta::Pixels(gpui::point(gpui::px(0.0), gpui::px(delta))),
+        modifiers,
+        touch_phase: gpui::TouchPhase::Moved,
+        source: gpui::ScrollSource::Pointer,
+    };
+    rig.visual.simulate_event(scroll(-40.0, gpui::Modifiers { platform: true, ..Default::default() }));
+    settle(rig.visual);
+    assert!(rig.diagram(tab, |state| state.viewport.zoom) > panned.zoom, "Cmd+wheel up zooms in");
+    let origin = rig.diagram(tab, |state| state.viewport.origin);
+    rig.visual.simulate_event(scroll(30.0, Default::default()));
+    settle(rig.visual);
+    assert!(rig.diagram(tab, |state| state.viewport.origin.y) < origin.y, "the wheel pans (content follows the wheel)");
+
+    // Fit brings the whole plan back.
+    rig.click("plan-diagram-fit");
+    rig.until("fitted again", |rig| rig.diagram(tab, |state| state.is_fitted() && state.viewport == fitted));
+    assert_eq!(rig.paint().boxes, nodes);
+}
+
+#[gpui::test]
+fn a_ten_thousand_node_diagram_draws_only_what_is_in_view(cx: &mut TestAppContext) {
+    let mut rig = ExplainRig::new(cx);
+    let tab = rig.connected_tab(ConnectionKind::Postgres);
+    rig.finish_explain(
+        tab,
+        ExplainRun { dialect: ExplainDialect::Postgres, mode: ExplainMode::Analyze, read_only: true },
+        "EXPLAIN synthetic",
+        Ok(plan_fixtures::synthetic(10_000)),
+    );
+    let started = std::time::Instant::now();
+    rig.show_diagram(tab);
+    eprintln!("10000 nodes: switch to the diagram, laid out and fitted: {:?}", started.elapsed());
+    let fitted = rig.paint();
+    eprintln!("10000 nodes, fitted (zoom {:.4}): {fitted:?}", rig.diagram(tab, |state| state.viewport.zoom));
+    assert_eq!(fitted.boxes, 10_000, "fitted, the whole plan is one view");
+    assert_eq!(fitted.texts, 0, "and too small for text");
+    assert_eq!(fitted.edges, 0, "or for edges");
+    assert_eq!(rig.diagram(tab, |state| state.layout().unwrap().len()), 10_000);
+
+    // Close up, only the boxes in view are visited: a few dozen of ten thousand.
+    for zoom in [1.0, 0.5, 0.15] {
+        rig.view_at(tab, zoom, -20.0, -20.0);
+        let painted = rig.paint();
+        eprintln!("10000 nodes, zoom {zoom}: {painted:?}");
+        let area = rig.diagram(tab, |state| state.area.get());
+        let (width, height) = (f32::from(area.size.width) / zoom, f32::from(area.size.height) / zoom);
+        let columns = (width / 280.0).ceil() + 1.0;
+        let rows = (height / 80.0).ceil() + 1.0;
+        assert!(painted.boxes > 0 && painted.boxes as f32 <= columns * rows, "zoom {zoom}: {painted:?} in {columns} x {rows}");
+        assert!(painted.edges as f32 <= columns * rows + rows, "zoom {zoom}: {painted:?}");
+    }
+    // Moving to the far end of the plan finds boxes there.
+    let bounds = rig.diagram(tab, |state| state.layout().unwrap().bounds());
+    rig.view_at(tab, 1.0, bounds.x, bounds.bottom() - 600.0);
+    let end = rig.paint();
+    assert!(end.boxes > 0 && end.boxes < 60, "{end:?}");
+    // A node far down the plan, selected as a key would, is brought into view.
+    rig.app.update(rig.visual, |this, cx| this.select_plan_node(tab, 9_000, cx));
+    settle(rig.visual);
+    assert_eq!(rig.paint().selected, Some(9_000), "the selected node is in view");
+}
+
 // ---- Explain on the real SQLite driver ----------------------------------------------------
 
 impl SqlRig<'_> {

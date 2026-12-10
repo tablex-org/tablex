@@ -173,7 +173,7 @@ fn num(value: f32) -> String {
     format!("{rounded}")
 }
 
-fn xml(text: &str) -> String {
+pub(in crate::app) fn xml(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for c in text.chars() {
         match c {

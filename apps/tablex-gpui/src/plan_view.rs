@@ -5,6 +5,7 @@
 
 use engine_plan::{ExplainDialect, ExplainMode, Plan, PlanNode};
 use std::collections::HashSet;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 /// Which optional columns the plan has data for, decided once per plan.
@@ -24,16 +25,21 @@ pub struct PlanView {
     pub mode: ExplainMode,
     /// The EXPLAIN statement that produced the plan, as sent to the server.
     pub sql: String,
-    pub plan: Plan,
+    /// Shared with the diagram's layout, which outlives a frame and goes to the export's thread.
+    pub plan: Arc<Plan>,
     pub selected: Option<usize>,
     /// Show `Plan::raw` (read-only) instead of the node list.
     pub show_raw: bool,
+    /// Show the nodes as a diagram instead of the tree list. Set from the remembered choice when the plan arrives.
+    pub diagram: bool,
     pub columns: PlanColumns,
     /// Cost the bars are relative to (the plan's total, else the largest node total).
     cost_base: f64,
     collapsed: HashSet<usize>,
     /// Indices of the nodes on screen, ascending: every node except those under a collapsed one.
     visible: Vec<u32>,
+    /// Counts the changes of `visible`: a layout of the visible nodes is good while it is the same.
+    revision: u64,
 }
 
 impl PlanView {
@@ -59,13 +65,15 @@ impl PlanView {
             dialect,
             mode,
             sql,
-            plan,
+            plan: Arc::new(plan),
             selected: None,
             show_raw: false,
+            diagram: false,
             columns,
             cost_base,
             collapsed: HashSet::new(),
             visible: Vec::new(),
+            revision: 0,
         };
         view.rebuild_visible();
         view
@@ -73,6 +81,16 @@ impl PlanView {
 
     pub fn node(&self, index: usize) -> Option<&PlanNode> {
         self.plan.nodes.get(index)
+    }
+
+    /// Which set of visible nodes the view has: changes whenever a node is collapsed or expanded.
+    pub fn revision(&self) -> u64 {
+        self.revision
+    }
+
+    /// Indices of the nodes on screen, ascending: every node except those under a collapsed one.
+    pub fn visible_nodes(&self) -> &[u32] {
+        &self.visible
     }
 
     /// Number of rows on screen.
@@ -154,6 +172,7 @@ impl PlanView {
     }
 
     fn rebuild_visible(&mut self) {
+        self.revision += 1;
         let nodes = &self.plan.nodes;
         self.visible.clear();
         self.visible.reserve(nodes.len());
@@ -266,6 +285,18 @@ pub fn fmt_ms(value: f64) -> String {
 /// Server cost units: two decimals, grouped.
 pub fn fmt_cost(value: f64) -> String {
     fmt_rows(value)
+}
+
+/// A node's own share of the plan, as the cost bar and the diagram box label it: nothing for none,
+/// `<1%` below a percent.
+pub fn fmt_share(own: f32) -> String {
+    if own <= 0.0 {
+        String::new()
+    } else if own < 0.01 {
+        "<1%".to_string()
+    } else {
+        format!("{:.0}%", own * 100.0)
+    }
 }
 
 #[cfg(test)]

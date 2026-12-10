@@ -26,6 +26,8 @@ pub(super) mod mutations;
 pub(super) mod pinning;
 pub(super) mod placement;
 pub(super) mod plan;
+pub(super) mod plan_diagram;
+pub(super) mod plan_diagram_view;
 pub(super) mod properties;
 pub(super) mod properties_edit;
 pub(super) mod query_result;
@@ -248,6 +250,8 @@ pub(super) struct TabView {
     /// Explain plan view: node list scroll, keyboard focus and the Raw text editor.
     pub(super) plan_scroll: UniformListScrollHandle,
     pub(super) plan_raw: Option<plan::PlanRawEditor>,
+    /// The plan's Diagram view: its layout and viewport.
+    pub(super) plan_diagram: plan_diagram_view::DiagramState,
     /// MongoDB shell run: scroll of the Output pane and of the text result.
     pub(super) shell_output_scroll: UniformListScrollHandle,
     pub(super) shell_text_scroll: UniformListScrollHandle,
@@ -298,6 +302,7 @@ impl Default for TabView {
             columns_scroll: UniformListScrollHandle::new(),
             plan_scroll: UniformListScrollHandle::new(),
             plan_raw: None,
+            plan_diagram: Default::default(),
             shell_output_scroll: UniformListScrollHandle::new(),
             shell_text_scroll: UniformListScrollHandle::new(),
             plan_focus: None,

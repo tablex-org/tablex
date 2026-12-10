@@ -2804,11 +2804,13 @@ impl AppRoot {
     }
 
     pub(in crate::app) fn show_diagram_notice(&mut self, tab_id: u64, text: String, error: bool, cx: &mut Context<Self>) {
-        if let Some(view) = self.diagram_views.get(&tab_id) {
-            view.update(cx, |view, cx| {
+        match self.diagram_views.get(&tab_id) {
+            Some(view) => view.update(cx, |view, cx| {
                 view.notice = Some((text, error));
                 cx.notify();
-            });
+            }),
+            // The export of an Explain plan's diagram (`export_plan_diagram`) uses the same flow.
+            None => self.show_plan_notice(tab_id, text, error, cx),
         }
     }
 
