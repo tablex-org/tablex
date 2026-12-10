@@ -154,6 +154,7 @@ pub const isc_net_write_err: u32 = 335544727;
 pub const isc_network_error: u32 = 335544721;
 pub const isc_no_priv: u32 = 335544352;
 pub const isc_random: u32 = 335544382;
+pub const isc_read_only_trans: u32 = 335544361;
 pub const isc_shutdown: u32 = 335544528;
 pub const isc_shutdown_timeout: u32 = 335544917;
 pub const isc_sqlerr: u32 = 335544436;

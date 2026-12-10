@@ -299,3 +299,17 @@ fn failed_and_zero_writes_leave_unconsumed_cipher_bytes_available() {
     Arc4::new(key).process(&stream.stream.data, &mut decoded);
     assert_eq!(decoded, b"payload");
 }
+
+#[test]
+fn a_cancel_waits_a_bounded_time_for_a_writer_that_is_stuck() {
+    let writer = Mutex::new(());
+    let _stuck = writer.lock().unwrap();
+    let started = Instant::now();
+    let error = lock_within(&writer, Duration::from_millis(100)).unwrap_err();
+    assert_eq!(error.kind(), std::io::ErrorKind::TimedOut);
+    assert!(started.elapsed() >= Duration::from_millis(100));
+    assert!(started.elapsed() < Duration::from_secs(5));
+    // A free writer is taken at once.
+    drop(_stuck);
+    assert!(lock_within(&writer, Duration::from_millis(100)).is_ok());
+}

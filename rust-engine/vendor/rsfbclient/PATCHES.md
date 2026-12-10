@@ -138,4 +138,11 @@ change we take is taken from `master` (patch 3); the other patches have no upstr
     columns, fields, relations and owners of `describe_statement` are decoded lossily, like all text
     (patch 2), where a name that is no text in the connection's charset failed the statement.
 
+20. **A statement is prepared once** (`rsfbclient` `Connection::run_statement`, `StatementRun`). The
+    driver asked the server for the type of a statement that is not a plain read
+    (`prepare_statement_type`), then prepared it again to run it (and a third time to describe an
+    `EXECUTE PROCEDURE`). `run_statement` prepares it once and runs it the way its type says: a `SELECT`
+    is only prepared (the caller opens it with `query_paged`), a procedure that returns values is run for
+    its row and its columns, anything else for the rows it affected.
+
 All of this is small and could go upstream; drop these directories when upstream has it.

@@ -406,6 +406,19 @@ impl SimpleConnection {
         }
     }
 
+    /// Prepares a statement once and runs it the way its type says. See
+    /// [`Connection::run_statement`](crate::Connection::run_statement).
+    pub fn run_statement(&mut self, sql: &str) -> Result<super::StatementRun, FbError> {
+        match &mut self.inner {
+            #[cfg(feature = "linking")]
+            TypeConnectionContainer::NativeDynLink(c) => c.run_statement(sql),
+            #[cfg(feature = "dynamic_loading")]
+            TypeConnectionContainer::NativeDynLoad(c) => c.run_statement(sql),
+            #[cfg(feature = "pure_rust")]
+            TypeConnectionContainer::PureRust(c) => c.run_statement(sql),
+        }
+    }
+
     /// Prepare a statement and read its plan (the legacy plan and, on Firebird 3 and later, the
     /// explained plan), without executing it.
     pub fn statement_plan(

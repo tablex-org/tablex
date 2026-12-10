@@ -43,6 +43,16 @@ pub use simple::{QueryCursor, SimpleConnection};
 mod paged;
 pub use paged::{PagedQuery, PausedPagedQuery};
 
+/// What [`Connection::run_statement`] did.
+pub enum StatementRun {
+    /// A `SELECT`: prepared, not run.
+    Select,
+    /// Run: the rows it affected.
+    Affected(usize),
+    /// An `EXECUTE PROCEDURE` that returns values: its columns and its one row.
+    Row(Vec<rsfbclient_core::ColumnDesc>, rsfbclient_core::Row),
+}
+
 /// A generic factory for creating multiple preconfigured instances of a particular client implementation
 /// Intended mainly for use by connection pool
 pub trait FirebirdClientFactory {
@@ -295,6 +305,34 @@ impl<C: FirebirdClient> Connection<C> {
         sql: &str,
     ) -> Result<rsfbclient_core::StmtType, FbError> {
         self.with_transaction(|tr| Ok(tr.prepare(sql, false)?.statement_type()))
+    }
+
+    /// Prepares a statement once and runs it the way its type says: a `SELECT` is only prepared
+    /// ([`StatementRun::Select`]: open it with `query_paged`), an `EXECUTE PROCEDURE` that returns
+    /// values is run for its row, anything else for the rows it affected. Where `prepare_statement_type`
+    /// followed by `execute` or `describe_statement` prepares it twice or three times.
+    pub fn run_statement(&mut self, sql: &str) -> Result<StatementRun, FbError> {
+        self.with_transaction(|tr| {
+            let mut statement = tr.prepare(sql, false)?;
+            match statement.statement_type() {
+                rsfbclient_core::StmtType::Select | rsfbclient_core::StmtType::SelectForUpd => {
+                    Ok(StatementRun::Select)
+                }
+                rsfbclient_core::StmtType::ExecProcedure => {
+                    let columns = statement.describe()?.columns;
+                    if columns.is_empty() {
+                        return Ok(StatementRun::Affected(statement.execute(())?));
+                    }
+                    let cols = statement.data.execute2(
+                        statement.tr.conn,
+                        &mut statement.tr.data,
+                        (),
+                    )?;
+                    Ok(StatementRun::Row(columns, rsfbclient_core::Row { cols }))
+                }
+                _ => Ok(StatementRun::Affected(statement.execute(())?)),
+            }
+        })
     }
 
     /// Prepare and describe a statement without opening a cursor.

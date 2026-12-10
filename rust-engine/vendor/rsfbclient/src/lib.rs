@@ -193,7 +193,7 @@ mod utils;
 pub use crate::{
     connection::{
         Connection, ConnectionConfiguration, FirebirdClientFactory, PagedQuery, PausedPagedQuery,
-        SimpleConnection,
+        SimpleConnection, StatementRun,
     },
     events::RemoteEventsManager,
     query::{Execute, Queryable},
