@@ -131,7 +131,7 @@ fn explained_node(text: &str) -> PlanNode {
         }
     }
     let object = match (object, alias) {
-        (Some(object), Some(alias)) if alias != object => Some(format!("{object} AS {alias}")),
+        (Some(object), Some(alias)) if alias != object => Some(format!("{object} {alias}")),
         (object, _) => object,
     };
     let props = detail.map(properties).unwrap_or_default();
@@ -351,9 +351,9 @@ mod tests {
                 (0, "Select Expression", None),
                 (1, "Sort", None),
                 (2, "Nested Loop Join", None),
-                (3, "Table Full Scan", Some("CUSTOMERS AS C")),
+                (3, "Table Full Scan", Some("CUSTOMERS C")),
                 (3, "Filter", None),
-                (4, "Table Access By ID", Some("ORDERS AS O")),
+                (4, "Table Access By ID", Some("ORDERS O")),
                 (5, "Bitmap", None),
                 (6, "Index Range Scan", Some("RDB$FOREIGN3")),
             ]

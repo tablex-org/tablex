@@ -446,7 +446,7 @@ fn raw_is_the_original_text() {
 #[test]
 fn firebird_values() {
     let join = parse_fixture(D::Firebird, M::Estimate, "firebird/join_estimate.txt");
-    let scan = find(&join, "Table Full Scan", Some("CUSTOMERS AS C"));
+    let scan = find(&join, "Table Full Scan", Some("CUSTOMERS C"));
     assert_eq!(scan.depth, 5);
     let lookup = find(&join, "Index Range Scan", Some("IX_ORDERS_PLACED"));
     assert_eq!(lookup.detail.as_deref(), Some("lower bound: 1/1"));
