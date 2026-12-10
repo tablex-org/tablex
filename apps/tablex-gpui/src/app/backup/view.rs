@@ -817,7 +817,7 @@ impl BackupView {
         }
     }
 
-    fn firebird_restore_options(&self, cx: &gpui::App) -> FirebirdRestoreOptions {
+    pub(super) fn firebird_restore_options(&self, cx: &gpui::App) -> FirebirdRestoreOptions {
         let into = self.restore_to.read(cx).value().trim().to_owned();
         FirebirdRestoreOptions { replace: self.flag(Flag::RestoreClean), into: Some(into).filter(|path| !path.is_empty()) }
     }

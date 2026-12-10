@@ -643,7 +643,10 @@ fn a_firebird_restore_asks_where_to_make_the_database_and_runs_gbak_create_or_re
     for gone in ["backup-flag-restore-no-owner", "backup-flag-restore-single-transaction", "backup-jobs", "backup-toc", "backup-list"] {
         assert!(visual.debug_bounds(gone).is_none(), "{gone} is not for gbak");
     }
+    let title = |visual: &mut gpui::VisualTestContext| app.read_with(visual, |this, cx| this.backups.values().next().unwrap().read(cx).header_title(cx));
+    assert_eq!(title(visual), "Restore into ledger.fdb");
     oa_type(visual, "backup-restore-to", "/data/ledger_copy.fdb");
+    assert_eq!(title(visual), "Restore into /data/ledger_copy.fdb", "the header names the database the restore makes");
     br_next(visual);
     let report = br_finish(&app, visual, &tools);
     assert_eq!((report.operation, report.outcome.clone()), (BrOperation::Restore, BrOutcome::Completed), "{report:?}");

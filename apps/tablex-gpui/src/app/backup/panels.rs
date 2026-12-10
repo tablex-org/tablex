@@ -45,11 +45,23 @@ impl BackupView {
         }
     }
 
-    fn render_header(&self) -> impl IntoElement {
-        let (icon, title) = match self.mode {
-            Mode::Backup => ("icons/download.svg", t!("backup.backup_of", p1 = self.database()).into_owned()),
-            Mode::Restore => ("icons/upload.svg", t!("backup.restore_into", p1 = self.database()).into_owned()),
+    /// "Backup of …" or "Restore into …": a Firebird restore names the typed database, when there is one.
+    pub(in crate::app) fn header_title(&self, cx: &gpui::App) -> String {
+        match self.mode {
+            Mode::Backup => t!("backup.backup_of", p1 = self.database()).into_owned(),
+            Mode::Restore => {
+                let into = self.firebird_restore_options(cx).into;
+                t!("backup.restore_into", p1 = into.as_deref().unwrap_or(self.database())).into_owned()
+            }
+        }
+    }
+
+    fn render_header(&self, cx: &gpui::App) -> impl IntoElement {
+        let icon = match self.mode {
+            Mode::Backup => "icons/download.svg",
+            Mode::Restore => "icons/upload.svg",
         };
+        let title = self.header_title(cx);
         let detail = match self.mode {
             Mode::Backup => self.place_label(),
             Mode::Restore => format!("{} \u{00B7} {}", self.place_label(), self.archive_label()),
@@ -640,7 +652,7 @@ impl Render for BackupView {
             .bg(theme::background())
             .text_size(px(12.0))
             .text_color(theme::text())
-            .child(self.render_header())
+            .child(self.render_header(cx))
             .child(self.render_steps())
             .child(panel)
             .child(self.render_footer(cx))
