@@ -79,6 +79,7 @@ fn chart_title(id: &str) -> std::borrow::Cow<'static, str> {
         "lock_events" => t!("dashboard.chart_lock_events"),
         "sort_overflows" => t!("dashboard.chart_sort_overflows"),
         "log_used" => t!("dashboard.chart_log_used"),
+        "tx_gap" => t!("dashboard.chart_tx_gap"),
         other => other.to_owned().into(),
     }
 }
@@ -115,6 +116,8 @@ fn series_label(english: &str) -> std::borrow::Cow<'static, str> {
         "Deadlocks" => t!("dashboard.s_deadlocks"),
         "Lock timeouts" => t!("dashboard.s_lock_timeouts"),
         "Available" => t!("dashboard.s_available"),
+        "Sequential" => t!("dashboard.s_sequential"),
+        "Indexed" => t!("dashboard.s_indexed"),
         other => other.to_owned().into(),
     }
 }

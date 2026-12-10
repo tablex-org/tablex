@@ -20,6 +20,9 @@ struct DbServer {
     mongo: serde_json::Value,
     /// SQL Server: what its counters statement answers (object, counter, value).
     mssql: TextRows,
+    /// Firebird: the one row of its counters statement, and the record waits (`None`: the server has no such column).
+    firebird: Vec<f64>,
+    firebird_waits: Option<f64>,
     /// `pg_stat_statements` is created, and what it holds.
     extension: bool,
     top: TextRows,
@@ -49,6 +52,12 @@ impl DbSession {
                     let row = |cells: Vec<String>| -> Vec<Option<String>> { cells.into_iter().map(Some).collect() };
                     return Ok(if sql.contains("SELECT a.active") {
                         vec![row(state.pg.iter().map(|value| value.to_string()).collect())]
+                    } else if sql.starts_with("SELECT a.att_active") {
+                        vec![row(state.firebird.iter().map(|value| value.to_string()).collect())]
+                    } else if sql.contains("RDB$RELATION_FIELDS") {
+                        vec![row(vec![if state.firebird_waits.is_some() { "1" } else { "0" }.into()])]
+                    } else if sql.contains("SUM(MON$RECORD_WAITS)") {
+                        vec![row(vec![state.firebird_waits.unwrap_or(0.0).to_string()])]
                     } else if sql.contains("sys.dm_os_performance_counters") {
                         state.mssql.clone()
                     } else if sql.contains("server_version_num") {
@@ -300,7 +309,7 @@ fn the_connection_menu_opens_one_dashboard_tab_and_servers_without_one_are_refus
     rig.visual.update(|window, cx| rig.app.update(cx, |this, cx| this.open_dashboard(connection, window, cx)));
     settle(rig.visual);
     let notice = rig.app.read_with(rig.visual, |this, _| this.sidebar.notice.clone());
-    assert!(notice.as_deref().is_some_and(|text| text.contains("covers PostgreSQL, MySQL, MariaDB, SQL Server, Oracle, ClickHouse, Redis, MongoDB and Db2")), "{connection}: {notice:?}");
+    assert!(notice.as_deref().is_some_and(|text| text.contains("covers PostgreSQL, MySQL, MariaDB, SQL Server, Oracle, ClickHouse, Redis, MongoDB, Db2 and Firebird")), "{connection}: {notice:?}");
     assert_eq!(rig.app.read_with(rig.visual, |this, _| this.workspace.tabs().iter().filter(|tab| tab.kind == TabKind::Dashboard).count()), 1);
 }
 
@@ -399,6 +408,50 @@ fn clickhouse_reads_its_metrics_and_events(cx: &mut TestAppContext) {
     assert_eq!(chart(&snapshot, "connections").current, [Some(5.0), Some(1.0)]);
     assert_eq!(chart(&snapshot, "qps").current, [Some(5.0)]);
     assert_eq!(chart(&snapshot, "rows_read").current, [Some(5_000.0)]);
+}
+
+#[gpui::test]
+fn firebird_reads_the_monitoring_tables_and_works_rates_a_hit_ratio_and_the_waits_out(cx: &mut TestAppContext) {
+    // active, idle, idle in transaction, longest statement, next transaction, transaction gap, size, page reads, writes, fetches,
+    // sequential reads, indexed reads, inserts, updates, deletes, memory used, memory peak
+    let counters = |next: f64, reads: f64, fetches: f64, sequential: f64| vec![2.0, 4.0, 1.0, 12.0, next, 7.0, 4.0e6, reads, 20.0, fetches, sequential, 1000.0, 10.0, 5.0, 1.0, 2.0e7, 3.0e7];
+    let server = std::sync::Arc::new(std::sync::Mutex::new(DbServer { firebird: counters(1000.0, 100.0, 1000.0, 5000.0), firebird_waits: Some(3.0), ..DbServer::default() }));
+    let (mut rig, id) = other_rig(cx, ConnectionKind::Firebird, server);
+    rig.open(&id);
+    {
+        let statements = rig.server.lock().unwrap().statements.clone();
+        assert!(statements[0].starts_with("SELECT a.att_active") && statements[0].contains("MON$IO_STATS"), "{}", statements[0]);
+        assert!(statements[0].contains("MON$ATTACHMENT_ID <> CURRENT_CONNECTION"), "the dashboard's own attachment is not counted");
+        assert!(statements[1].contains("RDB$RELATION_FIELDS") && statements[2].contains("MON$RECORD_WAITS"), "{statements:?}");
+    }
+    let ids: Vec<&str> = rig.snapshot().charts.iter().map(|chart| chart.id).collect();
+    assert_eq!(ids, ["sessions", "tps", "rows_read", "rows_written", "cache_hit", "physical_io", "lock_waits", "longest_query", "tx_gap", "db_size", "memory"]);
+    assert_eq!(chart(&rig.snapshot(), "sessions").current, [Some(2.0), Some(4.0), Some(1.0)]);
+    let first = rig.snapshot();
+    assert_eq!(chart(&first, "longest_query").current, [Some(12.0)]);
+    assert_eq!(chart(&first, "tx_gap").current, [Some(7.0)]);
+    // 50 transactions started and 1000 more page fetches (100 of them reads) in 5 s; two more record waits.
+    rig.tick(5, |server| {
+        server.firebird = counters(1050.0, 200.0, 2000.0, 5500.0);
+        server.firebird_waits = Some(5.0);
+    });
+    let snapshot = rig.snapshot();
+    assert_eq!(chart(&snapshot, "tps").current, [Some(10.0)]);
+    assert_eq!(chart(&snapshot, "rows_read").current, [Some(100.0), Some(0.0)]);
+    assert_eq!(chart(&snapshot, "cache_hit").current, [Some(90.0)], "900 of 1000 page fetches were not reads from the file");
+    assert_eq!(chart(&snapshot, "lock_waits").current, [Some(2.0)], "a delta, not a rate");
+}
+
+#[gpui::test]
+fn firebird_without_the_record_waits_column_still_charts_the_rest(cx: &mut TestAppContext) {
+    let server = std::sync::Arc::new(std::sync::Mutex::new(DbServer { firebird: vec![1.0; 17], firebird_waits: None, ..DbServer::default() }));
+    let (mut rig, id) = other_rig(cx, ConnectionKind::Firebird, server);
+    rig.open(&id);
+    let statements = rig.server.lock().unwrap().statements.clone();
+    assert!(statements.iter().all(|sql| !sql.contains("SUM(MON$RECORD_WAITS)")), "{statements:?}");
+    assert_eq!(rig.snapshot().error, None);
+    assert_eq!(chart(&rig.snapshot(), "sessions").current, [Some(1.0), Some(1.0), Some(1.0)]);
+    assert_eq!(chart(&rig.snapshot(), "lock_waits").current, [None]);
 }
 
 #[gpui::test]

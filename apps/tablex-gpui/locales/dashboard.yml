@@ -13,9 +13,9 @@ dashboard:
     vi: "Hãy mở kết nối trước: bảng điều khiển đọc bộ đếm của máy chủ."
     zh-CN: 请先打开连接：仪表盘会读取服务器的计数器。
   not_supported:
-    en: "The dashboard covers PostgreSQL, MySQL, MariaDB, SQL Server, Oracle, ClickHouse, Redis, MongoDB and Db2."
-    vi: "Bảng điều khiển hỗ trợ PostgreSQL, MySQL, MariaDB, SQL Server, Oracle, ClickHouse, Redis và MongoDB."
-    zh-CN: 仪表盘适用于 PostgreSQL、MySQL、MariaDB、SQL Server、Oracle、ClickHouse、Redis、MongoDB 和 Db2。
+    en: "The dashboard covers PostgreSQL, MySQL, MariaDB, SQL Server, Oracle, ClickHouse, Redis, MongoDB, Db2 and Firebird."
+    vi: "Bảng điều khiển hỗ trợ PostgreSQL, MySQL, MariaDB, SQL Server, Oracle, ClickHouse, Redis, MongoDB, Db2 và Firebird."
+    zh-CN: 仪表盘适用于 PostgreSQL、MySQL、MariaDB、SQL Server、Oracle、ClickHouse、Redis、MongoDB、Db2 和 Firebird。
   this_connection_no_longer_exists:
     en: "This connection no longer exists."
     vi: "Kết nối này không còn tồn tại."
@@ -284,6 +284,10 @@ dashboard:
     en: "Transaction log"
     vi: "Nhật ký giao dịch"
     zh-CN: 事务日志
+  chart_tx_gap:
+    en: "Transactions since the oldest active one"
+    vi: "Số giao dịch kể từ giao dịch hoạt động cũ nhất"
+    zh-CN: 自最旧活动事务以来的事务数
   s_read:
     en: "Read"
     vi: "Đọc"
@@ -400,3 +404,11 @@ dashboard:
     en: "Out"
     vi: "Ra"
     zh-CN: 出
+  s_sequential:
+    en: "Sequential"
+    vi: "Tuần tự"
+    zh-CN: 顺序读取
+  s_indexed:
+    en: "Indexed"
+    vi: "Theo chỉ mục"
+    zh-CN: 索引读取

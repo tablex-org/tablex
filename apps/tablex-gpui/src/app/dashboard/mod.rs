@@ -1,5 +1,5 @@
 //! Server Dashboard: live charts of a server's load. "Server Dashboard" in a connection's menu and in the command palette opens one
-//! tab per connection (PostgreSQL, MySQL, MariaDB, SQL Server, Oracle, ClickHouse, Redis, MongoDB).
+//! tab per connection (PostgreSQL, MySQL, MariaDB, SQL Server, Oracle, Db2, Firebird, ClickHouse, Redis, MongoDB).
 //!
 //! * `series`: the arithmetic (rates, deltas, percentages, counter resets) and the bounded history of a chart, with no window;
 //! * `engine`: per kind of server, as data: the charts, the statement that reads the counters, how its answer is parsed;

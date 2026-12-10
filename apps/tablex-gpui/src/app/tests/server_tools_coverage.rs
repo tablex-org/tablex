@@ -38,8 +38,8 @@ fn dashboard_cover(kind: ConnectionKind) -> Cover {
         | ConnectionKind::Mongodb
         | ConnectionKind::Mssql
         | ConnectionKind::Oracle
-        | ConnectionKind::Db2 => Cover::Has,
-        ConnectionKind::Firebird => Cover::Pending("its counters are in the MON$ tables: the dashboard for them is a task of its own"),
+        | ConnectionKind::Db2
+        | ConnectionKind::Firebird => Cover::Has,
         ConnectionKind::Sqlite | ConnectionKind::Duckdb => Cover::NotApplicable("an embedded file: nothing it could chart moves unless this app writes"),
     }
 }

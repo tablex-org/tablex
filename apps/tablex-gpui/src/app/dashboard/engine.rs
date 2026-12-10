@@ -4,7 +4,8 @@
 //! PostgreSQL reads `pg_stat_activity`, `pg_stat_database` and `pg_locks` in one statement; MySQL and MariaDB `SHOW GLOBAL STATUS`;
 //! ClickHouse `system.metrics` and `system.events`; Redis `INFO`; MongoDB the `serverStatus` command; SQL Server
 //! `sys.dm_os_performance_counters` with the session counts of `sys.dm_exec_sessions`; Oracle `V$SYSSTAT` and `V$SESSION`; Db2
-//! `MON_GET_DATABASE` and `MON_GET_TRANSACTION_LOG`. Every statement is a plain read. **Nothing typed or read from the server is spliced into SQL**: the statements are constants.
+//! `MON_GET_DATABASE` and `MON_GET_TRANSACTION_LOG`; Firebird the `MON$` tables (`MON$DATABASE`, `MON$ATTACHMENTS`, `MON$IO_STATS`,
+//! `MON$RECORD_STATS`, `MON$MEMORY_USAGE`). Every statement is a plain read. **Nothing typed or read from the server is spliced into SQL**: the statements are constants.
 //!
 //! Not here: SQLite and DuckDB. They are files read in the process of the app: there is no server whose load
 //! changes between two readings, and what they could chart (the size of the file, its free pages) only moves when this app writes.
@@ -29,6 +30,7 @@ pub(in crate::app) enum Family {
     SqlServer,
     Oracle,
     Db2,
+    Firebird,
 }
 
 impl Family {
@@ -52,8 +54,8 @@ impl Family {
             ConnectionKind::Mssql => Some(Self::SqlServer),
             ConnectionKind::Oracle => Some(Self::Oracle),
             ConnectionKind::Db2 => Some(Self::Db2),
-            // Firebird's counters are in the `MON$` tables: no dashboard reads them yet.
-            ConnectionKind::Firebird | ConnectionKind::Sqlite | ConnectionKind::Duckdb => None,
+            ConnectionKind::Firebird => Some(Self::Firebird),
+            ConnectionKind::Sqlite | ConnectionKind::Duckdb => None,
         }
     }
 
@@ -67,6 +69,7 @@ impl Family {
             Self::SqlServer => MSSQL_CHARTS,
             Self::Oracle => ORACLE_CHARTS,
             Self::Db2 => DB2_CHARTS,
+            Self::Firebird => FIREBIRD_CHARTS,
         }
     }
 }
@@ -403,6 +406,78 @@ const DB2_CHARTS: &[ChartDef] = &[
     chart("log_used", Unit::Bytes, &[gauge("Used", "log_used"), gauge("Available", "log_available")]),
 ];
 
+// ---- Firebird ----------------------------------------------------------------------------------------------------------------
+
+/// The columns of [`FIREBIRD_SQL`], in order. The attachments are those of clients other than this one; the counters are
+/// totals of the database since it was opened by its first attachment (`MON$STAT_GROUP = 0`): the server starts them again when the last
+/// attachment leaves, which a chart reads as a counter that was reset. `next_tx` is the number the next transaction gets, so its rate
+/// is the transactions started per second; `tx_gap` is how far it is ahead of the oldest active one (a gap that keeps growing is
+/// a transaction that holds the garbage collection back).
+const FIREBIRD_KEYS: [&str; 17] = [
+    "att_active",
+    "att_idle",
+    "att_idle_tx",
+    "longest_query",
+    "next_tx",
+    "tx_gap",
+    "db_size",
+    "page_reads",
+    "page_writes",
+    "page_fetches",
+    "seq_reads",
+    "idx_reads",
+    "rec_inserts",
+    "rec_updates",
+    "rec_deletes",
+    "mem_used",
+    "mem_max",
+];
+
+/// One row from `MON$DATABASE`, `MON$ATTACHMENTS`, `MON$STATEMENTS`, `MON$TRANSACTIONS`, `MON$IO_STATS`, `MON$RECORD_STATS` and
+/// `MON$MEMORY_USAGE`. Every statement the session runs is a transaction of its own (the driver commits after it), and the tables are a
+/// snapshot taken when a transaction first reads them: each reading is therefore fresh. An account that is not SYSDBA or the owner
+/// sees its own attachments only.
+const FIREBIRD_SQL: &str = "SELECT a.att_active, a.att_idle, a.att_idle_tx, q.longest, d.next_tx, d.tx_gap, d.db_size, \
+io.page_reads, io.page_writes, io.page_fetches, r.seq_reads, r.idx_reads, r.inserts, r.updates, r.deletes, m.mem_used, m.mem_max \
+FROM (SELECT CAST(MON$NEXT_TRANSACTION AS DOUBLE PRECISION) AS next_tx, CAST(MON$NEXT_TRANSACTION - MON$OLDEST_ACTIVE AS DOUBLE PRECISION) AS tx_gap, \
+CAST(MON$PAGES AS DOUBLE PRECISION) * MON$PAGE_SIZE AS db_size FROM MON$DATABASE) d, \
+(SELECT COALESCE(SUM(CASE WHEN EXISTS (SELECT 1 FROM MON$STATEMENTS s WHERE s.MON$ATTACHMENT_ID = x.MON$ATTACHMENT_ID AND s.MON$STATE = 1) THEN 1 ELSE 0 END), 0) AS att_active, \
+COALESCE(SUM(CASE WHEN NOT EXISTS (SELECT 1 FROM MON$STATEMENTS s WHERE s.MON$ATTACHMENT_ID = x.MON$ATTACHMENT_ID AND s.MON$STATE = 1) \
+AND NOT EXISTS (SELECT 1 FROM MON$TRANSACTIONS t WHERE t.MON$ATTACHMENT_ID = x.MON$ATTACHMENT_ID) THEN 1 ELSE 0 END), 0) AS att_idle, \
+COALESCE(SUM(CASE WHEN NOT EXISTS (SELECT 1 FROM MON$STATEMENTS s WHERE s.MON$ATTACHMENT_ID = x.MON$ATTACHMENT_ID AND s.MON$STATE = 1) \
+AND EXISTS (SELECT 1 FROM MON$TRANSACTIONS t WHERE t.MON$ATTACHMENT_ID = x.MON$ATTACHMENT_ID) THEN 1 ELSE 0 END), 0) AS att_idle_tx \
+FROM MON$ATTACHMENTS x WHERE x.MON$SYSTEM_FLAG = 0 AND x.MON$ATTACHMENT_ID <> CURRENT_CONNECTION) a, \
+(SELECT COALESCE(MAX(DATEDIFF(SECOND, MON$TIMESTAMP, CURRENT_TIMESTAMP)), 0) AS longest FROM MON$STATEMENTS \
+WHERE MON$STATE = 1 AND MON$ATTACHMENT_ID <> CURRENT_CONNECTION) q, \
+(SELECT CAST(COALESCE(SUM(MON$PAGE_READS), 0) AS DOUBLE PRECISION) AS page_reads, CAST(COALESCE(SUM(MON$PAGE_WRITES), 0) AS DOUBLE PRECISION) AS page_writes, \
+CAST(COALESCE(SUM(MON$PAGE_FETCHES), 0) AS DOUBLE PRECISION) AS page_fetches FROM MON$IO_STATS WHERE MON$STAT_GROUP = 0) io, \
+(SELECT CAST(COALESCE(SUM(MON$RECORD_SEQ_READS), 0) AS DOUBLE PRECISION) AS seq_reads, CAST(COALESCE(SUM(MON$RECORD_IDX_READS), 0) AS DOUBLE PRECISION) AS idx_reads, \
+CAST(COALESCE(SUM(MON$RECORD_INSERTS), 0) AS DOUBLE PRECISION) AS inserts, CAST(COALESCE(SUM(MON$RECORD_UPDATES), 0) AS DOUBLE PRECISION) AS updates, \
+CAST(COALESCE(SUM(MON$RECORD_DELETES), 0) AS DOUBLE PRECISION) AS deletes FROM MON$RECORD_STATS WHERE MON$STAT_GROUP = 0) r, \
+(SELECT CAST(COALESCE(SUM(MON$MEMORY_USED), 0) AS DOUBLE PRECISION) AS mem_used, CAST(COALESCE(SUM(MON$MAX_MEMORY_USED), 0) AS DOUBLE PRECISION) AS mem_max \
+FROM MON$MEMORY_USAGE WHERE MON$STAT_GROUP = 0) m";
+
+/// Whether `MON$RECORD_STATS` counts record waits (a column the later releases of Firebird 3 and every later version have).
+const FIREBIRD_WAITS_PROBE: &str =
+    "SELECT COUNT(*) FROM RDB$RELATION_FIELDS WHERE RDB$RELATION_NAME = 'MON$RECORD_STATS' AND RDB$FIELD_NAME = 'MON$RECORD_WAITS'";
+
+/// The record waits of the database: how often a transaction had to wait for another to end (a lock on a record it wanted to change).
+const FIREBIRD_WAITS_SQL: &str = "SELECT CAST(COALESCE(SUM(MON$RECORD_WAITS), 0) AS DOUBLE PRECISION) FROM MON$RECORD_STATS WHERE MON$STAT_GROUP = 0";
+
+const FIREBIRD_CHARTS: &[ChartDef] = &[
+    chart("sessions", Unit::Count, &[gauge("Active", "att_active"), gauge("Idle", "att_idle"), gauge("Idle in transaction", "att_idle_tx")]),
+    chart("tps", Unit::PerSec, &[rate("", &["next_tx"])]),
+    chart("rows_read", Unit::PerSec, &[rate("Sequential", &["seq_reads"]), rate("Indexed", &["idx_reads"])]),
+    chart("rows_written", Unit::PerSec, &[rate("Inserted", &["rec_inserts"]), rate("Updated", &["rec_updates"]), rate("Deleted", &["rec_deletes"])]),
+    chart("cache_hit", Unit::Percent, &[percent(&["cache_hits"], &["page_fetches"])]),
+    chart("physical_io", Unit::PerSec, &[rate("Reads", &["page_reads"]), rate("Writes", &["page_writes"])]),
+    chart("lock_waits", Unit::Count, &[delta("", &["rec_waits"])]),
+    chart("longest_query", Unit::Seconds, &[gauge("", "longest_query")]),
+    chart("tx_gap", Unit::Count, &[gauge("", "tx_gap")]),
+    chart("db_size", Unit::Bytes, &[gauge("", "db_size")]),
+    chart("memory", Unit::Bytes, &[gauge("Used", "mem_used"), gauge("Maximum", "mem_max")]),
+];
+
 // ---- parsing -----------------------------------------------------------------------------------------------------------------
 
 /// A finite number out of a cell; `None` for NULL and for what is not a number.
@@ -424,6 +499,18 @@ pub(super) fn parse_db2(rows: &TextRows) -> Result<Vec<(&'static str, f64)>, Rea
     let find = |values: &[(&'static str, f64)], key: &str| values.iter().find(|(name, _)| *name == key).map(|(_, value)| *value);
     if let (Some(logical), Some(physical)) = (find(&values, "pool_l_reads"), find(&values, "pool_p_reads")) {
         values.push(("bp_hit", logical - physical));
+    }
+    Ok(values)
+}
+
+/// The cells of the one row [`FIREBIRD_SQL`] answers, by [`FIREBIRD_KEYS`], and the page fetches the cache served (the fetches that
+/// were not reads from the file).
+pub(super) fn parse_firebird(rows: &TextRows) -> Result<Vec<(&'static str, f64)>, ReadError> {
+    let row = rows.first().ok_or_else(|| ReadError::Malformed("the server did not answer its monitoring tables".into()))?;
+    let mut values: Vec<(&'static str, f64)> = FIREBIRD_KEYS.iter().enumerate().filter_map(|(at, key)| Some((*key, number(row.get(at)?.as_ref())?))).collect();
+    let find = |values: &[(&'static str, f64)], key: &str| values.iter().find(|(name, _)| *name == key).map(|(_, value)| *value);
+    if let (Some(fetches), Some(reads)) = (find(&values, "page_fetches"), find(&values, "page_reads")) {
+        values.push(("cache_hits", (fetches - reads).max(0.0)));
     }
     Ok(values)
 }
@@ -640,6 +727,8 @@ pub(in crate::app) struct Sample {
 pub(in crate::app) struct Probe {
     top: TopState,
     top_read_at: Option<f64>,
+    /// Firebird: whether `MON$RECORD_STATS` has the record waits.
+    firebird_waits: Option<bool>,
 }
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
@@ -678,8 +767,24 @@ impl Family {
                 let rows = session.rows(DB2_SQL).map_err(|error| view_access_error(error, &["SQL0551N"], t!("dashboard.db2_no_monitoring").into_owned()))?;
                 (parse_db2(&rows)?, Top::Hidden)
             }
+            Self::Firebird => (self.read_firebird(session, probe)?, Top::Hidden),
         };
         Ok(Sample { raw: Raw { at: clock(), values }, top })
+    }
+
+    /// The counters of a Firebird database. The record waits are an extra (a release without the column has none, and what goes
+    /// wrong reading them never fails the reading).
+    fn read_firebird(self, session: &mut dyn DashSession, probe: &mut Probe) -> Result<Vec<(&'static str, f64)>, ReadError> {
+        let mut values = parse_firebird(&session.rows(FIREBIRD_SQL)?)?;
+        let has_waits = *probe.firebird_waits.get_or_insert_with(|| {
+            session.rows(FIREBIRD_WAITS_PROBE).ok().and_then(|rows| rows.first()?.first()?.as_deref()?.trim().parse::<u32>().ok()).is_some_and(|count| count > 0)
+        });
+        if has_waits {
+            if let Some(waits) = session.rows(FIREBIRD_WAITS_SQL).ok().and_then(|rows| number(rows.first()?.first()?.as_ref())) {
+                values.push(("rec_waits", waits));
+            }
+        }
+        Ok(values)
     }
 
     /// Top queries of a PostgreSQL server. Whatever goes wrong here (no extension, not preloaded, no privilege) hides the card: it is
@@ -774,7 +879,7 @@ mod tests {
 
     #[test]
     fn every_chart_reads_keys_its_engine_provides() {
-        let provided: [(Family, Vec<&str>); 8] = [
+        let provided: [(Family, Vec<&str>); 9] = [
             (Family::Postgres, POSTGRES_KEYS.to_vec()),
             (Family::Mysql, MYSQL_STATUS.iter().copied().chain(["bp_hit"]).collect()),
             (Family::Clickhouse, CLICKHOUSE_KEYS.to_vec()),
@@ -783,6 +888,7 @@ mod tests {
             (Family::SqlServer, MSSQL_KEYS.to_vec()),
             (Family::Oracle, ORACLE_KEYS.to_vec()),
             (Family::Db2, DB2_KEYS.iter().copied().chain(["bp_hit"]).collect()),
+            (Family::Firebird, FIREBIRD_KEYS.iter().copied().chain(["cache_hits", "rec_waits"]).collect()),
         ];
         for (family, keys) in provided {
             for chart in family.charts() {
@@ -854,6 +960,62 @@ mod tests {
         let odd = vec![(1..=17).map(|n| if n == 17 || n == 14 { None } else { Some(n.to_string()) }).collect::<Vec<_>>()];
         let values = parse_db2(&odd).unwrap();
         assert_eq!((get(&values, "log_available"), get(&values, "pool_l_reads"), get(&values, "bp_hit"), values.len()), (None, None, None, 15));
+    }
+
+    #[test]
+    fn firebird_statement_has_a_column_for_each_key_and_a_row_becomes_its_keys() {
+        let list = FIREBIRD_SQL.split(" FROM ").next().unwrap();
+        assert_eq!(list.split(',').count(), FIREBIRD_KEYS.len(), "{list}");
+        assert!(FIREBIRD_SQL.contains("MON$ATTACHMENT_ID <> CURRENT_CONNECTION"), "the dashboard's own session is not counted");
+        assert!(FIREBIRD_SQL.contains("MON$STAT_GROUP = 0") && FIREBIRD_SQL.contains("MON$SYSTEM_FLAG = 0"));
+        let row: Vec<String> = (1..=17).map(|n| n.to_string()).collect();
+        let values = parse_firebird(&vec![row.into_iter().map(Some).collect::<Vec<_>>()]).unwrap();
+        assert_eq!((get(&values, "att_active"), get(&values, "mem_max")), (Some(1.0), Some(17.0)));
+        // The cache served the fetches that were not reads: 10 fetches, 8 reads.
+        assert_eq!((get(&values, "page_reads"), get(&values, "page_fetches"), get(&values, "cache_hits")), (Some(8.0), Some(10.0), Some(2.0)));
+        assert!(parse_firebird(&Vec::new()).is_err());
+        // A NULL or a word is a missing key, not a zero; without the fetches there are no hits.
+        let odd = vec![(1..=17).map(|n| if n == 10 { None } else if n == 4 { Some("n/a".to_owned()) } else { Some(n.to_string()) }).collect::<Vec<_>>()];
+        let values = parse_firebird(&odd).unwrap();
+        assert_eq!((get(&values, "page_fetches"), get(&values, "longest_query"), get(&values, "cache_hits"), values.len()), (None, None, None, 15));
+    }
+
+    #[test]
+    fn firebird_reads_the_record_waits_only_where_the_server_counts_them() {
+        struct Server {
+            waits_column: bool,
+            asked: Vec<String>,
+        }
+        impl DashSession for Server {
+            fn rows(&mut self, sql: &str) -> Result<TextRows, ReadError> {
+                self.asked.push(sql.chars().take(40).collect());
+                Ok(if sql == FIREBIRD_SQL {
+                    text_rows(&[&["1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16", "17"]])
+                } else if sql == FIREBIRD_WAITS_PROBE {
+                    text_rows(&[&[if self.waits_column { "1" } else { "0" }]])
+                } else {
+                    text_rows(&[&["42"]])
+                })
+            }
+            fn redis_info(&mut self) -> Result<String, ReadError> {
+                Ok(String::new())
+            }
+            fn server_status(&mut self) -> Result<serde_json::Value, ReadError> {
+                Ok(serde_json::Value::Null)
+            }
+        }
+        let clock: Clock = Arc::new(|| 1.0);
+        let mut probe = Probe::default();
+        let mut with = Server { waits_column: true, asked: Vec::new() };
+        let sample = Family::Firebird.sample(&mut with, &mut probe, &clock).unwrap();
+        assert_eq!(get(&sample.raw.values, "rec_waits"), Some(42.0));
+        // The probe is asked once per session: the second reading is the counters and the waits.
+        Family::Firebird.sample(&mut with, &mut probe, &clock).unwrap();
+        assert_eq!(with.asked.iter().filter(|sql| sql.starts_with("SELECT COUNT(*) FROM RDB$RELATION_FIELDS")).count(), 1);
+        let mut without = Server { waits_column: false, asked: Vec::new() };
+        let sample = Family::Firebird.sample(&mut without, &mut Probe::default(), &clock).unwrap();
+        assert_eq!((get(&sample.raw.values, "rec_waits"), sample.raw.values.len()), (None, 18));
+        assert_eq!(sample.top, Top::Hidden);
     }
 
     #[test]
