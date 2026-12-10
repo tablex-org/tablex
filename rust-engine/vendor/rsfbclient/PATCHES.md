@@ -13,7 +13,8 @@ Firebird driver (`dbengine-firebird`) depends on `rsfbclient` by path, with the 
 | `vendor/rsfbclient` | the high-level API (connections, transactions, statement cache, paged cursors) |
 
 Upstream has no release after 0.30.0 (2026-11-30), so the copy is the tag, and the one upstream
-change we take is taken from `master` (patch 3).
+change we take is taken from `master` (patch 3); the other patches have no upstream commit. The
+`Legacy_Auth` answer of `master` (#242, 2026-12-09) is not taken: Firebird 3 and later only.
 
 1. **The user name in the attach request is normalised** (`rsfbclient-rust`, `client.rs`,
    `attach_database` and `create_database`). The user was upper-cased only in the connect packet, which
@@ -30,7 +31,8 @@ change we take is taken from `master` (patch 3).
    its own (`charset::NONE`). Any failure of `fetch`, `execute2` and `stream_raw` other than an error
    the server reported (a whole reply, `FbError::Sql`) closes the client
    (`RustFbClient::drop_if_out_of_step`): every later call fails with "Client not connected" instead
-   of misreading the stream. Tests: `wire::tests::text_that_is_no_utf8_is_read_lossily_and_octets_stay_bytes`,
+   of misreading the stream. `RustFbClient::is_attached` and `SimpleConnection::is_attached` tell a caller
+   that it did. Tests: `wire::tests::text_that_is_no_utf8_is_read_lossily_and_octets_stay_bytes`,
    `client::out_of_step_tests`, `charset::tests`.
 3. **Connect and I/O timeouts** (`rsfbclient-core` `FirebirdClientDbOps::set_io_timeout`,
    `rsfbclient-rust` `client.rs`, `rsfbclient` `Connection::set_io_timeout`,
@@ -47,9 +49,8 @@ change we take is taken from `master` (patch 3).
    `Statement::plan`, `Connection::statement_plan`, `SimpleConnection::statement_plan`). A generic
    `isc_dsql_sql_info` call on a prepared statement, and the plan read with it: the legacy plan and,
    when the server answers the item (Firebird 3 and later), the explained plan. The explained plan is
-   asked for apart, so a server without it does not cost the legacy plan. With it,
-   `RustFbClient::is_attached` and `SimpleConnection::is_attached` tell a caller whether patch 2 closed
-   the connection.
+   asked for apart, so a server without it does not cost the legacy plan. Test:
+   `statement_info::plan_tests`.
 5. **`TIME` is a time of day** (`rsfbclient-core` `SqlType::Time`, `rsfbclient-rust` `xsqlda.rs`,
    `wire.rs`, `blr.rs`, `raw.rs`). A `TIME` column was asked for as a timestamp, so the server added
    the date of the day (`2026-12-10 23:59:59.1234`). It is asked for as a `TIME` now and decoded to
@@ -77,12 +78,16 @@ change we take is taken from `master` (patch 3).
 9. **The client's wire encryption level is a setting** (`rsfbclient-rust` `WireCrypt`,
    `RustFbClientAttachmentConfig::wire_crypt`, `builder.wire_crypt(..)`). The connect packet always said
    "enabled"; it says `Disabled`, `Enabled` (the default) or `Required` now, and the server refuses a
-   pair that cannot agree.
+   pair that cannot agree. Not working: `Disabled` against a Firebird 3
+   server, and a Firebird 3 server with `WireCrypt = Disabled`, whatever the client says: the proof of the
+   login that goes in the attach request is refused there ("unavailable database"); Firebird 4 and 5 take it.
 10. **A `BLOB` of any subtype can be read** (`rsfbclient-rust` `xsqlda.rs`, `wire.rs`). Only subtypes 0
     and 1 were, and a statement with another (`SELECT * FROM RDB$PROCEDURES` has `RDB$PROCEDURE_BLR`,
     subtype 2) failed to prepare with "Unsupported column type". Subtype 1 reads as text, every other
     as bytes.
-11. **Lints.** The three crates allow the style lints and the deprecated chrono calls their code had
+11. **A status code the client has no message for shows its code** (`rsfbclient-rust` `wire.rs`): "Error
+    message not found (gds code 335544351)" instead of a bare "Error message not found".
+12. **Lints.** The three crates allow the style lints and the deprecated chrono calls their code had
    before (crate-level `#![allow(..)]` in each `lib.rs`), so `cargo clippy -D warnings` passes without
    rewriting upstream code.
 

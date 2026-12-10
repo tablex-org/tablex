@@ -16,6 +16,7 @@
     clippy::manual_map,
     clippy::unnecessary_cast,
     clippy::manual_slice_size_calculation,
+    clippy::chunks_exact_to_as_chunks,
     clippy::manual_repeat_n,
     clippy::drain_collect,
     clippy::unnecessary_literal_unwrap,

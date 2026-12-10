@@ -1589,7 +1589,12 @@ fn append_status_entry(
     interpreted: &str,
 ) {
     let start = message.len();
-    let formatted = expand_status_message(template, arguments);
+    // The table of messages lacks some codes: the code is what a reader can look up.
+    let formatted = if template == "Error message not found" {
+        format!("Error message not found (gds code {code})\n")
+    } else {
+        expand_status_message(template, arguments)
+    };
     message.push_str(&formatted);
     if code == ibase::isc_stack_trace {
         let end = start + formatted.trim_end_matches('\n').len();
