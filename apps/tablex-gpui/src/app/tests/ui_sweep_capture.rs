@@ -432,6 +432,12 @@ const SWEEP_SCRIPTS: &[(&str, &str, &str, SweepScript)] = &[
     ("v018b-db2-form", "new-connection", "sample", |c| sweep_v018b_db2_dialog(c, true)),
     ("v018b-db2-sidebar", "connection-tree", "sample", |c| sweep_v018b_db2_sidebar(c, false)),
     ("v018b-db2-palette", "connection-tree", "sample", |c| sweep_v018b_db2_sidebar(c, true)),
+    ("v021-firebird-picker", "new-connection", "sample", |c| sweep_v021_firebird_dialog(c, false, false)),
+    ("v021-firebird-form", "new-connection", "sample", |c| sweep_v021_firebird_dialog(c, true, false)),
+    ("v021-firebird-form-options", "new-connection", "sample", |c| sweep_v021_firebird_dialog(c, true, true)),
+    ("v021-firebird-sidebar", "connection-tree", "sample", |c| sweep_v021_firebird_sidebar(c, false)),
+    ("v021-firebird-ddl", "connection-tree", "sample", |c| sweep_v021_firebird_sidebar(c, true)),
+    ("v021-firebird-grid", "result-grid", "populated", sweep_v021_firebird_grid),
     ("v018b-completion-detail", "connection-tree", "sample", sweep_v018b_completion_detail),
     ("v019-hover-connection", "connection-tree", "sample", |c| sweep_v019_hover_card(c, "connection")),
     ("v019-hover-mongo-collection", "connection-tree", "sample", |c| sweep_v019_hover_card(c, "mongo")),
@@ -4540,6 +4546,127 @@ fn sweep_v018b_db2_sidebar(c: &mut SweepCapture, palette: bool) -> Result<(), St
     c.settle();
     c.type_text("db2");
     c.shot_all(&name)
+}
+
+// ---- 0.1.21: Firebird ----
+
+/// The New Connection picker with the Firebird tile chosen, or the form of a Firebird connection with a URL pasted (the character set,
+/// the role and the wire encryption have fields of their own).
+fn sweep_v021_firebird_dialog(c: &mut SweepCapture, form: bool, scrolled: bool) -> Result<(), String> {
+    let inputs = c.with_app(|this, _, _| this.connection_ui.last_inputs.clone()).ok_or("the connection dialog is not open")?;
+    c.with_app(|_, window, cx| inputs.pick_tile("firebird", window, cx));
+    c.settle();
+    let name = c.name.clone();
+    if !form {
+        return c.shot_all(&name);
+    }
+    c.with_app(|_, window, cx| inputs.set_step(crate::connection_dialog::ConnectionDialogStep::Config, window, cx));
+    c.settle();
+    c.with_app(|_, window, cx| inputs.uri.update(cx, |state, cx| state.focus(window, cx)));
+    c.settle();
+    c.type_text("firebird://SYSDBA:s3cret@db.example.com:3050//var/lib/firebird/data/ledger.fdb?charset=WIN1252&role=REPORTER&wire_crypt=required&connect_timeout=7");
+    if scrolled {
+        // The options under the database: character set, role and wire encryption.
+        c.wheel(680.0, 400.0, 3000.0);
+    }
+    c.shot_all(&name)
+}
+
+/// A Firebird database in the sidebar, walked the way its driver answers: no schema (the database lists its groups), one object of
+/// each kind, the folders of a table. With `ddl`, the source of its procedure open beside it.
+fn sweep_v021_firebird_sidebar(c: &mut SweepCapture, ddl: bool) -> Result<(), String> {
+    use crate::connections::ConnectionKind;
+    use crate::navigator::{database_child, implicit_schema_for_capture, object_child, object_group_id, schema_object_child, KindOfObject, LoadedChild, NavigatorState, SchemaObjectKind, SchemaObjectRef};
+    c.settle();
+    let (connection, database) = (uuid::Uuid::new_v4().to_string(), "ledger.fdb");
+    let procedure = c.with_app(|this, _, cx| {
+        let id = uuid::Uuid::parse_str(&connection).expect("a uuid");
+        this.saved_connections.insert(
+            0,
+            SavedConnection { id, name: "Firebird ledger".into(), uri: "firebird://SYSDBA@db.example.com//var/lib/firebird/data/ledger.fdb".into(), kind: ConnectionKind::Firebird, save_password: false, is_pinned: false, disabled: false, ssh_tunnel: false, preset: None },
+        );
+        this.navigator.set_connections(this.saved_connections.clone());
+        this.navigator.collapse_all();
+        this.sync_sidebar_connections(cx);
+        let load = |navigator: &mut NavigatorState, id: &NavigatorNodeId, children: Vec<LoadedChild>| {
+            if let Some(request) = navigator.toggle_expansion(id).request {
+                let generation = navigator.generation();
+                navigator.apply_load(&request, generation, Ok(children));
+            }
+        };
+        let root = NavigatorNodeId::Connection { connection: connection.clone() };
+        load(&mut this.navigator, &root, vec![database_child(&connection, database)]);
+        let database_id = NavigatorNodeId::Database { connection: connection.clone(), database: database.into() };
+        load(&mut this.navigator, &database_id, vec![implicit_schema_for_capture(&connection, database)]);
+        let schema = NavigatorNodeId::Schema { connection: connection.clone(), database: database.into(), schema: String::new() };
+        this.navigator.toggle_expansion(&schema);
+        let named = |group: ObjectGroup, kind: SchemaObjectKind, label: &str, table: Option<&str>| {
+            let reference = SchemaObjectRef { database: Some(database.into()), schema: Some(String::new()), kind, name: label.into(), arguments: None, table: table.map(str::to_owned), identity: None };
+            schema_object_child(&connection, database, "", group, &format!("{kind:?}:{label}"), label, reference)
+        };
+        let tables = |names: &[&str], kind| names.iter().map(|name| object_child(&connection, database, "", name, kind)).collect::<Vec<_>>();
+        for (group, children) in [
+            (ObjectGroup::Tables, tables(&["CUSTOMERS", "ORDERS", "ORDER_ITEMS"], KindOfObject::Table)),
+            (ObjectGroup::Views, tables(&["V_BIG_ORDERS"], KindOfObject::View)),
+            (ObjectGroup::Functions, vec![named(ObjectGroup::Functions, SchemaObjectKind::Function, "F_DOUBLE", None)]),
+            (ObjectGroup::Procedures, vec![named(ObjectGroup::Procedures, SchemaObjectKind::Procedure, "P_ORDER_COUNT", None)]),
+            (ObjectGroup::Sequences, vec![named(ObjectGroup::Sequences, SchemaObjectKind::Sequence, "SEQ_ORDER_NO", None)]),
+            (ObjectGroup::Triggers, vec![named(ObjectGroup::Triggers, SchemaObjectKind::Trigger, "TR_ORDERS_BI", Some("ORDERS"))]),
+            (ObjectGroup::Packages, vec![named(ObjectGroup::Packages, SchemaObjectKind::Package, "PKG_UTIL", None)]),
+            (ObjectGroup::Domains, vec![named(ObjectGroup::Domains, SchemaObjectKind::Type, "D_EMAIL", None)]),
+            (ObjectGroup::Exceptions, vec![named(ObjectGroup::Exceptions, SchemaObjectKind::Event, "E_NEGATIVE_TOTAL", None)]),
+        ] {
+            load(&mut this.navigator, &object_group_id(&connection, database, "", group), children);
+        }
+        let orders = NavigatorNodeId::Object { connection: connection.clone(), database: database.into(), schema: String::new(), object: "ORDERS".into() };
+        this.navigator.toggle_expansion(&orders);
+        this.navigator.select_visible(&orders, false, false);
+        this.navigator_ui.generation = this.navigator.generation();
+        cx.notify();
+        crate::navigator::schema_object_id(&connection, database, "", ObjectGroup::Procedures, &format!("{:?}:P_ORDER_COUNT", SchemaObjectKind::Procedure))
+    });
+    c.settle();
+    let name = c.name.clone();
+    if ddl {
+        c.with_app(|this, _, cx| this.open_schema_object_source(&procedure, "P_ORDER_COUNT", cx));
+        c.settle();
+    }
+    c.shot(&name, c.handle)
+}
+
+/// The rows of a table in a grid of a Firebird connection (the fixture's rows: the connection is the only thing made Firebird).
+fn sweep_v021_firebird_grid(c: &mut SweepCapture) -> Result<(), String> {
+    let pg = crate::ui_fixture::POSTGRES_ID;
+    c.with_app(|this, _, cx| {
+        if let Some(saved) = this.saved_connections.iter_mut().find(|saved| saved.matches_id(pg)) {
+            saved.kind = crate::connections::ConnectionKind::Firebird;
+            saved.name = "Firebird ledger".into();
+        }
+        // The tab of the fixture, as a Firebird table has it: no schema, a bare name.
+        if let Some(tab) = this.workspace.active_tab_mut() {
+            tab.database = "ledger.fdb".into();
+            tab.schema = Some(String::new());
+            tab.collection = "ORDERS".into();
+            tab.title = "ORDERS".into();
+            tab.sql = "SELECT * FROM \"ORDERS\"\nFETCH FIRST 50 ROWS ONLY".into();
+        }
+        this.navigator.set_connections(this.saved_connections.clone());
+        this.sync_sidebar_connections(cx);
+        cx.notify();
+    });
+    c.settle();
+    // The editor holds the statement the grid came from: Firebird's paging, no schema.
+    c.with_app(|this, window, cx| {
+        let tab = this.workspace.active_tab()?.id;
+        let editor = this.query_editors.by_tab.get(&tab)?.clone();
+        editor.update(cx, |state, cx| state.focus(window, cx));
+        Some(())
+    })
+    .ok_or("the fixture tab has no editor")?;
+    c.key("cmd-a");
+    c.type_text("SELECT * FROM \"ORDERS\" FETCH FIRST 50 ROWS ONLY");
+    let name = c.name.clone();
+    c.shot(&name, c.handle)
 }
 
 /// The completion list on function names, whose details are long: cut with an ellipsis at the edge of the popup.
