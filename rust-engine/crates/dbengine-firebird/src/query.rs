@@ -14,7 +14,12 @@
 //! * Dangerous statements need `payload.confirmed == true` (`query.confirmation_required`).
 //! * `payload.read_only` refuses before anything runs what could write (anything but a pure read,
 //!   transaction control, a PSQL block) and runs in a `READ ONLY` transaction: Firebird refuses a write
-//!   of anything the text calls, so nothing is left behind.
+//!   of anything the text calls, so nothing is left behind. Inside the user's own transaction, whose mode
+//!   cannot change, the text runs in a savepoint that is rolled back to, so what it wrote is undone (a
+//!   generator it advanced is not).
+//! * A page after the first (`offset > 0`) runs the same way (read only), so that a selectable procedure
+//!   that writes is not run again for every page: the server refuses it and the page is
+//!   `query.not_pageable`.
 //! * Every statement runs in a transaction of its own (read committed, record versions, wait on locks)
 //!   that is committed after it, unless the user manages one (`SET TRANSACTION`, `START TRANSACTION`,
 //!   `SAVEPOINT` until `COMMIT`/`ROLLBACK`): then the statements run in it. `COMMIT` and `ROLLBACK`
@@ -22,14 +27,14 @@
 //!   options (`sql::transaction_options`).
 //! * A statement without a result set reports the rows it affected.
 
-use crate::conn::{read_only, read_write, Area, FbConnection, Failure};
+use crate::conn::{is_read_only_violation, next_savepoint, read_only, read_write, Area, FbConnection, Failure};
 use crate::convert::Collector;
 use crate::sql::{analyze, lex_options, transaction_options, tx_effect, with_offset_fetch, Analysis, TxEffect};
 use engine_driver_kit::api::sql::codes;
 use engine_driver_kit::api::{PageColumn, PageFlags, QueryRequest};
-use engine_driver_kit::sql::classify;
+use engine_driver_kit::sql::{classify, SqlLexOptions};
 use engine_driver_kit::{BackendError, OperationGuard, QueryOutput};
-use rsfbclient::{ColumnDesc, Execute, FbError, Row, SimpleConnection, StmtType};
+use rsfbclient::{ColumnDesc, Execute, FbError, SimpleConnection, StatementRun};
 use std::borrow::Cow;
 
 /// Rows of a page when the request says `limit: 0`.
@@ -69,6 +74,15 @@ struct Job<'a> {
     limit: u64,
     run_to_end: bool,
     read_only: bool,
+}
+
+impl Job<'_> {
+    /// The text runs where nothing may be written: when the caller asks for it (`read_only`), and
+    /// when it is a page after the first (a page that is read again must not repeat what the text
+    /// writes).
+    fn read_only_scope(&self) -> bool {
+        self.read_only || self.offset > 0
+    }
 }
 
 /// Why `execute` stopped.
@@ -197,7 +211,16 @@ pub(crate) fn open_query(
                     let _ = conn.rollback();
                 }
                 active.conn = Some(conn);
-                Err(other.error(Area::Query))
+                // A page after the first runs read only, so that what the text writes is never
+                // repeated: a text that writes cannot be paged.
+                Err(if job.offset > 0 && is_read_only_violation(&error) {
+                    BackendError::with_code(
+                        codes::QUERY_NOT_PAGEABLE,
+                        "this statement writes (the server refused it in a read-only transaction), so it cannot be paged: it runs once, at offset 0",
+                    )
+                } else {
+                    other.error(Area::Query)
+                })
             }
         },
     }
@@ -265,41 +288,30 @@ fn run(
             TxEffect::Opens | TxEffect::None => {}
         }
         if !*user_txn {
-            conn.begin_transaction_config(if job.read_only { read_only() } else { read_write() })?;
+            conn.begin_transaction_config(if job.read_only_scope() { read_only() } else { read_write() })?;
         }
-        let reads = classify(text, &lex).pageable;
-        let stmt_type = if reads { StmtType::Select } else { conn.prepare_statement_type(text)? };
-        match stmt_type {
-            StmtType::Select | StmtType::SelectForUpd => {
-                let (statement, skip, _server_paged) = if pageable && job.offset > 0 {
-                    match with_offset_fetch(text, &lex, job.offset, job.limit) {
-                        Some(paged) => (Cow::Owned(paged), 0, true),
-                        None => (Cow::Borrowed(text), job.offset, false),
-                    }
-                } else {
-                    (Cow::Borrowed(text), 0, false)
-                };
-                // Whatever is not paged is a script's statement: read to its end.
-                kept = Some(read_page(conn, &statement, skip, job.limit, !pageable, cancelled)?);
-            }
-            StmtType::ExecProcedure => {
-                let described = conn.describe_statement(text, false)?;
-                if described.columns.is_empty() {
-                    affected = conn.execute(text, ())? as u64;
-                } else {
-                    let row: Row = conn.execute_returnable(text, ())?;
-                    let mut collector = Collector::new(&described.columns, job.limit);
-                    collector.push_row(&row)?;
-                    kept = Some(Page { collector, more: false });
-                }
-            }
-            _ => {
-                affected = conn.execute(text, ())? as u64;
-                if effect == TxEffect::Opens {
-                    *user_txn = true;
-                }
+        // A text that must not write but runs in the user's own transaction (whose mode cannot be
+        // changed) runs inside a savepoint that is rolled back to afterwards: whatever the text
+        // wrote (a selectable procedure that writes) is undone and the user's work stays. A generator
+        // is not transactional: a `GEN_ID` it called is not undone.
+        let savepoint = if *user_txn && job.read_only_scope() && effect == TxEffect::None {
+            let name = format!("tablex_read_only_{}", next_savepoint());
+            conn.execute(&format!("SAVEPOINT {name}"), ())?;
+            Some(name)
+        } else {
+            None
+        };
+        let ran = run_unit(conn, job, text, effect, &lex, pageable, user_txn, cancelled, &mut kept, &mut affected);
+        if let Some(name) = savepoint {
+            let undone = conn
+                .execute(&format!("ROLLBACK TO SAVEPOINT {name}"), ())
+                .and_then(|_| conn.execute(&format!("RELEASE SAVEPOINT {name}"), ()));
+            // A failed statement is what is reported; a good one whose writes could not be undone is not good.
+            if ran.is_ok() {
+                undone?;
             }
         }
+        ran?;
         // What the statement wrote is committed, unless the user keeps the transaction open.
         if !*user_txn {
             conn.commit()?;
@@ -319,6 +331,55 @@ fn run(
     }
 }
 
+/// Runs one statement of the text (its transaction is open) and keeps its rows or the rows it affected.
+#[allow(clippy::too_many_arguments)]
+fn run_unit(
+    conn: &mut SimpleConnection,
+    job: &Job<'_>,
+    text: &str,
+    effect: TxEffect,
+    lex: &SqlLexOptions,
+    pageable: bool,
+    user_txn: &mut bool,
+    cancelled: &dyn Fn() -> bool,
+    kept: &mut Option<Page>,
+    affected: &mut u64,
+) -> Result<(), RunError> {
+    // A statement the lexer does not know for a read is prepared once, and run the way the server
+    // classifies it.
+    let ran = if classify(text, lex).pageable {
+        StatementRun::Select
+    } else {
+        conn.run_statement(text)?
+    };
+    match ran {
+        StatementRun::Select => {
+            let (statement, skip) = if pageable && job.offset > 0 {
+                match with_offset_fetch(text, lex, job.offset, job.limit) {
+                    Some(paged) => (Cow::Owned(paged), 0),
+                    None => (Cow::Borrowed(text), job.offset),
+                }
+            } else {
+                (Cow::Borrowed(text), 0)
+            };
+            // Whatever is not paged is a script's statement: read to its end.
+            *kept = Some(read_page(conn, &statement, skip, job.limit, !pageable, cancelled)?);
+        }
+        StatementRun::Row(columns, row) => {
+            let mut collector = Collector::new(&columns, job.limit);
+            collector.push_row(&row)?;
+            *kept = Some(Page { collector, more: false });
+        }
+        StatementRun::Affected(rows) => {
+            *affected = rows as u64;
+            if effect == TxEffect::Opens {
+                *user_txn = true;
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Opens a cursor on `statement`, skips `skip` rows, keeps `limit` and reports whether a row follows.
 /// With `drain` the cursor is read to its end (the rest dropped), as a script's statement must be;
 /// without it the cursor is closed at the page's end and the server frees it.
@@ -335,10 +396,12 @@ fn read_page(
     let mut collector = Collector::new(&descriptors, limit);
     let mut more = true;
     let mut to_skip = skip;
+    // The rows before the page are passed over without reading their blobs.
     while to_skip > 0 && more {
-        let (rows, ahead) = query.fetch(to_skip.min(SKIP_CHUNK) as usize)?;
-        to_skip -= rows.len() as u64;
-        more = ahead;
+        let chunk = to_skip.min(SKIP_CHUNK) as usize;
+        let skipped = query.skip(chunk)?;
+        to_skip -= skipped as u64;
+        more = skipped == chunk;
         if cancelled() {
             return Err(Failure::Cancelled.error(Area::Query).into());
         }
@@ -352,12 +415,13 @@ fn read_page(
         has_more = ahead;
         // A failure found while reading ahead is the statement's: not a page that "has more".
         query.check_error()?;
+        // The rest of a script's result is dropped, its blobs unread.
         while drain && has_more {
-            let (_, ahead) = query.fetch(SKIP_CHUNK as usize)?;
+            let skipped = query.skip(SKIP_CHUNK as usize)?;
             if cancelled() {
                 return Err(Failure::Cancelled.error(Area::Query).into());
             }
-            has_more = ahead;
+            has_more = skipped == SKIP_CHUNK as usize;
         }
     }
     // Closes a cursor that was stopped at the page's end: the server frees it.

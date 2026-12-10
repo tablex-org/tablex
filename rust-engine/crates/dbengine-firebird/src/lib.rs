@@ -8,10 +8,12 @@
 //! * Connection: `firebird://user[:password]@host[:port]/<alias-or-path>[?charset=..&role=..&wire_crypt=..&connect_timeout=..]`
 //!   (`config`). One attachment per kit connection plus a lazily opened second one for catalog calls,
 //!   so the navigator never waits behind a running statement.
-//! * Cancel: the server's `op_cancel` for the attachment, sent on its own socket; the statement fails
+//! * Cancel: the server's `op_cancel` for the attachment, written to a cloned descriptor of the same
+//!   connection under the write gate (a packet never lands inside another); the statement fails
 //!   with `isc_cancelled` and the attachment keeps its state and its transaction. When that cannot be
 //!   sent, the statement's row of `MON$STATEMENTS` is deleted from a second attachment
-//!   (`conn::FbCanceller`).
+//!   (`conn::FbCanceller`). A cancel that arrives when nothing runs is dropped by the server (checked
+//!   on 3.0, 4.0 and 5.0), so it never stops the next statement.
 //! * Queries (`query`, `sql`): paging by `OFFSET .. FETCH FIRST` when the statement has a top-level
 //!   `ORDER BY`, else by skipping rows as they arrive; `;` separates statements, `SET TERM` is read,
 //!   and `EXECUTE BLOCK` and routines run whole; every statement is committed unless the user manages a

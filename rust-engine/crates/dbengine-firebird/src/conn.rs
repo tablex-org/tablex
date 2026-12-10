@@ -3,12 +3,15 @@
 //!
 //! The client (`rsfbclient`, the pure-Rust Firebird protocol, vendored) is blocking: a call runs on the
 //! thread of the host call that made it. Cancellation is [`FbCanceller`]: it sends the server's
-//! `op_cancel` for the attachment (a packet on the same socket; the running statement fails with
+//! `op_cancel` for the attachment (a packet written to a cloned descriptor of the same connection,
+//! under the writer's gate so it never lands inside another packet; the running statement fails with
 //! `isc_cancelled` and the attachment keeps its state and its transaction), or, when that cannot be
 //! done, deletes the statement's row of `MON$STATEMENTS` from a second attachment. The canceller takes
-//! no lock.
+//! none of the connection's locks, and waits for the writer's gate for a bounded time only: a write that
+//! is stuck cannot hold a cancel.
 
 use crate::config::Config;
+use crate::convert::{BLOB_CELL_LIMIT, COLUMN_BYTES_LIMIT};
 use engine_driver_kit::api::sql::codes;
 use engine_driver_kit::BackendError;
 use rsfbclient::{FbError, Queryable, Row, SimpleConnection, SqlType, StatementCancelHandle};
@@ -111,8 +114,20 @@ pub(crate) fn is_connection_lost(attached: bool, error: &FbError) -> bool {
     match error {
         FbError::Io(_) => true,
         FbError::Sql { diagnostics, .. } => diagnostics.gds_codes.iter().any(|code| GDS_LOST.contains(code)),
-        FbError::Other(_) => false,
+        FbError::Other(_) | FbError::Refused(_) => false,
     }
+}
+
+/// A number for a savepoint name: every savepoint the driver sets has a name of its own, so that it
+/// never takes the place of one the user set.
+pub(crate) fn next_savepoint() -> u64 {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    NEXT.fetch_add(1, Ordering::Relaxed)
+}
+
+/// The server refused a write because the transaction is read only.
+pub(crate) fn is_read_only_violation(error: &FbError) -> bool {
+    matches!(error, FbError::Sql { diagnostics, .. } if diagnostics.gds_codes.contains(&ibase::isc_read_only_trans))
 }
 
 /// The server stopped the statement on a cancel (`isc_cancelled`).
@@ -125,7 +140,7 @@ pub(crate) fn message(error: &FbError) -> String {
     match error {
         FbError::Sql { msg, .. } => msg.trim().to_owned(),
         FbError::Io(error) => format!("network error: {error}"),
-        FbError::Other(text) => text.trim().to_owned(),
+        FbError::Other(text) | FbError::Refused(text) => text.trim().to_owned(),
     }
 }
 
@@ -201,6 +216,7 @@ pub(crate) fn open_connection(
     let mut builder = config.builder();
     builder.stmt_cache_size(0).transaction(transaction);
     let mut connection: SimpleConnection = builder.connect().map_err(fail)?.into();
+    connection.set_blob_limits(BLOB_CELL_LIMIT, COLUMN_BYTES_LIMIT);
     if let Some(timeout) = io_timeout {
         connection.set_io_timeout(Some(timeout)).map_err(fail)?;
     }
@@ -239,7 +255,7 @@ impl FbCanceller {
         let result = other.begin_transaction().and_then(|()| {
             use rsfbclient::Execute;
             other
-                .execute("DELETE FROM MON$STATEMENTS WHERE MON$ATTACHMENT_ID = ? AND MON$STATE = 1", (id,))
+                .execute("DELETE FROM MON$STATEMENTS WHERE MON$ATTACHMENT_ID = ? AND MON$STATE IN (1, 2)", (id,))
                 .map(|_| ())
         });
         let result = result.and_then(|()| other.commit());
@@ -284,12 +300,23 @@ pub struct FbConnection {
 impl FbConnection {
     pub(crate) fn connect(uri: &str) -> Result<Self, BackendError> {
         let config = Config::parse(uri)?;
+        let started = Instant::now();
         let mut connection = open_connection(&config, read_write(), None)?;
         let handle = connection.statement_cancel_handle().ok();
+        // The probe is part of the connect: it gets what is left of the connect timeout (at least a
+        // second), so a server that attaches and then stops answering does not hold the caller.
+        let probe_wait = config.connect_timeout.saturating_sub(started.elapsed()).max(Duration::from_secs(1));
+        connection
+            .set_io_timeout(Some(probe_wait))
+            .map_err(|error| open_error("connect.failed", &error))?;
         let attachment_id: Option<i64> = connection
             .query_first::<_, (i64,)>("SELECT CURRENT_CONNECTION FROM RDB$DATABASE", ())
             .map_err(|error| open_error("connect.failed", &error))?
             .map(|(id,)| id);
+        // Attached: a statement waits as long as it takes.
+        connection
+            .set_io_timeout(None)
+            .map_err(|error| open_error("connect.failed", &error))?;
         let broken = Arc::new(AtomicBool::new(false));
         Ok(Self {
             state: Mutex::new(ConnState {
@@ -381,7 +408,9 @@ impl FbConnection {
     }
 
     /// Closes the attachment. Waits a bounded time for a statement that was just cancelled to release
-    /// the lock; if it does not, the attachment is closed once the last reference goes away.
+    /// the lock; if it does not (a write that is stuck does not see a cancel), the socket is shut down
+    /// without taking any lock, which fails whatever the statement is blocked in, and the attachment
+    /// is closed once the last reference goes away.
     pub(crate) fn close(&self) {
         self.closed.store(true, Ordering::SeqCst);
         if let Ok(mut meta) = self.meta.try_lock() {
@@ -400,10 +429,20 @@ impl FbConnection {
                     }
                     std::thread::sleep(Duration::from_millis(5));
                 }
-                Err(TryLockError::WouldBlock) => return,
+                Err(TryLockError::WouldBlock) => {
+                    // The last resort: cut the socket (no gate, no cipher lock), so that the call that
+                    // holds the connection fails and lets it go.
+                    if let Some(handle) = &self.handle {
+                        let _ = handle.abort();
+                    }
+                    self.broken.store(true, Ordering::SeqCst);
+                    return;
+                }
             }
         };
-        if let Some(connection) = state.conn.take() {
+        if let Some(mut connection) = state.conn.take() {
+            // A server that does not answer the detach must not hold the caller either.
+            let _ = connection.set_io_timeout(Some(DISCONNECT_WAIT));
             let _ = connection.close();
         }
     }
@@ -584,6 +623,63 @@ mod live {
         let again: Vec<(i64,)> = conn.query("SELECT 1 FROM RDB$DATABASE", ()).expect("the attachment is usable");
         assert_eq!(again, [(1,)]);
         (stopped, started)
+    }
+
+    /// A cancel that arrives while nothing runs (the statement ended an instant before) must not be
+    /// held for the next statement.
+    #[test]
+    #[ignore = "needs TABLEX_TEST_FIREBIRD_URI"]
+    fn a_cancel_that_arrives_when_nothing_runs_does_not_cancel_the_next_statement() {
+        let connection = FbConnection::connect(&uri()).expect("connect");
+        let canceller = connection.canceller();
+        let outcome = canceller.cancel();
+        eprintln!("idle cancel: {outcome:?}");
+        let mut guard = connection.lock(Area::Query).expect("lock");
+        let conn = guard.conn.as_mut().expect("the attachment");
+        for _ in 0..3 {
+            let again: Result<Vec<(i64,)>, _> = conn.query("SELECT 1 FROM RDB$DATABASE", ());
+            assert_eq!(again.expect("the statement after an idle cancel runs"), [(1,)]);
+        }
+        // A statement that runs long enough to be rescheduled is the one a held cancel would stop.
+        canceller.cancel().expect("a second idle cancel");
+        let long: Result<Vec<(i64,)>, _> = conn.query(
+            "EXECUTE BLOCK RETURNS (n BIGINT) AS DECLARE i BIGINT = 0; BEGIN WHILE (i < 3000000) DO i = i + 1; n = i; SUSPEND; END",
+            (),
+        );
+        assert_eq!(long.expect("the long statement after an idle cancel runs"), [(3_000_000,)]);
+    }
+
+    /// The same at the edge: a cancel sent at every instant around the end of a short statement
+    /// either stops that statement or finds nothing running; it never stops the statement after it.
+    #[test]
+    #[ignore = "needs TABLEX_TEST_FIREBIRD_URI"]
+    fn a_cancel_around_the_end_of_a_statement_never_reaches_the_next_one() {
+        const SHORT: &str =
+            "EXECUTE BLOCK RETURNS (n BIGINT) AS DECLARE i BIGINT = 0; BEGIN WHILE (i < 300000) DO i = i + 1; n = i; SUSPEND; END";
+        let connection = FbConnection::connect(&uri()).expect("connect");
+        let canceller = connection.canceller();
+        let mut conn = connection.lock(Area::Query).expect("lock").conn.take().expect("the attachment");
+        let (mut stopped, mut finished) = (0, 0);
+        for round in 0..150_u64 {
+            let thread = std::thread::spawn(move || {
+                let result = conn.query::<_, (i64,)>(SHORT, ());
+                (conn, result)
+            });
+            std::thread::sleep(Duration::from_micros(500 * (round % 30)));
+            let _ = canceller.cancel();
+            let (back, result) = thread.join().expect("the statement's thread");
+            conn = back;
+            match result {
+                Ok(_) => finished += 1,
+                Err(error) => {
+                    assert!(is_cancelled(&error), "round {round}: {error}");
+                    stopped += 1;
+                }
+            }
+            let next = conn.query::<_, (i64,)>("SELECT 1 FROM RDB$DATABASE", ());
+            assert_eq!(next.unwrap_or_else(|error| panic!("round {round}: the next statement failed: {error}")), [(1,)]);
+        }
+        eprintln!("stopped {stopped}, finished {finished}");
     }
 
     #[test]

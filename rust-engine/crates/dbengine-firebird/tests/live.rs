@@ -951,3 +951,181 @@ fn edits_with_and_without_a_key_and_by_the_place_of_a_row() {
     // what is not a base table is not edited
     assert_eq!(code(mutate(&mut conn, "RDB$RELATIONS", "insert", json!({"op": "insert", "values": {"RDB$RELATION_NAME": "X"}}))).0, "mutation.failed");
 }
+
+/// A selectable procedure that writes a row into `table` for each of the 3 rows it returns.
+fn writing_procedure(conn: &mut Conn<'_>, name: &str, table: &str) {
+    ok(conn.exec(&format!(
+        "CREATE PROCEDURE {name} RETURNS (x INTEGER) AS BEGIN \
+           x = 1; WHILE (x <= 3) DO BEGIN INSERT INTO {table} VALUES (:x); SUSPEND; x = x + 1; END END"
+    )));
+}
+
+#[test]
+#[ignore = "needs TABLEX_TEST_FIREBIRD_URI"]
+fn a_read_only_run_inside_the_users_transaction_is_undone_and_the_users_work_stays() {
+    let ctx = load(&uri());
+    let table = Table::new(&ctx, "CREATE TABLE {t} (a INTEGER)");
+    let t = &table.name;
+    let mut conn = ok(ctx.connect());
+    let name = format!("TX_W_{}", ctx.unique().to_uppercase());
+    writing_procedure(&mut conn, &name, t);
+    ok(conn.exec("SET TRANSACTION"));
+    ok(conn.exec(&format!("INSERT INTO {t} VALUES (100)")));
+    // The transaction is the user's and cannot be made READ ONLY: the text runs in a savepoint that is rolled back to.
+    let page = conn
+        .open_page_with(&format!("SELECT x FROM {name}"), 0, 10, json!({"read_only": true}))
+        .expect("the run is not refused: the writes are undone");
+    assert_eq!(page.row_count, 3);
+    assert_eq!(ok(conn.scalar(&format!("SELECT COUNT(*) FROM {t}"))), "1", "only the user's own row is left");
+    // The same run twice, and a failing one: the user's transaction is intact each time.
+    for sql in [format!("SELECT x FROM {name}"), format!("SELECT x / 0 FROM {name}")] {
+        let _ = conn.open_page_with(&sql, 0, 10, json!({"read_only": true}));
+        assert_eq!(ok(conn.scalar(&format!("SELECT COUNT(*) FROM {t}"))), "1", "{sql}");
+    }
+    ok(conn.exec("COMMIT"));
+    assert_eq!(ok(conn.scalar(&format!("SELECT COUNT(*) FROM {t}"))), "1");
+    // Without `read_only` the same procedure writes, and the write is committed.
+    assert_eq!(conn.open_page_with(&format!("SELECT x FROM {name}"), 0, 10, json!({})).unwrap().row_count, 3);
+    assert_eq!(ok(conn.scalar(&format!("SELECT COUNT(*) FROM {t}"))), "4");
+    ok(conn.exec(&format!("DROP PROCEDURE {name}")));
+}
+
+#[test]
+#[ignore = "needs TABLEX_TEST_FIREBIRD_URI"]
+fn a_page_after_the_first_runs_read_only_so_a_writing_procedure_is_not_run_again() {
+    let ctx = load(&uri());
+    let table = Table::new(&ctx, "CREATE TABLE {t} (a INTEGER)");
+    let t = &table.name;
+    let mut conn = ok(ctx.connect());
+    let name = format!("TX_W_{}", ctx.unique().to_uppercase());
+    writing_procedure(&mut conn, &name, t);
+    // Offset 0 is the user's query: it runs, writes included.
+    let page = conn.open_page(&format!("SELECT x FROM {name} ORDER BY x"), 0, 2, false).unwrap();
+    assert_eq!(page.row_count, 2);
+    assert_eq!(ok(conn.scalar(&format!("SELECT COUNT(*) FROM {t}"))), "3");
+    // The next pages run READ ONLY, paged by the server (ORDER BY) or by skipping rows: both are refused, nothing is repeated.
+    for sql in [format!("SELECT x FROM {name} ORDER BY x"), format!("SELECT x FROM {name}")] {
+        let (code_, _, message) = code(conn.open_page(&sql, 2, 2, false));
+        assert_eq!(code_, "query.not_pageable", "{sql}: {message}");
+        assert_eq!(ok(conn.scalar(&format!("SELECT COUNT(*) FROM {t}"))), "3", "{sql}");
+    }
+    // Inside the user's own transaction the page runs in a savepoint that is undone: it is served, and writes nothing.
+    ok(conn.exec("SET TRANSACTION"));
+    let page = conn.open_page(&format!("SELECT x FROM {name}"), 2, 2, false).expect("served from a savepoint");
+    assert_eq!(page.row_count, 1);
+    assert_eq!(ok(conn.scalar(&format!("SELECT COUNT(*) FROM {t}"))), "3");
+    ok(conn.exec("ROLLBACK"));
+    // A plain read pages at any offset, and leaves no read-only transaction behind.
+    assert_eq!(conn.open_page("SELECT 1 AS a FROM RDB$DATABASE", 0, 10, false).unwrap().row_count, 1);
+    ok(conn.exec(&format!("INSERT INTO {t} VALUES (9)")));
+    ok(conn.exec(&format!("DROP PROCEDURE {name}")));
+}
+
+#[test]
+#[ignore = "needs TABLEX_TEST_FIREBIRD_URI"]
+fn blobs_of_fifty_megabytes_are_refused_in_a_page_while_they_arrive_and_skipped_rows_cost_none() {
+    let ctx = load(&uri());
+    let table = Table::new(&ctx, "CREATE TABLE {t} (id INTEGER NOT NULL PRIMARY KEY, b BLOB SUB_TYPE TEXT)");
+    let t = &table.name;
+    let mut conn = ok(ctx.connect());
+    // One row of 50 000 000 bytes (6250 pieces of 8000, joined by `LIST`). Copying such a blob is slow on the
+    // server, so the query repeats the one stored blob in 24 rows: the client reads it for every row, as it would 24.
+    ok(conn.exec(&format!(
+        "INSERT INTO {t} (id, b) SELECT 1, LIST(LPAD('', 8000, 'x'), '') \
+         FROM (SELECT FIRST 6250 1 AS one FROM RDB$TYPES a, RDB$TYPES b)"
+    )));
+    let rows = format!("SELECT FIRST 24 r.RDB$TYPE AS id, t.b FROM {t} t, RDB$TYPES r");
+    assert_eq!(ok(conn.scalar(&format!("SELECT COUNT(*) FROM ({rows})"))), "24");
+    // The default page (200 rows): refused, in bounded time, with the way out; the session goes on.
+    let started = Instant::now();
+    let (code_, _, message) = code(conn.open_page(&rows, 0, 0, false));
+    eprintln!("blobs over the page limit after {:?}: {message}", started.elapsed());
+    assert_eq!(code_, "query.failed");
+    assert!(message.contains("BLOB") && message.contains("SUBSTRING"), "{message}");
+    assert!(started.elapsed() < Duration::from_secs(120), "{:?}", started.elapsed());
+    assert_eq!(ok(conn.scalar(&format!("SELECT COUNT(*) FROM {t}"))), "1");
+    // Rows before the offset are skipped without their blobs: 22 of them are 1.1 GB that are never read.
+    let started = Instant::now();
+    let page = conn.open_page(&rows, 22, 2, false).expect("the skipped rows cost no blob");
+    assert_eq!(page.row_count, 2);
+    eprintln!("a page after 22 skipped rows of 50 MB blobs: {:?}", started.elapsed());
+    assert!(started.elapsed() < Duration::from_secs(60), "{:?}", started.elapsed());
+    // The rest of a script's first result is dropped the same way.
+    let started = Instant::now();
+    let page = conn
+        .open_page(&format!("{rows}; SELECT 1 AS one FROM RDB$DATABASE"), 0, 1, true)
+        .expect("a drained result costs no blob");
+    assert_eq!(page.row_count, 1);
+    eprintln!("a drained script result: {:?}", started.elapsed());
+}
+
+#[test]
+#[ignore = "needs TABLEX_TEST_FIREBIRD_URI"]
+fn the_fixtures_drop_everything_only_where_it_made_its_marker() {
+    use engine_driver_conformance::{Scratch, SqlFixture};
+    let ctx = load(&uri());
+    let mut conn = ok(ctx.connect());
+    let scratch = Scratch { name: "CF_MARKER_TEST".into(), database: String::new() };
+    let table = format!("TX_KEEP_{}", ctx.unique().to_uppercase());
+    // Start from a database without the marker (a left-over of an earlier test is removed first).
+    for sql in FirebirdFixture.drop_scratch(&scratch) {
+        let _ = conn.exec(&sql);
+    }
+    ok(conn.exec(&format!("CREATE TABLE {table} (a INTEGER)")));
+    // Without the marker the statement refuses, says why, and drops nothing.
+    for sql in FirebirdFixture.drop_scratch(&scratch) {
+        let Err(Failure::Fail(message)) = conn.exec(&sql) else { panic!("the drop must be refused: {sql}") };
+        assert!(message.contains("drop_scratch refused"), "{message}");
+    }
+    assert_eq!(ok(conn.scalar(&format!("SELECT COUNT(*) FROM {table}"))), "0");
+    // The fixture's own scratch makes the marker; then the drop removes every user object, the marker included.
+    for sql in FirebirdFixture.create_scratch(&scratch) {
+        ok(conn.exec(&sql));
+    }
+    for sql in FirebirdFixture.drop_scratch(&scratch) {
+        ok(conn.exec(&sql));
+    }
+    assert!(conn.exec(&format!("SELECT COUNT(*) FROM {table}")).is_err(), "the table is gone");
+}
+
+#[test]
+#[ignore = "needs TABLEX_TEST_FIREBIRD_URI"]
+fn the_server_takes_q_strings_and_the_driver_reads_them_as_one_string() {
+    let ctx = load(&uri());
+    let mut conn = ok(ctx.connect());
+    // Firebird takes `q'X…X'` (checked on 3.0, 4.0 and 5.0), and its `;` and `--` are no terminator and no comment.
+    for (literal, value) in [
+        ("q'{a;b -- c}'", "a;b -- c"),
+        ("q'[it's]'", "it's"),
+        ("Q'(x)y)'", "x)y"),
+        ("q'<a>b>'", "a>b"),
+        ("q'#a'b#'", "a'b"),
+    ] {
+        assert_eq!(ok(conn.scalar(&format!("SELECT {literal} FROM RDB$DATABASE"))), value, "{literal}");
+    }
+    // One statement: the page is that one's row, not a script cut at the `;` inside the string.
+    let page = conn.open_page("SELECT q'{a;b}' AS s FROM RDB$DATABASE; ", 0, 10, false).unwrap();
+    assert_eq!(page_cells(&mut conn, &page), ["a;b"]);
+}
+
+#[test]
+#[ignore = "needs TABLEX_TEST_FIREBIRD_URI"]
+fn the_session_reports_the_wire_encryption_it_was_given() {
+    let uri = uri();
+    let ctx = load(&uri);
+    if major(&mut ok(ctx.connect())) < 4 {
+        // `MON$WIRE_CRYPT_PLUGIN` is Firebird 4's: Firebird 3 can only be asked to connect.
+        let mut conn = ok(ctx.connect_to(&with_option(&uri, "wire_crypt=required")));
+        assert_eq!(ok(conn.scalar("SELECT 1 FROM RDB$DATABASE")), "1");
+        return;
+    }
+    let plugin = "SELECT MON$WIRE_CRYPT_PLUGIN FROM MON$ATTACHMENTS WHERE MON$ATTACHMENT_ID = CURRENT_CONNECTION";
+    // A server that offers encryption (`WireCrypt = Enabled`, the default): `required` is met with Arc4.
+    for option in ["wire_crypt=required", "wire_crypt=enabled"] {
+        let mut conn = ok(ctx.connect_to(&with_option(&uri, option)));
+        assert_eq!(ok(conn.scalar(plugin)), "Arc4", "{option}");
+    }
+    // A client that asks for none gets none from a server that lets it.
+    let mut conn = ok(ctx.connect_to(&with_option(&uri, "wire_crypt=disabled")));
+    assert_ne!(ok(conn.scalar(plugin)), "Arc4");
+}

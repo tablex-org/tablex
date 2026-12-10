@@ -56,7 +56,8 @@ pub(crate) fn describe_object(connection: &FbConnection, request: &Value) -> Res
                 conn.statement_plan(first, &charset)
                     .map_err(|error| crate::conn::map_error(Area::Describe, conn.is_attached(), &error))
             })?;
-            Ok(json!({ "legacy": plan.legacy, "explained": plan.explained }))
+            // `truncated`: a plan did not fit in the server's reply (64 KB) and is missing from it: not "no plan".
+            Ok(json!({ "legacy": plan.legacy, "explained": plan.explained, "truncated": plan.truncated }))
         }
         Some(kind) => {
             let name = request

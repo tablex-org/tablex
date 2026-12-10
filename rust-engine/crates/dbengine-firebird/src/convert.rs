@@ -25,7 +25,10 @@
 //! | `ARRAY` | `Utf8` | the marker `[ARRAY]`: an array is read with a round trip of its own per cell, too costly for a grid; `describe_object` names the column's type |
 //!
 //! No text or binary column of a page holds more than 1 GiB (`i32` offsets); a larger page is refused with a
-//! message that says to read fewer rows.
+//! message that says to read fewer rows. The client enforces that for `BLOB`s while their segments arrive
+//! (all the blobs of one statement share the 1 GiB, a single one is limited to 128 MiB), so a result of
+//! 50 MB blobs is refused after about twenty rows, not read to its end; rows that a page skips (the
+//! rows before its offset, the rest of a script's result) are passed over without opening their blobs.
 //!
 //! The Firebird type name (`NUMERIC(18,2)`, `VARCHAR(30)`) rides along as the column's native type (page
 //! column `type` and the Arrow field metadata [`NATIVE_TYPE_KEY`]).
@@ -47,7 +50,10 @@ use std::sync::Arc;
 /// Arrow field metadata key carrying the Firebird type name.
 pub(crate) const NATIVE_TYPE_KEY: &str = "tablex.native_type";
 /// No text or binary column of a page may hold more than this; `i32` offsets address 2 GiB.
-const COLUMN_BYTES_LIMIT: usize = 1 << 30;
+pub(crate) const COLUMN_BYTES_LIMIT: usize = 1 << 30;
+/// The largest `BLOB` one cell reads. A bigger one is refused (with the way out: `SUBSTRING`) while its
+/// segments arrive, never read to its end.
+pub(crate) const BLOB_CELL_LIMIT: usize = 128 << 20;
 const INITIAL_ROWS: usize = 256;
 /// The charset id of `OCTETS`; `NONE` is 0.
 const OCTETS: i16 = 1;
