@@ -587,18 +587,6 @@ pub fn primary_sort(order_by: &str) -> Option<(String, bool)> {
     plain.then_some((column, descending))
 }
 
-/// Header-click cycle for `column`: none/other -> ASC -> DESC -> cleared.
-/// Returns the new ORDER BY fragment (empty = default order).
-pub fn next_sort(dialect: SqlDialect, current: &str, column: &str) -> String {
-    match primary_sort(current) {
-        Some((name, false)) if name == column => {
-            format!("{} DESC", dialect.quote(column))
-        }
-        Some((name, true)) if name == column => String::new(),
-        _ => format!("{} ASC", dialect.quote(column)),
-    }
-}
-
 /// Explicit direction (context menu): `"col" ASC|DESC`.
 pub fn sort_term(dialect: SqlDialect, column: &str, descending: bool) -> String {
     format!(
@@ -924,18 +912,6 @@ mod tests {
         assert_eq!(primary_sort("t.id"), Some(("id".into(), false)));
         assert_eq!(primary_sort("lower(name)"), None);
         assert_eq!(primary_sort(""), None);
-    }
-
-    #[test]
-    fn header_click_cycles_asc_desc_default() {
-        let d = SqlDialect::POSTGRES;
-        let first = next_sort(d, "", "status");
-        assert_eq!(first, "\"status\" ASC");
-        let second = next_sort(d, &first, "status");
-        assert_eq!(second, "\"status\" DESC");
-        assert_eq!(next_sort(d, &second, "status"), "");
-        // Another column restarts at ASC.
-        assert_eq!(next_sort(d, &second, "id"), "\"id\" ASC");
     }
 
     fn info(identifier: &str, string: &str, text_cast: bool) -> engine_driver_api::SqlDialectInfo {

@@ -912,15 +912,11 @@ impl AppRoot {
         tab_id: u64,
         format: CopyFormat,
     ) -> Result<CopyOutput, String> {
-        let range = self
-            .view(tab_id)
-            .grid_ui
-            .selection
-            .borrow()
-            .range
-            .ok_or("Select cells first")?
-            .normalized();
-        self.copy_context_range(tab_id, range, format)
+        let blocks = self.selection_blocks(tab_id);
+        if blocks.is_empty() {
+            return Err("Select cells first".into());
+        }
+        self.copy_context_blocks(tab_id, &blocks, format)
     }
 
     #[cfg(test)]
@@ -962,7 +958,7 @@ impl AppRoot {
             .checked_sub(1)
             .ok_or("No columns to copy")?;
         let range = match scope {
-            CopyScope::Selected => selected.ok_or("Select cells first")?,
+            CopyScope::Selected => return self.copy_context_selection_output(tab_id, format),
             CopyScope::Cell => crate::grid::CellRange {
                 start: target,
                 end: target,
@@ -988,16 +984,15 @@ impl AppRoot {
                 },
             },
             CopyScope::ColumnNames => {
-                let selected = selected.ok_or("Select columns first")?;
-                return (selected.start.column..=selected.end.column)
-                    .map(|column| {
-                        self.source_column_for_display(tab_id, column)
-                            .and_then(|source| self.grid(tab_id).column_name(source))
-                            .ok_or("Column unavailable")
-                    })
-                    .collect::<Result<Vec<_>, _>>()
-                    .map(|names| CopyOutput::text(names.join("\t")))
-                    .map_err(str::to_string);
+                if selected.is_none() {
+                    return Err("Select columns first".into());
+                }
+                let columns: Vec<usize> = self
+                    .selection_blocks(tab_id)
+                    .iter()
+                    .flat_map(|block| block.start.column..=block.end.column)
+                    .collect();
+                return self.column_names_text(tab_id, &columns).map(CopyOutput::text);
             }
         };
         if matches!(scope, CopyScope::Rows)
@@ -1029,18 +1024,43 @@ impl AppRoot {
         self.copy_context_range(tab_id, range, format)
     }
 
+    /// The names of display `columns`, tab-separated (what Copy Column Names puts on the clipboard).
+    pub(in crate::app) fn column_names_text(&self, tab_id: u64, columns: &[usize]) -> Result<String, String> {
+        columns
+            .iter()
+            .map(|column| {
+                self.source_column_for_display(tab_id, *column)
+                    .and_then(|source| self.grid(tab_id).column_name(source))
+                    .ok_or_else(|| "Column unavailable".to_string())
+            })
+            .collect::<Result<Vec<_>, _>>()
+            .map(|names| names.join("\t"))
+    }
+
     fn copy_context_range(
         &self,
         tab_id: u64,
         range: crate::grid::CellRange,
         format: CopyFormat,
     ) -> Result<CopyOutput, String> {
+        self.copy_context_blocks(tab_id, &[range], format)
+    }
+
+    /// The cells of `blocks` (side by side, in the order given; they share their rows) as one copy.
+    fn copy_context_blocks(
+        &self,
+        tab_id: u64,
+        blocks: &[crate::grid::CellRange],
+        format: CopyFormat,
+    ) -> Result<CopyOutput, String> {
         let tab = self.workspace.tab(tab_id).ok_or("No result tab")?;
-        let range = range.normalized();
-        if range.end.row >= self.grid(tab_id).row_count()
-            || range.end.column >= self.display_column_count(tab_id)
-        {
-            return Err("Selected cells are outside the current page".into());
+        let first = blocks.first().ok_or("Select cells first")?.normalized();
+        for block in blocks {
+            if block.normalized().end.row >= self.grid(tab_id).row_count()
+                || block.normalized().end.column >= self.display_column_count(tab_id)
+            {
+                return Err("Selected cells are outside the current page".into());
+            }
         }
         let format = if format == CopyFormat::Smart {
             self.grid_prefs.copy_default
@@ -1050,7 +1070,7 @@ impl AppRoot {
         let sql_format = format.is_sql();
         if sql_format {
             let column = self
-                .source_column_for_display(tab_id, range.start.column)
+                .source_column_for_display(tab_id, first.start.column)
                 .and_then(|source| self.grid(tab_id).column_name(source))
                 .ok_or("SQL source column unavailable")?;
             self.validate_sql_copy_context(tab_id, column)?;
@@ -1060,7 +1080,7 @@ impl AppRoot {
                 );
             }
         }
-        let data = self.collect_copy_context_range(tab_id, range)?;
+        let data = self.collect_copy_context_blocks(tab_id, blocks, COPY_MAX_BYTES, false)?;
         let text = data.format(format)?;
         let notice = format
             .is_json()
@@ -1088,6 +1108,28 @@ impl AppRoot {
         )
         .map_err(|error| error.to_string())?;
         Ok(())
+    }
+
+    /// [`Self::collect_copy_context_rows`] for several rectangles that share their rows (the picked columns of a
+    /// grid): their columns side by side, in the order given.
+    pub(in crate::app) fn collect_copy_context_blocks(
+        &self,
+        tab_id: u64,
+        blocks: &[crate::grid::CellRange],
+        max_bytes: usize,
+        skip_staged: bool,
+    ) -> Result<CopyData, String> {
+        let mut blocks = blocks.iter();
+        let first = blocks.next().ok_or("Select cells first")?;
+        let mut data = self.collect_copy_context_rows(tab_id, *first, max_bytes, skip_staged)?;
+        for block in blocks {
+            let next = self.collect_copy_context_rows(tab_id, *block, max_bytes, skip_staged)?;
+            data.columns.extend(next.columns);
+            for (row, more) in data.rows.iter_mut().zip(next.rows) {
+                row.extend(more);
+            }
+        }
+        Ok(data)
     }
 
     pub(in crate::app) fn collect_copy_context_range(

@@ -172,6 +172,15 @@ impl AppRoot {
             .range
             .map(|range| range.end);
         let source = selected.and_then(|cell| self.source_column_for_display(tab_id, cell.column));
+        // Picked columns follow their source columns too.
+        let rows = self.grid(tab_id).row_count();
+        let picked = self.view(tab_id).grid_ui.selection.borrow().columns.clone().map(|pick| {
+            let sources: Vec<(usize, usize)> = pick
+                .columns()
+                .filter_map(|display| Some((display, self.source_column_for_display(tab_id, display)?)))
+                .collect();
+            (pick, sources)
+        });
         let Some(derived) = self.derived_columns(tab_id) else {
             return;
         };
@@ -189,9 +198,16 @@ impl AppRoot {
         let target = selected
             .zip(source)
             .and_then(|(cell, source)| at(view, source).map(|column| CellPosition { row: cell.row, column }));
-        match target {
-            Some(position) => view.grid_ui.selection.borrow_mut().select(position),
-            None => view.grid_ui.selection.borrow_mut().clear(),
+        let moved = picked.and_then(|(pick, sources)| {
+            pick.remapped(|display| {
+                let source = sources.iter().find(|(shown, _)| *shown == display)?.1;
+                at(view, source)
+            })
+        });
+        match (moved, target) {
+            (Some(pick), _) => view.grid_ui.selection.borrow_mut().set_columns(pick, rows),
+            (None, Some(position)) => view.grid_ui.selection.borrow_mut().select(position),
+            (None, None) => view.grid_ui.selection.borrow_mut().clear(),
         }
         view.grid_horizontal_scroll
             .set_offset(gpui::point(px(0.0), view.grid_horizontal_scroll.offset().y));

@@ -7,6 +7,7 @@ pub(super) mod binary_view;
 pub(super) mod chart;
 pub(super) mod column_pick;
 pub(super) mod column_picker;
+pub(super) mod column_select;
 pub(super) mod column_type;
 pub(super) mod columns_view;
 pub(super) mod copy;
@@ -658,6 +659,15 @@ impl AppRoot {
     pub(super) fn display_column_count(&self, tab_id: u64) -> usize {
         self.view(tab_id)
             .display_column_count(self.grid(tab_id).column_count())
+    }
+
+    /// The selected cells as rectangles: the one range, or a rectangle per span of picked columns (their rows
+    /// are the rows loaded now, so a page that grew since the click is selected whole).
+    pub(super) fn selection_blocks(&self, tab_id: u64) -> Vec<crate::grid::CellRange> {
+        let rows = self.grid(tab_id).row_count();
+        let mut selection = self.view(tab_id).grid_ui.selection.borrow_mut();
+        selection.fit_rows(rows);
+        selection.blocks().collect()
     }
 
     pub(super) fn source_column_for_display(

@@ -1123,6 +1123,7 @@ mod tests {
     include!("tests/binary_view.rs");
     include!("tests/pinned_columns.rs");
     include!("tests/header_sort.rs");
+    include!("tests/column_select.rs");
     include!("tests/record_view.rs");
     include!("tests/chart.rs");
     include!("tests/map.rs");

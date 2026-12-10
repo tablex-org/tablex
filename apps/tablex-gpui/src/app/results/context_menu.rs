@@ -1035,14 +1035,15 @@ impl AppRoot {
         tab_id: u64,
         text: Option<&str>,
     ) -> Result<Vec<ContextEdit>, String> {
-        let range = self
-            .view(tab_id)
-            .grid_ui
-            .selection
-            .borrow()
-            .range
-            .ok_or("Select one or more cells first")?;
-        self.prepare_context_edits_range(tab_id, range, text)
+        let blocks = self.selection_blocks(tab_id);
+        if blocks.is_empty() {
+            return Err("Select one or more cells first".into());
+        }
+        let mut edits = Vec::new();
+        for range in blocks {
+            edits.extend(self.prepare_context_edits_range(tab_id, range, text)?);
+        }
+        Ok(edits)
     }
 
     fn prepare_context_edits_range(
@@ -1278,46 +1279,42 @@ impl AppRoot {
             .tab(tab_id)
             .ok_or("No active result tab")?
             .clone();
-        let range = self
-            .view(tab_id)
-            .grid_ui
-            .selection
-            .borrow()
-            .range
-            .ok_or("Select cells first")?
-            .normalized();
-        if range.end.row >= self.grid(tab_id).row_count()
-            || range.end.column >= self.display_column_count(tab_id)
-        {
-            return Err("Selection is outside the current page".into());
-        }
-        if self.range_has_staged_row(tab_id, range) {
-            return Err("A new row is edited cell by cell until it is applied".into());
-        }
-        if self.workspace.runtime(tab.id).is_some_and(|runtime| {
-            (range.start.row..=range.end.row).any(|row| runtime.pending_deleted_rows.contains(&row))
-        }) {
-            return Err("Selection contains a row staged for deletion".into());
-        }
+        let blocks = self.selection_blocks(tab_id);
+        let first = *blocks.first().ok_or("Select cells first")?;
         let mut eligible = Vec::new();
         let mut skipped = 0;
-        for position in range.cells() {
-            let detail = self
-                .build_cell_detail(&tab, position)
-                .ok_or("Cell details unavailable")?;
-            let primary_key = self.workspace.runtime(tab.id).is_some_and(|runtime| {
-                runtime
-                    .structure_columns
-                    .iter()
-                    .any(|column| column.name == detail.column_name && column.primary_key)
-            });
-            if !detail.editable || detail.column_name == "_id" || primary_key {
-                skipped += 1;
-            } else {
-                eligible.push(position);
+        for range in blocks {
+            if range.end.row >= self.grid(tab_id).row_count()
+                || range.end.column >= self.display_column_count(tab_id)
+            {
+                return Err("Selection is outside the current page".into());
+            }
+            if self.range_has_staged_row(tab_id, range) {
+                return Err("A new row is edited cell by cell until it is applied".into());
+            }
+            if self.workspace.runtime(tab.id).is_some_and(|runtime| {
+                (range.start.row..=range.end.row).any(|row| runtime.pending_deleted_rows.contains(&row))
+            }) {
+                return Err("Selection contains a row staged for deletion".into());
+            }
+            for position in range.cells() {
+                let detail = self
+                    .build_cell_detail(&tab, position)
+                    .ok_or("Cell details unavailable")?;
+                let primary_key = self.workspace.runtime(tab.id).is_some_and(|runtime| {
+                    runtime
+                        .structure_columns
+                        .iter()
+                        .any(|column| column.name == detail.column_name && column.primary_key)
+                });
+                if !detail.editable || detail.column_name == "_id" || primary_key {
+                    skipped += 1;
+                } else {
+                    eligible.push(position);
+                }
             }
         }
-        Ok((tab, range, eligible, skipped))
+        Ok((tab, first, eligible, skipped))
     }
 
     fn stage_generated_values(

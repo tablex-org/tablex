@@ -89,12 +89,11 @@ fn columns_popover_hides_and_shows_columns_without_requerying(cx: &mut TestAppCo
     app.read_with(visual, |this, _| {
         assert_eq!(this.selected_cell_detail(this.active_id()).unwrap().column_name, "status");
     });
-    // Header sort of display column 1 sorts by `status`.
+    // The sort button of display column 1 sorts by `status`.
     visual.simulate_keystrokes("escape");
     settle(visual);
-    let header = visual.debug_bounds("grid-header-cell-1").expect("status header");
-    visual.simulate_click(header.center(), Default::default());
-    settle(visual);
+    open_header_sort_menu(visual, 1);
+    pick_header_sort_entry(visual, 1);
     app.read_with(visual, |this, _| {
         assert_eq!(this.workspace.active_tab().unwrap().applied_order_by, "\"status\" ASC");
     });

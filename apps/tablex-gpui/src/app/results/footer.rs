@@ -6,8 +6,9 @@ use gpui_component::ElementExt as _;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::app) struct SelectionStatsKey {
     tab_id: u64,
-    start: (usize, usize),
-    end: (usize, usize),
+    /// The selected rectangles (a hash of them: a picked column spans every loaded row, so the row count below
+    /// is part of what changes).
+    blocks: u64,
     rows: usize,
     columns: usize,
     generation: u64,
@@ -415,15 +416,22 @@ impl AppRoot {
     }
 
     pub(in crate::app) fn selection_stats(&mut self, tab_id: u64) -> Option<crate::selection_stats::SelectionStats> {
+        let blocks = self.selection_blocks(tab_id);
+        let first = blocks.first()?;
         let view = self.view(tab_id);
-        let range = view.grid_ui.selection.borrow().range?.normalized();
         let runtime = self.workspace.runtime(tab_id)?;
         let grid = &runtime.grid;
         let time_columns = crate::grid::GridSource::time_columns(grid.source());
         let key = SelectionStatsKey {
             tab_id,
-            start: (range.start.row, range.start.column),
-            end: (range.end.row, range.end.column),
+            blocks: {
+                use std::hash::{Hash, Hasher};
+                let mut hasher = std::collections::hash_map::DefaultHasher::new();
+                for block in &blocks {
+                    (block.start, block.end).hash(&mut hasher);
+                }
+                hasher.finish()
+            },
             rows: grid.row_count(),
             columns: grid.column_count(),
             generation: runtime.query.generation(),
@@ -438,15 +446,18 @@ impl AppRoot {
                 return Some(stats);
             }
         }
+        // The selected display columns, side by side (picked columns share their rows).
+        let selected: Vec<usize> = blocks.iter().flat_map(|block| block.start.column..=block.end.column).collect();
+        let (first_row, row_count) = (first.start.row, first.end.row - first.start.row + 1);
         // How each selected column counts, from its RESOLVED type (a PostgreSQL
         // `numeric` or MySQL `DECIMAL` arrives as text and is exact; a float
         // type makes the result approximate); text-like columns never count,
         // whatever their content.
-        let column_kinds: Vec<crate::selection_stats::StatColumn> = (range.start.column
-            ..=range.end.column)
+        let column_kinds: Vec<crate::selection_stats::StatColumn> = selected
+            .iter()
             .map(|display| {
                 use crate::selection_stats::StatColumn;
-                let Some(source) = view.source_column_for_display(display, grid.column_count())
+                let Some(source) = view.source_column_for_display(*display, grid.column_count())
                 else {
                     return StatColumn::Skip;
                 };
@@ -474,9 +485,10 @@ impl AppRoot {
         // How each selected column reads as a date-time: as its own format says (an epoch column shown as dates
         // included), else as UTC for a date or date-time type; a time of day has no date to span.
         let utc = crate::time_zone::Resolved::utc();
-        let readers: Vec<Option<&crate::time_zone::Resolved>> = (range.start.column..=range.end.column)
+        let readers: Vec<Option<&crate::time_zone::Resolved>> = selected
+            .iter()
             .map(|display| {
-                let source = view.source_column_for_display(display, grid.column_count())?;
+                let source = view.source_column_for_display(*display, grid.column_count())?;
                 if let Some(resolved) = time_columns.as_ref().and_then(|columns| columns.get(source)) {
                     return Some(resolved);
                 }
@@ -487,13 +499,13 @@ impl AppRoot {
             })
             .collect();
         let stats = crate::selection_stats::SelectionStats::compute(
-            range.end.row - range.start.row + 1,
-            range.end.column - range.start.column + 1,
+            row_count,
+            selected.len(),
             &column_kinds,
             |row, column| {
                 let display = CellPosition {
-                    row: range.start.row + row,
-                    column: range.start.column + column,
+                    row: first_row + row,
+                    column: selected[column],
                 };
                 let source = view.source_column_for_display(display.column, grid.column_count())?;
                 let position = CellPosition {
@@ -520,10 +532,10 @@ impl AppRoot {
     /// gave the first one shows them, else in UTC.
     fn selection_span_reader(&self, tab_id: u64, column: usize) -> crate::time_zone::Resolved {
         let view = self.view(tab_id);
-        let start = view.grid_ui.selection.borrow().range.map(|range| range.normalized().start.column);
+        let selected = self.selection_blocks(tab_id).into_iter().flat_map(|block| block.start.column..=block.end.column).nth(column);
         let grid = self.grid(tab_id);
-        start
-            .and_then(|start| view.source_column_for_display(start + column, grid.column_count()))
+        selected
+            .and_then(|display| view.source_column_for_display(display, grid.column_count()))
             .and_then(|source| crate::grid::GridSource::time_columns(grid.source())?.get(source).cloned())
             .unwrap_or_else(crate::time_zone::Resolved::utc)
     }
@@ -755,7 +767,11 @@ impl AppRoot {
                 }
             });
 
-        let has_selection = self.view(tab_id).grid_ui.selection.borrow().range.is_some();
+        // The row actions (edit, delete, duplicate) work on the selected rows: picked columns have none.
+        let has_selection = {
+            let selection = self.view(tab_id).grid_ui.selection.borrow();
+            selection.range.is_some() && selection.columns.is_none()
+        };
         let can_delete = has_selection
             && self
                 .workspace

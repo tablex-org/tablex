@@ -1047,6 +1047,8 @@ impl AppRoot {
         let rows = self.grid(tab_id).row_count();
         {
             let mut selection = self.view(tab_id).grid_ui.selection.borrow_mut();
+            // Picked columns stay whole over the rows that are left.
+            selection.fit_rows(rows);
             if selection.range.is_some_and(|range| range.normalized().end.row >= rows) {
                 selection.clear();
             }

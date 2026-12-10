@@ -303,9 +303,8 @@ fn clearing_or_sorting_applies_only_that_field_and_the_session_stores_the_applie
         assert_eq!((tab.applied_where.as_str(), tab.applied_order_by.as_str()), ("", ""));
     });
     // Header sort applies ORDER BY only; the unsent WHERE draft stays a draft.
-    let header = visual.debug_bounds("grid-header-cell-0").expect("id header");
-    visual.simulate_click(header.center(), Default::default());
-    settle(visual);
+    open_header_sort_menu(visual, 0);
+    pick_header_sort_entry(visual, 1);
     app.read_with(visual, |this, _| {
         let tab = this.workspace.active_tab().unwrap();
         assert_eq!(tab.applied_order_by, "\"id\" ASC");
@@ -478,13 +477,20 @@ fn a_server_error_marks_the_where_box_until_its_text_changes(cx: &mut TestAppCon
 }
 
 #[gpui::test]
-fn header_click_cycles_order_by_and_reruns(cx: &mut TestAppContext) {
+fn the_sort_button_sorts_asc_desc_default_and_reruns_while_a_header_click_only_picks_the_column(cx: &mut TestAppContext) {
     let (app, visual, tab_id) = sql_table_app(cx);
     assert_eq!(sql_table_first_id(&app, visual), "1");
-    // Column 2 is `status` in the fixture (nullable text, NULL last on ASC).
+    // A click on the header itself picks the column and sorts nothing.
     let header = visual.debug_bounds("grid-header-cell-2").expect("status header");
     visual.simulate_click(header.center(), Default::default());
     settle(visual);
+    app.read_with(visual, |this, _| {
+        assert_eq!(this.workspace.active_tab().unwrap().table_order_by, "");
+        assert_eq!(this.av().grid_ui.selection.borrow().columns.as_ref().map(|pick| pick.spans().to_vec()), Some(vec![(2, 2)]));
+    });
+    // Column 2 is `status` in the fixture (nullable text, NULL last on ASC).
+    open_header_sort_menu(visual, 2);
+    pick_header_sort_entry(visual, 1);
     app.read_with(visual, |this, _| {
         let tab = this.workspace.active_tab().unwrap();
         assert_eq!(tab.table_order_by, "\"status\" ASC");
@@ -504,8 +510,8 @@ fn header_click_cycles_order_by_and_reruns(cx: &mut TestAppContext) {
     });
     assert_eq!(input_value.as_deref(), Some("\"status\" ASC"));
 
-    visual.simulate_click(header.center(), Default::default());
-    settle(visual);
+    open_header_sort_menu(visual, 2);
+    pick_header_sort_entry(visual, 2);
     app.read_with(visual, |this, _| {
         assert_eq!(this.workspace.active_tab().unwrap().table_order_by, "\"status\" DESC");
     });
@@ -517,15 +523,16 @@ fn header_click_cycles_order_by_and_reruns(cx: &mut TestAppContext) {
     });
     assert_eq!(second_id.as_deref(), Some("12"));
 
-    // Third click clears ORDER BY: default order returns.
-    visual.simulate_click(header.center(), Default::default());
-    settle(visual);
+    // Clear Sort: default order returns.
+    open_header_sort_menu(visual, 2);
+    pick_header_sort_entry(visual, 5);
     app.read_with(visual, |this, _| {
         assert_eq!(this.workspace.active_tab().unwrap().table_order_by, "");
     });
     assert_eq!(sql_table_first_id(&app, visual), "1");
 
     // Resize handle drag/click does not sort.
+    let header = visual.debug_bounds("grid-header-cell-2").expect("status header");
     let resize_edge = gpui::point(header.right() - gpui::px(3.0), header.center().y);
     visual.simulate_click(resize_edge, Default::default());
     settle(visual);

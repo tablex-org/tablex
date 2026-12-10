@@ -397,22 +397,18 @@ impl super::super::AppRoot {
         &self,
         tab_id: u64,
     ) -> Result<SnapshotTable, String> {
-        let range = self
-            .view(tab_id)
-            .grid_ui
-            .selection
-            .borrow()
-            .range
-            .ok_or("Select cells to capture")?
-            .normalized();
-        self.prepare_range_snapshot(tab_id, range)
+        let blocks = self.selection_blocks(tab_id);
+        if blocks.is_empty() {
+            return Err("Select cells to capture".into());
+        }
+        self.prepare_blocks_snapshot(tab_id, &blocks)
     }
 
     /// The cells "Copy as Image" and "Save as Image" take: the selection, else the page on screen (as much of its top left as fits).
     fn prepare_image_snapshot(&self, tab_id: u64) -> Result<SnapshotTable, String> {
-        let selected = self.view(tab_id).grid_ui.selection.borrow().range.map(|range| range.normalized());
-        if let Some(range) = selected {
-            return self.prepare_range_snapshot(tab_id, range);
+        let blocks = self.selection_blocks(tab_id);
+        if !blocks.is_empty() {
+            return self.prepare_blocks_snapshot(tab_id, &blocks);
         }
         let rows = self.grid(tab_id).row_count();
         let columns = self.display_column_count(tab_id);
@@ -517,18 +513,31 @@ impl super::super::AppRoot {
         tab_id: u64,
         range: crate::grid::CellRange,
     ) -> Result<SnapshotTable, String> {
-        self.snapshot_range_bounds(tab_id, range)?;
+        self.prepare_blocks_snapshot(tab_id, &[range])
+    }
+
+    /// The picture of `blocks` side by side (the picked columns of a grid share their rows).
+    pub(in crate::app) fn prepare_blocks_snapshot(
+        &self,
+        tab_id: u64,
+        blocks: &[crate::grid::CellRange],
+    ) -> Result<SnapshotTable, String> {
         let view = self.view(tab_id);
-        let widths = view
-            .grid_ui
-            .layout
-            .widths
-            .get(range.start.column..=range.end.column)
-            .ok_or("Selection extends beyond grid columns")?
-            .iter()
-            .map(|width| width.ceil() as u32)
-            .collect::<Vec<_>>();
-        let data = self.collect_copy_context_range(tab_id, range)?;
+        let mut widths = Vec::new();
+        for block in blocks {
+            let block = block.normalized();
+            self.snapshot_range_bounds(tab_id, block)?;
+            widths.extend(
+                view.grid_ui
+                    .layout
+                    .widths
+                    .get(block.start.column..=block.end.column)
+                    .ok_or("Selection extends beyond grid columns")?
+                    .iter()
+                    .map(|width| width.ceil() as u32),
+            );
+        }
+        let data = self.collect_copy_context_blocks(tab_id, blocks, super::copy::COPY_MAX_BYTES, false)?;
         SnapshotTable::new(&data, &widths)
     }
 

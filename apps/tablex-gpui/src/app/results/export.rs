@@ -265,24 +265,23 @@ impl AppRoot {
                 .display_column_count(tab_id)
                 .checked_sub(1)
                 .ok_or("No columns to export")?;
-            let range = if entire_page {
-                crate::grid::CellRange {
+            // The page, or the selected cells: one rectangle, or a rectangle per span of picked columns.
+            let blocks = if entire_page {
+                vec![crate::grid::CellRange {
                     start: CellPosition { row: 0, column: 0 },
                     end: CellPosition {
                         row: row_end,
                         column: col_end,
                     },
-                }
+                }]
             } else {
-                self.view(tab_id)
-                    .grid_ui
-                    .selection
-                    .borrow()
-                    .range
-                    .ok_or("Select cells to export")?
+                self.selection_blocks(tab_id)
             };
+            if blocks.is_empty() {
+                return Err("Select cells to export".into());
+            }
             // What is stored: a row staged for insert is not saved data yet.
-            let data = self.collect_copy_context_rows(tab_id, range, usize::MAX, true)?;
+            let data = self.collect_copy_context_blocks(tab_id, &blocks, usize::MAX, true)?;
             if format == ContextExportFormat::Sql {
                 self.validate_sql_copy_context(
                     tab_id,
@@ -302,7 +301,9 @@ impl AppRoot {
             };
             // Typed Parquet columns: a MongoDB result has no column types (its documents differ), so it is all text.
             let data_types = if format == ContextExportFormat::Parquet && !tab.query_mode.is_mongo_find() {
-                (range.start.column..=range.end.column)
+                blocks
+                    .iter()
+                    .flat_map(|block| block.normalized().start.column..=block.normalized().end.column)
                     .map(|column| {
                         self.source_column_for_display(tab_id, column)
                             .and_then(|source| self.resolved_column_type(tab_id, source))

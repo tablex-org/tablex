@@ -143,6 +143,19 @@ fn cell_text(
     under_sticky(scroll, shift, text)
 }
 
+/// The outline of picked columns, drawn over one cell: the sides that are an edge of the block.
+fn column_outline(left: bool, right: bool, top: bool, bottom: bool, row: usize, column: usize) -> Div {
+    div()
+        .debug_selector(move || format!("grid-column-outline-{row}-{column}"))
+        .absolute()
+        .inset_0()
+        .when(left, |this| this.border_l_1())
+        .when(right, |this| this.border_r_1())
+        .when(top, |this| this.border_t_1())
+        .when(bottom, |this| this.border_b_1())
+        .border_color(theme::accent())
+}
+
 /// The line closing the sticky block, over the cells that scroll under it.
 fn sticky_divider() -> Div {
     div()
@@ -339,7 +352,7 @@ impl AppRoot {
         columns: &crate::grid::ColumnWindow,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        use crate::grid::{CellPosition, CellRange};
+        use crate::grid::CellPosition;
 
         // Per-row (not per-cell) lookups.
         let view = self.view(tab_id);
@@ -384,10 +397,11 @@ impl AppRoot {
         // along it) is tinted across the grid, so its other values are easy to follow. A
         // selection over several rows (select all, a column, a drag) tints none. Pending-delete
         // and refresh marks still win.
-        let current_row = selection.range.is_some_and(|range| {
-            let range = range.normalized();
-            range.start.row == range.end.row && range.end.row == row
-        });
+        let current_row = selection.columns.is_none()
+            && selection.range.is_some_and(|range| {
+                let range = range.normalized();
+                range.start.row == range.end.row && range.end.row == row
+            });
         if current_row {
             result = result.bg(gpui::Rgba {
                 a: 0.15,
@@ -466,7 +480,10 @@ impl AppRoot {
         result = result.child(div().w(px(sticky_width)).h_full().flex_shrink_0());
         let mut sticky_cells = Some(div().flex().items_center().size_full().child(gutter));
 
-        let active_range = selection.range.map(|range| range.normalized());
+        // Picked columns (header click): outlined as one block, so the sides are drawn on the first and last cell of a
+        // span and the top and bottom on the first and last row, instead of every cell on its own.
+        let picked = selection.columns.as_ref();
+        let (first_row, last_row) = (row == 0, selection.range.is_some_and(|range| range.normalized().end.row == row));
         let display_column_count = view.display_column_count(source_columns);
         let scroll = &view.grid_horizontal_scroll;
         // Find-bar highlights: this row's matches (a sub-slice of the sorted
@@ -501,8 +518,7 @@ impl AppRoot {
                 else {
                     continue;
                 };
-                let in_selection = active_range
-                    .is_some_and(|range: CellRange| range.contains(CellPosition { row, column }));
+                let in_selection = selection.includes(CellPosition { row, column });
                 let position = CellPosition { row, column };
                 let find_match = !find_row.is_empty()
                     && find_row
@@ -644,8 +660,14 @@ impl AppRoot {
                     // marked cell is the selected one right after Mark, the target right after a compare).
                     let is_marked = marked_column == Some(source_column);
                     let is_compared = !is_marked && compared.is_some_and(|range| range.contains(position));
-                    if (in_selection || find_is_current) && !is_marked && !is_compared {
+                    if (find_is_current || (in_selection && picked.is_none())) && !is_marked && !is_compared {
                         cell = cell.border_1().border_color(theme::accent());
+                    }
+                    if let Some(pick) = picked.filter(|_| in_selection && !is_marked && !is_compared) {
+                        let (left, right) = pick.edges(column);
+                        if left || right || first_row || last_row {
+                            cell = cell.relative().child(column_outline(left, right, first_row, last_row, row, column));
+                        }
                     }
                     if is_compared {
                         cell = cell.relative().child(
@@ -1624,6 +1646,8 @@ impl AppRoot {
         // Re-run an open find when the page or visible columns changed.
         self.sync_find_with_grid(tab_id, cx);
         let grid_focus = self.view_mut(tab_id).grid_focus(cx);
+        // Picked columns cover the rows loaded now (a page that gained rows since the click).
+        self.view(tab_id).grid_ui.selection.borrow_mut().fit_rows(self.grid(tab_id).row_count());
         // Pinned columns stick to the left edge unless they would take most of
         // the grid (then they scroll with the rest, still left of it).
         let frozen = {
@@ -1683,16 +1707,13 @@ impl AppRoot {
         let mut columns = layout.column_window(scroll_left, viewport_width, editing_column, frozen);
         // The columns that can slide under the sticky block (see `sticky::UnderSticky`).
         columns.edge = layout.edge_columns(live_scroll, frozen, columns.iter().map(|segment| segment.columns.start));
-        // Table-data tabs sort by clicking a header (ASC -> DESC -> default),
-        // mirrored in ORDER BY; every header's sort button shows the active sort.
-        let table_data = self
-            .workspace
-            .tab(tab_id)
-            .is_some_and(|tab| tab.query_mode.is_table_data());
+        // Every header's sort button shows the active sort (the table's ORDER BY, a Mongo sort, or the page's).
         let header_sort = self.header_sort(tab_id);
         let fk_columns = self.fk_columns(tab_id);
         let column_comments = self.column_comments(tab_id);
         let zone_marks = view.grid_ui.zone_marks.clone();
+        // The picked columns' spans, a few numbers (the header tints and outlines them).
+        let picked_columns = view.grid_ui.selection.borrow().columns.clone();
         let can_database_sort = can_stage_row || can_sql_sort;
         let pinned_segment = crate::grid::ColumnSegment {
             columns: 0..frozen,
@@ -1807,9 +1828,13 @@ impl AppRoot {
                             .map(|(_, descending)| descending),
                         can_database_sort,
                     };
+                    // Picked by a header click: the header is tinted like the cells and the block's outline
+                    // starts on it.
+                    let picked = picked_columns.as_ref().is_some_and(|pick| pick.contains(column));
                     let header_cell = div()
                         .id(("grid-header-cell", column))
                         .relative()
+                        .when(picked, |this| this.bg(theme::accent_surface()))
                         .when(find.matches.is_header_match(column), |this| {
                             this.bg(if find.current_target() == Some(FindTarget::Column(column)) {
                                 theme::find_match_current()
@@ -1817,14 +1842,13 @@ impl AppRoot {
                                 theme::find_match()
                             })
                         })
-                        .when(table_data, |this| {
-                            let sort_name = column_name.clone();
-                            this.cursor_pointer().on_click(cx.listener(
-                                move |this, _, window, cx| {
-                                    this.sort_sql_table_by_header(tab_id, &sort_name, window, cx);
-                                },
-                            ))
-                        })
+                        // A click picks the column (Shift extends, Cmd / Ctrl adds or removes). Sorting is the sort
+                        // button's: it, the resize handle and the menu chevron take their own clicks.
+                        .cursor_pointer()
+                        .on_click(cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
+                            let mode = super::column_select::pick_mode(&event.modifiers(), cx);
+                            this.click_header_column(tab_id, column, mode, window, cx);
+                        }))
                         .w(px(width))
                         .flex_shrink_0()
                         .px(px(8.0))
@@ -1926,6 +1950,19 @@ impl AppRoot {
                                 }))
                         })
                         .child(resize_handle)
+                        .when_some(picked_columns.as_ref().filter(|_| picked), |this, pick| {
+                            let (left, right) = pick.edges(column);
+                            this.child(
+                                div()
+                                    .debug_selector(move || format!("grid-header-outline-{column}"))
+                                    .absolute()
+                                    .inset_0()
+                                    .border_t_1()
+                                    .when(left, |this| this.border_l_1())
+                                    .when(right, |this| this.border_r_1())
+                                    .border_color(theme::accent()),
+                            )
+                        })
                         .debug_selector(move || format!("grid-header-cell-{column}"));
                     if column < frozen {
                         (header, sticky.map(|block| block.child(header_cell)))
@@ -1940,10 +1977,13 @@ impl AppRoot {
         let header = header
             .on_mouse_down(
                 MouseButton::Right,
-                cx.listener(move |this, event: &MouseDownEvent, _, _| {
+                cx.listener(move |this, event: &MouseDownEvent, _, cx| {
                     let source_columns = this.grid(tab_id).column_count();
                     let column = this.view(tab_id).header_column_at(event.position, source_columns);
                     this.view_mut(tab_id).grid_ui.context_header = column;
+                    if let Some(column) = column {
+                        this.context_click_header_column(tab_id, column, cx);
+                    }
                 }),
             )
             .context_menu({

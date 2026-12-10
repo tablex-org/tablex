@@ -577,36 +577,6 @@ impl AppRoot {
         self.run_tab_query(tab_id, cx);
     }
 
-    /// Header click on `column_name` of a `sqlTable` tab: ASC -> DESC -> default.
-    pub(in crate::app) fn sort_sql_table_by_header(
-        &mut self,
-        tab_id: u64,
-        column_name: &str,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(tab) = self.workspace.tab(tab_id).cloned() else {
-            return;
-        };
-        if !tab.query_mode.is_table_data() {
-            return;
-        }
-        if self.context_sort_blocked(tab.id) {
-            window.open_alert_dialog(cx, |dialog, _, _| {
-                dialog.title(t!("grid.sort_unavailable")).child(
-                    "Wait for the query and finish pending changes before sorting the table.",
-                )
-            });
-            return;
-        }
-        let next = sql_table::next_sort(
-            self.sql_table_dialect(&tab),
-            &tab.applied_order_by,
-            column_name,
-        );
-        self.set_sql_table_order_by(tab.id, &next, window, cx);
-    }
-
     fn render_sql_expand_popover(
         &mut self,
         tab_id: u64,

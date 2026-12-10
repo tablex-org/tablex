@@ -1259,16 +1259,111 @@ impl CellRange {
     }
 }
 
+/// How a header click changes the picked columns.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ColumnPickMode {
+    /// A plain click: just this column.
+    Replace,
+    /// Shift-click: every column from the anchor to this one.
+    Extend,
+    /// Cmd-click (Ctrl on Linux and Windows): adds the column, or removes it when it is picked.
+    Toggle,
+}
+
+/// Whole columns picked from the header, as display columns. They are spans of columns, not cells: the rows
+/// are every loaded row (see [`GridSelection::fit_rows`]), so picking a column costs the same for ten rows
+/// and for a million.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ColumnPick {
+    /// Spans picked earlier (Cmd-click): sorted, disjoint.
+    base: Vec<(usize, usize)>,
+    /// The span from `anchor` to `cursor` that a click starts and Shift-click moves; not part of the
+    /// selection while `live` is off (the column a Cmd-click just removed).
+    anchor: usize,
+    cursor: usize,
+    live: bool,
+    /// `base` and the live span, merged: what is selected.
+    spans: Vec<(usize, usize)>,
+}
+
+impl ColumnPick {
+    fn new(anchor: usize, cursor: usize, base: Vec<(usize, usize)>, live: bool) -> Self {
+        let mut pick = Self { base, anchor, cursor, live, spans: Vec::new() };
+        pick.merge();
+        pick
+    }
+
+    fn merge(&mut self) {
+        let mut all = self.base.clone();
+        if self.live {
+            all.push((self.anchor.min(self.cursor), self.anchor.max(self.cursor)));
+        }
+        all.sort_unstable();
+        self.spans.clear();
+        for (start, end) in all {
+            match self.spans.last_mut() {
+                Some(last) if start <= last.1.saturating_add(1) => last.1 = last.1.max(end),
+                _ => self.spans.push((start, end)),
+            }
+        }
+    }
+
+    /// The picked spans (first, last) in column order.
+    pub fn spans(&self) -> &[(usize, usize)] {
+        &self.spans
+    }
+
+    pub fn contains(&self, column: usize) -> bool {
+        self.spans.iter().any(|(start, end)| (*start..=*end).contains(&column))
+    }
+
+    /// The picked columns in order.
+    pub fn columns(&self) -> impl Iterator<Item = usize> + '_ {
+        self.spans.iter().flat_map(|(start, end)| *start..=*end)
+    }
+
+    /// Whether `column` is the first / last of a picked span (where the outline's sides are drawn).
+    pub fn edges(&self, column: usize) -> (bool, bool) {
+        let mut edges = (false, false);
+        for (start, end) in &self.spans {
+            edges.0 |= *start == column;
+            edges.1 |= *end == column;
+        }
+        edges
+    }
+
+    /// The span a keyboard cursor belongs to: the one with the last click in it.
+    fn active(&self) -> Option<(usize, usize)> {
+        self.spans.iter().copied().find(|(start, end)| (*start..=*end).contains(&self.cursor)).or(self.spans.last().copied())
+    }
+
+    /// The picked columns as they are after a column order change: `map` gives the new place of a column, `None`
+    /// drops it.
+    pub fn remapped(&self, map: impl Fn(usize) -> Option<usize>) -> Option<Self> {
+        let mut spans: Vec<(usize, usize)> = self.columns().filter_map(&map).map(|column| (column, column)).collect();
+        let cursor = map(self.cursor).or_else(|| spans.first().map(|span| span.0))?;
+        spans.sort_unstable();
+        spans.dedup();
+        Some(Self::new(cursor, cursor, spans, false))
+    }
+}
+
 /// Selection + clipboard export for one grid. Selection ranges are kept
 /// normalized so rendering and copying never re-derive them.
+///
+/// `columns` is set while whole columns are picked from the header; `range` then is the span with the cursor
+/// in it (rows 0 to the last loaded one), which the code that reads one range keeps working on, while
+/// [`Self::blocks`] has every picked span.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct GridSelection {
     pub anchor: Option<CellPosition>,
     pub range: Option<CellRange>,
+    pub columns: Option<ColumnPick>,
 }
 
 impl GridSelection {
     pub fn select(&mut self, position: CellPosition) {
+        self.columns = None;
         self.anchor = Some(position);
         self.range = Some(CellRange {
             start: position,
@@ -1277,6 +1372,7 @@ impl GridSelection {
     }
 
     pub fn extend_to(&mut self, position: CellPosition) {
+        self.columns = None;
         let Some(anchor) = self.anchor else {
             self.select(position);
             return;
@@ -1288,21 +1384,102 @@ impl GridSelection {
     }
 
     pub fn clear(&mut self) {
+        self.columns = None;
         self.anchor = None;
         self.range = None;
     }
 
+    /// A header click on display column `column` of a result with `rows` loaded rows.
+    pub fn pick_column(&mut self, column: usize, rows: usize, mode: ColumnPickMode) {
+        let pick = match (mode, self.columns.take()) {
+            (ColumnPickMode::Replace, _) | (ColumnPickMode::Toggle, None) => ColumnPick::new(column, column, Vec::new(), true),
+            (ColumnPickMode::Extend, Some(mut pick)) => {
+                pick.cursor = column;
+                pick.live = true;
+                pick.merge();
+                pick
+            }
+            // From the cell that was selected: its column.
+            (ColumnPickMode::Extend, None) => {
+                let from = self.anchor.map_or(column, |anchor| anchor.column);
+                ColumnPick::new(from, column, Vec::new(), true)
+            }
+            (ColumnPickMode::Toggle, Some(pick)) if pick.contains(column) => {
+                let kept: Vec<(usize, usize)> = pick
+                    .columns()
+                    .filter(|picked| *picked != column)
+                    .map(|picked| (picked, picked))
+                    .collect();
+                if kept.is_empty() {
+                    self.clear();
+                    return;
+                }
+                ColumnPick::new(column, column, kept, false)
+            }
+            (ColumnPickMode::Toggle, Some(pick)) => ColumnPick::new(column, column, pick.spans, true),
+        };
+        self.columns = Some(pick);
+        self.fit_rows(rows);
+    }
+
+    /// Selects exactly `pick` (after the columns moved).
+    pub fn set_columns(&mut self, pick: ColumnPick, rows: usize) {
+        self.columns = Some(pick);
+        self.fit_rows(rows);
+    }
+
+    /// Makes the rows of picked columns the `rows` loaded ones (a page that gained or lost rows keeps its picked
+    /// columns whole). One range and a few spans: nothing per row.
+    pub fn fit_rows(&mut self, rows: usize) {
+        let Some(pick) = &self.columns else {
+            return;
+        };
+        let Some((first, last)) = pick.active() else {
+            return;
+        };
+        let last_row = rows.saturating_sub(1);
+        // The keyboard cursor is the first cell of the column the click was on.
+        let (from, to) = if pick.cursor == first && first != last { (last, first) } else { (first, last) };
+        let anchor = pick.anchor;
+        self.anchor = Some(CellPosition { row: 0, column: anchor });
+        self.range = Some(CellRange {
+            start: CellPosition { row: last_row, column: from },
+            end: CellPosition { row: 0, column: to },
+        });
+    }
+
+    /// Whether `position` is selected.
+    pub fn includes(&self, position: CellPosition) -> bool {
+        match (&self.columns, self.range) {
+            (Some(pick), Some(range)) => pick.contains(position.column) && position.row <= range.normalized().end.row,
+            (None, Some(range)) => range.contains(position),
+            _ => false,
+        }
+    }
+
+    /// The selected cells as rectangles, normalized: the one range, or one per picked span of columns.
+    pub fn blocks(&self) -> impl Iterator<Item = CellRange> + '_ {
+        let last_row = self.range.map_or(0, |range| range.normalized().end.row);
+        let spans = self.columns.as_ref().map_or(&[][..], ColumnPick::spans);
+        let plain = if self.columns.is_none() { self.range.map(CellRange::normalized) } else { None };
+        spans
+            .iter()
+            .map(move |(start, end)| CellRange {
+                start: CellPosition { row: 0, column: *start },
+                end: CellPosition { row: last_row, column: *end },
+            })
+            .chain(plain)
+    }
+
     pub fn context_target(&mut self, position: CellPosition) {
-        if !self.range.is_some_and(|range| range.contains(position)) {
+        if !self.includes(position) {
             self.select(position);
         }
     }
 
     #[cfg(test)]
     pub fn selected_cells(&self) -> Vec<CellPosition> {
-        self.range
-            .map(|range| range.cells().collect())
-            .unwrap_or_default()
+        self.blocks().flat_map(CellRange::cells).collect()
     }
 }
 
@@ -2037,5 +2214,102 @@ mod tests {
         assert_eq!(layout.column_at(48.0 + 160.0), Some(1));
         assert_eq!(layout.column_at(48.0 + 3.0 * 160.0 - 0.5), Some(2));
         assert_eq!(layout.column_at(48.0 + 3.0 * 160.0), None);
+    }
+
+    fn picked(selection: &GridSelection) -> Vec<usize> {
+        selection.columns.as_ref().map(|pick| pick.columns().collect()).unwrap_or_default()
+    }
+
+    #[test]
+    fn a_picked_column_is_a_range_over_every_loaded_row() {
+        let mut selection = GridSelection::default();
+        selection.pick_column(2, 1_000_000, ColumnPickMode::Replace);
+        let range = selection.range.unwrap().normalized();
+        assert_eq!((range.start.row, range.end.row, range.start.column, range.end.column), (0, 999_999, 2, 2));
+        assert!(selection.includes(CellPosition { row: 999_999, column: 2 }));
+        assert!(!selection.includes(CellPosition { row: 5, column: 3 }));
+        assert!(!selection.includes(CellPosition { row: 1_000_000, column: 2 }));
+        // The cursor is the column's first cell, so the arrow keys continue from the top.
+        assert_eq!(selection.range.unwrap().end, CellPosition { row: 0, column: 2 });
+        // Rows that load later belong to it; rows that go leave it whole.
+        selection.fit_rows(1_500_000);
+        assert_eq!(selection.range.unwrap().normalized().end.row, 1_499_999);
+        selection.fit_rows(10);
+        assert_eq!(selection.range.unwrap().normalized().end.row, 9);
+        assert!(selection.includes(CellPosition { row: 9, column: 2 }) && !selection.includes(CellPosition { row: 10, column: 2 }));
+    }
+
+    #[test]
+    fn shift_extends_from_the_anchor_and_back_and_cmd_adds_or_removes_a_column() {
+        let mut selection = GridSelection::default();
+        selection.pick_column(2, 10, ColumnPickMode::Replace);
+        selection.pick_column(5, 10, ColumnPickMode::Extend);
+        assert_eq!(picked(&selection), [2, 3, 4, 5]);
+        selection.pick_column(3, 10, ColumnPickMode::Extend);
+        assert_eq!(picked(&selection), [2, 3], "shift-click back shrinks the span");
+        selection.pick_column(7, 10, ColumnPickMode::Toggle);
+        assert_eq!(picked(&selection), [2, 3, 7]);
+        let blocks: Vec<_> = selection.blocks().map(|block| (block.start.column, block.end.column, block.end.row)).collect();
+        assert_eq!(blocks, [(2, 3, 9), (7, 7, 9)]);
+        assert_eq!(selection.columns.as_ref().unwrap().edges(3), (false, true));
+        // Picking next to a picked span joins them; removing the middle splits.
+        selection.pick_column(4, 10, ColumnPickMode::Toggle);
+        assert_eq!(selection.columns.as_ref().unwrap().spans(), [(2, 4), (7, 7)]);
+        selection.pick_column(3, 10, ColumnPickMode::Toggle);
+        assert_eq!(picked(&selection), [2, 4, 7]);
+        assert!(!selection.includes(CellPosition { row: 0, column: 3 }));
+        // Shift from a removed column extends from it.
+        selection.pick_column(9, 10, ColumnPickMode::Extend);
+        assert_eq!(picked(&selection), [2, 3, 4, 5, 6, 7, 8, 9]);
+        // The last picked column removed leaves nothing selected.
+        let mut one = GridSelection::default();
+        one.pick_column(1, 10, ColumnPickMode::Replace);
+        one.pick_column(1, 10, ColumnPickMode::Toggle);
+        assert_eq!((one.range, one.anchor, one.columns.is_none()), (None, None, true));
+    }
+
+    #[test]
+    fn shift_click_on_a_header_extends_from_the_selected_cell_and_a_cell_pick_drops_the_columns() {
+        let mut selection = GridSelection::default();
+        selection.select(CellPosition { row: 4, column: 1 });
+        selection.pick_column(3, 10, ColumnPickMode::Extend);
+        assert_eq!(picked(&selection), [1, 2, 3]);
+        selection.select(CellPosition { row: 2, column: 2 });
+        assert!(selection.columns.is_none());
+        assert_eq!(selection.selected_cells(), [CellPosition { row: 2, column: 2 }]);
+        selection.pick_column(0, 10, ColumnPickMode::Replace);
+        selection.extend_to(CellPosition { row: 3, column: 1 });
+        assert!(selection.columns.is_none(), "a cell range replaces the columns");
+        selection.pick_column(0, 10, ColumnPickMode::Replace);
+        selection.clear();
+        assert!(selection.columns.is_none() && selection.range.is_none());
+    }
+
+    #[test]
+    fn a_context_click_inside_the_picked_columns_keeps_them_and_outside_selects_the_cell() {
+        let mut selection = GridSelection::default();
+        selection.pick_column(1, 10, ColumnPickMode::Replace);
+        selection.pick_column(4, 10, ColumnPickMode::Toggle);
+        selection.context_target(CellPosition { row: 8, column: 4 });
+        assert_eq!(picked(&selection), [1, 4]);
+        selection.context_target(CellPosition { row: 8, column: 2 });
+        assert!(selection.columns.is_none());
+        assert_eq!(selection.selected_cells(), [CellPosition { row: 8, column: 2 }]);
+    }
+
+    #[test]
+    fn moved_columns_keep_the_picked_ones() {
+        let mut selection = GridSelection::default();
+        selection.pick_column(1, 10, ColumnPickMode::Replace);
+        selection.pick_column(3, 10, ColumnPickMode::Toggle);
+        // Column 3 moved to the front: 3 -> 0, the ones before it each one right.
+        let moved = selection
+            .columns
+            .as_ref()
+            .unwrap()
+            .remapped(|column| Some(if column == 3 { 0 } else if column < 3 { column + 1 } else { column }));
+        selection.set_columns(moved.unwrap(), 10);
+        assert_eq!(picked(&selection), [0, 2]);
+        assert!(selection.columns.as_ref().unwrap().remapped(|_| None).is_none());
     }
 }
