@@ -216,6 +216,7 @@ impl BackupView {
         let tab_id = self.tab_id;
         let status = match &self.archive {
             None if self.mongo() => Some((t!("backup.choose_the_backup_to_restore_mongo").into_owned(), theme::text_muted())),
+            None if self.firebird() => Some((t!("backup.choose_the_backup_to_restore_firebird").into_owned(), theme::text_muted())),
             None => Some((t!("backup.choose_the_backup_to_restore_a_custom").into_owned(), theme::text_muted())),
             Some(archive) => match &archive.state {
                 ArchiveState::Detecting => Some((t!("backup.looking_at_the_file").into_owned(), theme::text_muted())),
@@ -240,7 +241,7 @@ impl BackupView {
             )
             .children(status.map(|(text, color)| note("backup-archive", text, color)));
         let script = self.script().is_some();
-        if script || (!self.postgres() && !self.mongo()) {
+        if script || (!self.postgres() && !self.mongo() && !self.firebird()) {
             panel = panel.child(
                 div()
                     .debug_selector(|| "backup-script-note".into())
@@ -259,15 +260,27 @@ impl BackupView {
             );
         }
         if self.archive_for_other_server() {
-            let mongo_backup = matches!(&self.archive, Some(archive) if matches!(&archive.state, ArchiveState::Ready(kind) if kind.is_mongo()));
-            let text = if mongo_backup { t!("backup.this_is_a_mongodump_backup_it_restores") } else { t!("backup.this_is_a_pg_dump_archive_it_restores") };
+            let is = |wanted: fn(&crate::backup::toc::ArchiveKind) -> bool| matches!(&self.archive, Some(archive) if matches!(&archive.state, ArchiveState::Ready(kind) if wanted(kind)));
+            let text = if is(|kind| kind.is_mongo()) {
+                t!("backup.this_is_a_mongodump_backup_it_restores")
+            } else if is(|kind| kind.is_firebird()) {
+                t!("backup.this_is_a_gbak_backup_it_restores")
+            } else {
+                t!("backup.this_is_a_pg_dump_archive_it_restores")
+            };
             panel = panel.child(note("backup-wrong-server", text, theme::danger()));
         }
         if self.not_a_mongo_backup() {
             panel = panel.child(note("backup-not-mongo", t!("backup.this_is_not_a_mongodump_backup"), theme::danger()));
         }
+        if self.not_a_firebird_backup() {
+            panel = panel.child(note("backup-not-firebird", t!("backup.this_is_not_a_gbak_backup"), theme::danger()));
+        }
         if self.mongo() && self.restorable().is_some() {
             panel = panel.child(note("backup-archive-note", t!("backup.mongorestore_restores_this_backup_next"), theme::text_muted()));
+        }
+        if self.firebird() && self.restorable().is_some() {
+            panel = panel.child(note("backup-archive-note", t!("backup.gbak_restores_this_backup_next"), theme::text_muted()));
         }
         if self.postgres() && self.restorable().is_some() {
             panel = panel.child(note("backup-archive-note", t!("backup.pg_restore_restores_this_archive_next"), theme::text_muted()));
@@ -284,7 +297,7 @@ impl BackupView {
         let on = self.flag(flag) && enabled;
         div()
             .debug_selector(move || selector.into())
-            .child(Checkbox::new((selector, tab_id)).label(flag.label().into_owned()).checked(on).disabled(!enabled).on_click(cx.listener(move |this, checked: &bool, _, cx| this.toggle(flag, *checked, cx))))
+            .child(Checkbox::new((selector, tab_id)).label(self.flag_label(flag).into_owned()).checked(on).disabled(!enabled).on_click(cx.listener(move |this, checked: &bool, _, cx| this.toggle(flag, *checked, cx))))
     }
 
     fn render_settings(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -327,6 +340,11 @@ impl BackupView {
                 .child(field(t!("backup.mongo_ns_from"), 520.0, div().debug_selector(|| "backup-ns-from".into()).child(Input::new(&self.ns_from).small())))
                 .child(note("backup-ns-from-note", t!("backup.mongo_ns_from_note"), theme::text_muted()));
         }
+        if !backup && self.firebird() {
+            panel = panel
+                .child(field(t!("backup.firebird_restore_to"), 520.0, div().debug_selector(|| "backup-restore-to".into()).child(Input::new(&self.restore_to).small())))
+                .child(note("backup-restore-to-note", t!("backup.firebird_restore_to_note"), theme::text_muted()));
+        }
         if backup && self.postgres() && format != PgFormat::Plain {
             panel = panel.child(note("backup-archive-flags-note", t!("backup.dropping_objects_first_and_create"), theme::text_muted()));
         }
@@ -360,7 +378,7 @@ impl BackupView {
                         ),
                 )
                 .child(note("backup-output-note", t!("backup.the_backup_is_written_next_to_the"), theme::text_muted()));
-        } else if !self.mongo() {
+        } else if self.postgres() {
             panel = panel.child(self.render_toc(cx));
         }
         panel
@@ -413,11 +431,11 @@ impl BackupView {
             .gap(px(8.0))
             .child(div().debug_selector(|| "backup-ready".into()).text_size(px(12.5)).child(line))
             .child(note("backup-tool", tool, color))
-            .child(note("backup-secret-note", t!("backup.the_password_is_given_to_the_tool"), theme::text_muted()))
+            .child(note("backup-secret-note", if self.firebird() { t!("backup.firebird_the_password_is_given_to_gbak") } else { t!("backup.the_password_is_given_to_the_tool") }, theme::text_muted()))
             .when(self.mode == Mode::Restore, |this| {
                 this.child(note(
                     "backup-restore-note",
-                    t!("backup.objects_the_backup_holds_are_created"),
+                    if self.firebird() { t!("backup.firebird_restore_creates_the_database") } else { t!("backup.objects_the_backup_holds_are_created") },
                     theme::text_muted(),
                 ))
             })

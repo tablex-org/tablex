@@ -93,7 +93,7 @@ pub(in crate::app) type BackupViews = HashMap<u64, Entity<BackupView>>;
 #[derive(Debug)]
 pub(in crate::app) enum GateError {
     Gone,
-    /// Only PostgreSQL, MySQL, MariaDB and MongoDB have native tools here.
+    /// Only PostgreSQL, MySQL, MariaDB, MongoDB and Firebird have native tools here.
     Unsupported(ConnectionKind),
     /// The database on top of the kind has no native dump tool that reads it (see `Quirk::NoBackup`).
     NoDumpTool(&'static str),
@@ -120,7 +120,7 @@ impl std::error::Error for GateError {}
 
 /// Whether a native backup tool exists for `kind`.
 pub(in crate::app) fn tools_exist(kind: ConnectionKind) -> bool {
-    matches!(kind, ConnectionKind::Postgres | ConnectionKind::Mysql | ConnectionKind::Mariadb | ConnectionKind::Mongodb)
+    matches!(kind, ConnectionKind::Postgres | ConnectionKind::Mysql | ConnectionKind::Mariadb | ConnectionKind::Mongodb | ConnectionKind::Firebird)
 }
 
 impl AppRoot {

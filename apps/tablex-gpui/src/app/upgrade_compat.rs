@@ -2023,6 +2023,7 @@ fn the_files_of_v0_1_9_load_with_every_value_and_the_settings_added_since_read_a
             "query.history_keep_days",
             "query.mongodump_path",
             "query.mongorestore_path",
+            "query.gbak_path",
             "navigation.connection_double_click",
             "navigation.expand_on_connect",
             "navigation.group_by_driver",

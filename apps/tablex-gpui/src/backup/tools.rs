@@ -1,5 +1,5 @@
 //! Finding the server's own client tools (`pg_dump`, `pg_restore`, `mysqldump`, `mariadb-dump`, `mongodump`,
-//! `mongorestore`) and telling which version each one is.
+//! `mongorestore`, `gbak`) and telling which version each one is.
 //!
 //! The order of the search: the path set in Settings for the tool, then the directories of `PATH`, then
 //! the places the operating system's installers use ([`platform_roots`], one function per OS). Each
@@ -26,6 +26,8 @@ pub enum Tool {
     MariadbDump,
     MongoDump,
     MongoRestore,
+    /// Firebird's backup and restore are one program.
+    Gbak,
 }
 
 impl Tool {
@@ -38,6 +40,15 @@ impl Tool {
             Self::MariadbDump => "mariadb-dump",
             Self::MongoDump => "mongodump",
             Self::MongoRestore => "mongorestore",
+            Self::Gbak => "gbak",
+        }
+    }
+
+    /// What makes the program print its version: `--version`, except `gbak`, which has `-z`.
+    fn version_flag(self) -> &'static str {
+        match self {
+            Self::Gbak => "-z",
+            _ => "--version",
         }
     }
 
@@ -55,6 +66,7 @@ pub struct ToolPaths {
     pub mariadb_dump: String,
     pub mongodump: String,
     pub mongorestore: String,
+    pub gbak: String,
 }
 
 impl ToolPaths {
@@ -66,6 +78,7 @@ impl ToolPaths {
             Tool::MariadbDump => &self.mariadb_dump,
             Tool::MongoDump => &self.mongodump,
             Tool::MongoRestore => &self.mongorestore,
+            Tool::Gbak => &self.gbak,
         };
         Some(path.trim()).filter(|path| !path.is_empty())
     }
@@ -78,6 +91,7 @@ pub enum Family {
     Mysql,
     Mariadb,
     Mongo,
+    Firebird,
 }
 
 /// The oldest MongoDB Database Tools that read `--config`.
@@ -138,7 +152,8 @@ fn leading_version(text: &str) -> Option<Version> {
 /// * `mysqldump  Ver 8.0.36 for macos14.2 on arm64 (Homebrew)`;
 /// * MariaDB's `mysqldump  Ver 10.19 Distrib 10.11.6-MariaDB, for debian-linux-gnu` and
 ///   `mariadb-dump from 11.4.2-MariaDB, client 10.19 for linux-systemd`;
-/// * `mongodump version: 100.9.4`, and the legacy `mongodump version: r4.2.3` (read as 4.2.3, below [`MONGO_MIN_VERSION`]).
+/// * `mongodump version: 100.9.4`, and the legacy `mongodump version: r4.2.3` (read as 4.2.3, below [`MONGO_MIN_VERSION`]);
+/// * `gbak:gbak version LI-V5.0.4.1812 Firebird 5.0` (`-z`; `WI-V...` on Windows).
 pub fn parse_version(tool: Tool, output: &str) -> Option<ToolVersion> {
     let line = output.lines().find(|line| !line.trim().is_empty())?;
     match tool {
@@ -149,6 +164,13 @@ pub fn parse_version(tool: Tool, output: &str) -> Option<ToolVersion> {
         Tool::MongoDump | Tool::MongoRestore => {
             let after = line.split_once("version:")?.1.trim().trim_start_matches('r');
             Some(ToolVersion { family: Family::Mongo, version: leading_version(after)? })
+        }
+        Tool::Gbak => {
+            // `LI-V5.0.4.1812`: the platform, then `V` and the release.
+            let after = line.split_once("version ")?.1.trim_start();
+            let release = after.split_whitespace().next()?;
+            let number = release.split_once("-V").map_or(release, |(_, number)| number);
+            Some(ToolVersion { family: Family::Firebird, version: leading_version(number)? })
         }
         Tool::MysqlDump | Tool::MariadbDump => {
             let mariadb = line.contains("MariaDB") || line.contains("mariadb-dump");
@@ -184,7 +206,7 @@ impl std::error::Error for ProbeError {}
 /// (a wrapper script whose child keeps the pipe open past the wrapper's end does not hang the search).
 pub fn probe(tool: Tool, path: &Path) -> Result<ToolVersion, ProbeError> {
     let mut command = Command::new(path);
-    command.arg("--version").stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null());
+    command.arg(tool.version_flag()).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null());
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt as _;
@@ -278,6 +300,8 @@ fn platform_roots() -> Vec<SearchRoot> {
     // Postgres.app, and the installer of mysql.com.
     roots.push(SearchRoot::glob("/Applications/Postgres.app/Contents/Versions", "", "bin"));
     roots.push(SearchRoot::dir("/usr/local/mysql/bin"));
+    // Firebird's installer.
+    roots.push(SearchRoot::dir("/Library/Frameworks/Firebird.framework/Resources/bin"));
     roots
 }
 
@@ -289,6 +313,8 @@ fn platform_roots() -> Vec<SearchRoot> {
         SearchRoot::dir("/usr/bin"),
         SearchRoot::dir("/usr/local/bin"),
         SearchRoot::dir("/usr/local/mysql/bin"),
+        SearchRoot::dir("/opt/firebird/bin"),
+        SearchRoot::dir("/usr/local/firebird/bin"),
     ]
 }
 
@@ -302,6 +328,7 @@ fn platform_roots() -> Vec<SearchRoot> {
         roots.push(SearchRoot::glob(&base, "MariaDB", "bin"));
         roots.push(SearchRoot::glob(base.join("MySQL"), "MySQL Server", "bin"));
         roots.push(SearchRoot::glob(base.join("MongoDB").join("Tools"), "", "bin"));
+        roots.push(SearchRoot::glob(base.join("Firebird"), "Firebird_", ""));
     }
     roots
 }
@@ -355,6 +382,7 @@ impl std::fmt::Display for ToolError {
                 match tool {
                     Tool::PgDump | Tool::PgRestore => "PostgreSQL",
                     Tool::MongoDump | Tool::MongoRestore => "MongoDB Database Tools",
+                    Tool::Gbak => "Firebird",
                     _ => "MySQL or MariaDB",
                 },
                 tool.program(),
@@ -520,6 +548,16 @@ mod tests {
     }
 
     #[test]
+    fn gbak_versions_are_read_from_its_z_switch() {
+        assert_eq!(version(Tool::Gbak, "gbak:gbak version LI-V5.0.4.1812 Firebird 5.0\ngbak: ERROR:requires both input and output filenames"), Some((Family::Firebird, "5.0.4".into())));
+        assert_eq!(version(Tool::Gbak, "gbak:gbak version LI-V3.0.14.33856 Firebird 3.0"), Some((Family::Firebird, "3.0.14".into())));
+        assert_eq!(version(Tool::Gbak, "gbak:gbak version WI-V4.0.5.3140 Firebird 4.0"), Some((Family::Firebird, "4.0.5".into())));
+        assert_eq!(version(Tool::Gbak, "gbak:unknown switch \"-VERSION\""), None);
+        assert_eq!(Tool::Gbak.version_flag(), "-z");
+        assert_eq!(Tool::PgDump.version_flag(), "--version");
+    }
+
+    #[test]
     fn mongo_tool_versions_are_read_in_the_new_and_the_legacy_spelling() {
         assert_eq!(version(Tool::MongoDump, "mongodump version: 100.9.4\ngit version: 1234\nGo version: go1.21"), Some((Family::Mongo, "100.9.4".into())));
         assert_eq!(version(Tool::MongoRestore, "mongorestore version: 100.10.0"), Some((Family::Mongo, "100.10".into())));
@@ -662,6 +700,27 @@ mod tests {
             // 100.3 itself is allowed, and the newest allowed one wins.
             fake(&tree.path().join("a"), "mongodump", "mongodump version: 100.3.0");
             assert_eq!(locator.resolve(need, &ToolPaths::default()).unwrap().version.version, Version { major: 100, minor: 9, patch: 4 });
+        }
+
+        #[test]
+        fn gbak_is_asked_for_its_version_with_z_and_found_by_its_own_name() {
+            let tree = tempfile::tempdir().unwrap();
+            let bin = tree.path().join("firebird/bin");
+            std::fs::create_dir_all(&bin).unwrap();
+            // Answers only the switch `-z` (what `--version` makes it print is an error and no version).
+            let path = bin.join("gbak");
+            script(&path, "#!/bin/sh\ncase \"$1\" in -z) echo 'gbak:gbak version LI-V5.0.4.1812 Firebird 5.0'; exit 1;; esac\necho 'gbak:unknown switch' >&2\nexit 1\n");
+            let locator = Locator::with_roots(vec![SearchRoot::dir(&bin)]);
+            let need = Need { tools: &[Tool::Gbak], min_major: None };
+            let found = locator.resolve(need, &ToolPaths::default()).unwrap();
+            assert_eq!((found.path.clone(), found.version.family, found.version.version.major), (path.clone(), Family::Firebird, 5));
+            assert_eq!(found.describe(), format!("gbak 5.0.4 ({})", path.display()));
+            // A path set in Settings is used, and a missing tool says what to install.
+            let paths = ToolPaths { gbak: path.display().to_string(), ..ToolPaths::default() };
+            assert_eq!(Locator::with_roots(Vec::new()).resolve(need, &paths).unwrap().path, path);
+            let missing = Locator::with_roots(vec![SearchRoot::dir(tree.path().join("none"))]).resolve(need, &ToolPaths::default()).unwrap_err();
+            assert!(matches!(missing, ToolError::NotFound { tool: Tool::Gbak, .. }), "{missing}");
+            assert!(missing.to_string().contains("Firebird client tools") && missing.to_string().contains("path of gbak"), "{missing}");
         }
 
         #[test]

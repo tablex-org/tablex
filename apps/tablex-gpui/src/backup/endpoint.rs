@@ -21,6 +21,8 @@ pub struct Endpoint {
     pub password: Option<Secret>,
     pub database: String,
     pub tls: TlsSettings,
+    /// The URI's query as written, without a secret (Firebird reads `role` from it; the other kinds' options are in `tls`).
+    pub query: String,
 }
 
 /// Why a URI cannot be used by a native tool.
@@ -35,9 +37,14 @@ impl Endpoint {
 
     /// The endpoint for the parts `engine-connect` read from a connection's URI: the TLS settings come out of its query.
     pub fn from_tool(kind: ConnectionKind, parts: ToolEndpoint) -> Result<Self, EndpointError> {
-        let family = TlsFamily::of(kind).filter(|family| *family != TlsFamily::Mongo).ok_or(EndpointError::UnsupportedKind(kind))?;
-        let (tls, _other_options) = TlsSettings::extract(family, &parts.query);
-        Ok(Self { host: parts.host, host_addr: parts.host_addr, port: parts.port, user: parts.user, password: parts.password, database: parts.database, tls })
+        // Firebird has no TLS: its wire encryption is the client's own setting, and the options of the URI that remain are read by `gbak`'s caller.
+        let tls = if kind == ConnectionKind::Firebird {
+            TlsSettings::default()
+        } else {
+            let family = TlsFamily::of(kind).filter(|family| *family != TlsFamily::Mongo).ok_or(EndpointError::UnsupportedKind(kind))?;
+            TlsSettings::extract(family, &parts.query).0
+        };
+        Ok(Self { host: parts.host, host_addr: parts.host_addr, port: parts.port, user: parts.user, password: parts.password, database: parts.database, tls, query: parts.query })
     }
 
     /// The password text, for the private file of the tool and for scrubbing its output.

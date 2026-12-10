@@ -19,7 +19,7 @@ use super::super::data_transfer::{Namespace, TableNames, TargetConnection};
 use super::super::*;
 use super::model::{ArchiveState, CheckItem, Checklist, Flag, Loading, Mode, Scope, Step, ToolState};
 use super::tab::{RunRequest, Work};
-use crate::backup::command::{Content, MongoDumpOptions, MongoRestoreOptions, MongoScope, MysqlDumpOptions, MysqlScope, OptionsError, PgDumpOptions, PgFormat, PgRestoreOptions, PgScope, ReadPreference};
+use crate::backup::command::{Content, FirebirdBackupOptions, FirebirdRestoreOptions, MongoDumpOptions, MongoRestoreOptions, MongoScope, MysqlDumpOptions, MysqlScope, OptionsError, PgDumpOptions, PgFormat, PgRestoreOptions, PgScope, ReadPreference};
 use crate::backup::job::{DumpOptions, Report, RestoreOptions};
 use crate::backup::process::{CancelToken, RunState, Snapshot};
 use crate::backup::toc::{ArchiveKind, Toc};
@@ -145,6 +145,8 @@ pub(in crate::app) struct BackupView {
     pub(super) query: gpui::Entity<InputState>,
     pub(super) ns_include: gpui::Entity<InputState>,
     pub(super) ns_from: gpui::Entity<InputState>,
+    /// Firebird: where on the server a restore makes the database.
+    pub(super) restore_to: gpui::Entity<InputState>,
     pub(super) output: Option<PathBuf>,
     pub(super) toc: Option<Arc<Toc>>,
     pub(super) toc_loading: Loading,
@@ -210,6 +212,7 @@ impl BackupView {
             query: input("{\"status\": \"active\"}", "", window, cx),
             ns_include: input("shop.orders, shop.*", "", window, cx),
             ns_from: input("shop", "", window, cx),
+            restore_to: input(t!("backup.firebird_restore_to_placeholder"), "", window, cx),
             output: None,
             toc: None,
             toc_loading: Loading::Idle,
@@ -268,7 +271,7 @@ impl BackupView {
                 cx.notify();
             }
         }));
-        for state in [&self.compression, &self.jobs, &self.query, &self.ns_include, &self.ns_from] {
+        for state in [&self.compression, &self.jobs, &self.query, &self.ns_include, &self.ns_from, &self.restore_to] {
             subscriptions.push(cx.subscribe_in(state, window, |this: &mut Self, _, event: &InputEvent, window, cx| match event {
                 InputEvent::Change => {
                     this.message = None;
@@ -330,6 +333,19 @@ impl BackupView {
         self.kind == ConnectionKind::Mongodb
     }
 
+    pub(super) fn firebird(&self) -> bool {
+        self.kind == ConnectionKind::Firebird
+    }
+
+    /// What `flag` says on this kind of server: `gbak`'s own words for the two options it has.
+    pub(super) fn flag_label(&self, flag: Flag) -> std::borrow::Cow<'static, str> {
+        match (self.firebird(), flag) {
+            (true, Flag::NoData) => t!("backup.firebird_structure_only"),
+            (true, Flag::RestoreClean) => t!("backup.firebird_replace_the_database"),
+            _ => flag.label(),
+        }
+    }
+
     /// MongoDB: the backup is one archive file, else a folder.
     pub(super) fn mongo_archive(&self, cx: &gpui::App) -> bool {
         self.mongo() && self.row(&self.format_select, cx) == 1
@@ -353,6 +369,12 @@ impl BackupView {
 
     /// The options drawn on the Settings step, in order.
     pub(super) fn visible_flags(&self) -> Vec<Flag> {
+        if self.firebird() {
+            return match self.mode {
+                Mode::Backup => vec![Flag::NoData],
+                Mode::Restore => vec![Flag::RestoreClean],
+            };
+        }
         if self.mongo() {
             return match self.mode {
                 Mode::Backup => vec![Flag::Gzip],
@@ -402,15 +424,20 @@ impl BackupView {
     /// kind after the choice leaves nothing to restore).
     pub(super) fn restorable(&self) -> Option<(&PathBuf, ArchiveKind)> {
         match &self.archive {
-            Some(Archive { path, state: ArchiveState::Ready(kind) }) if (kind.is_postgres() && self.postgres()) || (kind.is_mongo() && self.mongo()) => Some((path, *kind)),
+            Some(Archive { path, state: ArchiveState::Ready(kind) }) if (kind.is_postgres() && self.postgres()) || (kind.is_mongo() && self.mongo()) || (kind.is_firebird() && self.firebird()) => Some((path, *kind)),
             _ => None,
         }
     }
 
-    /// An archive of one server chosen for a connection of another: a `pg_dump` archive for MySQL, MariaDB or MongoDB, a `mongodump`
-    /// one for the others.
+    /// An archive of one server chosen for a connection of another: a `pg_dump` archive for MySQL, MariaDB, MongoDB or Firebird, a
+    /// `mongodump` one or a `gbak` one for the others.
     pub(super) fn archive_for_other_server(&self) -> bool {
-        matches!(&self.archive, Some(Archive { state: ArchiveState::Ready(kind), .. }) if (kind.is_postgres() && !self.postgres()) || (kind.is_mongo() && !self.mongo()))
+        matches!(&self.archive, Some(Archive { state: ArchiveState::Ready(kind), .. }) if (kind.is_postgres() && !self.postgres()) || (kind.is_mongo() && !self.mongo()) || (kind.is_firebird() && !self.firebird()))
+    }
+
+    /// A file chosen for a Firebird connection that is not a `gbak` backup.
+    pub(super) fn not_a_firebird_backup(&self) -> bool {
+        self.firebird() && matches!(&self.archive, Some(Archive { state: ArchiveState::Ready(ArchiveKind::Plain), .. }))
     }
 
     /// A file chosen for a MongoDB connection that is neither a `mongodump` archive nor a dump folder.
@@ -421,7 +448,7 @@ impl BackupView {
     /// An SQL script, which Run SQL File restores: every file of a MySQL or MariaDB connection, a plain dump of PostgreSQL.
     pub(super) fn script(&self) -> Option<&PathBuf> {
         match &self.archive {
-            Some(Archive { path, state: ArchiveState::Ready(ArchiveKind::Plain) }) if !self.mongo() => Some(path),
+            Some(Archive { path, state: ArchiveState::Ready(ArchiveKind::Plain) }) if !self.mongo() && !self.firebird() => Some(path),
             _ => None,
         }
     }
@@ -673,6 +700,8 @@ impl BackupView {
             self.format(cx).extension()
         } else if self.mongo() {
             self.mongo_archive(cx).then_some(if self.flag(Flag::Gzip) { "archive.gz" } else { "archive" })
+        } else if self.firebird() {
+            Some("fbk")
         } else {
             Some("sql")
         };
@@ -786,6 +815,11 @@ impl BackupView {
         }
     }
 
+    fn firebird_restore_options(&self, cx: &gpui::App) -> FirebirdRestoreOptions {
+        let into = self.restore_to.read(cx).value().trim().to_owned();
+        FirebirdRestoreOptions { replace: self.flag(Flag::RestoreClean), into: Some(into).filter(|path| !path.is_empty()) }
+    }
+
     fn restore_options(&self, cx: &gpui::App) -> Result<PgRestoreOptions, SettingsError> {
         let jobs = if self.shows_jobs(cx) { Self::number(&self.jobs, cx).map_err(|()| SettingsError::NotANumber(t!("backup.the_number_of_jobs")))? } else { None };
         let options = PgRestoreOptions { clean: self.flag(Flag::RestoreClean), no_owner: self.flag(Flag::RestoreNoOwner), single_transaction: self.flag(Flag::RestoreSingleTransaction), jobs, list_file: None };
@@ -805,6 +839,7 @@ impl BackupView {
                 let options = match self.kind {
                     ConnectionKind::Postgres => DumpOptions::Postgres(self.pg_dump_options(cx)?),
                     ConnectionKind::Mongodb => DumpOptions::Mongo(self.mongo_dump_options(cx)?),
+                    ConnectionKind::Firebird => DumpOptions::Firebird(FirebirdBackupOptions { metadata_only: self.flag(Flag::NoData) }),
                     _ => DumpOptions::Mysql(self.mysql_dump_options(cx)?),
                 };
                 let output = self.output.clone().ok_or(SettingsError::NoOutput)?;
@@ -814,6 +849,9 @@ impl BackupView {
                 let (path, kind) = self.restorable().ok_or(if self.archive.is_some() { SettingsError::ArchiveNotReady } else { SettingsError::NoArchive })?;
                 if self.mongo() {
                     return Ok(Work::Restore { archive: path.clone(), options: RestoreOptions::Mongo(self.mongo_restore_options(kind, cx)), selection: None });
+                }
+                if self.firebird() {
+                    return Ok(Work::Restore { archive: path.clone(), options: RestoreOptions::Firebird(self.firebird_restore_options(cx)), selection: None });
                 }
                 let selection = match &self.toc {
                     Some(_) if self.list.selected() == 0 => return Err(SettingsError::NothingToRestore),
@@ -896,10 +934,16 @@ impl BackupView {
         match work {
             Work::Backup { output, .. } => t!("backup.a_backup_of_on_to", p1 = self.target.database, p2 = self.connection_name(), p3 = output.display()).into_owned(),
             Work::Restore { archive, options, .. } => {
-                let text = t!("backup.the_backup_restored_into_on", p1 = archive.file_name().map_or_else(String::new, |name| name.to_string_lossy().into_owned()), p2 = self.target.database, p3 = self.connection_name()).into_owned();
+                // Firebird's restore makes the database where the wizard says, which is not always the one the connection names.
+                let place = match options {
+                    RestoreOptions::Firebird(FirebirdRestoreOptions { into: Some(path), .. }) => path.as_str(),
+                    _ => self.target.database.as_str(),
+                };
+                let text = t!("backup.the_backup_restored_into_on", p1 = archive.file_name().map_or_else(String::new, |name| name.to_string_lossy().into_owned()), p2 = place, p3 = self.connection_name()).into_owned();
                 // A drop is the part of a restore that destroys data: the confirmation says so.
                 match options {
                     RestoreOptions::Mongo(options) if options.drop => format!("{text}, {}", t!("backup.dropping_each_collection_first")),
+                    RestoreOptions::Firebird(options) if options.replace => format!("{text}, {}", t!("backup.replacing_the_database")),
                     _ => text,
                 }
             }

@@ -373,9 +373,9 @@ backup:
     vi: "Kết nối chưa mở."
     zh-CN: 连接未打开。
   backup_and_restore_use_the_native:
-    en: "Backup and restore use the native tools of PostgreSQL, MySQL, MariaDB and MongoDB."
-    vi: "Sao lưu và khôi phục dùng công cụ gốc của PostgreSQL, MySQL, MariaDB và MongoDB."
-    zh-CN: 备份和恢复使用 PostgreSQL、MySQL、MariaDB 和 MongoDB 的原生工具。
+    en: "Backup and restore use the native tools of PostgreSQL, MySQL, MariaDB, MongoDB and Firebird."
+    vi: "Sao lưu và khôi phục dùng công cụ gốc của PostgreSQL, MySQL, MariaDB, MongoDB và Firebird."
+    zh-CN: 备份和恢复使用 PostgreSQL、MySQL、MariaDB、MongoDB 和 Firebird 的原生工具。
   backup_uses_the_server_s_own_tools:
     en: "Backup uses the server's own tools, which DuckDB does not have: copy the database file instead."
     vi: "Sao lưu dùng công cụ riêng của máy chủ, mà DuckDB không có: hãy sao chép tệp cơ sở dữ liệu."
@@ -564,3 +564,51 @@ backup:
     en: "No dump tool reads %{database}, so Backup and Restore are off for it."
     vi: "Không có công cụ sao lưu nào đọc được %{database}, nên Sao lưu và Khôi phục bị tắt với nó."
     zh-CN: 没有可读取 %{database} 的转储工具，因此已关闭备份和恢复。
+  firebird_structure_only:
+    en: "Structure only, no rows (-metadata)"
+    vi: "Chỉ cấu trúc, không có dòng dữ liệu (-metadata)"
+    zh-CN: 仅结构，不含数据行 (-metadata)
+  firebird_replace_the_database:
+    en: "Replace the database if it exists (-replace)"
+    vi: "Thay thế cơ sở dữ liệu nếu nó đã có (-replace)"
+    zh-CN: 若数据库已存在则替换 (-replace)
+  firebird_restore_to:
+    en: "Database to create (a path or alias on the server)"
+    vi: "Cơ sở dữ liệu sẽ tạo (đường dẫn hoặc bí danh trên máy chủ)"
+    zh-CN: 要创建的数据库（服务器上的路径或别名）
+  firebird_restore_to_placeholder:
+    en: "/var/lib/firebird/data/ledger_restored.fdb"
+    vi: "/var/lib/firebird/data/ledger_restored.fdb"
+    zh-CN: /var/lib/firebird/data/ledger_restored.fdb
+  firebird_restore_to_note:
+    en: "Empty: the connection's own database, which gbak refuses unless the replace option is ticked. The path is on the server, not on this computer."
+    vi: "Để trống: dùng chính cơ sở dữ liệu của kết nối, gbak sẽ từ chối trừ khi bật tuỳ chọn thay thế. Đường dẫn nằm trên máy chủ, không phải trên máy này."
+    zh-CN: 留空：使用此连接自己的数据库，除非勾选替换选项，否则 gbak 会拒绝。路径位于服务器上，而不是这台电脑。
+  this_is_a_gbak_backup_it_restores:
+    en: "This is a gbak backup: it restores into Firebird only. Choose a Firebird connection."
+    vi: "Đây là bản sao lưu của gbak: nó chỉ khôi phục vào Firebird. Hãy chọn một kết nối Firebird."
+    zh-CN: 这是 gbak 备份：只能恢复到 Firebird。请选择 Firebird 连接。
+  this_is_not_a_gbak_backup:
+    en: "This is not a gbak backup: choose the file gbak wrote (usually .fbk)."
+    vi: "Đây không phải bản sao lưu của gbak: hãy chọn tệp gbak đã ghi (thường là .fbk)."
+    zh-CN: 这不是 gbak 备份：请选择 gbak 写出的文件（通常是 .fbk）。
+  gbak_restores_this_backup_next:
+    en: "gbak restores this backup next. Its options are on the next step."
+    vi: "gbak sẽ khôi phục bản sao lưu này ở bước kế. Các tuỳ chọn của nó ở bước sau."
+    zh-CN: 接下来由 gbak 恢复此备份。其选项在下一步。
+  choose_the_backup_to_restore_firebird:
+    en: "Choose the backup to restore: a gbak backup file (.fbk)."
+    vi: "Hãy chọn bản sao lưu cần khôi phục: một tệp sao lưu của gbak (.fbk)."
+    zh-CN: 请选择要恢复的备份：gbak 备份文件 (.fbk)。
+  firebird_the_password_is_given_to_gbak:
+    en: "The password is given to gbak in its environment (ISC_PASSWORD) for this run only, never on the command line or in the log."
+    vi: "Mật khẩu được đưa cho gbak qua biến môi trường (ISC_PASSWORD) chỉ trong lần chạy này, không bao giờ qua dòng lệnh hay nhật ký."
+    zh-CN: 密码仅在本次运行中通过环境变量 (ISC_PASSWORD) 交给 gbak，绝不会出现在命令行或日志中。
+  firebird_restore_creates_the_database:
+    en: "The database is created from the backup. With the replace option a database that already exists at that place is overwritten. A restore is not undone by cancelling it."
+    vi: "Cơ sở dữ liệu được tạo từ bản sao lưu. Với tuỳ chọn thay thế, cơ sở dữ liệu đã có ở chỗ đó sẽ bị ghi đè. Huỷ việc khôi phục không hoàn tác được nó."
+    zh-CN: 数据库会根据备份创建。启用替换选项时，该位置已有的数据库会被覆盖。取消恢复并不能撤销已恢复的内容。
+  replacing_the_database:
+    en: "replacing the database if it exists"
+    vi: "thay thế cơ sở dữ liệu nếu nó đã có"
+    zh-CN: 若数据库已存在则替换

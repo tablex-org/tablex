@@ -1,5 +1,5 @@
 //! Backup and restore with the server's native tools (R6): "Backup…" and "Restore…" in the navigator's menus, the File menu and
-//! the command palette open a tab that runs `pg_dump` / `pg_restore` (PostgreSQL), `mysqldump` / `mariadb-dump` (MySQL, MariaDB) or `mongodump` / `mongorestore` (MongoDB)
+//! the command palette open a tab that runs `pg_dump` / `pg_restore` (PostgreSQL), `mysqldump` / `mariadb-dump` (MySQL, MariaDB), `mongodump` / `mongorestore` (MongoDB) or `gbak` (Firebird)
 //! as a separate process, with progress, a capped log, cancel and a summary.
 //!
 //! * `view`, `panels`: the wizard of the tab (Source, Settings, Run);

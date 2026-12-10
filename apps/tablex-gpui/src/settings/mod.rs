@@ -805,6 +805,7 @@ pub struct QuerySettings {
     pub mariadb_dump_path: String,
     pub mongodump_path: String,
     pub mongorestore_path: String,
+    pub gbak_path: String,
     /// Every run is put in the Query History (off: nothing new is recorded; what is there stays).
     pub history_record: bool,
     /// Days a run stays in the Query History; older ones are deleted at start. 0 = forever.
@@ -823,6 +824,7 @@ impl Default for QuerySettings {
             mariadb_dump_path: String::new(),
             mongodump_path: String::new(),
             mongorestore_path: String::new(),
+            gbak_path: String::new(),
             history_record: true,
             history_keep_days: 90,
         }
@@ -839,6 +841,7 @@ impl QuerySettings {
             mariadb_dump: self.mariadb_dump_path.clone(),
             mongodump: self.mongodump_path.clone(),
             mongorestore: self.mongorestore_path.clone(),
+            gbak: self.gbak_path.clone(),
         }
     }
 }

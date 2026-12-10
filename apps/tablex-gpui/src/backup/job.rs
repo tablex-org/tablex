@@ -1,6 +1,6 @@
 //! A backup or a restore from start to end, without a window: reach the server (through the connection's own
 //! SSH tunnel when it has one), find the tool, write the private files, run the tool, and put the result in place
-//! or take the partial one away. The tools are `pg_dump` / `pg_restore`, `mysqldump` / `mariadb-dump` and `mongodump` / `mongorestore`. The app wraps this in a tab; the tests run it against fake tools.
+//! or take the partial one away. The tools are `pg_dump` / `pg_restore`, `mysqldump` / `mariadb-dump`, `mongodump` / `mongorestore` and `gbak`. The app wraps this in a tab; the tests run it against fake tools.
 //!
 //! * A backup is written to `<name>.<id>.tablex-part` (the id is this run's own: two runs for one name never meet) and renamed
 //!   when the tool succeeded: a failed or cancelled run never leaves a half file where a backup should be, and never replaces
@@ -17,7 +17,7 @@ use engine_connect::records::RuntimeUri;
 use engine_connect::tool_endpoint::{MongoToolUri, ToolTunnelError};
 use engine_connect::tunnel::ssh::{SessionTunnel, TunnelAccess};
 
-use super::command::{self, Invocation, MongoDumpOptions, MongoRestoreOptions, MysqlDumpOptions, OptionsError, PgDumpOptions, PgFormat, PgRestoreOptions};
+use super::command::{self, FirebirdBackupOptions, FirebirdRestoreOptions, Invocation, MongoDumpOptions, MongoRestoreOptions, MysqlDumpOptions, OptionsError, PgDumpOptions, PgFormat, PgRestoreOptions};
 use super::endpoint::{Endpoint, EndpointError};
 use super::process::{self, mongo_progress, CancelToken, Ending, Execution, RunState, Stream};
 use super::secrets::{self, PassfileError, PrivateDir, PrivateDirs};
@@ -40,7 +40,7 @@ pub enum JobError {
     TunnelNotOpen,
     /// The password file cannot carry this user or password.
     Passfile(PassfileError),
-    /// A restore of a connection that is neither PostgreSQL nor MongoDB.
+    /// A restore of a connection that is neither PostgreSQL, MongoDB nor Firebird.
     NotPostgres,
     /// `mongodump` needs the database to dump, and neither the wizard nor the address names one.
     NoDatabase,
@@ -203,6 +203,7 @@ pub fn dump_tools(kind: ConnectionKind) -> &'static [Tool] {
         ConnectionKind::Mongodb => &[Tool::MongoDump],
         ConnectionKind::Mariadb => &[Tool::MariadbDump, Tool::MysqlDump],
         ConnectionKind::Mysql => &[Tool::MysqlDump],
+        ConnectionKind::Firebird => &[Tool::Gbak],
         _ => &[Tool::PgDump],
     }
 }
@@ -212,6 +213,7 @@ pub fn dump_tools(kind: ConnectionKind) -> &'static [Tool] {
 pub fn find_tool(kind: ConnectionKind, restore: bool, paths: &ToolPaths, locator: &Locator, server_major: Option<u32>) -> Result<Found, ToolError> {
     let tools: &[Tool] = match (restore, kind) {
         (true, ConnectionKind::Mongodb) => &[Tool::MongoRestore],
+        (true, ConnectionKind::Firebird) => &[Tool::Gbak],
         (true, _) => &[Tool::PgRestore],
         (false, _) => dump_tools(kind),
     };
@@ -389,7 +391,9 @@ fn failure_text(tool: &Found, code: Option<i32>, errors: &[String]) -> String {
         None => format!("{} was stopped by a signal", tool.program()),
     };
     // The line that names the error, not the verbose line printed after it.
-    let named = errors.iter().rev().find(|line| ["error", "ERROR", "FATAL", "failed", "denied", "Got error"].iter().any(|word| line.contains(word)));
+    // `gbak` ends with "Exiting before completion due to errors": the line that names the error is the one before, `gbak: ERROR:...`.
+    let gbak = (tool.tool == Tool::Gbak).then(|| errors.iter().rev().find(|line| line.contains("ERROR:"))).flatten();
+    let named = gbak.or_else(|| errors.iter().rev().find(|line| ["error", "ERROR", "FATAL", "failed", "denied", "Got error"].iter().any(|word| line.contains(word))));
     match named.or(errors.last()) {
         Some(line) => format!("{how}: {line}"),
         None => how,
@@ -404,6 +408,7 @@ pub enum DumpOptions {
     Postgres(PgDumpOptions),
     Mysql(MysqlDumpOptions),
     Mongo(MongoDumpOptions),
+    Firebird(FirebirdBackupOptions),
 }
 
 pub struct BackupJob {
@@ -427,7 +432,8 @@ struct Prepared {
     /// The SSH route, and the tunnel itself.
     via: Option<String>,
     _tunnel: Option<SessionTunnel>,
-    _private: PrivateDir,
+    /// The private folder of the password file; none for a tool that takes the password in its environment.
+    _private: Option<PrivateDir>,
 }
 
 /// A backup, start to end. Blocking: call it from a worker thread. `notify` is called when the counters changed.
@@ -437,7 +443,7 @@ pub fn run_backup(job: BackupJob, locator: &Locator, state: &Arc<RunState>, canc
     let directory = match &job.options {
         DumpOptions::Postgres(options) => options.format == PgFormat::Directory,
         DumpOptions::Mongo(options) => !options.archive,
-        DumpOptions::Mysql(_) => false,
+        DumpOptions::Mysql(_) | DumpOptions::Firebird(_) => false,
     };
     let plan = match OutputPlan::new(&job.output, directory) {
         Ok(plan) => plan,
@@ -460,16 +466,21 @@ pub fn run_backup(job: BackupJob, locator: &Locator, state: &Arc<RunState>, canc
             let config = private.write_file("mongo.yaml", &secrets::mongo_config(&connected.address.uri)).map_err(JobError::Private)?;
             let query_file = options.filter().map(|query| private.write_file("query.json", &engine_net::Secret::new(query))).transpose().map_err(JobError::Private)?;
             let invocation = command::mongo_dump(&tool, &config, &database, options, query_file.as_deref(), plan.partial())?;
-            return Ok(Prepared { tool, invocation, via: connected.via.clone(), _tunnel: connected._tunnel, _private: private });
+            return Ok(Prepared { tool, invocation, via: connected.via.clone(), _tunnel: connected._tunnel, _private: Some(private) });
         }
         let mut connected = connection.connect()?;
-        if !database.is_empty() {
+        // A Firebird database is the connection's own path: the wizard's name for it is a label, not a place on the server.
+        if !database.is_empty() && kind != ConnectionKind::Firebird {
             connected.endpoint.database = database;
         }
         state.scrub_secrets(connected.endpoint.password_text().map(str::to_owned).into_iter().collect());
         // Cancelled while connecting (a closed tab, a quit): no password file is made.
         if cancel.is_cancelled() {
             return Err(JobError::Cancelled);
+        }
+        if let DumpOptions::Firebird(options) = &options {
+            let invocation = command::gbak_backup(&tool, &connected.endpoint, options, plan.partial())?;
+            return Ok(Prepared { tool, invocation, via: connected.via, _tunnel: connected._tunnel, _private: None });
         }
         let private = dirs.create().map_err(JobError::Private)?;
         let invocation = match &options {
@@ -481,9 +492,9 @@ pub fn run_backup(job: BackupJob, locator: &Locator, state: &Arc<RunState>, canc
                 let defaults = private.write_file("client.cnf", &secrets::mysql_defaults(&connected.endpoint, tool.version.family)).map_err(JobError::Private)?;
                 command::mysql_dump(&tool, kind, server_major, &connected.endpoint, &defaults, options, plan.partial())?
             }
-            DumpOptions::Mongo(_) => unreachable!("a MongoDB backup returned above"),
+            DumpOptions::Mongo(_) | DumpOptions::Firebird(_) => unreachable!("a MongoDB or Firebird backup returned above"),
         };
-        Ok(Prepared { tool, invocation, via: connected.via, _tunnel: connected._tunnel, _private: private })
+        Ok(Prepared { tool, invocation, via: connected.via, _tunnel: connected._tunnel, _private: Some(private) })
     })();
     let prepared = match prepared {
         Ok(prepared) => prepared,
@@ -544,6 +555,7 @@ pub fn run_backup(job: BackupJob, locator: &Locator, state: &Arc<RunState>, canc
 pub enum RestoreOptions {
     Postgres(PgRestoreOptions),
     Mongo(MongoRestoreOptions),
+    Firebird(FirebirdRestoreOptions),
 }
 
 pub struct RestoreJob {
@@ -558,12 +570,13 @@ pub struct RestoreJob {
     pub dirs: PrivateDirs,
 }
 
-/// A restore of an archive with `pg_restore` (PostgreSQL) or `mongorestore` (MongoDB), start to end. Blocking: call it from a worker thread.
+/// A restore of an archive with `pg_restore` (PostgreSQL), `mongorestore` (MongoDB) or `gbak` (Firebird), start to end. Blocking: call it from a worker thread.
 pub fn run_restore(job: RestoreJob, locator: &Locator, state: &Arc<RunState>, cancel: &Arc<CancelToken>, notify: &dyn Fn()) -> Report {
     let started = Instant::now();
     let kind = job.connection.saved.kind;
-    // Before anything else is touched: `pg_restore` reads PostgreSQL archives and connects to PostgreSQL only, `mongorestore` MongoDB's.
-    if !matches!(kind, ConnectionKind::Postgres | ConnectionKind::Mongodb) {
+    // Before anything else is touched: `pg_restore` reads PostgreSQL archives and connects to PostgreSQL only, `mongorestore` MongoDB's,
+    // `gbak` Firebird's.
+    if !matches!(kind, ConnectionKind::Postgres | ConnectionKind::Mongodb | ConnectionKind::Firebird) {
         return Report::failed(Operation::Restore, &JobError::NotPostgres, started);
     }
     let prepared = (|| -> Result<Prepared, JobError> {
@@ -580,7 +593,16 @@ pub fn run_restore(job: RestoreJob, locator: &Locator, state: &Arc<RunState>, ca
                 let private = dirs.create().map_err(JobError::Private)?;
                 let config = private.write_file("mongo.yaml", &secrets::mongo_config(&connected.address.uri)).map_err(JobError::Private)?;
                 let invocation = command::mongo_restore(&tool, &config, &options, &archive);
-                return Ok(Prepared { tool, invocation, via: connected.via.clone(), _tunnel: connected._tunnel, _private: private });
+                return Ok(Prepared { tool, invocation, via: connected.via.clone(), _tunnel: connected._tunnel, _private: Some(private) });
+            }
+            RestoreOptions::Firebird(options) => {
+                let connected = connection.connect()?;
+                state.scrub_secrets(connected.endpoint.password_text().map(str::to_owned).into_iter().collect());
+                if cancel.is_cancelled() {
+                    return Err(JobError::Cancelled);
+                }
+                let invocation = command::gbak_restore(&tool, &connected.endpoint, &options, &archive)?;
+                return Ok(Prepared { tool, invocation, via: connected.via, _tunnel: connected._tunnel, _private: None });
             }
         };
         let mut connected = connection.connect()?;
@@ -599,7 +621,7 @@ pub fn run_restore(job: RestoreJob, locator: &Locator, state: &Arc<RunState>, ca
             options.list_file = Some(list);
         }
         let invocation = command::pg_restore(&tool, &connected.endpoint, &connected.endpoint.database, passfile.as_deref(), &options, &archive)?;
-        Ok(Prepared { tool, invocation, via: connected.via, _tunnel: connected._tunnel, _private: private })
+        Ok(Prepared { tool, invocation, via: connected.via, _tunnel: connected._tunnel, _private: Some(private) })
     })();
     let prepared = match prepared {
         Ok(prepared) => prepared,
@@ -1265,5 +1287,103 @@ fn state_and_cancel() -> (Arc<RunState>, Arc<CancelToken>) {
         assert!(matches!(tls.connect_mongo(), Err(JobError::Tunnel(message)) if message.contains("TLS")));
         let srv = ToolConnection { saved: saved(ConnectionKind::Mongodb, false), live_uri: Some(RuntimeUri::new("mongodb+srv://u:p@cluster.example.com/shop")), tunnel: None };
         assert!(srv.connect_mongo().is_ok(), "an Atlas address works without a tunnel");
+    }
+
+    // ---- Firebird ------------------------------------------------------------------------------------------------
+
+    fn firebird_connection() -> ToolConnection {
+        connection(ConnectionKind::Firebird, &format!("firebird://SYSDBA:{PASSWORD}@127.0.0.1:3050//data/app.fdb?role=AUDIT"))
+    }
+
+    fn firebird_paths(tools: &FakeTools) -> ToolPaths {
+        ToolPaths { gbak: tools.dir.path().join("bin/gbak").display().to_string(), ..ToolPaths::default() }
+    }
+
+    /// A fake `gbak`: it answers `-z` with its version, and otherwise records its arguments and the environment it was given and
+    /// runs `run` with `out` set to its last argument (the backup file of a backup).
+    fn install_gbak(tools: &FakeTools, run: &str) {
+        let bin = tools.dir.path().join("bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        let record = tools.dir.path().join("record");
+        write_script(
+            &bin.join("gbak"),
+            &format!(
+                "case \"$1\" in -z) echo 'gbak:gbak version LI-V5.0.4.1812 Firebird 5.0'; exit 1;; esac\n\
+                 out=''; for a in \"$@\"; do out=\"$a\"; done\n\
+                 {{ echo \"ARGS=$*\"; echo \"ISC_USER=$ISC_USER\"; echo \"ISC_PASSWORD=$ISC_PASSWORD\"; }} > '{record}'\n{run}",
+                record = record.display()
+            ),
+        );
+    }
+
+    #[test]
+    fn a_firebird_backup_gives_gbak_the_password_in_its_environment_only_and_leaves_no_trace() {
+        let tools = FakeTools::new();
+        install_gbak(&tools, &format!("echo 'gbak:writing tables'\necho \"gbak:connected as ISC_PASSWORD {PASSWORD}\"\nprintf 'fbk' > \"$out\"\nexit 0"));
+        let out = tempfile::tempdir().unwrap();
+        let output = out.path().join("app.fbk");
+        let (state, cancel) = state_and_cancel();
+        // The wizard calls the database by its label; gbak is given the path of the connection.
+        let job = BackupJob { connection: firebird_connection(), database: "app.fdb".into(), options: DumpOptions::Firebird(FirebirdBackupOptions { metadata_only: true }), output: output.clone(), paths: firebird_paths(&tools), server_major: None, dirs: PrivateDirs::default() };
+        let dirs = job.dirs.clone();
+        let report = run_backup(job, &tools.locator(), &state, &cancel, &|| {});
+        assert_eq!(report.outcome, Outcome::Completed, "{report:?}");
+        assert_eq!((std::fs::read_to_string(&output).unwrap(), report.bytes, report.output.as_deref()), ("fbk".to_owned(), 3, Some(output.as_path())));
+        assert!(report.tool.as_deref().is_some_and(|tool| tool.starts_with("gbak 5.0.4")));
+        assert_eq!(std::fs::read_dir(out.path()).unwrap().count(), 1, "no .tablex-part left beside the backup");
+        assert_eq!(dirs.len(), 0, "a private folder is never made: there is no password file");
+
+        let record = tools.record();
+        let args = record.lines().next().unwrap();
+        assert!(args.starts_with("ARGS=-b -v -m -role AUDIT 127.0.0.1/3050:/data/app.fdb ") && args.contains(".tablex-part"), "{record}");
+        assert!(!args.contains(PASSWORD), "no password in argv: {record}");
+        assert!(record.contains("ISC_USER=SYSDBA") && record.contains(&format!("ISC_PASSWORD={PASSWORD}")), "{record}");
+        let log: Vec<String> = state.range(0..20).into_iter().map(|line| line.text).collect();
+        assert!(log[0].starts_with("$ gbak -b -v -m") && !log.join("\n").contains(PASSWORD), "{log:?}");
+        assert!(log.iter().any(|line| line.contains("writing tables")) && log.iter().any(|line| line.contains("ISC_PASSWORD ***")), "{log:?}");
+    }
+
+    #[test]
+    fn a_failed_firebird_backup_says_what_gbak_said_and_keeps_the_older_file() {
+        let tools = FakeTools::new();
+        install_gbak(&tools, "printf 'half' > \"$out\"\necho 'gbak: ERROR:Your user name and password are not defined. Ask your database administrator to set up a Firebird login.' >&2\necho 'gbak:Exiting before completion due to errors' >&2\nexit 1");
+        let out = tempfile::tempdir().unwrap();
+        let output = out.path().join("app.fbk");
+        std::fs::write(&output, "older").unwrap();
+        let (state, cancel) = state_and_cancel();
+        let job = BackupJob { connection: firebird_connection(), database: "app.fdb".into(), options: DumpOptions::Firebird(FirebirdBackupOptions::default()), output: output.clone(), paths: firebird_paths(&tools), server_major: None, dirs: PrivateDirs::default() };
+        let report = run_backup(job, &tools.locator(), &state, &cancel, &|| {});
+        let Outcome::Failed(message) = &report.outcome else { panic!("{report:?}") };
+        assert!(message.contains("exit code 1") && message.contains("user name and password are not defined"), "{message}");
+        assert_eq!(std::fs::read_to_string(&output).unwrap(), "older");
+        assert_eq!(std::fs::read_dir(out.path()).unwrap().count(), 1, "the half file is gone");
+        // A server named by an IPv6 address is refused before anything runs.
+        let ipv6 = ToolConnection { saved: saved(ConnectionKind::Firebird, false), live_uri: Some(RuntimeUri::new("firebird://u:pw@[::1]:3050//data/app.fdb")), tunnel: None };
+        let job = BackupJob { connection: ipv6, database: String::new(), options: DumpOptions::Firebird(FirebirdBackupOptions::default()), output: out.path().join("b.fbk"), paths: firebird_paths(&tools), server_major: None, dirs: PrivateDirs::default() };
+        let report = run_backup(job, &tools.locator(), &state, &cancel, &|| {});
+        assert!(matches!(&report.outcome, Outcome::Failed(message) if message.contains("IPv6")), "{report:?}");
+    }
+
+    #[test]
+    fn a_firebird_restore_creates_the_database_or_replaces_it_and_a_missing_gbak_is_said() {
+        let tools = FakeTools::new();
+        install_gbak(&tools, "echo 'gbak:finishing, closing, and going home'\nexit 0");
+        let archive = tools.dir.path().join("app.fbk");
+        std::fs::write(&archive, "fbk").unwrap();
+        let (state, cancel) = state_and_cancel();
+        let job = |options: FirebirdRestoreOptions, paths: ToolPaths| RestoreJob { connection: firebird_connection(), database: "app.fdb".into(), archive: archive.clone(), options: RestoreOptions::Firebird(options), selection: None, paths, server_major: None, dirs: PrivateDirs::default() };
+        let report = run_restore(job(FirebirdRestoreOptions { replace: false, into: Some("/data/copy.fdb".into()) }, firebird_paths(&tools)), &tools.locator(), &state, &cancel, &|| {});
+        assert_eq!(report.outcome, Outcome::Completed, "{report:?}");
+        let record = tools.record();
+        assert_eq!(record.lines().next().unwrap(), format!("ARGS=-c -v -role AUDIT {} 127.0.0.1/3050:/data/copy.fdb", archive.display()), "{record}");
+        assert!(record.contains(&format!("ISC_PASSWORD={PASSWORD}")) && !state.range(0..20).iter().any(|line| line.text.contains(PASSWORD)));
+        let report = run_restore(job(FirebirdRestoreOptions { replace: true, into: None }, firebird_paths(&tools)), &tools.locator(), &state, &cancel, &|| {});
+        assert_eq!(report.outcome, Outcome::Completed, "{report:?}");
+        assert!(tools.record().lines().next().unwrap().starts_with("ARGS=-rep -v -role AUDIT ") && tools.record().contains("127.0.0.1/3050:/data/app.fdb"), "{}", tools.record());
+        // No gbak: the way to get one is said, and nothing ran.
+        let nowhere = FakeTools::new();
+        let report = run_restore(job(FirebirdRestoreOptions::default(), ToolPaths::default()), &nowhere.locator(), &state, &cancel, &|| {});
+        assert!(matches!(&report.outcome, Outcome::Failed(message) if message.contains("gbak was not found") && message.contains("Firebird client tools") && message.contains("Settings")), "{report:?}");
+        assert!(report.command.is_none());
     }
 }

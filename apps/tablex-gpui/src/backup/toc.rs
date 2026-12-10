@@ -1,4 +1,4 @@
-//! A backup chosen to restore: which kind it is (a `pg_dump` archive, a `mongodump` archive or folder), and the table of contents of
+//! A backup chosen to restore: which kind it is (a `pg_dump` archive, a `mongodump` archive or folder, a `gbak` file), and the table of contents of
 //! a `pg_dump` archive as `pg_restore --list` prints it, so the user can choose what is restored (`pg_restore --use-list`).
 
 use std::collections::HashSet;
@@ -22,6 +22,8 @@ pub enum ArchiveKind {
     MongoGzipArchive,
     /// `mongodump --out`: a folder of `<database>/<collection>.bson`.
     MongoDirectory,
+    /// `gbak -b`: Firebird's backup file (`.fbk`).
+    Firebird,
 }
 
 impl ArchiveKind {
@@ -34,6 +36,7 @@ impl ArchiveKind {
             Self::MongoArchive => "mongodump archive",
             Self::MongoGzipArchive => "mongodump archive (gzip)",
             Self::MongoDirectory => "mongodump folder",
+            Self::Firebird => "gbak backup",
         }
     }
 
@@ -46,7 +49,15 @@ impl ArchiveKind {
     pub fn is_mongo(self) -> bool {
         matches!(self, Self::MongoArchive | Self::MongoGzipArchive | Self::MongoDirectory)
     }
+
+    /// For `gbak`.
+    pub fn is_firebird(self) -> bool {
+        self == Self::Firebird
+    }
 }
+
+/// The first bytes of a `gbak` backup file (the same on Firebird 3, 4 and 5: the fourth says which backup format).
+const GBAK_MAGIC: [u8; 3] = [0x00, 0x02, 0x04];
 
 /// The first bytes of a `mongodump --archive`: the magic number `0x8199e26d`, which the tool writes little-endian (the other order is
 /// accepted too).
@@ -88,6 +99,8 @@ pub fn detect_archive(path: &Path) -> std::io::Result<ArchiveKind> {
         ArchiveKind::MongoGzipArchive
     } else if head.get(257..262) == Some(b"ustar".as_slice()) {
         ArchiveKind::Tar
+    } else if head.starts_with(&GBAK_MAGIC) || path.extension().is_some_and(|extension| extension.eq_ignore_ascii_case("fbk")) {
+        ArchiveKind::Firebird
     } else {
         ArchiveKind::Plain
     })
@@ -316,6 +329,23 @@ mod tests {
             [ArchiveKind::Custom, ArchiveKind::Tar, ArchiveKind::Plain, ArchiveKind::Directory]
         );
         assert!(detect_archive(&dir.path().join("absent")).is_err());
+    }
+
+    #[test]
+    fn a_gbak_backup_is_told_by_its_first_bytes_or_its_extension_and_is_not_a_script() {
+        let dir = tempfile::tempdir().unwrap();
+        // As Firebird 3 and 5 write them: the same three bytes, then the backup format.
+        let (fb3, fb5) = (dir.path().join("a.fdb.bak"), dir.path().join("b.backup"));
+        std::fs::write(&fb3, [0x00, 0x02, 0x04, 0x0a, 0, 0, 0, 4, 4, 1]).unwrap();
+        std::fs::write(&fb5, [0x00, 0x02, 0x04, 0x0b, 0, 0, 0, 4, 4, 1]).unwrap();
+        let named = dir.path().join("ledger.FBK");
+        std::fs::write(&named, b"anything").unwrap();
+        let script = dir.path().join("a.sql");
+        std::fs::write(&script, "CREATE TABLE t (a INTEGER);\n").unwrap();
+        let kinds = [&fb3, &fb5, &named, &script].map(|path| detect_archive(path).unwrap());
+        assert_eq!(kinds, [ArchiveKind::Firebird, ArchiveKind::Firebird, ArchiveKind::Firebird, ArchiveKind::Plain]);
+        assert!(kinds[0].is_firebird() && !kinds[0].is_postgres() && !kinds[0].is_mongo());
+        assert_eq!(kinds[0].label(), "gbak backup");
     }
 
     #[test]

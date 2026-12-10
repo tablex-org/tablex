@@ -1148,6 +1148,13 @@ fn build_registry() -> Vec<SettingDescriptor> {
             |s, v| s.query.mongorestore_path = v,
             d,
         ),
+        text(
+            place!("query.gbak_path", Query, "Backup tools", "gbak", "The gbak program (Firebird's backup and restore tool) to back up and restore Firebird with. Empty looks for it on your PATH and in the usual install folders."),
+            1024,
+            |s| &s.query.gbak_path,
+            |s, v| s.query.gbak_path = v,
+            d,
+        ),
         // ---- Navigation --------------------------------------------------------
         choice::<ConnectionSort>(
             place!("navigation.connection_sort", Navigation, "Sidebar", "Sort connections", "Order of connections in the sidebar."),

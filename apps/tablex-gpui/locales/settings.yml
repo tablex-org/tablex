@@ -1348,6 +1348,15 @@ settings:
           en: The mongorestore program to restore MongoDB backups with. Empty looks for it like mongodump.
           vi: Chương trình mongorestore dùng để khôi phục bản sao lưu MongoDB. Để trống thì tìm giống như mongodump.
           zh-CN: 用于恢复 MongoDB 备份的 mongorestore 程序。留空则像 mongodump 一样查找。
+      gbak_path:
+        title:
+          en: gbak
+          vi: gbak
+          zh-CN: gbak
+        description:
+          en: The gbak program (Firebird's backup and restore tool) to back up and restore Firebird with. Empty looks for it on your PATH and in the usual install folders.
+          vi: Chương trình gbak (công cụ sao lưu và khôi phục của Firebird) dùng để sao lưu và khôi phục Firebird. Để trống thì tìm trong PATH và các thư mục cài đặt thường dùng.
+          zh-CN: 用于备份和恢复 Firebird 的 gbak 程序（Firebird 的备份与恢复工具）。留空则在 PATH 和常见安装文件夹中查找。
     navigation:
       connection_sort:
         title:

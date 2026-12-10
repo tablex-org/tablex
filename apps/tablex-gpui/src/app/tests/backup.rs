@@ -51,6 +51,23 @@ impl BrTools {
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
     }
 
+    /// A fake `gbak`: `-z` prints its version (it has no `--version`); otherwise it records its arguments and the account it was given
+    /// in its environment, then runs `body` with `$out` the last argument (the backup file a backup writes).
+    fn install_gbak(&self, body: &str) {
+        use std::os::unix::fs::PermissionsExt as _;
+        let script = format!(
+            "#!/bin/sh\ncase \"$1\" in -z) echo 'gbak:gbak version LI-V5.0.4.1812 Firebird 5.0'; exit 1;; esac\n\
+             root=\"$(dirname \"$0\")/..\"\nout=''; for a in \"$@\"; do out=\"$a\"; done\n\
+             {{ echo \"ARGS=$*\"; echo \"ISC_USER=$ISC_USER\"; echo \"ISC_PASSWORD=$ISC_PASSWORD\"; }} > \"$root/record\"\n\
+             echo $$ > \"$root/pid\"\n\
+             wait_for_go() {{ n=0; while [ ! -f \"$root/go\" ]; do [ -d \"$root\" ] || exit 1; n=$((n+1)); [ $n -gt 1200 ] && exit 1; sleep 0.05; done; }}\n\
+             {body}\n"
+        );
+        let path = self.path("gbak");
+        std::fs::write(&path, script).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+
     fn record(&self) -> String {
         std::fs::read_to_string(self.dir.path().join("record")).unwrap_or_default()
     }
@@ -154,7 +171,7 @@ fn br_next(visual: &mut gpui::VisualTestContext) {
 
 /// Runs the wizard to the end: Run, then (the fake tool waits for it) let it go and wait for the report.
 fn br_finish(app: &gpui::Entity<AppRoot>, visual: &mut gpui::VisualTestContext, tools: &BrTools) -> crate::backup::job::Report {
-    br_wait(app, visual, "the tool to be found", |snapshot| snapshot.tool.starts_with("pg_dump") || snapshot.tool.starts_with("pg_restore") || snapshot.tool.starts_with("mysqldump") || snapshot.tool.starts_with("mongodump"));
+    br_wait(app, visual, "the tool to be found", |snapshot| snapshot.tool.starts_with("pg_dump") || snapshot.tool.starts_with("pg_restore") || snapshot.tool.starts_with("mysqldump") || snapshot.tool.starts_with("mongodump") || snapshot.tool.starts_with("gbak"));
     br_click(visual, "backup-start");
     br_wait(app, visual, "the tool to run", |snapshot| snapshot.running || snapshot.report.is_some());
     tools.go();
@@ -544,6 +561,166 @@ fn a_mysql_backup_runs_mysqldump_with_the_option_file_first_and_the_password_onl
     }
     let defaults = record.lines().find_map(|line| line.strip_prefix("DEFAULTS=")).unwrap();
     assert!(!std::path::Path::new(defaults).exists(), "the option file is gone after the run");
+}
+
+// ---- Firebird -------------------------------------------------------------------------------------------------------------
+
+/// A Firebird connection (its password only in the open session's address) with a fake `gbak` set in the settings.
+fn br_add_firebird(app: &gpui::Entity<AppRoot>, visual: &mut gpui::VisualTestContext, tools: &BrTools) -> String {
+    let id = uuid::Uuid::new_v4();
+    let key = id.to_string();
+    let key_for_app = key.clone();
+    app.update(visual, |this, cx| {
+        this.saved_connections.push(SavedConnection { id, name: "Firebird fixture".into(), uri: "firebird://SYSDBA@127.0.0.1:3050//data/ledger.fdb?role=AUDIT".into(), kind: ConnectionKind::Firebird, save_password: false, is_pinned: false, disabled: false, ssh_tunnel: false, preset: None });
+        this.driver_runtime.session_uris.insert(key_for_app, engine_connect::records::RuntimeUri::new(format!("firebird://SYSDBA:{BR_PASSWORD}@127.0.0.1:3050//data/ledger.fdb?role=AUDIT")));
+        let mut settings = (**this.settings).clone();
+        settings.query.gbak_path = tools.path("gbak").display().to_string();
+        *this.settings = std::sync::Arc::new(settings);
+        cx.notify();
+    });
+    settle(visual);
+    key
+}
+
+#[gpui::test]
+fn a_firebird_backup_runs_gbak_with_the_password_in_its_environment_and_never_in_its_arguments(cx: &mut TestAppContext) {
+    let (app, visual, tools) = br_pg(cx);
+    tools.install_gbak("echo 'gbak:writing domains'\nwait_for_go\nprintf 'fbk' > \"$out\"\nexit 0");
+    let key = br_add_firebird(&app, visual, &tools);
+    let out = tempfile::tempdir().unwrap();
+    let output = out.path().join("ledger.fbk");
+    br_open_namespace(&app, visual, BrMode::Backup, &key, "ledger.fdb");
+    let snapshot = br_snapshot(&app, visual);
+    assert_eq!((snapshot.target.connection.as_str(), snapshot.target.database.as_str()), (key.as_str(), "ledger.fdb"));
+    assert!(snapshot.connections.iter().any(|name| name == "Firebird fixture"), "{:?}", snapshot.connections);
+    // The whole database only; the one option gbak has that the wizard has an equivalent for.
+    assert!(visual.debug_bounds("backup-scope").is_some());
+    br_next(visual);
+    assert!(visual.debug_bounds("backup-flag-no-data").is_some() && visual.debug_bounds("backup-choose-output").is_some());
+    for gone in ["backup-format", "backup-content", "backup-jobs", "backup-flag-routines", "backup-flag-single-transaction", "backup-flag-restore-clean", "backup-toc"] {
+        assert!(visual.debug_bounds(gone).is_none(), "{gone} is not for gbak");
+    }
+    br_click(visual, "backup-flag-no-data");
+    br_click(visual, "backup-choose-output");
+    let chosen = output.clone();
+    visual.simulate_new_path_selection(move |_| Some(chosen.clone()));
+    settle(visual);
+    br_wait(&app, visual, "the output to be chosen", |snapshot| snapshot.output.is_some());
+    br_next(visual);
+    let report = br_finish(&app, visual, &tools);
+    assert_eq!(report.outcome, BrOutcome::Completed, "{report:?}");
+    assert_eq!(std::fs::read_to_string(&output).unwrap(), "fbk");
+    assert!(report.tool.as_deref().is_some_and(|tool| tool.starts_with("gbak 5.0.4")), "{report:?}");
+    let record = tools.record();
+    let args = record.lines().next().unwrap();
+    // The path of the connection, not the label of the database in the navigator.
+    assert!(args.starts_with("ARGS=-b -v -m -role AUDIT 127.0.0.1/3050:/data/ledger.fdb "), "{args}");
+    assert!(!args.contains(BR_PASSWORD) && !report.command.as_deref().unwrap_or_default().contains(BR_PASSWORD), "{args}");
+    assert!(record.contains("ISC_USER=SYSDBA") && record.contains(&format!("ISC_PASSWORD={BR_PASSWORD}")), "{record}");
+    assert_eq!(std::fs::read_dir(out.path()).unwrap().count(), 1, "no half file beside the backup");
+}
+
+#[gpui::test]
+fn a_firebird_restore_asks_where_to_make_the_database_and_runs_gbak_create_or_replace(cx: &mut TestAppContext) {
+    let (app, visual, tools) = br_pg(cx);
+    tools.install_gbak("echo 'gbak:finishing, closing, and going home'\nwait_for_go\nexit 0");
+    let key = br_add_firebird(&app, visual, &tools);
+    let dir = tempfile::tempdir().unwrap();
+    let archive = dir.path().join("ledger.fbk");
+    std::fs::write(&archive, [0x00, 0x02, 0x04, 0x0b, 0, 0, 0, 4]).unwrap();
+    let target = crate::app::data_transfer::Namespace { connection: key.clone(), database: "ledger.fdb".into(), schema: String::new() };
+    let init = crate::app::backup::BackupInit { mode: BrMode::Restore, target, tables: Vec::new(), archive: Some(archive.clone()) };
+    visual.update(|window, cx| app.update(cx, |this, cx| this.open_backup(init, window, cx)));
+    settle(visual);
+    br_wait(&app, visual, "the backup to be read", |snapshot| snapshot.archive.as_ref().is_some_and(|(_, state)| state == "gbak backup"));
+    // A file only (a gbak backup is one file), and no note about scripts or other servers.
+    assert!(visual.debug_bounds("backup-choose-file").is_some() && visual.debug_bounds("backup-archive-note").is_some());
+    for gone in ["backup-choose-folder", "backup-script-note", "backup-wrong-server", "backup-not-firebird"] {
+        assert!(visual.debug_bounds(gone).is_none(), "{gone}");
+    }
+    br_next(visual);
+    assert!(visual.debug_bounds("backup-flag-restore-clean").is_some() && visual.debug_bounds("backup-restore-to").is_some());
+    for gone in ["backup-flag-restore-no-owner", "backup-flag-restore-single-transaction", "backup-jobs", "backup-toc", "backup-list"] {
+        assert!(visual.debug_bounds(gone).is_none(), "{gone} is not for gbak");
+    }
+    oa_type(visual, "backup-restore-to", "/data/ledger_copy.fdb");
+    br_next(visual);
+    let report = br_finish(&app, visual, &tools);
+    assert_eq!((report.operation, report.outcome.clone()), (BrOperation::Restore, BrOutcome::Completed), "{report:?}");
+    let record = tools.record();
+    assert_eq!(record.lines().next().unwrap(), format!("ARGS=-c -v -role AUDIT {} 127.0.0.1/3050:/data/ledger_copy.fdb", archive.display()), "{record}");
+    assert!(record.contains(&format!("ISC_PASSWORD={BR_PASSWORD}")));
+}
+
+#[gpui::test]
+fn a_firebird_restore_replaces_the_connections_own_database_only_when_asked(cx: &mut TestAppContext) {
+    let (app, visual, tools) = br_pg(cx);
+    tools.install_gbak("echo 'gbak:finishing, closing, and going home'\nwait_for_go\nexit 0");
+    let key = br_add_firebird(&app, visual, &tools);
+    let dir = tempfile::tempdir().unwrap();
+    let archive = dir.path().join("ledger.fbk");
+    std::fs::write(&archive, [0x00, 0x02, 0x04, 0x0b, 0, 0, 0, 4]).unwrap();
+    let target = crate::app::data_transfer::Namespace { connection: key.clone(), database: "ledger.fdb".into(), schema: String::new() };
+    let init = crate::app::backup::BackupInit { mode: BrMode::Restore, target, tables: Vec::new(), archive: Some(archive.clone()) };
+    visual.update(|window, cx| app.update(cx, |this, cx| this.open_backup(init, window, cx)));
+    settle(visual);
+    br_wait(&app, visual, "the backup to be read", |snapshot| snapshot.archive.as_ref().is_some_and(|(_, state)| state == "gbak backup"));
+    br_next(visual);
+    br_click(visual, "backup-flag-restore-clean");
+    br_next(visual);
+    let report = br_finish(&app, visual, &tools);
+    assert_eq!(report.outcome, BrOutcome::Completed, "{report:?}");
+    let record = tools.record();
+    assert_eq!(record.lines().next().unwrap(), format!("ARGS=-rep -v -role AUDIT {} 127.0.0.1/3050:/data/ledger.fdb", archive.display()), "{record}");
+}
+
+#[gpui::test]
+fn a_backup_of_another_server_or_a_script_is_not_restored_into_firebird_and_a_missing_gbak_is_told(cx: &mut TestAppContext) {
+    let (app, visual, tools) = br_pg(cx);
+    let key = br_add_firebird(&app, visual, &tools);
+    let dir = tempfile::tempdir().unwrap();
+    let dump = dir.path().join("warehouse.dump");
+    std::fs::write(&dump, b"PGDMP\x01\x0e").unwrap();
+    let script = dir.path().join("ledger.sql");
+    std::fs::write(&script, "CREATE TABLE t (a INTEGER);\n").unwrap();
+    let open = |archive: &std::path::Path, app: &gpui::Entity<AppRoot>, visual: &mut gpui::VisualTestContext| {
+        let target = crate::app::data_transfer::Namespace { connection: key.clone(), database: "ledger.fdb".into(), schema: String::new() };
+        let init = crate::app::backup::BackupInit { mode: BrMode::Restore, target, tables: Vec::new(), archive: Some(archive.to_path_buf()) };
+        visual.update(|window, cx| app.update(cx, |this, cx| this.open_backup(init, window, cx)));
+        settle(visual);
+    };
+    open(&dump, &app, visual);
+    br_wait(&app, visual, "the file to be read", |snapshot| snapshot.archive.as_ref().is_some_and(|(_, state)| state == "custom archive"));
+    assert!(visual.debug_bounds("backup-wrong-server").is_some());
+    br_click(visual, "backup-next");
+    assert_eq!(br_snapshot(&app, visual).step, "source", "Next stays off");
+    let tab = br_tab(&app, visual);
+    app.update(visual, |this, cx| this.close_tabs_now(&[tab], None, cx));
+    settle(visual);
+    open(&script, &app, visual);
+    br_wait(&app, visual, "the file to be read", |snapshot| snapshot.archive.as_ref().is_some_and(|(_, state)| state == "SQL script"));
+    assert!(visual.debug_bounds("backup-not-firebird").is_some() && visual.debug_bounds("backup-script-note").is_none() && visual.debug_bounds("backup-open-script").is_none());
+    // No gbak where Settings points: the Run step says so.
+    app.update(visual, |this, cx| {
+        let mut settings = (**this.settings).clone();
+        settings.query.gbak_path = tools.path("absent").display().to_string();
+        *this.settings = std::sync::Arc::new(settings);
+        cx.notify();
+    });
+    let tab = br_tab(&app, visual);
+    app.update(visual, |this, cx| this.close_tabs_now(&[tab], None, cx));
+    settle(visual);
+    br_open_namespace(&app, visual, BrMode::Backup, &key, "ledger.fdb");
+    br_next(visual);
+    br_click(visual, "backup-choose-output");
+    let chosen = dir.path().join("x.fbk");
+    visual.simulate_new_path_selection(move |_| Some(chosen.clone()));
+    settle(visual);
+    br_wait(&app, visual, "the output to be chosen", |snapshot| snapshot.output.is_some());
+    br_next(visual);
+    br_wait(&app, visual, "the tool search", |snapshot| snapshot.tool.contains("gbak"));
+    let tool = br_snapshot(&app, visual).tool;
+    assert!(tool.contains("set in Settings") && tool.contains("cannot be used"), "{tool}");
 }
 
 // ---- gates ----------------------------------------------------------------------------------------------------------------

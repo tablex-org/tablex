@@ -42,7 +42,10 @@ pub(super) enum Scope {
 impl Scope {
     /// The choices of a `kind` server, in the order of the select.
     pub(super) fn choices(kind: ConnectionKind) -> &'static [Self] {
-        if kind == ConnectionKind::Postgres {
+        // `gbak` backs up a database as a whole.
+        if kind == ConnectionKind::Firebird {
+            &[Self::Whole]
+        } else if kind == ConnectionKind::Postgres {
             &[Self::Whole, Self::Schemas, Self::Tables]
         } else {
             &[Self::Whole, Self::Tables]

@@ -3,7 +3,8 @@
 //! Every value that comes from the user or the server is its own argument (never pasted into a shell
 //! line), and written as `--name=value` so a name that starts with `-` cannot become an option. A
 //! command line holds no secret: the password is in a private file the environment (PostgreSQL), the
-//! first argument (MySQL, MariaDB) or `--config` (MongoDB) points to.
+//! first argument (MySQL, MariaDB) or `--config` (MongoDB) points to, or in the environment of the one process
+//! (Firebird's `ISC_PASSWORD`, which `gbak` reads and has no file for).
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -26,6 +27,8 @@ pub enum OptionsError {
     /// `mongodump` takes a filter for one collection only.
     QueryNeedsOneCollection,
     QueryNotJson,
+    /// `gbak` cannot be pointed at this server or database, for the reason it says.
+    Firebird(&'static str),
 }
 
 impl std::fmt::Display for OptionsError {
@@ -40,6 +43,7 @@ impl std::fmt::Display for OptionsError {
             Self::NothingSelected => f.write_str("Select at least one schema, table or collection, or back up the whole database."),
             Self::QueryNeedsOneCollection => f.write_str("A filter applies to one collection: select exactly one, or clear the filter."),
             Self::QueryNotJson => f.write_str("The filter must be a JSON object in Extended JSON, like {\"status\": \"active\"}."),
+            Self::Firebird(reason) => f.write_str(reason),
         }
     }
 }
@@ -610,6 +614,84 @@ pub fn mongo_restore(tool: &Found, config: &Path, options: &MongoRestoreOptions,
     Invocation { program: tool.path.clone(), args, env: Vec::new(), env_remove: &[] }
 }
 
+// ---- gbak ---------------------------------------------------------------------------------------------------
+
+/// Firebird variables that would change as whom `gbak` connects.
+const FIREBIRD_ENV_REMOVE: &[&str] = &["ISC_USER", "ISC_PASSWORD", "ISC_PATH"];
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct FirebirdBackupOptions {
+    /// The structure only, no rows (`-metadata`).
+    pub metadata_only: bool,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct FirebirdRestoreOptions {
+    /// Replace the database when there is one (`-replace`); else it is created (`-create`) and an existing one is refused.
+    pub replace: bool,
+    /// Where on the server the database is made, a path or an alias; none: the connection's own database.
+    pub into: Option<String>,
+}
+
+/// The value of `name` in a URI's query, as `gbak` is given it.
+fn query_value(query: &str, name: &str) -> Option<String> {
+    url::form_urlencoded::parse(query.as_bytes()).find(|(key, _)| key.eq_ignore_ascii_case(name)).map(|(_, value)| value.into_owned()).filter(|value| !value.is_empty())
+}
+
+/// `host/port:path`, the way `gbak` names a database on a server. `database` is a path on the server or an alias.
+pub fn gbak_database(endpoint: &Endpoint, database: &str) -> Result<String, OptionsError> {
+    if endpoint.host.is_empty() {
+        return Err(OptionsError::Firebird("gbak needs the server's host: the connection names none."));
+    }
+    if endpoint.host.contains(':') {
+        return Err(OptionsError::Firebird("gbak is given a server by name: an IPv6 address cannot be used here. Use the host's name in the connection."));
+    }
+    if database.is_empty() || database.chars().any(char::is_control) {
+        return Err(OptionsError::Firebird("The database is a path on the server or an alias, with no control characters."));
+    }
+    Ok(match endpoint.port {
+        Some(port) => format!("{}/{port}:{database}", endpoint.host),
+        None => format!("{}:{database}", endpoint.host),
+    })
+}
+
+/// The account and the role, which `gbak` reads from the environment and an option (never the command line's text for a password).
+fn gbak_login(endpoint: &Endpoint, args: &mut Vec<OsString>, env: &mut Vec<(&'static str, OsString)>) {
+    if let Some(user) = &endpoint.user {
+        env.push(("ISC_USER", user.into()));
+    }
+    if let Some(password) = endpoint.password_text() {
+        env.push(("ISC_PASSWORD", password.into()));
+    }
+    if let Some(role) = query_value(&endpoint.query, "role") {
+        args.extend(["-role".into(), role.into()]);
+    }
+}
+
+/// `gbak -b` of `endpoint`'s database into `output`, a file on this computer (a backup without `-se` is written by the client).
+pub fn gbak_backup(tool: &Found, endpoint: &Endpoint, options: &FirebirdBackupOptions, output: &Path) -> Result<Invocation, OptionsError> {
+    let (mut args, mut env) = (vec!["-b".into(), "-v".into()], Vec::new());
+    if options.metadata_only {
+        args.push("-m".into());
+    }
+    gbak_login(endpoint, &mut args, &mut env);
+    args.push(gbak_database(endpoint, &endpoint.database)?.into());
+    args.push(output.into());
+    Ok(Invocation { program: tool.path.clone(), args, env, env_remove: FIREBIRD_ENV_REMOVE })
+}
+
+/// `gbak -c` (or `-rep`) of the backup file `archive` into the database `options.into` names, else `endpoint`'s own.
+pub fn gbak_restore(tool: &Found, endpoint: &Endpoint, options: &FirebirdRestoreOptions, archive: &Path) -> Result<Invocation, OptionsError> {
+    let (mut args, mut env) = (vec![if options.replace { "-rep" } else { "-c" }.into(), "-v".into()], Vec::new());
+    gbak_login(endpoint, &mut args, &mut env);
+    let database = options.into.as_deref().map(str::trim).filter(|path| !path.is_empty()).unwrap_or(&endpoint.database);
+    args.push(archive.into());
+    args.push(gbak_database(endpoint, database)?.into());
+    Ok(Invocation { program: tool.path.clone(), args, env, env_remove: FIREBIRD_ENV_REMOVE })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -669,6 +751,55 @@ mod tests {
         assert_eq!(env(&invocation, "PGHOSTADDR").as_deref(), Some("127.0.0.1"));
         assert_eq!((env(&invocation, "PGSSLROOTCERT").as_deref(), env(&invocation, "PGSSLCERT").as_deref(), env(&invocation, "PGSSLKEY").as_deref()), (Some("/ca.pem"), Some("/c.pem"), Some("/k.pem")));
         assert!(invocation.env_remove.contains(&"PGPASSWORD"), "a PGPASSWORD of the user's shell must not win over the connection's");
+    }
+
+    fn firebird_endpoint(uri: &str) -> Endpoint {
+        Endpoint::parse(ConnectionKind::Firebird, uri).unwrap()
+    }
+
+    #[test]
+    fn gbak_gets_the_server_and_database_the_file_and_the_account_in_the_environment() {
+        let tool = found(Tool::Gbak, Family::Firebird, 5);
+        let endpoint = firebird_endpoint("firebird://SYSDBA:hunter2-pass@db.example.com:3051//var/lib/firebird/data/ledger.fdb?role=AUDIT&wire_crypt=required");
+        let backup = gbak_backup(&tool, &endpoint, &FirebirdBackupOptions::default(), Path::new("/out/ledger.fbk")).unwrap();
+        assert_eq!(text(&backup), ["-b", "-v", "-role", "AUDIT", "db.example.com/3051:/var/lib/firebird/data/ledger.fdb", "/out/ledger.fbk"]);
+        assert_eq!((env(&backup, "ISC_USER").as_deref(), env(&backup, "ISC_PASSWORD").as_deref()), (Some("SYSDBA"), Some("hunter2-pass")));
+        // The password is in the environment of the one process and nowhere on the command line.
+        assert!(!format!("{} {:?}", backup.command_line(), backup.args).contains("hunter2"));
+        assert!(["ISC_USER", "ISC_PASSWORD"].iter().all(|name| backup.env_remove.contains(name)), "the shell's own account must not win");
+        let metadata = gbak_backup(&tool, &endpoint, &FirebirdBackupOptions { metadata_only: true }, Path::new("/out/a.fbk")).unwrap();
+        assert_eq!(&text(&metadata)[..3], ["-b", "-v", "-m"]);
+        // No port: the server's default; an alias is a name, not a path.
+        let alias = gbak_backup(&tool, &firebird_endpoint("firebird://u@h/employee"), &FirebirdBackupOptions::default(), Path::new("/o.fbk")).unwrap();
+        assert_eq!(text(&alias), ["-b", "-v", "h:employee", "/o.fbk"]);
+        assert!(alias.env.iter().all(|(name, _)| *name != "ISC_PASSWORD"), "no password, none set");
+    }
+
+    #[test]
+    fn gbak_restores_by_creating_a_database_and_replaces_one_only_when_asked() {
+        let tool = found(Tool::Gbak, Family::Firebird, 5);
+        let endpoint = firebird_endpoint("firebird://SYSDBA:hunter2-pass@h:3050//data/app.fdb");
+        let create = gbak_restore(&tool, &endpoint, &FirebirdRestoreOptions::default(), Path::new("/in/app.fbk")).unwrap();
+        assert_eq!(text(&create), ["-c", "-v", "/in/app.fbk", "h/3050:/data/app.fdb"]);
+        let replace = gbak_restore(&tool, &endpoint, &FirebirdRestoreOptions { replace: true, into: Some("  /data/copy.fdb ".into()) }, Path::new("/in/app.fbk")).unwrap();
+        assert_eq!(text(&replace), ["-rep", "-v", "/in/app.fbk", "h/3050:/data/copy.fdb"]);
+        assert_eq!(env(&replace, "ISC_PASSWORD").as_deref(), Some("hunter2-pass"));
+        assert!(!format!("{} {:?}", replace.command_line(), replace.args).contains("hunter2"));
+        // A blank target is the connection's own database.
+        assert_eq!(text(&gbak_restore(&tool, &endpoint, &FirebirdRestoreOptions { replace: false, into: Some("   ".into()) }, Path::new("/a.fbk")).unwrap())[3], "h/3050:/data/app.fdb");
+    }
+
+    #[test]
+    fn gbak_refuses_what_it_cannot_reach_before_anything_runs() {
+        let tool = found(Tool::Gbak, Family::Firebird, 5);
+        let backup = |endpoint: &Endpoint| gbak_backup(&tool, endpoint, &FirebirdBackupOptions::default(), Path::new("/o.fbk")).unwrap_err();
+        assert!(matches!(backup(&firebird_endpoint("firebird:///data/app.fdb")), OptionsError::Firebird(reason) if reason.contains("host")));
+        assert!(matches!(backup(&firebird_endpoint("firebird://u@[::1]:3050//data/app.fdb")), OptionsError::Firebird(reason) if reason.contains("IPv6")));
+        let endpoint = firebird_endpoint("firebird://u@h//data/app.fdb");
+        let restore = |into: &str| gbak_restore(&tool, &endpoint, &FirebirdRestoreOptions { replace: false, into: Some(into.into()) }, Path::new("/a.fbk"));
+        assert!(matches!(restore("/data/a\nb.fdb"), Err(OptionsError::Firebird(_))));
+        // A target that starts with a dash is still part of `host:path`, never an option.
+        assert_eq!(text(&restore("-rep").unwrap())[3], "h:-rep");
     }
 
     #[test]
