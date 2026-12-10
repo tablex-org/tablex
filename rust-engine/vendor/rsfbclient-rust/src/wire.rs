@@ -1149,7 +1149,7 @@ impl RowSink for ParsedColumnSink<'_> {
         self.push(
             var,
             sqltype,
-            SqlType::Timestamp(rsfbclient_core::date_time::decode_timestamp(ts)),
+            SqlType::Timestamp(rsfbclient_core::date_time::decode_timestamp(ts)?),
         );
         Ok(())
     }
@@ -1163,7 +1163,7 @@ impl RowSink for ParsedColumnSink<'_> {
         self.push(
             var,
             sqltype,
-            SqlType::Time(rsfbclient_core::date_time::decode_time(time)),
+            SqlType::Time(rsfbclient_core::date_time::decode_time(time)?),
         );
         Ok(())
     }
@@ -1262,7 +1262,7 @@ impl RowSink for ColumnSink<'_> {
         self.push(
             var,
             sqltype,
-            SqlType::Timestamp(rsfbclient_core::date_time::decode_timestamp(ts)),
+            SqlType::Timestamp(rsfbclient_core::date_time::decode_timestamp(ts)?),
         );
         Ok(())
     }
@@ -1276,7 +1276,7 @@ impl RowSink for ColumnSink<'_> {
         self.push(
             var,
             sqltype,
-            SqlType::Time(rsfbclient_core::date_time::decode_time(time)),
+            SqlType::Time(rsfbclient_core::date_time::decode_time(time)?),
         );
         Ok(())
     }
@@ -1345,7 +1345,7 @@ impl RowSink for RawSink<'_> {
         ts: ibase::ISC_TIMESTAMP,
     ) -> Result<(), FbError> {
         self.out.push(RawValue::Timestamp(
-            rsfbclient_core::date_time::decode_timestamp(ts),
+            rsfbclient_core::date_time::decode_timestamp(ts)?,
         ));
         Ok(())
     }
@@ -1356,7 +1356,7 @@ impl RowSink for RawSink<'_> {
     }
 
     fn time(&mut self, _var: &XSqlVar, _sqltype: u32, time: ibase::ISC_TIME) -> Result<(), FbError> {
-        self.out.push(RawValue::Time(rsfbclient_core::date_time::decode_time(time)));
+        self.out.push(RawValue::Time(rsfbclient_core::date_time::decode_time(time)?));
         Ok(())
     }
 

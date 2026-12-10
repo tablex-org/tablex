@@ -1,108 +1,64 @@
-use chrono::{Datelike, NaiveDate, NaiveDateTime, NaiveTime, Timelike};
+//! Dates and times as the server stores them.
+//!
+//! A `DATE` is a count of days since 17 November 1858 (day 0 of the Modified Julian Day numbering,
+//! which the Firebird documentation gives as the base date); a `TIME` is a count of 1/10000 of a
+//! second since midnight, so a day has 864 000 000 of them. A `TIMESTAMP` is both. A value the
+//! calendar of `chrono` cannot hold (a corrupt reply, or a date far outside the years 262 000 BC to
+//! AD 262 000) is an error, never a panic.
+
+use chrono::{Datelike, Duration, NaiveDate, NaiveDateTime, NaiveTime, Timelike};
 
 use crate::{
     error::{err_column_null, err_type_conv},
     ibase, Column, ColumnToVal, FbError, IntoParam, SqlType,
 };
 
-const FRACTION_TO_NANOS: u32 = 1e9 as u32 / ibase::ISC_TIME_SECONDS_PRECISION;
+/// Nanoseconds in one unit of a stored time.
+const NANOS_PER_UNIT: u32 = 1_000_000_000 / ibase::ISC_TIME_SECONDS_PRECISION;
+/// Units of a stored time in a day.
+const UNITS_PER_DAY: u32 = 86_400 * ibase::ISC_TIME_SECONDS_PRECISION;
 
-/// Convert a numeric day to [day, month, year]. (Ported from the firebird source)
-///
-/// Calenders are divided into 4 year cycles: 3 non-leap years, and 1 leap year.
-/// Each cycle takes 365*4 + 1 == 1461 days.
-/// There is a further cycle of 100 4 year cycles.
-/// Every 100 years, the normally expected leap year is not present. Every 400 years it is.
-/// This cycle takes 100 * 1461 - 3 == 146097 days.
-/// The origin of the constant 2400001 is unknown.
-/// The origin of the constant 1721119 is unknown.
-/// The difference between 2400001 and 1721119 is the
-/// number of days from 0/0/0000 to our base date of 11/xx/1858 (678882)
-/// The origin of the constant 153 is unknown.
-///
-/// This whole routine has problems with ndates less than -678882 (Approx 2/1/0000).
-pub fn decode_date(date: ibase::ISC_DATE) -> NaiveDate {
-    let mut nday = date;
-
-    nday += 2400001 - 1721119;
-
-    let century = (4 * nday - 1) / 146097;
-    nday = 4 * nday - 1 - 146097 * century;
-
-    let mut day = nday / 4;
-    nday = (4 * day + 3) / 1461;
-    day = 4 * day + 3 - 1461 * nday;
-    day = (day + 4) / 4;
-
-    let mut month = (5 * day - 3) / 153;
-    day = 5 * day - 3 - 153 * month;
-    day = (day + 5) / 5;
-
-    let mut year = 100 * century + nday;
-
-    if month < 10 {
-        month += 3;
-    } else {
-        month -= 9;
-        year += 1;
-    };
-
-    chrono::NaiveDate::from_ymd(year, month as u32, day as u32)
+/// The day a stored date counts from: 17 November 1858.
+fn base_date() -> NaiveDate {
+    NaiveDate::from_ymd_opt(1858, 11, 17).expect("17 November 1858 is a date")
 }
 
-/// Convert a [day, month, year] to numeric day (Ported from the firebird source)
+/// The date `date` days after (or, if negative, before) 17 November 1858.
+pub fn decode_date(date: ibase::ISC_DATE) -> Result<NaiveDate, FbError> {
+    base_date()
+        .checked_add_signed(Duration::days(i64::from(date)))
+        .ok_or_else(|| FbError::Other(format!("the date {date} days from 1858-11-17 is out of range")))
+}
+
+/// The stored form of a date: the days from 17 November 1858 to it.
 pub fn encode_date(date: NaiveDate) -> ibase::ISC_DATE {
-    let day = date.day() as i64;
-    let mut month = date.month() as i64;
-    let mut year = date.year() as i64;
+    date.signed_duration_since(base_date()).num_days() as ibase::ISC_DATE
+}
 
-    if month > 2 {
-        month -= 3;
-    } else {
-        month += 9;
-        year -= 1;
+/// The time of day of a stored time.
+pub fn decode_time(time: ibase::ISC_TIME) -> Result<NaiveTime, FbError> {
+    if time >= UNITS_PER_DAY {
+        return Err(FbError::Other(format!("the time {time} is past the end of a day")));
     }
-
-    let c = year / 100;
-    let ya = year - 100 * c;
-
-    ((146097 * c) as i64 / 4 + (1461 * ya) / 4 + (153 * month + 2) / 5 + day + 1721119 - 2400001)
-        as ibase::ISC_DATE
+    let seconds = time / ibase::ISC_TIME_SECONDS_PRECISION;
+    let units = time % ibase::ISC_TIME_SECONDS_PRECISION;
+    NaiveTime::from_num_seconds_from_midnight_opt(seconds, units * NANOS_PER_UNIT)
+        .ok_or_else(|| FbError::Other(format!("the time {time} is not a time of day")))
 }
 
-/// Convert a numeric time to [hours, minutes, seconds] (Ported from the firebird source)
-pub fn decode_time(time: ibase::ISC_TIME) -> NaiveTime {
-    let mut ntime = time;
-
-    let hours = ntime / (3600 * ibase::ISC_TIME_SECONDS_PRECISION);
-    ntime %= 3600 * ibase::ISC_TIME_SECONDS_PRECISION;
-
-    let minutes = ntime / (60 * ibase::ISC_TIME_SECONDS_PRECISION);
-    ntime %= 60 * ibase::ISC_TIME_SECONDS_PRECISION;
-
-    let seconds = ntime / ibase::ISC_TIME_SECONDS_PRECISION;
-
-    let fraction = ntime % ibase::ISC_TIME_SECONDS_PRECISION;
-
-    chrono::NaiveTime::from_hms_nano(hours, minutes, seconds, fraction * FRACTION_TO_NANOS)
-}
-
-/// Convert a [hours, minutes, seconds] to a numeric time (Ported from the firebird source)
+/// The stored form of a time of day; a finer fraction than 1/10000 s is cut off.
 pub fn encode_time(time: chrono::NaiveTime) -> ibase::ISC_TIME {
-    let hours = time.hour();
-    let minutes = time.minute();
-    let seconds = time.second();
-    let fraction = time.nanosecond() / FRACTION_TO_NANOS;
-
-    ((hours * 60 + minutes) * 60 + seconds) * ibase::ISC_TIME_SECONDS_PRECISION + fraction
+    // A leap second carries a nanosecond field of a billion or more: it is the last unit of its second.
+    let nanos = time.nanosecond().min(999_999_999);
+    time.num_seconds_from_midnight() * ibase::ISC_TIME_SECONDS_PRECISION + nanos / NANOS_PER_UNIT
 }
 
-/// Convert a numeric timestamp to a DateTime
-pub fn decode_timestamp(ts: ibase::ISC_TIMESTAMP) -> NaiveDateTime {
-    decode_date(ts.timestamp_date).and_time(decode_time(ts.timestamp_time))
+/// The date and time of a stored timestamp.
+pub fn decode_timestamp(ts: ibase::ISC_TIMESTAMP) -> Result<NaiveDateTime, FbError> {
+    Ok(decode_date(ts.timestamp_date)?.and_time(decode_time(ts.timestamp_time)?))
 }
 
-/// Convert a DateTime to a numeric timestamp
+/// The stored form of a date and time.
 pub fn encode_timestamp(dt: NaiveDateTime) -> ibase::ISC_TIMESTAMP {
     ibase::ISC_TIMESTAMP {
         timestamp_date: encode_date(dt.date()),
@@ -119,14 +75,14 @@ impl IntoParam for NaiveDateTime {
 impl IntoParam for NaiveDate {
     fn into_param(self) -> SqlType {
         // Mimics firebird conversion
-        self.and_time(NaiveTime::from_hms(0, 0, 0)).into_param()
+        self.and_time(NaiveTime::MIN).into_param()
     }
 }
 
 impl IntoParam for NaiveTime {
     fn into_param(self) -> SqlType {
         // Mimics firebird conversion
-        chrono::Utc::today().naive_utc().and_time(self).into_param()
+        chrono::Utc::now().date_naive().and_time(self).into_param()
     }
 }
 
@@ -164,5 +120,71 @@ impl ColumnToVal<chrono::NaiveDateTime> for Column {
 
             col => err_type_conv(col, "NaiveDateTime"),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn date(year: i32, month: u32, day: u32) -> NaiveDate {
+        NaiveDate::from_ymd_opt(year, month, day).unwrap()
+    }
+
+    #[test]
+    fn dates_are_days_from_17_november_1858() {
+        // The base day and its neighbours.
+        assert_eq!(encode_date(date(1858, 11, 17)), 0);
+        assert_eq!(encode_date(date(1858, 11, 18)), 1);
+        assert_eq!(encode_date(date(1858, 11, 16)), -1);
+        // Known values: the Unix epoch is day 40587 of the Modified Julian Day numbering, and
+        // 2000-01-01 is day 51544.
+        assert_eq!(encode_date(date(1970, 1, 1)), 40587);
+        assert_eq!(encode_date(date(2000, 1, 1)), 51544);
+        // The first day of the Gregorian calendar of chrono, and a leap day.
+        assert_eq!(encode_date(date(1, 1, 1)), -678_575);
+        assert_eq!(encode_date(date(2024, 2, 29)), 60369);
+        for days in [-678_575, -1, 0, 1, 40587, 51544, 60369, 2_973_483] {
+            assert_eq!(encode_date(decode_date(days).unwrap()), days);
+        }
+        assert_eq!(decode_date(2_973_483).unwrap(), date(9999, 12, 31));
+        assert_eq!(decode_date(51544).unwrap(), date(2000, 1, 1));
+    }
+
+    #[test]
+    fn a_date_the_calendar_cannot_hold_is_an_error() {
+        assert!(decode_date(i32::MAX).is_err());
+        assert!(decode_date(i32::MIN).is_err());
+    }
+
+    #[test]
+    fn times_are_ten_thousandths_of_a_second_from_midnight() {
+        let at = |h, m, s, nano| NaiveTime::from_hms_nano_opt(h, m, s, nano).unwrap();
+        assert_eq!(encode_time(at(0, 0, 0, 0)), 0);
+        assert_eq!(encode_time(at(0, 0, 1, 0)), 10_000);
+        assert_eq!(encode_time(at(23, 59, 59, 999_900_000)), 863_999_999);
+        // Finer than a unit is cut off.
+        assert_eq!(encode_time(at(0, 0, 0, 199_999)), 1);
+        assert_eq!(decode_time(863_999_999).unwrap(), at(23, 59, 59, 999_900_000));
+        assert_eq!(decode_time(123_456_789).unwrap(), at(3, 25, 45, 678_900_000));
+        // A leap second is the last unit of its second.
+        assert_eq!(encode_time(at(23, 59, 59, 1_500_000_000)), 863_999_999);
+    }
+
+    #[test]
+    fn a_time_past_the_end_of_the_day_is_an_error() {
+        assert!(decode_time(864_000_000).is_err());
+        assert!(decode_time(u32::MAX).is_err());
+        assert!(decode_timestamp(ibase::ISC_TIMESTAMP {
+            timestamp_date: i32::MAX,
+            timestamp_time: 0
+        })
+        .is_err());
+    }
+
+    #[test]
+    fn a_timestamp_round_trips() {
+        let value = date(2026, 12, 10).and_hms_nano_opt(23, 59, 59, 123_400_000).unwrap();
+        assert_eq!(decode_timestamp(encode_timestamp(value)).unwrap(), value);
     }
 }
