@@ -569,6 +569,9 @@ mod tests {
             (ExplainDialect::DuckDb, ExplainMode::Analyze, "duckdb/join_analyze.json"),
             (ExplainDialect::Oracle, ExplainMode::Estimate, "oracle/join_estimate.tsv"),
             (ExplainDialect::Db2, ExplainMode::Estimate, "db2/join_estimate.tsv"),
+            (ExplainDialect::Firebird, ExplainMode::Estimate, "firebird/join_estimate.txt"),
+            (ExplainDialect::Firebird, ExplainMode::Estimate, "firebird/subquery_estimate.txt"),
+            (ExplainDialect::Firebird, ExplainMode::Estimate, "firebird/legacy_join_estimate.txt"),
         ];
         for (dialect, mode, path) in fixtures {
             let view = fixtures::view(dialect, mode, path);

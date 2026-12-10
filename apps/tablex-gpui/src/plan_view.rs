@@ -340,6 +340,13 @@ pub(crate) mod fixtures {
                     .map(|line| line.split('\t').map(|cell| Some(cell.to_string()).filter(|cell| !cell.is_empty())).collect())
                     .collect(),
             }
+        } else if dialect == ExplainDialect::Firebird {
+            // The row of the driver's `describe_object` answer; a `legacy_*` file holds the classic text.
+            let legacy = path.rsplit('/').next().is_some_and(|name| name.starts_with("legacy_"));
+            PlanRows {
+                columns: ["legacy", "explained", "truncated"].map(String::from).to_vec(),
+                rows: vec![vec![legacy.then(|| payload.clone()), (!legacy).then(|| payload.clone()), Some("false".to_string())]],
+            }
         } else if dialect == ExplainDialect::Oracle {
             PlanRows {
                 columns: [

@@ -67,8 +67,7 @@ pub(super) fn explain_dialect(kind: ConnectionKind) -> Option<ExplainDialect> {
         ConnectionKind::Oracle => Some(ExplainDialect::Oracle),
         // The rows of the EXPLAIN tables; where they are is found per connection (`explain_db2`).
         ConnectionKind::Db2 => Some(ExplainDialect::Db2),
-        // Firebird has no EXPLAIN statement (its plan is the driver's `describe_object`): the dialect says the editor reads its SQL,
-        // and the engine-plan builder refuses to explain it until the plan parser exists (`ExplainError::NotAvailable`).
+        // Firebird has no EXPLAIN statement: its plan is the driver's `describe_object` answer (`explain_firebird`).
         ConnectionKind::Firebird => Some(ExplainDialect::Firebird),
         // SHOWPLAN_XML is not parsed into a plan tree yet: no Explain for SQL Server.
         ConnectionKind::Mssql | ConnectionKind::Mongodb | ConnectionKind::Redis => None,
@@ -85,10 +84,9 @@ impl AppRoot {
             .and_then(|saved| explain_dialect(saved.kind))
     }
 
-    /// Whether `tab_id` offers Explain: a SQL editor on a connection whose plan is explained (Firebird's is not yet: its
-    /// dialect only says the editor reads its SQL, see [`explain_dialect`]).
+    /// Whether `tab_id` offers Explain: a SQL editor on a connection whose plan is explained.
     pub(super) fn explain_available(&self, tab_id: u64) -> bool {
-        self.explain_dialect_of(tab_id).is_some_and(|dialect| dialect != ExplainDialect::Firebird)
+        self.explain_dialect_of(tab_id).is_some()
     }
 
     /// Whether the active tab offers Explain (the palette lists the entries only then).
@@ -278,8 +276,8 @@ impl AppRoot {
                     dialect,
                     mode,
                     // Oracle's EXPLAIN PLAN writes its rows to `PLAN_TABLE` (a session-private table), and Db2's to its explain tables,
-                    // which a read-only run refuses.
-                    read_only: !matches!(dialect, ExplainDialect::Oracle | ExplainDialect::Db2)
+                    // which a read-only run refuses. Firebird's plan is no run at all.
+                    read_only: !matches!(dialect, ExplainDialect::Oracle | ExplainDialect::Db2 | ExplainDialect::Firebird)
                         && (mode == ExplainMode::Analyze || read_only),
                 },
             )),

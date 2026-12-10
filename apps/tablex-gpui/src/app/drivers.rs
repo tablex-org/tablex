@@ -708,6 +708,12 @@ impl AppRoot {
                 return;
             }
         };
+        // Firebird's plan is not a statement's result: the driver describes it (see `explain_firebird`).
+        if let RunKind::Explain(explain) = request.kind {
+            if explain.dialect == engine_plan::ExplainDialect::Firebird {
+                return self.run_firebird_plan(run, request, explain, prepared.session, reporting, cx);
+            }
+        }
         // A tab in manual commit mode (PostgreSQL, SQLite) sends a `BEGIN` before its statement. The
         // worker holds the tab's "in flight" mark until it is done, cancelled or not.
         let tx_run = self.tx_sending(&request, route, cx);

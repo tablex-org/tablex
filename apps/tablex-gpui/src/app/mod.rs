@@ -84,6 +84,7 @@ mod editor_status;
 mod error_log_view;
 mod explain;
 mod explain_db2;
+mod explain_firebird;
 mod menus;
 mod mongo_admin;
 mod multi_run;
