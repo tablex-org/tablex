@@ -1347,6 +1347,9 @@ impl SqlFixture for Db2Fixture {
 #[derive(Debug, Default, Clone, Copy)]
 pub struct FirebirdFixture;
 
+/// The table whose presence says that the database is a scratch of the fixture.
+const MARKER: &str = "CF_SCRATCH_MARKER";
+
 impl SqlFixture for FirebirdFixture {
     fn label(&self) -> &str {
         "firebird"
@@ -1381,14 +1384,22 @@ impl SqlFixture for FirebirdFixture {
     fn scratch_name(&self, unique: &str) -> String {
         format!("CF_{}", unique.to_uppercase())
     }
+    /// Creates the marker table that says "this database is a test database": `drop_scratch` removes every
+    /// user object of the database, and refuses to run where no fixture made that mark.
     fn create_scratch(&self, _scratch: &Scratch) -> Vec<String> {
-        Vec::new()
+        vec![format!(
+            "EXECUTE BLOCK AS BEGIN IF (NOT EXISTS (SELECT 1 FROM RDB$RELATIONS WHERE RDB$RELATION_NAME = '{MARKER}')) THEN \
+               EXECUTE STATEMENT 'CREATE TABLE {MARKER} (id INTEGER)'; END"
+        )]
     }
     fn drop_scratch(&self, _scratch: &Scratch) -> Vec<String> {
-        // Idempotent, and everything that is in the database: triggers, views, tables (`refs` points at `items`),
-        // then procedures.
-        vec![
-            "EXECUTE BLOCK AS DECLARE VARIABLE n VARCHAR(63); BEGIN \
+        // Everything that is in the database: triggers, views, tables (`refs` points at `items`), then
+        // procedures. Only where the fixture's marker table is: a database that was never made a scratch
+        // (a developer's own, a wrong URI) fails here, with the reason, before anything is dropped.
+        vec![format!(
+            "EXECUTE BLOCK AS DECLARE VARIABLE n VARCHAR(63); DECLARE VARIABLE refused INTEGER; BEGIN \
+               IF (NOT EXISTS (SELECT 1 FROM RDB$RELATIONS WHERE RDB$RELATION_NAME = '{MARKER}')) THEN \
+                 refused = CAST('drop_scratch refused: the database has no table {MARKER}, so it was not made a scratch by the fixture' AS INTEGER); \
                FOR SELECT TRIM(RDB$TRIGGER_NAME) FROM RDB$TRIGGERS WHERE COALESCE(RDB$SYSTEM_FLAG, 0) = 0 INTO :n DO \
                  EXECUTE STATEMENT 'DROP TRIGGER \"' || :n || '\"'; \
                FOR SELECT TRIM(RDB$RELATION_NAME) FROM RDB$RELATIONS WHERE COALESCE(RDB$SYSTEM_FLAG, 0) = 0 AND RDB$VIEW_BLR IS NOT NULL INTO :n DO \
@@ -1399,8 +1410,7 @@ impl SqlFixture for FirebirdFixture {
                FOR SELECT TRIM(RDB$PROCEDURE_NAME) FROM RDB$PROCEDURES WHERE COALESCE(RDB$SYSTEM_FLAG, 0) = 0 AND RDB$PROCEDURE_NAME NOT STARTING WITH 'CF_' INTO :n DO \
                  EXECUTE STATEMENT 'DROP PROCEDURE \"' || :n || '\"'; \
              END"
-                .into(),
-        ]
+        )]
     }
     fn create_tables(&self, _scratch: &Scratch) -> Vec<String> {
         vec![
