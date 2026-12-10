@@ -550,6 +550,8 @@ impl ConnectionFormState {
             && !socket
             && matches!(family, TlsFamily::Postgres | TlsFamily::MySql)
             && !self.ssh_tunnel_enabled()
+            // A server that has TLS only when its operator set it up (or not at all) is not asked for it.
+            && !self.preset.is_some_and(|preset| preset.has(engine_connect::preset::Quirk::NoDefaultTls))
             && new_connection::default_tls(self.kind, self.host.trim(), None).is_some()
         {
             tls.mode = TlsMode::Require;
@@ -2118,6 +2120,33 @@ mod tests {
                 other => panic!("{}: {other:?} has no TLS default", preset.id),
             }
         }
+    }
+
+    /// OceanBase, Databend and PGlite have TLS only when the operator set it up, or not at all: a new connection to a remote host does
+    /// not ask for it (a form that chose a mode keeps it). OceanBase's user is `user@tenant`, or `user@tenant#cluster` through OBProxy:
+    /// the URL spells the `@` and `#` out, and the fields read them back.
+    #[test]
+    fn a_preset_whose_server_has_no_tls_by_default_connects_to_a_remote_host_without_it() {
+        for id in ["oceanbase", "databend", "pglite"] {
+            let preset = engine_connect::preset::by_id(id).unwrap();
+            let mut form = remote(preset.kind, "db.example.com");
+            form.preset = Some(preset);
+            let uri = form.persisted_uri().unwrap();
+            assert!(!uri.contains("ssl"), "{id}: {uri}");
+            assert!(!form.tls_default_applied(), "{id}");
+            form.tls.mode = TlsMode::Require;
+            assert!(form.persisted_uri().unwrap().contains("ssl"), "{id}");
+        }
+        let mut form = remote(ConnectionKind::Mysql, "ob.example.com");
+        form.preset = engine_connect::preset::by_id("oceanbase");
+        form.port = "2883".into();
+        form.username = "app@sales#cluster1".into();
+        let uri = form.persisted_uri().unwrap();
+        assert_eq!(uri, "mysql://app%40sales%23cluster1@ob.example.com:2883/shop");
+        let mut read = ConnectionFormState::new(ConnectionKind::Mysql);
+        read.uri = uri;
+        read.parse_uri_fields();
+        assert_eq!((read.username.as_str(), read.port.as_str()), ("app@sales#cluster1", "2883"));
     }
 
     #[test]

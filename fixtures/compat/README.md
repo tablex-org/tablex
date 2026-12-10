@@ -357,6 +357,15 @@ holds five of the twelve (Redshift and QuestDB on the PostgreSQL driver, StarRoc
 Server one, ElastiCache on the Redis one with a `rediss://` address, which is how the Secure switch is saved), each as the one key
 `preset` in `network_settings_json` and the driver kind in `db_type`; `assert_connections` (`engine-connect`) reads them.
 
+### 0.1.21 adds three more presets
+
+OceanBase and Databend (MySQL driver) and PGlite (PostgreSQL driver) use the same key, with the same compatibility; the ids are
+`oceanbase`, `databend` and `pglite`. Nothing else is stored: the preset's quirks follow the id each time the connection opens. The
+three new ones (no Explain, no Backup, no TLS by default) are the app's and go to no driver; Databend also sends three quirks that
+exist already (`no-prepared-statements`, `no-dml-limit`, `no-read-only-scope`). An older tablex that finds one of the ids reads the
+connection as a plain MySQL or PostgreSQL one. `assert_presets_change_nothing_for_old_connections` loops over every preset of the
+build, so the new ids are in it; the v0.1.21 set, made at release time, may hold one.
+
 ### 0.1.16 adds the optional master password
 
 Turning it on adds one file, `master.vault`, to the app data directory (format and version in `engine_connect::vault`), moves the

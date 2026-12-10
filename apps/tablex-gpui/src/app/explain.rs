@@ -235,6 +235,17 @@ impl AppRoot {
         cx: &mut Context<Self>,
     ) -> Option<(String, ExplainRun)> {
         let dialect = self.explain_dialect_of(tab_id)?;
+        // A server whose plan is not in the kind's format (OceanBase, Databend): say so, rather than fail to read what it printed.
+        let no_plan = self
+            .workspace
+            .tab(tab_id)
+            .and_then(|tab| self.saved_connections.iter().find(|saved| saved.matches_id(&tab.connection_id)))
+            .and_then(|saved| saved.preset)
+            .filter(|preset| preset.has(engine_connect::preset::Quirk::NoExplain));
+        if let Some(preset) = no_plan {
+            self.refuse_statement(tab_id, sql, t!("explain.not_in_this_format", database = preset.label).into_owned(), cx);
+            return None;
+        }
         if mode == ExplainMode::Analyze && self.explain_driver_lacks_read_only(tab_id) {
             self.refuse_statement(tab_id, sql, ANALYZE_NEEDS_READ_ONLY_DRIVER.to_string(), cx);
             return None;

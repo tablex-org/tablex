@@ -179,7 +179,7 @@ impl PickerEntry {
     }
 }
 
-const CATALOG: [PickerEntry; 40] = [
+const CATALOG: [PickerEntry; 43] = [
     PickerEntry {
         id: "mysql",
         label: "MySQL",
@@ -235,6 +235,13 @@ const CATALOG: [PickerEntry; 40] = [
         category: PickerCategory::Relational,
         kind: Some(ConnectionKind::Mysql),
         monogram: "TI",
+    },
+    PickerEntry {
+        id: "oceanbase",
+        label: "OceanBase",
+        category: PickerCategory::Relational,
+        kind: Some(ConnectionKind::Mysql),
+        monogram: "OB",
     },
     PickerEntry {
         id: "yugabytedb",
@@ -377,6 +384,13 @@ const CATALOG: [PickerEntry; 40] = [
         monogram: "DR",
     },
     PickerEntry {
+        id: "databend",
+        label: "Databend",
+        category: PickerCategory::Analytics,
+        kind: Some(ConnectionKind::Mysql),
+        monogram: "BD",
+    },
+    PickerEntry {
         id: "materialize",
         label: "Materialize",
         category: PickerCategory::Analytics,
@@ -403,6 +417,13 @@ const CATALOG: [PickerEntry; 40] = [
         category: PickerCategory::Lightweight,
         kind: Some(ConnectionKind::Sqlite),
         monogram: "SQ",
+    },
+    PickerEntry {
+        id: "pglite",
+        label: "PGlite",
+        category: PickerCategory::Lightweight,
+        kind: Some(ConnectionKind::Postgres),
+        monogram: "PL",
     },
     PickerEntry {
         id: "mongodb",
@@ -510,6 +531,9 @@ pub(crate) fn logo_asset(id: &str) -> Option<&'static str> {
         "materialize" => Some("icons/materialize.svg"),
         "questdb" => Some("icons/questdb.svg"),
         "starrocks" => Some("icons/starrocks.svg"),
+        "oceanbase" => Some("icons/oceanbase.svg"),
+        "databend" => Some("icons/databend.svg"),
+        "pglite" => Some("icons/pglite.svg"),
         "valkey" => Some("icons/valkey.svg"),
         _ => None,
     }
@@ -548,7 +572,7 @@ mod tests {
         let labels = entries(PickerCategory::Relational)
             .map(|entry| entry.label)
             .collect::<Vec<_>>();
-        assert_eq!(labels.len(), 23);
+        assert_eq!(labels.len(), 24);
         assert_eq!(
             labels,
             vec![
@@ -560,6 +584,7 @@ mod tests {
                 "Firebird",
                 "CockroachDB",
                 "TiDB",
+                "OceanBase",
                 "YugabyteDB",
                 "IBM Db2",
                 "Informix",
@@ -596,6 +621,9 @@ mod tests {
             ("redshift", PickerCategory::Analytics),
             ("starrocks", PickerCategory::Analytics),
             ("doris", PickerCategory::Analytics),
+            ("databend", PickerCategory::Analytics),
+            ("oceanbase", PickerCategory::Relational),
+            ("pglite", PickerCategory::Lightweight),
             ("materialize", PickerCategory::Analytics),
             ("questdb", PickerCategory::TimeSeries),
             ("elasticache", PickerCategory::DocsCacheSearch),
@@ -608,6 +636,8 @@ mod tests {
         assert!(!available_entries(PickerCategory::Analytics, &no_postgres).any(|entry| entry.id == "redshift"));
         assert!(available_entries(PickerCategory::Relational, &no_postgres).any(|entry| entry.id == "planetscale"));
         assert!(available_entries(PickerCategory::Analytics, &no_postgres).any(|entry| entry.id == "starrocks"));
+        assert!(available_entries(PickerCategory::Analytics, &no_postgres).any(|entry| entry.id == "databend"));
+        assert!(!available_entries(PickerCategory::Lightweight, &no_postgres).any(|entry| entry.id == "pglite"));
     }
 
     #[test]

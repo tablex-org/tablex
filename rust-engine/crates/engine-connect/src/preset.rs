@@ -52,13 +52,22 @@ pub enum Quirk {
     /// The server has no `START TRANSACTION READ ONLY` (StarRocks, Apache Doris): the MySQL driver runs a later page of a read without the
     /// read-only scope.
     NoReadOnlyScope,
+    /// The server's plan is not the one the kind's `EXPLAIN` prints (OceanBase has its own text and JSON plan, Databend a text tree): Explain says
+    /// so instead of failing to read the plan.
+    NoExplain,
+    /// No native dump tool reads the server (PGlite: `pg_dump` needs a connection of its own, and the server takes one at a time; Databend:
+    /// `mysqldump` needs catalog tables it lacks): Backup and Restore are not offered.
+    NoBackup,
+    /// The server has TLS only when its operator set it up (self-hosted OceanBase and Databend), or not at all (PGlite): a new connection
+    /// to a remote host starts with the TLS tab on Default, not on Require.
+    NoDefaultTls,
 }
 
 impl Quirk {
     /// The id the driver is told in the connect request (`quirks`), for a quirk a driver works around.
     pub const fn driver_id(self) -> Option<&'static str> {
         match self {
-            Self::NoProcessList | Self::NoTtlIndexes | Self::NoPartitions => None,
+            Self::NoProcessList | Self::NoTtlIndexes | Self::NoPartitions | Self::NoExplain | Self::NoBackup | Self::NoDefaultTls => None,
             Self::UniqueKeyIsPrimary => Some("unique-key-is-primary"),
             Self::NoPreparedStatements => Some("no-prepared-statements"),
             Self::NoDmlLimit => Some("no-dml-limit"),
@@ -320,6 +329,36 @@ pub const PRESETS: &[Preset] = &[
         tls: true,
         quirks: &[],
     },
+    Preset {
+        id: "oceanbase",
+        label: "OceanBase",
+        kind: ConnectionKind::Mysql,
+        port: 2881,
+        user: "root@test",
+        database: "",
+        tls: false,
+        quirks: &[Quirk::NoExplain, Quirk::NoDefaultTls],
+    },
+    Preset {
+        id: "databend",
+        label: "Databend",
+        kind: ConnectionKind::Mysql,
+        port: 3307,
+        user: "root",
+        database: "",
+        tls: false,
+        quirks: &[Quirk::NoProcessList, Quirk::NoPreparedStatements, Quirk::NoDmlLimit, Quirk::NoReadOnlyScope, Quirk::NoExplain, Quirk::NoBackup, Quirk::NoDefaultTls],
+    },
+    Preset {
+        id: "pglite",
+        label: "PGlite",
+        kind: ConnectionKind::Postgres,
+        port: 5432,
+        user: "postgres",
+        database: "postgres",
+        tls: false,
+        quirks: &[Quirk::NoProcessList, Quirk::NoBackup, Quirk::NoDefaultTls],
+    },
 ];
 
 /// The connect request a driver gets: the URI, and the preset's quirks the driver works around (`quirks`). A
@@ -411,6 +450,9 @@ mod tests {
             ("singlestore", Mysql, 3306, "root", "", false),
             ("starrocks", Mysql, 9030, "root", "", false),
             ("doris", Mysql, 9030, "root", "", false),
+            ("oceanbase", Mysql, 2881, "root@test", "", false),
+            ("databend", Mysql, 3307, "root", "", false),
+            ("pglite", Postgres, 5432, "postgres", "postgres", false),
             ("planetscale", Mysql, 3306, "", "", true),
             ("azuresql", Mssql, 1433, "", "", true),
             ("elasticache", Redis, 6379, "", "", true),
@@ -425,7 +467,10 @@ mod tests {
     /// fork: no session list the Process List reads, no triggers, no generated columns, no partitioned tables. PlanetScale is a
     /// Vitess cluster behind a MySQL endpoint: it does not list or end the sessions of a connection. Materialize and QuestDB speak the
     /// PostgreSQL protocol over a partial `pg_catalog`; StarRocks and Apache Doris the MySQL one over a partial `information_schema`
-    /// and a SQL that prepares and updates less.
+    /// and a SQL that prepares and updates less. OceanBase prints its own plan, Databend a text tree: neither is read as the kind's
+    /// plan. Databend also has no `PROCESSLIST` table or status counters, takes no prepared statement and no `LIMIT` on a change, and
+    /// `mysqldump` stops on it; PGlite is a single backend that has no sessions to list and no statistics, and `pg_dump` needs a
+    /// connection of its own and a server version it knows.
     #[test]
     fn the_service_presets_turn_off_what_their_server_lacks() {
         use Quirk::*;
@@ -436,6 +481,9 @@ mod tests {
             ("questdb", &[NoProcessList, NoPartitions, NoTransactionProbe, InformationSchemaCatalog, NoSubqueryPaging]),
             ("starrocks", &[NoProcessList, NoPreparedStatements, NoDmlLimit, NoReadOnlyScope]),
             ("doris", &[NoProcessList, UniqueKeyIsPrimary, NoPreparedStatements, NoDmlLimit, NoReadOnlyScope]),
+            ("oceanbase", &[NoExplain, NoDefaultTls]),
+            ("databend", &[NoProcessList, NoPreparedStatements, NoDmlLimit, NoReadOnlyScope, NoExplain, NoBackup, NoDefaultTls]),
+            ("pglite", &[NoProcessList, NoBackup, NoDefaultTls]),
             ("neon", &[]),
             ("supabase", &[]),
             ("singlestore", &[]),
@@ -451,6 +499,10 @@ mod tests {
         assert_eq!(told("questdb"), ["no-transaction-probe", "information-schema-catalog", "no-subquery-paging"]);
         assert_eq!(told("starrocks"), ["no-prepared-statements", "no-dml-limit", "no-read-only-scope"]);
         assert_eq!(told("doris"), ["unique-key-is-primary", "no-prepared-statements", "no-dml-limit", "no-read-only-scope"]);
+        // OceanBase and PGlite are told nothing: the MySQL and the PostgreSQL driver read them as the plain kind. Databend's catalog reads
+        // and keyed changes go as text; the rest of what is off is the app's (Explain, Backup, TLS, Process List).
+        assert_eq!(told("oceanbase").len() + told("pglite").len(), 0);
+        assert_eq!(told("databend"), ["no-prepared-statements", "no-dml-limit", "no-read-only-scope"]);
         // The drivers that take a quirk are the PostgreSQL and the MySQL one; the others are told nothing.
         for preset in PRESETS.iter().filter(|preset| !matches!(preset.kind, ConnectionKind::Postgres | ConnectionKind::Mysql)) {
             assert_eq!(preset.driver_quirks().count(), 0, "{}", preset.id);

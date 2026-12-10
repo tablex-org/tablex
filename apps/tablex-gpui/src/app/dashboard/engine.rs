@@ -33,9 +33,9 @@ pub(in crate::app) enum Family {
 
 impl Family {
     /// The family of a saved connection; `None`: its server has no dashboard (a preset that is not the engine it speaks the
-    /// protocol of: CockroachDB, TiDB, FerretDB and the like, do not keep these counters).
+    /// protocol of: CockroachDB, TiDB, OceanBase, FerretDB and the like, do not keep these counters).
     pub(in crate::app) fn of(saved: &SavedConnection) -> Option<Self> {
-        if saved.has_quirk(Quirk::NoProcessList) || saved.preset.is_some_and(|preset| matches!(preset.id, "tidb" | "ferretdb")) {
+        if saved.has_quirk(Quirk::NoProcessList) || saved.preset.is_some_and(|preset| matches!(preset.id, "tidb" | "ferretdb" | "oceanbase")) {
             return None;
         }
         Self::of_kind(saved.kind)
@@ -761,7 +761,7 @@ mod tests {
         assert_eq!(Family::of(&saved(ConnectionKind::Mysql, "singlestore")), Some(Family::Mysql));
         assert_eq!(Family::of(&saved(ConnectionKind::Postgres, "redshift")), None);
         assert_eq!(Family::of(&saved(ConnectionKind::Mysql, "planetscale")), None);
-        for id in ["materialize", "questdb", "starrocks", "doris"] {
+        for id in ["materialize", "questdb", "starrocks", "doris", "oceanbase", "databend", "pglite"] {
             let kind = engine_connect::preset::by_id(id).unwrap().kind;
             assert_eq!(Family::of(&saved(kind, id)), None, "{id} keeps none of the counters of its kind");
         }

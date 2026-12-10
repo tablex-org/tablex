@@ -778,6 +778,30 @@ fn backup_and_restore_are_offered_on_sql_servers_with_native_tools_only(cx: &mut
     let _ = tools;
 }
 
+/// A database on top of a kind that no native dump tool reads (PGlite, Databend) is not offered Backup or Restore, and the gate says whose.
+#[gpui::test]
+fn a_preset_no_dump_tool_reads_is_offered_no_backup_and_the_gate_names_it(cx: &mut TestAppContext) {
+    let (app, visual, tools) = br_pg(cx);
+    let offered = |app: &gpui::Entity<AppRoot>, visual: &mut gpui::VisualTestContext| {
+        app.read_with(visual, |this, _| {
+            let table = this.object_menu_items(&oa_pg_object("orders"));
+            (this.backup_supported(crate::ui_fixture::POSTGRES_ID), table.contains(&crate::app::object_actions::ObjectMenuItem::Backup))
+        })
+    };
+    assert_eq!(offered(&app, visual), (true, true), "a plain PostgreSQL connection has it");
+    for (id, label) in [("pglite", "PGlite")] {
+        app.update(visual, |this, _| {
+            this.saved_connections.iter_mut().find(|saved| saved.matches_id(crate::ui_fixture::POSTGRES_ID)).unwrap().preset = engine_connect::preset::by_id(id);
+        });
+        assert_eq!(offered(&app, visual), (false, false), "{id}");
+        for mode in [BrMode::Backup, BrMode::Restore] {
+            let refusal = app.read_with(visual, |this, _| this.backup_gate(crate::ui_fixture::POSTGRES_ID, mode).err().map(|error| error.to_string()));
+            assert!(refusal.is_some_and(|text| text.contains(label)), "{id}");
+        }
+    }
+    let _ = tools;
+}
+
 // ---- the log and the lists stay bounded and virtualized ----------------------------------------------------------------
 
 /// A backup whose tool printed 6000 lines and waits to be let go (then prints 300 more), the log followed to its end.

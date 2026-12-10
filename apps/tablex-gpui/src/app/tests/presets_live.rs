@@ -1,5 +1,5 @@
 // Connection presets (TiDB, YugabyteDB, CockroachDB, TimescaleDB, Dolt, Valkey, Dragonfly, KeyDB, FerretDB, Materialize, QuestDB,
-// StarRocks, Apache Doris) against a live server of
+// StarRocks, Apache Doris, OceanBase, Databend, PGlite) against a live server of
 // each. They reuse the generic live helpers of the driver they ride on (navigator, edit and
 // Properties, Process List, the Redis and MongoDB tabs), with the connection marked as the preset
 // so its quirks apply. Every test is `#[ignore]`d and needs its own URI:
@@ -17,6 +17,9 @@
 //   TABLEX_TEST_QUESTDB_URI      postgresql://admin:<password>@127.0.0.1:8812/qdb
 //   TABLEX_TEST_STARROCKS_URI    mysql://root@127.0.0.1:9030/tablex
 //   TABLEX_TEST_DORIS_URI        mysql://root@127.0.0.1:9030/tablex
+//   TABLEX_TEST_OCEANBASE_URI    mysql://root%40test@127.0.0.1:2881/tablex
+//   TABLEX_TEST_DATABEND_URI     mysql://<user>:<password>@127.0.0.1:3307/tablex
+//   TABLEX_TEST_PGLITE_URI       postgresql://postgres@127.0.0.1:5432/postgres?sslmode=disable
 //
 // The databases (`tablex` on the SQL ones, `tablex_seed` with one collection on FerretDB) must exist. Run them with `--run-ignored only` and the
 // exact test names; a container per preset is all they need.
@@ -497,4 +500,71 @@ fn live_doris_sidebar_query_edit_properties_and_ddl(cx: &mut TestAppContext) {
         insert: "INSERT INTO tablex_preset_live VALUES (1, 'a'), (2, 'b'), (3, 'c')",
         editable: true,
     });
+}
+
+#[gpui::test]
+#[ignore = "needs TABLEX_TEST_OCEANBASE_URI (an OceanBase server in MySQL mode)"]
+fn live_oceanbase_sidebar_query_edit_properties_and_ddl(cx: &mut TestAppContext) {
+    live_server_smoke(cx, LiveServer {
+        id: "oceanbase",
+        target: MYSQL_TARGET,
+        env: "TABLEX_TEST_OCEANBASE_URI",
+        schema: None,
+        create: "CREATE TABLE tablex_preset_live (id int PRIMARY KEY, name varchar(30))",
+        insert: "INSERT INTO tablex_preset_live VALUES (1, 'a'), (2, 'b'), (3, 'c')",
+        editable: true,
+    });
+}
+
+#[gpui::test]
+#[ignore = "needs TABLEX_TEST_DATABEND_URI (a Databend server)"]
+fn live_databend_sidebar_query_properties_and_ddl(cx: &mut TestAppContext) {
+    // Databend has no primary keys: the grid says so and stays read-only.
+    live_server_smoke(cx, LiveServer {
+        id: "databend",
+        target: MYSQL_TARGET,
+        env: "TABLEX_TEST_DATABEND_URI",
+        schema: None,
+        create: "CREATE TABLE tablex_preset_live (id int, name varchar(30))",
+        insert: "INSERT INTO tablex_preset_live VALUES (1, 'a'), (2, 'b'), (3, 'c')",
+        editable: false,
+    });
+}
+
+#[gpui::test]
+#[ignore = "needs TABLEX_TEST_PGLITE_URI (a PGlite socket server)"]
+fn live_pglite_sidebar_query_edit_properties_and_ddl(cx: &mut TestAppContext) {
+    live_server_smoke(cx, LiveServer {
+        id: "pglite",
+        target: PG_TARGET,
+        env: "TABLEX_TEST_PGLITE_URI",
+        schema: Some("public"),
+        create: "CREATE TABLE tablex_preset_live (id integer PRIMARY KEY, name text)",
+        insert: "INSERT INTO tablex_preset_live VALUES (1, 'a'), (2, 'b'), (3, 'c')",
+        editable: true,
+    });
+}
+
+// ---- What a preset turns off, and the reason it gives (no server needed) ------------------------------------------------
+
+/// OceanBase and Databend print a plan the execution plan view cannot read: Explain is refused as the tab's inline error, naming the
+/// database, and nothing reaches the driver. Plain MySQL still hands the driver the statement.
+#[gpui::test]
+fn explain_is_refused_with_the_reason_where_the_plan_is_not_in_the_kinds_format(cx: &mut TestAppContext) {
+    let mut rig = ExplainRig::new(cx);
+    for (id, label) in [("oceanbase", "OceanBase"), ("databend", "Databend")] {
+        let tab = rig.tab(ConnectionKind::Mysql, "SELECT id FROM items");
+        rig.app.update(rig.visual, |this, _| this.saved_connections.last_mut().unwrap().preset = preset::by_id(id));
+        rig.click("explain-query");
+        settle(rig.visual);
+        match rig.status(tab) {
+            crate::query::QueryStatus::Failed(message) => assert!(message.contains(label) && message.contains("Explain is off"), "{id}: {message}"),
+            other => panic!("{id}: {other:?}"),
+        }
+        assert!(!rig.app.read_with(rig.visual, |this, _| this.query_tasks.pending_runs.contains_key(&tab)), "{id}: nothing reached a driver");
+    }
+    let tab = rig.tab(ConnectionKind::Mysql, "SELECT id FROM items");
+    rig.click("explain-query");
+    rig.wait_failed(tab);
+    assert!(rig.failed_sql(tab).is_some_and(|sql| sql.to_uppercase().starts_with("EXPLAIN")), "plain MySQL runs the EXPLAIN");
 }

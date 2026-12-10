@@ -724,3 +724,15 @@ connection_dialog:
     en: Invalid connection URI
     vi: URI kết nối không hợp lệ
     zh-CN: 连接 URI 无效
+  preset_note_oceanbase:
+    en: "OceanBase in MySQL mode. Port 2881 reaches an OBServer directly, with the user as user@tenant; through OBProxy (port 2883) the user is user@tenant#cluster. Explain and the Server Dashboard are off: OceanBase prints its own plan format and keeps few of MySQL's status counters."
+    vi: "OceanBase ở chế độ MySQL. Cổng 2881 kết nối thẳng tới OBServer, với người dùng là user@tenant; qua OBProxy (cổng 2883) người dùng là user@tenant#cluster. Kế hoạch thực thi và bảng điều khiển máy chủ bị tắt: OceanBase in kế hoạch theo định dạng riêng và chỉ có ít bộ đếm trạng thái của MySQL."
+    zh-CN: "MySQL 模式下的 OceanBase。端口 2881 直连 OBServer，用户格式为 user@tenant；经 OBProxy（端口 2883）时用户格式为 user@tenant#cluster。执行计划和服务器仪表盘已关闭：OceanBase 使用自己的计划格式，只提供少量 MySQL 的状态计数器。"
+  preset_note_databend:
+    en: "Databend through its MySQL handler (port 3307), with a user of the default login type (double_sha1_password). Tables have no primary key, so the grid is read-only: change rows in the SQL editor. The Process List, Server Dashboard, Explain and Backup are off: Databend has no PROCESSLIST table or MySQL status counters, prints its own plan format and does not work with mysqldump."
+    vi: "Databend qua trình xử lý MySQL của nó (cổng 3307), với người dùng có kiểu đăng nhập mặc định (double_sha1_password). Bảng không có khoá chính nên lưới chỉ đọc: hãy sửa dòng trong trình soạn thảo SQL. Danh sách tiến trình, bảng điều khiển máy chủ, kế hoạch thực thi và sao lưu bị tắt: Databend không có bảng PROCESSLIST hay bộ đếm trạng thái của MySQL, in kế hoạch theo định dạng riêng và không dùng được với mysqldump."
+    zh-CN: "通过 MySQL 处理程序（端口 3307）连接 Databend，用户使用默认的登录类型 (double_sha1_password)。表没有主键，因此网格为只读：请在 SQL 编辑器中修改数据行。进程列表、服务器仪表盘、执行计划和备份已关闭：Databend 没有 PROCESSLIST 表和 MySQL 状态计数器，使用自己的计划格式，也不支持 mysqldump。"
+  preset_note_pglite:
+    en: "PGlite is not a server: start a PostgreSQL socket server for it yourself, for example npx pglite-server --max-connections 4, then connect to that. It serves one connection at a time (without --max-connections a second connection is refused; with it, connections wait their turn and share one session). It has no SSL. The Process List, Server Dashboard and Backup are off: PGlite has a single session, keeps no server statistics, and pg_dump cannot connect to it."
+    vi: "PGlite không phải là máy chủ: hãy tự khởi động một socket server PostgreSQL cho nó, ví dụ npx pglite-server --max-connections 4, rồi kết nối tới đó. Nó chỉ phục vụ một kết nối mỗi lần (không có --max-connections thì kết nối thứ hai bị từ chối; có thì các kết nối chờ đến lượt và dùng chung một phiên). Nó không có SSL. Danh sách tiến trình, bảng điều khiển máy chủ và sao lưu bị tắt: PGlite chỉ có một phiên, không lưu thống kê máy chủ và pg_dump không kết nối được tới nó."
+    zh-CN: "PGlite 不是服务器：请自行为它启动 PostgreSQL socket 服务，例如 npx pglite-server --max-connections 4，然后连接该服务。它一次只处理一个连接（不加 --max-connections 时第二个连接会被拒绝；加上后连接会排队等待，并共用同一个会话）。它不支持 SSL。进程列表、服务器仪表盘和备份已关闭：PGlite 只有一个会话，不保存服务器统计信息，pg_dump 也无法连接它。"

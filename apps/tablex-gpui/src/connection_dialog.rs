@@ -1225,6 +1225,15 @@ impl ConnectionDialogInputs {
                 false,
             ),
         ));
+        if let Some(note) = self.preset.get().and_then(preset_note) {
+            body = body.child(
+                div()
+                    .debug_selector(|| "connection-config-preset-note".into())
+                    .text_size(px(12.0))
+                    .text_color(theme::text_muted())
+                    .child(note),
+            );
+        }
         body = body.child(config_row(
             t!("connection_dialog.environment"),
             "connection-config-environment",
@@ -3764,6 +3773,17 @@ pub(crate) fn kind_label(kind: ConnectionKind) -> &'static str {
 
 pub(crate) const LABEL_WIDTH: f32 = 144.0;
 
+/// What a person connecting to `preset` needs to know that the fields do not say: how its user or its server is set up, and what
+/// the app leaves off for it (see `engine_connect::preset::Quirk`) and why.
+fn preset_note(preset: &Preset) -> Option<String> {
+    Some(match preset.id {
+        "oceanbase" => t!("connection_dialog.preset_note_oceanbase").into_owned(),
+        "databend" => t!("connection_dialog.preset_note_databend").into_owned(),
+        "pglite" => t!("connection_dialog.preset_note_pglite").into_owned(),
+        _ => return None,
+    })
+}
+
 fn config_row(
     label: std::borrow::Cow<'static, str>,
     selector: &'static str,
@@ -3966,6 +3986,9 @@ mod tests {
             ("materialize", "icons/materialize.svg"),
             ("questdb", "icons/questdb.svg"),
             ("starrocks", "icons/starrocks.svg"),
+            ("oceanbase", "icons/oceanbase.svg"),
+            ("databend", "icons/databend.svg"),
+            ("pglite", "icons/pglite.svg"),
             ("valkey", "icons/valkey.svg"),
         ] {
             let entry = connection_picker_catalog::all_entries()
@@ -4146,6 +4169,7 @@ mod tests {
                 connection_picker_catalog::PickerCategory::Relational => "relational",
                 connection_picker_catalog::PickerCategory::Analytics => "analytics",
                 connection_picker_catalog::PickerCategory::TimeSeries => "time-series",
+                connection_picker_catalog::PickerCategory::Lightweight => "lightweight",
                 connection_picker_catalog::PickerCategory::DocsCacheSearch => "docs-cache-search",
                 _ => unreachable!("no service preset in this category"),
             }
@@ -4159,6 +4183,9 @@ mod tests {
             ("questdb", "8812", "admin", "qdb"),
             ("starrocks", "9030", "root", ""),
             ("doris", "9030", "root", ""),
+            ("oceanbase", "2881", "root@test", ""),
+            ("databend", "3307", "root", ""),
+            ("pglite", "5432", "postgres", "postgres"),
             ("singlestore", "3306", "root", ""),
             ("planetscale", "3306", "", ""),
             ("azuresql", "1433", "", ""),

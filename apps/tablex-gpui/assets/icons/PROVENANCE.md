@@ -27,6 +27,9 @@ geometry; there are no scripts, stylesheets, images, or remote references.
 | QuestDB | `questdb.svg` | [questdb/documentation static/favicon.svg](https://github.com/questdb/documentation/blob/5ee827a901204997c54498781655b42d20ca68c3/static/favicon.svg) | [Apache 2.0](https://github.com/questdb/documentation/blob/5ee827a901204997c54498781655b42d20ca68c3/LICENSE.txt) |
 | Valkey | `valkey.svg` | [valkey-io/valkey-io.github.io static/img/Valkey-logo.svg](https://github.com/valkey-io/valkey-io.github.io/blob/c1f6e28a000e0d68baa7624bf338662e32de61f0/static/img/Valkey-logo.svg) | [BSD 3-Clause](https://github.com/valkey-io/valkey-io.github.io/blob/c1f6e28a000e0d68baa7624bf338662e32de61f0/LICENSE) |
 | Materialize | `materialize.svg` | [MaterializeInc/materialize console/img/materialize-mark-grayscale.svg](https://github.com/MaterializeInc/materialize/blob/533ec3db30d0977f284bf0da3ea54e61f14dbff6/console/img/materialize-mark-grayscale.svg); the logomark of the [Materialize brand guide](https://materialize.com/brand-guide/) | Trademark of Materialize, Inc., used as its brand guide offers it |
+| OceanBase | `oceanbase.svg` | [simple-icons/icons/oceanbase.svg](https://github.com/simple-icons/simple-icons/blob/680495cdc898850080601b3d2231e9b08cf2ccd9/icons/oceanbase.svg) | [CC0 1.0](https://github.com/simple-icons/simple-icons/blob/680495cdc898850080601b3d2231e9b08cf2ccd9/LICENSE.md) |
+| Databend | `databend.svg` | [databendlabs/databend-docs static/img/logo/logo-no-text.svg](https://github.com/databendlabs/databend-docs/blob/8d2b1933ff5cbd78d5b93a11e2b8cc6fbf9dd502/static/img/logo/logo-no-text.svg) | [Apache 2.0](https://github.com/databendlabs/databend-docs/blob/8d2b1933ff5cbd78d5b93a11e2b8cc6fbf9dd502/LICENSE) |
+| PGlite | `pglite.svg` | [electric-sql/pglite docs/public/img/brand/icon.svg](https://github.com/electric-sql/pglite/blob/d20cb1b775574745dcaa84e34b68196b875f0f4b/docs/public/img/brand/icon.svg) | [Apache 2.0](https://github.com/electric-sql/pglite/blob/d20cb1b775574745dcaa84e34b68196b875f0f4b/LICENSE) |
 
 `sql-server.svg` (devicon, MIT, above) is the icon of the SQL Server connection kind everywhere:
 the picker tile, the connection rows of the sidebar, the connection form and the command palette.
@@ -51,6 +54,11 @@ trademark of its owner, shown only to name the database.
 The StarRocks and QuestDB files are the vendors' own marks, unmodified. Valkey's `#123678` and
 Materialize's `#111` do not read on the dark surface, so Valkey's is lightened to `#5577D6` and
 Materialize's grayscale mark is a neutral grey `#8B8B8B`; geometry is unmodified.
+
+The Databend file is the vendor's own mark; only its `viewBox` is cropped to the mark (`20 0 102 62.109`) so it fills its tile. The OceanBase mark is the Simple Icons path filled with
+OceanBase's color from Simple Icons' own data (`#0181FD`); geometry is unmodified. PGlite's yellow (`#F6F95C`) does not
+read on the Light surface, so its mark is a neutral grey `#8B8B8B`; geometry is unmodified. Each name and logo remains
+the trademark of its owner, shown only to name the database.
 
 Amazon Redshift, ElastiCache and MemoryDB keep their monograms: AWS's service icons are offered for
 architecture diagrams, not as product marks in an app. Dragonfly (no brand page; its repository's

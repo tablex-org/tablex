@@ -1800,6 +1800,13 @@ fn live_tidb_process_list(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+#[ignore = "needs TABLEX_TEST_OCEANBASE_URI (an OceanBase server in MySQL mode)"]
+fn live_oceanbase_process_list(cx: &mut TestAppContext) {
+    use_preset("oceanbase");
+    pl_live(cx, ConnectionKind::Mysql, ("dbengine-mysql", "abi-v2"), "TABLEX_TEST_OCEANBASE_URI", "SELECT SLEEP(30) /* TAG */", true, true);
+}
+
+#[gpui::test]
 #[ignore = "needs TABLEX_TEST_YUGABYTE_URI (a YugabyteDB server)"]
 fn live_yugabytedb_process_list(cx: &mut TestAppContext) {
     use_preset("yugabytedb");

@@ -560,3 +560,7 @@ backup:
     en: "dropping each collection first"
     vi: "xoá từng collection trước"
     zh-CN: 先删除每个集合
+  no_dump_tool_reads:
+    en: "No dump tool reads %{database}, so Backup and Restore are off for it."
+    vi: "Không có công cụ sao lưu nào đọc được %{database}, nên Sao lưu và Khôi phục bị tắt với nó."
+    zh-CN: 没有可读取 %{database} 的转储工具，因此已关闭备份和恢复。

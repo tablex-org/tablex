@@ -16,3 +16,7 @@ explain:
     en: "Creating the explain tables is"
     vi: "Tạo các bảng explain bị"
     zh-CN: 创建执行计划表
+  not_in_this_format:
+    en: "Explain is off for %{database}: its plan is not in the format the execution plan view reads."
+    vi: "Kế hoạch thực thi bị tắt với %{database}: kế hoạch của nó không theo định dạng mà khung xem kế hoạch thực thi đọc được."
+    zh-CN: "%{database} 已关闭执行计划：它的计划格式无法被执行计划视图读取。"

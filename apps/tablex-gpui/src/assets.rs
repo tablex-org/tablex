@@ -272,6 +272,9 @@ pub fn asset(path: &str) -> Option<&'static [u8]> {
         "icons/materialize.svg" => Some(include_bytes!("../assets/icons/materialize.svg")),
         "icons/questdb.svg" => Some(include_bytes!("../assets/icons/questdb.svg")),
         "icons/starrocks.svg" => Some(include_bytes!("../assets/icons/starrocks.svg")),
+        "icons/oceanbase.svg" => Some(include_bytes!("../assets/icons/oceanbase.svg")),
+        "icons/databend.svg" => Some(include_bytes!("../assets/icons/databend.svg")),
+        "icons/pglite.svg" => Some(include_bytes!("../assets/icons/pglite.svg")),
         "icons/valkey.svg" => Some(include_bytes!("../assets/icons/valkey.svg")),
         "icons/iris.svg" => Some(include_bytes!("../assets/icons/iris.svg")),
         "icons/informix.svg" => Some(include_bytes!("../assets/icons/informix.svg")),
@@ -560,6 +563,7 @@ mod tests {
             "icons/yugabytedb.svg",
             "icons/valkey.svg",
             "icons/materialize.svg",
+            "icons/oceanbase.svg",
         ] {
             assert!(
                 fill_contrast(path, [31.0, 32.0, 35.0]) >= 3.0,
@@ -583,6 +587,7 @@ mod tests {
             "icons/planetscale.svg",
             "icons/valkey.svg",
             "icons/materialize.svg",
+            "icons/oceanbase.svg",
         ] {
             assert!(
                 fill_contrast(path, [244.0, 245.0, 247.0]) >= 3.0,

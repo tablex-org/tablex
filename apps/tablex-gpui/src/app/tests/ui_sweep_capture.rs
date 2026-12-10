@@ -61,7 +61,8 @@ fn open_sweep_app(
     let scenario = UiScenario::from_args(["tablex-gpui", scenario_args[0], scenario_args[1], scenario_args[2], scenario_args[3]])?
         .ok_or("no scenario")?;
     let mut cx = gpui::HeadlessAppContext::with_platform(
-        MAIN_THREAD_TEXT_SYSTEM.get().ok_or("no text system")?.clone(),
+        // macOS builds it before `main`; Linux has no such constraint.
+        MAIN_THREAD_TEXT_SYSTEM.get().cloned().unwrap_or_else(gpui_platform::bench_text_system),
         Arc::new(crate::assets::Assets),
         gpui_platform::current_headless_renderer,
     );
@@ -1292,7 +1293,20 @@ fn sweep_connection_presets(c: &mut SweepCapture) -> Result<(), String> {
     c.with_app(|_, window, cx| inputs.pick_tile("questdb", window, cx));
     c.settle();
     c.shot_all(&format!("{name}-time-series"))?;
+    // The presets over existing drivers that turn features off: their tile in its own category, then the form with the note that says why.
+    for (id, tag) in [("oceanbase", "oceanbase"), ("databend", "databend"), ("pglite", "pglite")] {
+        c.with_app(|_, window, cx| {
+            inputs.set_step(crate::connection_dialog::ConnectionDialogStep::Picker, window, cx);
+            inputs.pick_tile(id, window, cx);
+        });
+        c.settle();
+        c.shot_all(&format!("{name}-{tag}"))?;
+        c.with_app(|_, window, cx| inputs.set_step(crate::connection_dialog::ConnectionDialogStep::Config, window, cx));
+        c.settle();
+        c.shot_all(&format!("{name}-{tag}-form"))?;
+    }
     c.with_app(|_, window, cx| {
+        inputs.set_step(crate::connection_dialog::ConnectionDialogStep::Picker, window, cx);
         inputs.pick_tile("cockroachdb", window, cx);
         inputs.set_step(crate::connection_dialog::ConnectionDialogStep::Config, window, cx);
     });

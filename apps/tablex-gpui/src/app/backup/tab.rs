@@ -9,6 +9,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use engine_connect::preset::Quirk;
 use gpui::{Context, Entity, Window};
 
 use super::super::data_import::Gate;
@@ -94,6 +95,8 @@ pub(in crate::app) enum GateError {
     Gone,
     /// Only PostgreSQL, MySQL, MariaDB and MongoDB have native tools here.
     Unsupported(ConnectionKind),
+    /// The database on top of the kind has no native dump tool that reads it (see `Quirk::NoBackup`).
+    NoDumpTool(&'static str),
     /// A restore on a read-only connection: the message says why and where to change it.
     ReadOnly(String),
     NotOpen,
@@ -106,6 +109,7 @@ impl std::fmt::Display for GateError {
             Self::Unsupported(ConnectionKind::Sqlite) => f.write_str(&t!("backup.backup_uses_the_server_s_own_tools_2")),
             Self::Unsupported(ConnectionKind::Duckdb) => f.write_str(&t!("backup.backup_uses_the_server_s_own_tools")),
             Self::Unsupported(_) => f.write_str(&t!("backup.backup_and_restore_use_the_native")),
+            Self::NoDumpTool(label) => f.write_str(&t!("backup.no_dump_tool_reads", database = *label)),
             Self::ReadOnly(message) => f.write_str(message),
             Self::NotOpen => f.write_str(&t!("backup.the_connection_is_not_open")),
         }
@@ -122,7 +126,7 @@ pub(in crate::app) fn tools_exist(kind: ConnectionKind) -> bool {
 impl AppRoot {
     /// Whether the connection can be backed up (its kind has native tools).
     pub(in crate::app) fn backup_supported(&self, connection: &str) -> bool {
-        self.saved_connections.iter().find(|saved| saved.matches_id(connection)).is_some_and(|saved| tools_exist(saved.kind))
+        self.saved_connections.iter().find(|saved| saved.matches_id(connection)).is_some_and(|saved| tools_exist(saved.kind) && !saved.has_quirk(Quirk::NoBackup))
     }
 
     /// What the connection allows, or why it cannot be backed up (`Mode::Backup`) or restored into.
@@ -130,6 +134,9 @@ impl AppRoot {
         let saved = self.saved_connections.iter().find(|saved| saved.matches_id(connection)).ok_or(GateError::Gone)?;
         if !tools_exist(saved.kind) {
             return Err(GateError::Unsupported(saved.kind));
+        }
+        if let Some(preset) = saved.preset.filter(|preset| preset.has(Quirk::NoBackup)) {
+            return Err(GateError::NoDumpTool(preset.label));
         }
         if mode == Mode::Restore {
             if let Some(message) = self.read_only_connection_message(connection, tstatic!("backup.restoring_a_backup_is")) {
