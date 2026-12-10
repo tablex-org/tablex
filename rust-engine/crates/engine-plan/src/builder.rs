@@ -57,6 +57,9 @@ pub fn explain_sql_in(
         let word = single.keyword_range.as_ref().map_or("", |r| &statement[r.clone()]);
         return Err(ExplainError::AlreadyExplain(word.to_ascii_uppercase()));
     }
+    if dialect == ExplainDialect::Firebird {
+        return Err(ExplainError::NotAvailable(dialect));
+    }
     if mode == ExplainMode::Analyze {
         if !dialect.supports_analyze() {
             return Err(ExplainError::AnalyzeUnsupported(dialect));
@@ -87,7 +90,7 @@ pub fn explain_sql_in(
         (ExplainDialect::ClickHouse, _) => ("EXPLAIN json = 1, actions = 1, indexes = 1", PlanFormat::Json),
         (ExplainDialect::DuckDb, ExplainMode::Estimate) => ("EXPLAIN (FORMAT JSON)", PlanFormat::Json),
         (ExplainDialect::DuckDb, ExplainMode::Analyze) => ("EXPLAIN ANALYZE (FORMAT JSON)", PlanFormat::Json),
-        (ExplainDialect::Oracle | ExplainDialect::Db2, _) => unreachable!("built above"),
+        (ExplainDialect::Oracle | ExplainDialect::Db2 | ExplainDialect::Firebird, _) => unreachable!("built above"),
     };
     Ok(ExplainStatement { sql: format!("{prefix} {body}"), format })
 }

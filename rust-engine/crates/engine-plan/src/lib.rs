@@ -53,6 +53,10 @@ pub enum ExplainDialect {
     DuckDb,
     Oracle,
     Db2,
+    /// Firebird: named here so the editor reads its statements (lexer, `affected_rows`); no plan is built or parsed for it yet
+    /// ([`ExplainError::NotAvailable`]). The server has no `EXPLAIN` statement: the plan is the driver's `describe_object`
+    /// `{"kind": "plan", "sql": ..}` (`legacy` and `explained` texts).
+    Firebird,
 }
 
 impl ExplainDialect {
@@ -67,6 +71,7 @@ impl ExplainDialect {
             Self::DuckDb => "DuckDB",
             Self::Oracle => "Oracle",
             Self::Db2 => "Db2",
+            Self::Firebird => "Firebird",
         }
     }
 
@@ -84,6 +89,7 @@ impl ExplainDialect {
             Self::DuckDb => SqlLexOptions::duckdb(),
             Self::Oracle => SqlLexOptions::oracle(),
             Self::Db2 => SqlLexOptions::db2(),
+            Self::Firebird => SqlLexOptions::firebird(),
         }
     }
 

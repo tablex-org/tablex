@@ -14,6 +14,9 @@ pub enum ExplainError {
     /// The statement already starts with `EXPLAIN` / `ANALYZE` / `DESCRIBE` / `DESC`.
     #[error("the statement already starts with {0}")]
     AlreadyExplain(String),
+    /// The dialect has no explain implementation yet (Firebird).
+    #[error("{} plans are not explained here yet", .0.name())]
+    NotAvailable(ExplainDialect),
     /// `ExplainMode::Analyze` was requested for a dialect that cannot do it.
     #[error("{} has no EXPLAIN ANALYZE", .0.name())]
     AnalyzeUnsupported(ExplainDialect),

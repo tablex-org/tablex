@@ -155,6 +155,9 @@ impl Plan {
         if mode == ExplainMode::Analyze && !dialect.supports_analyze() {
             return Err(ExplainError::AnalyzeUnsupported(dialect));
         }
+        if dialect == ExplainDialect::Firebird {
+            return Err(ExplainError::NotAvailable(dialect));
+        }
         let bytes = rows.byte_len();
         if bytes > MAX_RAW_BYTES {
             return Err(ExplainError::OutputTooLarge { bytes, limit: MAX_RAW_BYTES });
@@ -175,7 +178,7 @@ impl Plan {
                 ExplainDialect::MariaDb => parse::mysql::parse(&raw, false)?,
                 ExplainDialect::ClickHouse => parse::clickhouse::parse(&raw)?,
                 ExplainDialect::DuckDb => parse::duckdb::parse(&raw)?,
-                ExplainDialect::Sqlite | ExplainDialect::Oracle | ExplainDialect::Db2 => unreachable!("handled above"),
+                ExplainDialect::Sqlite | ExplainDialect::Oracle | ExplainDialect::Db2 | ExplainDialect::Firebird => unreachable!("handled above"),
             };
             (raw, parsed)
         };
