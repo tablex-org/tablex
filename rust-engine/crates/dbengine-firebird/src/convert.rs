@@ -72,12 +72,26 @@ fn charset_id(desc: &ColumnDesc) -> i16 {
     desc.sub_type & 0xFF
 }
 
-/// The most digits the storage of a fixed-point column holds.
+/// The digits a fixed-point column is declared with when its type name is written (`NUMERIC(18,2)`):
+/// the largest count of nines the storage always holds. The values themselves can have one more digit
+/// (a `BIGINT` holds 9 223 372 036 854 775 807, 19 digits), which is what [`arrow_digits`] is for.
 fn storage_digits(sql_type: u32) -> u8 {
     match sql_type {
         ibase::SQL_SHORT => 4,
         ibase::SQL_LONG => 9,
         ibase::SQL_INT64 => 18,
+        _ => 38,
+    }
+}
+
+/// The precision of the Arrow decimal for the storage of a fixed-point column: the digits of the
+/// largest value the storage holds (32 767, 2 147 483 647, 9 223 372 036 854 775 807), one more than the
+/// label's, so that `NUMERIC(18,4)` holding 922337203685477.5807 is still a valid value of its column.
+fn arrow_digits(sql_type: u32) -> u8 {
+    match sql_type {
+        ibase::SQL_SHORT => 5,
+        ibase::SQL_LONG => 10,
+        ibase::SQL_INT64 => 19,
         _ => 38,
     }
 }
@@ -91,7 +105,7 @@ fn cell_of(desc: &ColumnDesc) -> Cell {
             } else if scale == 0 {
                 Cell::Int
             } else {
-                Cell::Decimal { precision: storage_digits(desc.sql_type), scale }
+                Cell::Decimal { precision: arrow_digits(desc.sql_type), scale }
             }
         }
         ibase::SQL_FLOAT => Cell::Float32,
@@ -485,7 +499,7 @@ mod tests {
         assert_eq!(columns[0].data_type, "SMALLINT");
         assert_eq!(batch.column(0).as_primitive::<Int64Type>().value(0), -32768);
         let decimal = batch.column(1).as_primitive::<Decimal128Type>();
-        assert_eq!((decimal.value(0), decimal.precision(), decimal.scale()), (12_345_678, 18, 3));
+        assert_eq!((decimal.value(0), decimal.precision(), decimal.scale()), (12_345_678, 19, 3));
         let wide = batch.column(2).as_primitive::<Decimal128Type>();
         assert_eq!((wide.value(0), wide.precision(), wide.scale()), (i128::MAX, 38, 0));
         let n38 = batch.column(3).as_primitive::<Decimal128Type>();
@@ -504,6 +518,40 @@ mod tests {
         for index in 0..15 {
             assert!(batch.column(index).is_null(1), "column {index}");
         }
+    }
+
+    /// The widest value of every storage is a valid value of the column's Arrow type: `NUMERIC(18,4)`
+    /// holds up to 922337203685477.5807, a number of 19 digits.
+    #[test]
+    fn the_largest_value_of_each_storage_fits_the_precision_of_its_arrow_column() {
+        let metadata = [
+            desc("s", ibase::SQL_SHORT, 1, -2, 2),
+            desc("i", ibase::SQL_LONG, 1, -2, 4),
+            desc("b", ibase::SQL_INT64, 1, -4, 8),
+        ];
+        let mut collector = Collector::new(&metadata, 10);
+        collector
+            .push_row(&row(vec![
+                SqlType::Decimal(FixedDecimal::new(i128::from(i16::MAX), -2)),
+                SqlType::Decimal(FixedDecimal::new(i128::from(i32::MAX), -2)),
+                SqlType::Decimal(FixedDecimal::new(i128::from(i64::MAX), -4)),
+            ]))
+            .unwrap();
+        collector
+            .push_row(&row(vec![
+                SqlType::Decimal(FixedDecimal::new(i128::from(i16::MIN), -2)),
+                SqlType::Decimal(FixedDecimal::new(i128::from(i32::MIN), -2)),
+                SqlType::Decimal(FixedDecimal::new(i128::from(i64::MIN), -4)),
+            ]))
+            .unwrap();
+        let (batch, columns) = collector.finish().unwrap();
+        assert_eq!(columns[2].data_type, "NUMERIC(18,4)", "the label keeps the declared digits");
+        for (index, digits) in [(0, 5), (1, 10), (2, 19)] {
+            let array = batch.column(index).as_primitive::<Decimal128Type>();
+            assert_eq!(array.precision(), digits);
+            array.validate_decimal_precision(digits).expect("every value fits");
+        }
+        assert_eq!(batch.column(2).as_primitive::<Decimal128Type>().value_as_string(0), "922337203685477.5807");
     }
 
     #[test]
