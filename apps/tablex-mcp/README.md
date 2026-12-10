@@ -159,25 +159,28 @@ never a user, password or file path) is read from the saved address.
 Every connection kind tablex has is served by the tools. A new kind added to the app fails a test
 until it is mapped (or listed with the reason it is not).
 
-| | PostgreSQL | MySQL, MariaDB | SQLite | DuckDB | ClickHouse | SQL Server | Oracle | Db2 | MongoDB | Redis |
-|---|---|---|---|---|---|---|---|---|---|---|
-| list namespaces, tables, describe, routines | yes | yes | yes | yes | yes | yes | yes | yes | collections | key scan |
-| `execute_query` read (runs read-only) | yes | yes | yes | yes (file access off) | yes | yes (text with a writing word is refused) | yes (`SET TRANSACTION READ ONLY`) | yes (unit of work rolled back) | shell reads | `execute_redis_command` |
-| `execute_query` change, approved by the user | yes | yes | yes | yes | yes | yes | yes | yes | `mongo_*` | yes |
-| `begin_transaction` | yes | yes | yes | yes | no (no transactions) | yes (`BEGIN TRANSACTION`) | yes (`SET TRANSACTION READ WRITE`; DDL is refused inside: it commits) | yes | no | no |
-| `explain_query` | yes | yes | yes | yes | yes | no (plans need `SET SHOWPLAN`) | yes, needs `read_write` and approval (the plan goes to `PLAN_TABLE`) | no (explain tables) | no | no |
-| `lock_timeout_secs` | yes | yes | no | no | no | no | no | no | no | no |
+| | PostgreSQL | MySQL, MariaDB | SQLite | DuckDB | ClickHouse | SQL Server | Oracle | Db2 | Firebird | MongoDB | Redis |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| list namespaces, tables, describe, routines | yes | yes | yes | yes | yes | yes | yes | yes | yes (no schemas) | collections | key scan |
+| `execute_query` read (runs read-only) | yes | yes | yes | yes (file access off) | yes | yes (text with a writing word is refused) | yes (`SET TRANSACTION READ ONLY`) | yes (unit of work rolled back) | yes (runs in a read-only transaction) | shell reads | `execute_redis_command` |
+| `execute_query` change, approved by the user | yes | yes | yes | yes | yes | yes | yes | yes | yes | `mongo_*` | yes |
+| `begin_transaction` | yes | yes | yes | yes | no (no transactions) | yes (`BEGIN TRANSACTION`) | yes (`SET TRANSACTION READ WRITE`; DDL is refused inside: it commits) | yes | yes (`SET TRANSACTION`) | no | no |
+| `explain_query` | yes | yes | yes | yes | yes | no (plans need `SET SHOWPLAN`) | yes, needs `read_write` and approval (the plan goes to `PLAN_TABLE`) | no (explain tables) | no (the plan is a driver call no tool makes yet) | no | no |
+| `lock_timeout_secs` | yes | yes | no | no | no | no | no | no | no | no | no |
 
-On SQL Server, Oracle and Db2 what reaches beyond the tables is refused at every access level
+On SQL Server, Oracle, Db2 and Firebird what reaches beyond the tables is refused at every access level
 (`OPENROWSET`, `OPENQUERY`, `UTL_*`, `DBMS_*` except a few that only compute, `name@link`,
-`BFILENAME`, `NEXT VALUE FOR` / `NEXTVAL`, `ADMIN_CMD`, Oracle's `q'..'` quoting) and what
+`BFILENAME`, `NEXT VALUE FOR` / `NEXTVAL`, `ADMIN_CMD`, Firebird's `GEN_ID` and `RDB$SET_CONTEXT`, Oracle's `q'..'` quoting) and what
 administers the server, its files, its accounts or its security (`BACKUP`, `ALTER SYSTEM`,
-`GRANT`, `xp_cmdshell`, `CALL SYSPROC.*`, ...) is a dangerous change: put to the user every time,
-and never on a production connection.
+`GRANT`, `xp_cmdshell`, `CALL SYSPROC.*`, Firebird's `CREATE USER`, `EXECUTE STATEMENT` and anything
+`EXTERNAL`, ...) is a dangerous change: put to the user every time,
+and never on a production connection. On Firebird `EXECUTE BLOCK`, `EXECUTE PROCEDURE` and `SET`
+change or hide what runs, so the tools refuse them like other session statements; a read is a
+`SELECT` (a selectable procedure included), run in a read-only transaction.
 
 ## Sessions of the server: `list_processes` and `kill_process`
 
-| | PostgreSQL | MySQL, MariaDB | ClickHouse | SQL Server | Oracle | Db2 | SQLite, DuckDB, MongoDB, Redis |
+| | PostgreSQL | MySQL, MariaDB | ClickHouse | SQL Server | Oracle | Db2 | SQLite, DuckDB, Firebird (not yet), MongoDB, Redis |
 |---|---|---|---|---|---|---|---|
 | `list_processes` (needs `read`) | `pg_stat_activity` | `PROCESSLIST` | `system.processes` | session and request views | `v$session` | `MON_GET_CONNECTION` with the longest activity (`MON_CURRENT_SQL`) and who holds the lock it waits for (`MON_LOCKWAITS`) | not available |
 | `kill_process` `cancel` | yes | yes | yes | no | yes | no | not available |
@@ -202,7 +205,7 @@ One snapshot of the numbers the Server Dashboard charts, as `name`, `value` and 
 `bytes`, `seconds`, `percent`, `counter`), with `sampled_at`. A name ending in `_total` is a counter
 since the server started: a rate is the difference of two calls over the difference of their
 `sampled_at`. PostgreSQL, MySQL, MariaDB, ClickHouse, SQL Server, Oracle, Db2, MongoDB and Redis (a
-cluster: the masters' numbers added up, the uptime the shortest); SQLite and DuckDB say why not. It needs
+cluster: the masters' numbers added up, the uptime the shortest); SQLite, DuckDB and Firebird (not yet) say why not. It needs
 access `read`. On Db2 the numbers come from `MON_GET_DATABASE` and
 `MON_GET_TRANSACTION_LOG` (counters since the database was activated; the monitoring functions need
 `EXECUTE` and DATAACCESS, DBADM, SQLADM or WLMADM).
@@ -215,11 +218,11 @@ The statement that creates one object, as the driver prints it (the text of the 
 It needs access `schema_only` and reads the catalog, never data; the text is scrubbed of secrets and cut
 to a byte limit.
 
-| | PostgreSQL | MySQL, MariaDB | SQLite, DuckDB | ClickHouse | SQL Server | Oracle | Db2 | MongoDB | Redis |
-|---|---|---|---|---|---|---|---|---|---|
-| table, view | yes | yes | yes | yes | yes | yes | yes | collection | not applicable |
-| function, procedure, sequence, type, ... | the kinds the driver lists | function, procedure, trigger, event | triggers | no | function, sequence, ... | function, sequence, package, ... | the kinds the driver lists | no | not applicable |
-| index | `CREATE INDEX` | the index clause of `CREATE TABLE` (`INDEX name (cols) USING BTREE`) | the stored SQL | in the table's DDL (data-skipping indexes) | `CREATE ... INDEX` | composed from its columns | the driver's text, else composed | in the collection's JSON | not applicable |
+| | PostgreSQL | MySQL, MariaDB | SQLite, DuckDB | ClickHouse | SQL Server | Oracle | Db2 | Firebird | MongoDB | Redis |
+|---|---|---|---|---|---|---|---|---|---|---|
+| table, view | yes | yes | yes | yes | yes | yes | yes | yes | collection | not applicable |
+| function, procedure, sequence, type, ... | the kinds the driver lists | function, procedure, trigger, event | triggers | no | function, sequence, ... | function, sequence, package, ... | the kinds the driver lists | function, procedure, trigger, sequence, package | no | not applicable |
+| index | `CREATE INDEX` | the index clause of `CREATE TABLE` (`INDEX name (cols) USING BTREE`) | the stored SQL | in the table's DDL (data-skipping indexes) | `CREATE ... INDEX` | composed from its columns | the driver's text, else composed | the table's DDL (its `CREATE INDEX` statements follow the `CREATE TABLE`) | in the collection's JSON | not applicable |
 
 Where the driver gives no text for an index (Oracle) a `CREATE INDEX` is composed from the index's columns,
 and `note` says so. Checked against live servers: PostgreSQL 17, MySQL 8.4, MariaDB 11.4, SQL Server 2022,
@@ -236,7 +239,7 @@ which columns elsewhere share its name (`related`, with `column`), as the app's 
 them:
 
 * `certain`: the server's own record (a foreign key in or out, `pg_depend`, MySQL's `VIEW_TABLE_USAGE`,
-  `sys.sql_expression_dependencies`, `ALL_DEPENDENCIES`, `SYSCAT.TABDEP`, a trigger's table, a MongoDB
+  `sys.sql_expression_dependencies`, `ALL_DEPENDENCIES`, `SYSCAT.TABDEP`, Firebird's `RDB$DEPENDENCIES`, a trigger's table, a MongoDB
   view's `viewOn`, `$lookup`, `$graphLookup` and `$unionWith`);
 * `likely`: a definition (a view, a routine, a trigger) that names the object with its schema, or a column
   of it;
@@ -262,7 +265,7 @@ the columns the driver describes: `rust` (serde struct), `go` (struct with `db` 
 `pascal`). The answer is the code, the type's name and the file name it would have. It needs access
 `schema_only`, reads columns and never data, and uses the templates tablex ships (not the user's edited ones).
 
-| | SQL engines (PostgreSQL, MySQL, MariaDB, SQLite, DuckDB, ClickHouse, SQL Server, Oracle, Db2) | MongoDB | Redis |
+| | SQL engines (PostgreSQL, MySQL, MariaDB, SQLite, DuckDB, ClickHouse, SQL Server, Oracle, Db2, Firebird) | MongoDB | Redis |
 |---|---|---|---|
 | `generate_code` | yes | not applicable: a collection declares no columns (`get_schema_context` shows the fields found in a sample) | not applicable: keys have no columns |
 
@@ -285,7 +288,7 @@ writes.
   the user can switch them off with `ai.mcp_tools` like any tool. The snippets that come from a project
   folder are not listed. A `snippets.json` written by a newer tablex is refused and left alone.
 
-| | PostgreSQL, MySQL, MariaDB, SQLite, DuckDB, ClickHouse, SQL Server, Oracle, Db2 | MongoDB | Redis |
+| | PostgreSQL, MySQL, MariaDB, SQLite, DuckDB, ClickHouse, SQL Server, Oracle, Db2, Firebird | MongoDB | Redis |
 |---|---|---|---|
 | `query_history` | yes | yes (a find's filter is the statement) | yes (the commands) |
 | `list_snippets`, `get_snippet` | not about a connection | | |
