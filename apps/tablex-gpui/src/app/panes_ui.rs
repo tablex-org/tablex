@@ -897,7 +897,7 @@ impl AppRoot {
     /// The "..." menu of a collapsed header: what the buttons that no longer fit do.
     fn render_editor_more_menu(&self, tab_id: u64, redis: bool, cx: &mut Context<Self>) -> AnyElement {
         let can_run = self.workspace.runtime(tab_id).is_some_and(|runtime| runtime.query.can_run());
-        let explain = self.explain_dialect_of(tab_id).is_some();
+        let explain = self.explain_available(tab_id);
         // In the commit mode: whether a transaction is open, and the tab can end it now.
         let manual = (self.is_transactional_tab(tab_id) && self.commit_mode(tab_id) == CommitMode::Manual)
             .then(|| (self.tab_tx(tab_id).is_some_and(|tx| tx.is_open()), !self.tab_busy(tab_id)));

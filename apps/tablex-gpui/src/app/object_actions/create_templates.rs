@@ -251,6 +251,37 @@ const DB2: Table = &[
     ),
 ];
 
+/// Firebird. There is no schema, so `{ns}` is empty. A routine's or trigger's body sits between `BEGIN` and `END` and holds `;`: the
+/// script splitter reads a PSQL block whole, so "Run current statement" sends all of it; a name is quoted, so it is case sensitive
+/// like the catalog's (Firebird folds an unquoted one to upper case). A domain and an exception have no entry: the tree lists
+/// them, but they are no group of a schema.
+const FIREBIRD: Table = &[
+    (CreateKind::View, "-- Name the view and write its query, then run the statement.\nCREATE VIEW {ns}{q:new_view} AS\nSELECT column_name\nFROM table_name;"),
+    (
+        CreateKind::Function,
+        "-- Name the function, list its arguments and return type, and write its body.\nCREATE OR ALTER FUNCTION {ns}{q:new_function}(arg1 INTEGER)\nRETURNS INTEGER\nAS\nBEGIN\n  RETURN arg1;\nEND;",
+    ),
+    (
+        CreateKind::Procedure,
+        "-- Name the procedure, list its parameters and results and write its body; run it with EXECUTE PROCEDURE, or SELECT from it after a SUSPEND.\nCREATE OR ALTER PROCEDURE {ns}{q:new_procedure}(arg1 INTEGER)\nRETURNS (result INTEGER)\nAS\nBEGIN\n  result = arg1;\n  SUSPEND;\nEND;",
+    ),
+    (CreateKind::Sequence, "-- Name the sequence (a generator) and set where it starts and how it steps; read it with NEXT VALUE FOR.\nCREATE SEQUENCE {ns}{q:new_sequence}\n  START WITH 1\n  INCREMENT BY 1;"),
+    (
+        CreateKind::Trigger,
+        "-- Name the trigger, choose the table and the event, and write what it does (NEW holds the new row).\nCREATE OR ALTER TRIGGER {ns}{q:new_trigger} FOR {tbl}\nACTIVE BEFORE INSERT POSITION 0\nAS\nBEGIN\n  NEW.column_name = NEW.column_name;\nEND;",
+    ),
+    (CreateKind::Column, "-- Name the column and set its type, then run the statement.\nALTER TABLE {tbl}\n  ADD {q:new_column} VARCHAR(255);"),
+    (CreateKind::Index, "-- Name the index and list the columns it covers.\nCREATE INDEX {ns}{q:new_index}\n  ON {tbl} ({q:column_name});"),
+    (
+        CreateKind::Constraint,
+        "-- Name the constraint and list the columns that must be unique (each NOT NULL), or write a CHECK instead.\nALTER TABLE {tbl}\n  ADD CONSTRAINT {q:new_constraint} UNIQUE ({q:column_name});",
+    ),
+    (
+        CreateKind::ForeignKey,
+        "-- Name the foreign key, the column, and the table and column it references.\nALTER TABLE {tbl}\n  ADD CONSTRAINT {q:new_foreign_key} FOREIGN KEY ({q:column_name})\n  REFERENCES {ns}{q:referenced_table} ({q:referenced_column});",
+    ),
+];
+
 /// MySQL and MariaDB. A routine's or trigger's body is one statement: a `BEGIN ... END` block holds
 /// `;` and needs the client's `DELIMITER`.
 const MYSQL: Table = &[
@@ -336,6 +367,7 @@ fn tables(kind: ConnectionKind) -> [Table; 2] {
         ConnectionKind::Mssql => [MSSQL, &[]],
         ConnectionKind::Oracle => [ORACLE, &[]],
         ConnectionKind::Db2 => [DB2, &[]],
+        ConnectionKind::Firebird => [FIREBIRD, &[]],
         ConnectionKind::Mongodb | ConnectionKind::Redis => [&[], &[]],
     }
 }
@@ -433,7 +465,7 @@ mod tests {
     use super::*;
     use engine_driver_kit::sql::{classify, Keyword, SqlLexOptions};
 
-    const SQL_KINDS: [ConnectionKind; 7] = [
+    const SQL_KINDS: [ConnectionKind; 8] = [
         ConnectionKind::Postgres,
         ConnectionKind::Mysql,
         ConnectionKind::Mariadb,
@@ -441,6 +473,7 @@ mod tests {
         ConnectionKind::Clickhouse,
         ConnectionKind::Duckdb,
         ConnectionKind::Db2,
+        ConnectionKind::Firebird,
     ];
 
     fn lex(kind: ConnectionKind) -> SqlLexOptions {
@@ -481,9 +514,14 @@ mod tests {
             assert!(statement.starts_with("CREATE ") || statement.starts_with("ALTER "), "{what}");
             assert!(statement.ends_with(';') && !text.contains("{") && !text.contains("}"), "{what}");
             let classified = classify(text, &lex(kind));
-            let [only] = classified.statements.as_slice() else { panic!("{} statements:\n{what}", classified.statements.len()) };
+            // The kit's lexer does not read a PSQL block (Firebird): its body's `;` cuts it, the splitter below reads it whole.
+            let only = match (kind, classified.statements.as_slice()) {
+                (ConnectionKind::Firebird, [first, ..]) | (_, [first]) => first,
+                (_, statements) => panic!("{} statements:\n{what}", statements.len()),
+            };
             assert!(matches!(only.keyword, Some(Keyword::Create | Keyword::Alter)), "{what}");
-            assert!(!only.read_only && !classified.controls_transaction, "{what}");
+            // (A Firebird body's `END` reads as a transaction end to the kit, which cuts the block at its `;`: the first statement is the one the app reads.)
+            assert!(!only.read_only && (kind == ConnectionKind::Firebird || !classified.controls_transaction), "{what}");
             // Running an ALTER asks for confirmation, a CREATE does not.
             assert_eq!(classified.danger.is_some(), only.keyword == Some(Keyword::Alter), "{what}");
             // The statement splitter of "Run current statement" sees it whole too.
@@ -529,6 +567,9 @@ mod tests {
         // Db2: a materialized query table is a table, listed with the materialized views; no types to browse.
         assert_eq!(ns(ConnectionKind::Db2), [View, MaterializedView, Function, Procedure, Sequence, Trigger]);
         assert_eq!(table(ConnectionKind::Db2), [Trigger, Column, Index, Constraint, ForeignKey]);
+        // Firebird: no schema, no types or materialized views to create; a trigger names its table.
+        assert_eq!(ns(ConnectionKind::Firebird), [View, Function, Procedure, Sequence, Trigger]);
+        assert_eq!(table(ConnectionKind::Firebird), [Trigger, Column, Index, Constraint, ForeignKey]);
         for kind in [ConnectionKind::Mongodb, ConnectionKind::Redis] {
             assert!(ns(kind).is_empty() && table(kind).is_empty(), "{kind:?}");
         }

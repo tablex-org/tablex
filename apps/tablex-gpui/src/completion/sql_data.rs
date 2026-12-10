@@ -2,27 +2,29 @@
 //! dialects that accept them. Everything is `&'static` data filtered by a bit
 //! mask at query time, so a keystroke never allocates the catalog.
 
-use super::{sql_data_clickhouse, sql_data_duckdb, sql_data_mssql, SqlFlavor};
+use super::{sql_data_clickhouse, sql_data_duckdb, sql_data_firebird, sql_data_mssql, SqlFlavor};
 
 /// Dialect bits for [`Keyword::dialects`] / [`Function::dialects`].
-pub(super) const PG: u8 = 1;
-pub(super) const SQLITE: u8 = 2;
-pub(super) const MYSQL: u8 = 4;
-pub(super) const MARIADB: u8 = 8;
-pub(super) const CH: u8 = 32;
-pub(super) const DUCK: u8 = 64;
-pub(super) const MSSQL: u8 = 128;
+pub(super) const PG: u16 = 1;
+pub(super) const SQLITE: u16 = 2;
+pub(super) const MYSQL: u16 = 4;
+pub(super) const MARIADB: u16 = 8;
+pub(super) const CH: u16 = 32;
+pub(super) const DUCK: u16 = 64;
+pub(super) const MSSQL: u16 = 128;
+/// Firebird takes the shared core (`ANY`) and what `sql_data_firebird` adds.
+pub(super) const FB: u16 = 256;
 /// The classic dialects (DuckDB follows PostgreSQL's SQL, and has what the shared core needs);
-/// `ANY` adds ClickHouse and SQL Server for the shared core.
-const CLASSIC: u8 = PG | SQLITE | MYSQL | MARIADB | DUCK;
-pub(super) const ANY: u8 = CLASSIC | CH | MSSQL;
-const MY: u8 = MYSQL | MARIADB;
+/// `ANY` adds ClickHouse, SQL Server and Firebird for the shared core.
+const CLASSIC: u16 = PG | SQLITE | MYSQL | MARIADB | DUCK;
+pub(super) const ANY: u16 = CLASSIC | CH | MSSQL | FB;
+const MY: u16 = MYSQL | MARIADB;
 /// Function takes no arguments: inserted as `NAME()`.
-pub(super) const NOARG: u8 = 16;
-const DIALECT_BITS: u8 = ANY;
+pub(super) const NOARG: u16 = 16;
+const DIALECT_BITS: u16 = ANY;
 
 impl SqlFlavor {
-    pub(super) const fn bit(self) -> u8 {
+    pub(super) const fn bit(self) -> u16 {
         match self {
             Self::Postgres => PG,
             Self::Sqlite => SQLITE,
@@ -31,6 +33,7 @@ impl SqlFlavor {
             Self::Clickhouse => CH,
             Self::Duckdb => DUCK,
             Self::Mssql => MSSQL,
+            Self::Firebird => FB,
         }
     }
 }
@@ -51,11 +54,11 @@ pub(super) enum Place {
 pub(super) struct Keyword {
     pub text: &'static str,
     pub desc: &'static str,
-    pub dialects: u8,
+    pub dialects: u16,
     pub place: Place,
 }
 
-pub(super) const fn kw(text: &'static str, desc: &'static str, dialects: u8, place: Place) -> Keyword {
+pub(super) const fn kw(text: &'static str, desc: &'static str, dialects: u16, place: Place) -> Keyword {
     Keyword {
         text,
         desc,
@@ -275,7 +278,7 @@ pub(super) static KEYWORDS: &[Keyword] = &[
 pub(super) struct Function {
     pub name: &'static str,
     pub desc: &'static str,
-    pub flags: u8,
+    pub flags: u16,
 }
 
 impl Function {
@@ -288,7 +291,7 @@ impl Function {
     }
 }
 
-pub(super) const fn func(name: &'static str, desc: &'static str, flags: u8) -> Function {
+pub(super) const fn func(name: &'static str, desc: &'static str, flags: u16) -> Function {
     Function { name, desc, flags }
 }
 
@@ -676,6 +679,7 @@ pub(super) fn functions_for(flavor: SqlFlavor) -> impl Iterator<Item = &'static 
         SqlFlavor::Clickhouse => sql_data_clickhouse::FUNCTIONS,
         SqlFlavor::Duckdb => sql_data_duckdb::FUNCTIONS,
         SqlFlavor::Mssql => sql_data_mssql::FUNCTIONS,
+        SqlFlavor::Firebird => sql_data_firebird::FUNCTIONS,
         _ => &[],
     };
     FUNCTIONS
@@ -709,6 +713,7 @@ pub(super) fn keywords_for(
         SqlFlavor::Clickhouse => sql_data_clickhouse::KEYWORDS,
         SqlFlavor::Duckdb => sql_data_duckdb::KEYWORDS,
         SqlFlavor::Mssql => sql_data_mssql::KEYWORDS,
+        SqlFlavor::Firebird => sql_data_firebird::KEYWORDS,
         _ => &[],
     };
     KEYWORDS

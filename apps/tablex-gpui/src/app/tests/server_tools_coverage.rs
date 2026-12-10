@@ -13,7 +13,7 @@ enum Cover {
     NotApplicable(&'static str),
 }
 
-const EVERY_KIND: [ConnectionKind; 11] = [
+const EVERY_KIND: [ConnectionKind; 12] = [
     ConnectionKind::Postgres,
     ConnectionKind::Mysql,
     ConnectionKind::Mariadb,
@@ -22,6 +22,7 @@ const EVERY_KIND: [ConnectionKind; 11] = [
     ConnectionKind::Mssql,
     ConnectionKind::Oracle,
     ConnectionKind::Db2,
+    ConnectionKind::Firebird,
     ConnectionKind::Clickhouse,
     ConnectionKind::Mongodb,
     ConnectionKind::Redis,
@@ -38,6 +39,7 @@ fn dashboard_cover(kind: ConnectionKind) -> Cover {
         | ConnectionKind::Mssql
         | ConnectionKind::Oracle
         | ConnectionKind::Db2 => Cover::Has,
+        ConnectionKind::Firebird => Cover::Pending("its counters are in the MON$ tables: the dashboard for them is a task of its own"),
         ConnectionKind::Sqlite | ConnectionKind::Duckdb => Cover::NotApplicable("an embedded file: nothing it could chart moves unless this app writes"),
     }
 }
@@ -53,6 +55,7 @@ fn process_list_cover(kind: ConnectionKind) -> Cover {
         | ConnectionKind::Mssql
         | ConnectionKind::Oracle
         | ConnectionKind::Db2 => Cover::Has,
+        ConnectionKind::Firebird => Cover::Pending("its attachments and statements are in the MON$ tables: the list for them is a task of its own"),
         ConnectionKind::Sqlite | ConnectionKind::Duckdb => Cover::NotApplicable("runs inside this app: no other session to list or end"),
     }
 }

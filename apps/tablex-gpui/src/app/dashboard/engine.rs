@@ -52,7 +52,8 @@ impl Family {
             ConnectionKind::Mssql => Some(Self::SqlServer),
             ConnectionKind::Oracle => Some(Self::Oracle),
             ConnectionKind::Db2 => Some(Self::Db2),
-            ConnectionKind::Sqlite | ConnectionKind::Duckdb => None,
+            // Firebird's counters are in the `MON$` tables: no dashboard reads them yet.
+            ConnectionKind::Firebird | ConnectionKind::Sqlite | ConnectionKind::Duckdb => None,
         }
     }
 

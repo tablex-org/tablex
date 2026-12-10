@@ -52,3 +52,19 @@ connection_form:
     en: "Port must be between 1 and 65535"
     vi: "Cổng phải nằm trong khoảng 1 đến 65535"
     zh-CN: 端口必须在 1 到 65535 之间
+  firebird_wire_crypt_enabled:
+    en: "Enabled"
+    vi: "Bật"
+    zh-CN: 启用
+  firebird_wire_crypt_required:
+    en: "Required"
+    vi: "Bắt buộc"
+    zh-CN: 必需
+  firebird_wire_crypt_disabled:
+    en: "Disabled"
+    vi: "Tắt"
+    zh-CN: 禁用
+  firebird_database_required:
+    en: "Enter the database: a path on the server (/var/lib/firebird/data/app.fdb) or an alias"
+    vi: "Nhập cơ sở dữ liệu: đường dẫn trên máy chủ (/var/lib/firebird/data/app.fdb) hoặc bí danh"
+    zh-CN: 请输入数据库：服务器上的路径（/var/lib/firebird/data/app.fdb）或别名

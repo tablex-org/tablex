@@ -78,7 +78,7 @@ fn row_limit(kind: ConnectionKind) -> Option<String> {
         | ConnectionKind::Duckdb => Some(format!("LIMIT {SELECT_ROWS}")),
         // `SELECT TOP n`: the clause goes after SELECT, not at the end (see `generate`).
         ConnectionKind::Mssql => Some(format!("TOP {SELECT_ROWS}")),
-        ConnectionKind::Oracle | ConnectionKind::Db2 => Some(format!("FETCH FIRST {SELECT_ROWS} ROWS ONLY")),
+        ConnectionKind::Oracle | ConnectionKind::Db2 | ConnectionKind::Firebird => Some(format!("FETCH FIRST {SELECT_ROWS} ROWS ONLY")),
         ConnectionKind::Mongodb | ConnectionKind::Redis => None,
     }
 }
@@ -340,6 +340,18 @@ mod tests {
             "SELECT \"a\", \"b\"\nFROM \"SHOP\".\"ORDERS\"\nFETCH FIRST 100 ROWS ONLY;"
         );
         assert!(has_row_identifying_key(ConnectionKind::Db2));
+    }
+
+    #[test]
+    fn firebird_limits_rows_with_fetch_first_and_names_no_schema() {
+        let columns: Vec<_> = ["a", "b"].into_iter().map(|name| column(name, false)).collect();
+        let limit = row_limit(ConnectionKind::Firebird).unwrap();
+        assert_eq!(limit, "FETCH FIRST 100 ROWS ONLY");
+        assert_eq!(
+            generate(GenerateKind::Select, SqlDialect::FIREBIRD, &limit, None, "ORDERS", &columns).unwrap(),
+            "SELECT \"a\", \"b\"\nFROM \"ORDERS\"\nFETCH FIRST 100 ROWS ONLY;"
+        );
+        assert!(has_row_identifying_key(ConnectionKind::Firebird));
     }
 
     #[test]

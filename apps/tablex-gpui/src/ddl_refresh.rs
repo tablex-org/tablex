@@ -42,6 +42,10 @@ const KINDS: &[(&str, DdlScope)] = &[
     ("FUNCTION", DdlScope::Group(ObjectGroup::Functions)),
     ("PROCEDURE", DdlScope::Group(ObjectGroup::Procedures)),
     ("SEQUENCE", DdlScope::Group(ObjectGroup::Sequences)),
+    // Firebird's older word for a sequence, its packages and its exceptions.
+    ("GENERATOR", DdlScope::Group(ObjectGroup::Sequences)),
+    ("PACKAGE", DdlScope::Group(ObjectGroup::Packages)),
+    ("EXCEPTION", DdlScope::Group(ObjectGroup::Exceptions)),
     ("TRIGGER", DdlScope::Group(ObjectGroup::Triggers)),
     ("TYPE", DdlScope::Group(ObjectGroup::Types)),
     ("DOMAIN", DdlScope::Group(ObjectGroup::Types)),
@@ -90,10 +94,12 @@ pub fn ddl_targets(sql: &str, lex: &SqlLexOptions) -> Vec<DdlTarget> {
         if is_word_of(&first, LEADING) {
             // The kind: the first word of KINDS within the next KIND_WITHIN tokens, before any `(`.
             let mut scope = None;
+            let mut domain = false;
             for _ in 0..KIND_WITHIN {
                 let Some(token) = tokens.next_if(|token| !matches!(token.kind, SqlTokenKind::Semicolon | SqlTokenKind::Open)) else { break };
                 if token.kind == SqlTokenKind::Word {
                     scope = KINDS.iter().find(|(kind, _)| spelled(&token).eq_ignore_ascii_case(kind)).map(|(_, scope)| *scope);
+                    domain = spelled(&token).eq_ignore_ascii_case("DOMAIN");
                     if scope.is_some() {
                         break;
                     }
@@ -124,7 +130,11 @@ pub fn ddl_targets(sql: &str, lex: &SqlLexOptions) -> Vec<DdlTarget> {
                         after_schema = is_word_of(&token, &["SCHEMA"]);
                     }
                 }
-                let mut targets = vec![DdlTarget { scope, qualifier }];
+                // A domain is listed by Types (PostgreSQL) or by a group of its own (Firebird).
+                let mut targets = vec![DdlTarget { scope, qualifier: qualifier.clone() }];
+                if domain {
+                    targets.push(DdlTarget { scope: DdlScope::Group(ObjectGroup::Domains), qualifier });
+                }
                 if names_schema && is_word_of(&first, &["ALTER"]) {
                     targets.push(DdlTarget { scope, qualifier: None });
                 }
@@ -173,10 +183,23 @@ mod tests {
             ("CREATE OR REPLACE FUNCTION f() RETURNS int AS $$ BEGIN DROP TABLE x; END $$ LANGUAGE plpgsql", (Group(Functions), None)),
             ("DROP PROCEDURE p", (Group(Procedures), None)),
             ("CREATE SEQUENCE s", (Group(Sequences), None)),
+            ("CREATE GENERATOR g", (Group(Sequences), None)),
+            ("CREATE PACKAGE pkg AS BEGIN END", (Group(Packages), None)),
+            ("CREATE EXCEPTION e 'text'", (Group(Exceptions), None)),
+            ("CREATE OR ALTER PROCEDURE p AS BEGIN END", (Group(Procedures), None)),
             ("CREATE TEMPORARY TABLE tmp (id int)", (Group(Tables), None)),
         ] {
             assert_eq!(targets(sql), vec![(expected.0, expected.1.map(str::to_owned))], "{sql}");
         }
+    }
+
+    #[test]
+    fn a_domain_is_listed_by_types_and_by_the_domains_of_firebird() {
+        use DdlScope::Group;
+        use ObjectGroup::{Domains, Types};
+        assert_eq!(targets("CREATE DOMAIN d AS INTEGER"), [(Group(Types), None), (Group(Domains), None)]);
+        assert_eq!(targets("DROP DOMAIN app.d"), [(Group(Types), Some("app".to_owned())), (Group(Domains), Some("app".to_owned()))]);
+        assert_eq!(targets("CREATE TYPE t AS ENUM ('a')"), [(Group(Types), None)]);
     }
 
     #[test]

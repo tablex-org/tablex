@@ -12,7 +12,7 @@
 //! | PostgreSQL, SQL Server (tables, size known) | `TABLESAMPLE` with a fixed seed, capped with `LIMIT` / `TOP` |
 //! | DuckDB | `USING SAMPLE reservoir(n ROWS)` with a fixed seed |
 //! | Oracle (tables, size known) | `SAMPLE BLOCK (p) SEED (1)`, capped with `FETCH FIRST n ROWS ONLY` |
-//! | Db2, MySQL, MariaDB, SQLite, ClickHouse (and views) | the first `n` rows, in no order (Db2: `FETCH FIRST n ROWS ONLY`) |
+//! | Db2, Firebird, MySQL, MariaDB, SQLite, ClickHouse (and views) | the first `n` rows, in no order (Db2, Firebird: `FETCH FIRST n ROWS ONLY`) |
 //!
 //! Oracle writes no `AS` before a table or derived table alias, and its `FETCH FIRST` goes after the `ORDER BY` (Db2's too).
 //!
@@ -67,6 +67,10 @@ pub(in crate::app) fn kind_of(kind: ConnectionKind, data_type: &str) -> Kind {
     }
     // Db2 cannot `COUNT(DISTINCT)`, `MIN` or `GROUP BY` a LOB or XML.
     if kind == ConnectionKind::Db2 && matches!(head, "clob" | "dbclob" | "blob" | "xml") {
+        return Kind::Opaque;
+    }
+    // Firebird cannot `COUNT(DISTINCT)`, `MIN`, `GROUP BY` or `ORDER BY` a blob, text or not.
+    if kind == ConnectionKind::Firebird && data_type.trim_start().to_ascii_lowercase().starts_with("blob") {
         return Kind::Opaque;
     }
     if column_type_category(data_type) == ColumnTypeCategory::Binary || matches!(head, "geometry" | "geography") {
@@ -164,7 +168,7 @@ pub(in crate::app) fn quoted_table(kind: ConnectionKind, qualifier: Option<&str>
 pub(in crate::app) fn probe(kind: ConnectionKind, table: &str, limit: u64) -> String {
     if kind == ConnectionKind::Mssql {
         format!("SELECT COUNT(*) FROM (SELECT TOP ({limit}) 1 AS tx_one FROM {table}) AS s")
-    } else if matches!(kind, ConnectionKind::Oracle | ConnectionKind::Db2) {
+    } else if matches!(kind, ConnectionKind::Oracle | ConnectionKind::Db2 | ConnectionKind::Firebird) {
         format!("SELECT COUNT(*) FROM (SELECT 1 AS tx_one FROM {table} FETCH FIRST {limit} ROWS ONLY) s")
     } else {
         format!("SELECT COUNT(*) FROM (SELECT 1 AS tx_one FROM {table} LIMIT {limit}) AS s")
@@ -220,6 +224,7 @@ impl Source {
         match (self.kind, percent) {
             (ConnectionKind::Oracle, Some(percent)) => format!("(SELECT {column} FROM {table} SAMPLE BLOCK ({percent:.4}) SEED (1) FETCH FIRST {limit} ROWS ONLY) s"),
             (ConnectionKind::Oracle | ConnectionKind::Db2, None) => format!("(SELECT {column} FROM {table} FETCH FIRST {limit} ROWS ONLY) s"),
+            (ConnectionKind::Firebird, _) => format!("(SELECT {column} FROM {table} FETCH FIRST {limit} ROWS ONLY) AS s"),
             (ConnectionKind::Postgres, Some(percent)) => format!("(SELECT {column} FROM {table} TABLESAMPLE SYSTEM ({percent:.4}) REPEATABLE (1) LIMIT {limit}) AS s"),
             (ConnectionKind::Mssql, Some(percent)) => format!("(SELECT TOP ({limit}) {column} FROM {table} TABLESAMPLE ({percent:.4} PERCENT) REPEATABLE (1)) AS s"),
             (ConnectionKind::Mssql, None) => format!("(SELECT TOP ({limit}) {column} FROM {table}) AS s"),
@@ -255,6 +260,8 @@ impl Source {
             ConnectionKind::Duckdb => format!("CAST({column} AS VARCHAR)"),
             ConnectionKind::Oracle => format!("TO_CHAR({column})"),
             ConnectionKind::Db2 => format!("CAST({column} AS VARCHAR(1000))"),
+            // The longest VARCHAR of a UTF8 database.
+            ConnectionKind::Firebird => format!("CAST({column} AS VARCHAR(8191))"),
             _ => format!("CAST({column} AS TEXT)"),
         }
     }
@@ -268,6 +275,7 @@ impl Source {
             ConnectionKind::Clickhouse => format!("lengthUTF8({column})"),
             // `LENGTH` counts bytes in a Unicode database.
             ConnectionKind::Db2 => format!("CHARACTER_LENGTH({column}, CODEUNITS32)"),
+            ConnectionKind::Firebird => format!("CHAR_LENGTH({column})"),
             _ => format!("LENGTH({column})"),
         }
     }
@@ -279,6 +287,7 @@ impl Source {
             ConnectionKind::Mssql => format!("CAST({column} AS float)"),
             ConnectionKind::Clickhouse => format!("toFloat64({column})"),
             ConnectionKind::Duckdb | ConnectionKind::Db2 => format!("CAST({column} AS DOUBLE)"),
+            ConnectionKind::Firebird => format!("CAST({column} AS DOUBLE PRECISION)"),
             // MySQL, MariaDB, SQLite: the arithmetic does it.
             _ => format!("({column} * 1.0)"),
         }
@@ -296,6 +305,7 @@ impl Source {
             ConnectionKind::Oracle => format!("((CAST({column} AS DATE) - DATE '1970-01-01') * 86400)"),
             // Whole days since 1970-01-01 as seconds, and the seconds of the day.
             ConnectionKind::Db2 => format!("((DAYS(CAST({column} AS TIMESTAMP)) - DAYS('1970-01-01')) * 86400.0e0 + MIDNIGHT_SECONDS(CAST({column} AS TIMESTAMP)))"),
+            ConnectionKind::Firebird => format!("DATEDIFF(SECOND, TIMESTAMP '1970-01-01 00:00:00', CAST({column} AS TIMESTAMP))"),
             _ => format!("CAST(epoch({column}) AS DOUBLE)"),
         }
     }
@@ -325,7 +335,7 @@ impl Source {
     fn top_rows(&self, count: u64) -> (String, String) {
         if self.kind == ConnectionKind::Mssql {
             (format!("TOP ({count}) "), String::new())
-        } else if matches!(self.kind, ConnectionKind::Oracle | ConnectionKind::Db2) {
+        } else if matches!(self.kind, ConnectionKind::Oracle | ConnectionKind::Db2 | ConnectionKind::Firebird) {
             (String::new(), format!("\nFETCH FIRST {count} ROWS ONLY"))
         } else {
             (String::new(), format!("\nLIMIT {count}"))
@@ -388,7 +398,7 @@ impl Source {
         let c = self.quote(column)?;
         let at = (non_null - 1) / 2;
         let from = self.from(&c);
-        let sql = if matches!(self.kind, ConnectionKind::Mssql | ConnectionKind::Oracle | ConnectionKind::Db2) {
+        let sql = if matches!(self.kind, ConnectionKind::Mssql | ConnectionKind::Oracle | ConnectionKind::Db2 | ConnectionKind::Firebird) {
             format!("SELECT {c}\nFROM {from}\nWHERE {c} IS NOT NULL\nORDER BY {c}\nOFFSET {at} ROWS FETCH NEXT 1 ROWS ONLY")
         } else {
             format!("SELECT {c}\nFROM {from}\nWHERE {c} IS NOT NULL\nORDER BY {c}\nLIMIT 1 OFFSET {at}")
@@ -557,6 +567,38 @@ mod tests {
         assert_eq!(estimate(K::Db2, None, "ORDERS", "").unwrap(), "SELECT CARD FROM SYSCAT.TABLES WHERE TABSCHEMA = CURRENT SCHEMA AND TABNAME = 'ORDERS'");
         for (data_type, expected) in [("DECIMAL(10,2)", Kind::Number), ("VARCHAR(40)", Kind::Text), ("DATE", Kind::Date), ("TIMESTAMP(6)", Kind::Date), ("CLOB(1M)", Kind::Opaque), ("BLOB(1M)", Kind::Opaque), ("XML", Kind::Opaque)] {
             assert_eq!(kind_of(K::Db2, data_type), expected, "{data_type}");
+        }
+    }
+
+    #[test]
+    fn firebird_fetches_first_rows_counts_characters_casts_to_varchar_and_leaves_blobs_alone() {
+        let whole = Source::new(K::Firebird, quoted_table(K::Firebird, None, "ORDERS").unwrap(), Sample::Whole, true);
+        assert!(!whole.approximate, "Firebird has no approximate distinct count");
+        assert_eq!(
+            whole.stats("QTY", Kind::Number).unwrap().sql,
+            "SELECT COUNT(*), COUNT(\"QTY\"), COUNT(DISTINCT \"QTY\"), MIN(\"QTY\"), MAX(\"QTY\"), AVG(CAST(\"QTY\" AS DOUBLE PRECISION))\nFROM \"ORDERS\" AS s"
+        );
+        assert!(whole.stats("AT", Kind::Date).unwrap().sql.contains("AVG(DATEDIFF(SECOND, TIMESTAMP '1970-01-01 00:00:00', CAST(\"AT\" AS TIMESTAMP)))"));
+        assert!(whole.stats("NAME", Kind::Text).unwrap().sql.contains("MIN(CHAR_LENGTH(\"NAME\"))"));
+        assert!(whole.top("FLAG", Kind::Other).unwrap().unwrap().ends_with("ORDER BY tx_count DESC, tx_value\nFETCH FIRST 10 ROWS ONLY"));
+        assert!(whole.top("FLAG", Kind::Other).unwrap().unwrap().contains("CAST(\"FLAG\" AS VARCHAR(8191))"));
+        assert!(whole.median("QTY", Kind::Number, 5).unwrap().unwrap().ends_with("ORDER BY \"QTY\"\nOFFSET 2 ROWS FETCH NEXT 1 ROWS ONLY"));
+        let first = Source::new(K::Firebird, whole.table.clone(), Sample::Rows { limit: 10, percent: None }, false);
+        assert!(first.stats("QTY", Kind::Number).unwrap().sql.ends_with("FROM (SELECT \"QTY\" FROM \"ORDERS\" FETCH FIRST 10 ROWS ONLY) AS s"));
+        assert_eq!(probe(K::Firebird, "\"T\"", 5), "SELECT COUNT(*) FROM (SELECT 1 AS tx_one FROM \"T\" FETCH FIRST 5 ROWS ONLY) s");
+        assert!(matches!(Sample::of(K::Firebird, Some(5_000_000), true), Sample::Rows { percent: None, .. }));
+        assert_eq!(estimate(K::Firebird, None, "ORDERS", ""), None, "the catalog keeps no row count");
+        for (data_type, expected) in [
+            ("NUMERIC(10,2)", Kind::Number),
+            ("INT128", Kind::Number),
+            ("VARCHAR(40)", Kind::Text),
+            ("DATE", Kind::Date),
+            ("TIMESTAMP", Kind::Date),
+            ("BLOB SUB_TYPE TEXT", Kind::Opaque),
+            ("BLOB SUB_TYPE BINARY", Kind::Opaque),
+            ("VARBINARY(16)", Kind::Opaque),
+        ] {
+            assert_eq!(kind_of(K::Firebird, data_type), expected, "{data_type}");
         }
     }
 

@@ -875,8 +875,13 @@ fn dt_suffix() -> String {
 /// The place a connection's tables live in: PostgreSQL `public`, the others their database.
 fn dt_namespace(kind: ConnectionKind, uri: &str) -> (String, String) {
     let database = uri.rsplit('/').next().unwrap().split('?').next().unwrap().to_string();
-    let schema = if kind == ConnectionKind::Postgres { "public".to_owned() } else { database.clone() };
-    (database, schema)
+    // Firebird names its tables alone (no schema, and the database does not qualify them), and an SQLite file is `main`.
+    match kind {
+        ConnectionKind::Postgres => (database, "public".to_owned()),
+        ConnectionKind::Firebird => (database, String::new()),
+        ConnectionKind::Sqlite => ("main".to_owned(), "main".to_owned()),
+        _ => (database.clone(), database),
+    }
 }
 
 /// Expands the navigator down to the Tables of the connection `key` (so the wizard can list its namespaces and tables).
@@ -1032,10 +1037,13 @@ fn dt_live_run<T>(cx: &mut TestAppContext, source: DtEngine, target: DtEngine, p
         return None;
     };
     let suffix = dt_suffix();
-    let (from_name, to_name) = (format!("cf_r4b_src_{suffix}"), format!("cf_r4b_dst_{suffix}"));
+    // Firebird folds an unquoted name to upper case, and the cleanup below does not quote: its tables are upper case.
+    let named = |kind: ConnectionKind, name: String| if kind == ConnectionKind::Firebird { name.to_uppercase() } else { name };
+    let (from_name, to_name) = (named(source.0, format!("cf_r4b_src_{suffix}")), named(target.0, format!("cf_r4b_dst_{suffix}")));
+    let drop_table = |kind: ConnectionKind, table: &str| if kind == ConnectionKind::Firebird { format!("DROP TABLE {table}") } else { format!("DROP TABLE IF EXISTS {table}") };
     let (source_database, source_schema) = dt_namespace(source.0, &source_uri);
     let (mut target_database, mut target_schema) = dt_namespace(target.0, &target_uri);
-    let qualified = |schema: &str, name: &str| format!("{schema}.{name}");
+    let qualified = |schema: &str, name: &str| if schema.is_empty() { name.to_owned() } else { format!("{schema}.{name}") };
     let mut rig = nav_rig(cx, source.0, source.1, &source_uri);
     let key = rig.key.clone();
     let (target_key, target_session) = dt_add_connection(&mut rig, target.0, target.1, &target_uri, "target");
@@ -1049,7 +1057,7 @@ fn dt_live_run<T>(cx: &mut TestAppContext, source: DtEngine, target: DtEngine, p
     }
     let source_table = qualified(&source_schema, &from_name);
     let target_table = qualified(&target_schema, &to_name);
-    let mut cleanup = vec![(rig.session.clone(), format!("DROP TABLE IF EXISTS {source_table}")), (target_session.clone(), format!("DROP TABLE IF EXISTS {target_table}"))];
+    let mut cleanup = vec![(rig.session.clone(), drop_table(source.0, &source_table)), (target_session.clone(), drop_table(target.0, &target_table))];
     // Undone last of all, when the tables are gone.
     cleanup.extend(plan.around.iter().rev().map(|(on_target, _, undo)| (if *on_target { target_session.clone() } else { rig.session.clone() }, undo.clone())));
     // The database of the target goes after its table.

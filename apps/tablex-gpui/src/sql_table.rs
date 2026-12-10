@@ -88,6 +88,8 @@ impl SqlDialect {
     pub const ORACLE: Self = Self { like_requires_text_cast: false, ..Self::POSTGRES };
     /// What the Db2 driver advertises: the same flags as Oracle's (`"…"` names, a backslash is an ordinary character).
     pub const DB2: Self = Self::ORACLE;
+    /// What the Firebird driver advertises: the same flags as Oracle's (`"…"` names, no schemas, a backslash is an ordinary character).
+    pub const FIREBIRD: Self = Self::ORACLE;
     /// What the ClickHouse driver advertises: backticks, `"…"` a name too, a backslash an escape.
     pub const CLICKHOUSE: Self = Self { double_quote_identifiers: true, ..Self::MYSQL };
 
@@ -100,6 +102,7 @@ impl SqlDialect {
             ConnectionKind::Mssql => Self::MSSQL,
             ConnectionKind::Oracle => Self::ORACLE,
             ConnectionKind::Db2 => Self::DB2,
+            ConnectionKind::Firebird => Self::FIREBIRD,
             _ => Self::POSTGRES,
         }
     }
@@ -188,7 +191,7 @@ pub enum BinaryLiteral {
     /// does.
     #[default]
     Postgres,
-    /// `X'DEADBEEF'`: MySQL, MariaDB, SQLite.
+    /// `X'DEADBEEF'`: MySQL, MariaDB, SQLite, Firebird.
     HexString,
     /// `unhex('DEADBEEF')`: ClickHouse and DuckDB.
     ClickHouse,
@@ -203,7 +206,8 @@ pub enum BinaryLiteral {
 impl BinaryLiteral {
     pub fn for_kind(kind: ConnectionKind) -> Self {
         match kind {
-            ConnectionKind::Sqlite | ConnectionKind::Mysql | ConnectionKind::Mariadb => {
+            // Firebird reads `X'DEADBEEF'` as bytes too.
+            ConnectionKind::Sqlite | ConnectionKind::Mysql | ConnectionKind::Mariadb | ConnectionKind::Firebird => {
                 Self::HexString
             }
             // `unhex('DEADBEEF')`: the same spelling as ClickHouse's.

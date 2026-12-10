@@ -1133,6 +1133,8 @@ mod tests {
     include!("tests/live_verify_c.rs");
     include!("tests/live_verify_l.rs");
     include!("tests/live_verify_db2.rs");
+    include!("tests/live_verify_firebird.rs");
+    include!("tests/live_verify_firebird_flows.rs");
     include!("tests/sql_table.rs");
     include!("tests/sql_filter.rs");
     include!("tests/sql_columns.rs");

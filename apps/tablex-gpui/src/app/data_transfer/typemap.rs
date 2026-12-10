@@ -131,6 +131,18 @@ pub(in crate::app) fn family_of(kind: ConnectionKind, data_type: &str) -> Family
             _ => {}
         }
     }
+    if kind == ConnectionKind::Firebird {
+        // Firebird: a blob is text or bytes by its sub type (`blob sub_type text`, `binary`), `int128` is a decimal of 38 digits, and a
+        // DECFLOAT travels as text (the driver reads it so).
+        match first {
+            "blob" if matches!(words.get(2).map(String::as_str), Some("text" | "1")) => return Family::Text { length: None, fixed: false },
+            "blob" => return Family::Binary,
+            "int128" => return Family::Decimal { precision: Some(38), scale: Some(0) },
+            // `FLOAT` is the 4-byte one, `DOUBLE PRECISION` the 8-byte one.
+            "float" => return Family::Float { double: false },
+            _ => {}
+        }
+    }
     match first {
         "tinyint" if numbers == [1] && matches!(kind, ConnectionKind::Mysql | ConnectionKind::Mariadb) => Family::Boolean,
         "bool" | "boolean" => Family::Boolean,
@@ -206,7 +218,7 @@ fn read(kind: ConnectionKind, data_type: &str) -> Family {
 
 /// `family` in the words of the server `kind`.
 pub(in crate::app) fn render(family: Family, kind: ConnectionKind) -> String {
-    use ConnectionKind::{Clickhouse, Db2, Duckdb, Mariadb, Mssql, Mysql, Oracle, Postgres, Sqlite};
+    use ConnectionKind::{Clickhouse, Db2, Duckdb, Firebird, Mariadb, Mssql, Mysql, Oracle, Postgres, Sqlite};
     match (kind, family) {
         // An integer past 64 bits and a decimal past 15 digits would be rounded by SQLite's NUMERIC (a double): text keeps them.
         (Sqlite, Family::Integer { bits, unsigned: true }) if bits >= 64 => "TEXT".into(),
@@ -391,6 +403,30 @@ pub(in crate::app) fn render(family: Family, kind: ConnectionKind) -> String {
         (Db2, Family::Text { .. } | Family::Json | Family::Other) => "CLOB".into(),
         (Db2, Family::Binary) => "BLOB".into(),
 
+        // Firebird: NUMERIC holds 18 digits (38 from Firebird 4), a CHAR or VARCHAR 8,191 characters of a UTF8 database (longer text is a
+        // blob), a BOOLEAN is the type of its own, and a zone is not kept (the instant is stored as its UTC time of day). What has no
+        // integer of its own (an unsigned 64-bit or a 128-bit one) is kept as text.
+        (Firebird, Family::Integer { bits: 8, .. }) | (Firebird, Family::Integer { bits: 16, unsigned: false }) => "SMALLINT".into(),
+        (Firebird, Family::Integer { bits: 16 | 24, .. }) | (Firebird, Family::Integer { bits: 32, unsigned: false }) => "INTEGER".into(),
+        (Firebird, Family::Integer { bits: 32, unsigned: true }) | (Firebird, Family::Integer { bits: 64, unsigned: false }) => "BIGINT".into(),
+        (Firebird, Family::Integer { .. }) => "VARCHAR(40)".into(),
+        (Firebird, Family::Decimal { precision: Some(precision), scale }) if precision <= 38 => {
+            format!("NUMERIC({},{})", precision.max(1), scale.unwrap_or(0).min(precision))
+        }
+        (Firebird, Family::Decimal { precision: Some(_), .. }) => "VARCHAR(80)".into(),
+        (Firebird, Family::Decimal { precision: None, .. }) => "NUMERIC(18,6)".into(),
+        (Firebird, Family::Float { double: false }) => "FLOAT".into(),
+        (Firebird, Family::Float { double: true }) => "DOUBLE PRECISION".into(),
+        (Firebird, Family::Boolean) => "BOOLEAN".into(),
+        (Firebird, Family::Date) => "DATE".into(),
+        (Firebird, Family::Time) => "TIME".into(),
+        (Firebird, Family::Timestamp { .. }) => "TIMESTAMP".into(),
+        (Firebird, Family::Text { length: Some(length), fixed: true }) if length <= 8_191 => format!("CHAR({length})"),
+        (Firebird, Family::Text { length: Some(length), .. }) if length <= 8_191 => format!("VARCHAR({length})"),
+        (Firebird, Family::Uuid) => "CHAR(36)".into(),
+        (Firebird, Family::Text { .. } | Family::Json | Family::Other) => "BLOB SUB_TYPE TEXT".into(),
+        (Firebird, Family::Binary) => "BLOB SUB_TYPE BINARY".into(),
+
         // Not SQL kinds: no table is created there.
         (_, _) => "text".into(),
     }
@@ -420,7 +456,7 @@ pub(in crate::app) fn map_type(from: ConnectionKind, data_type: &str, to: Connec
 
 /// [`map_type`], with a note where the new type cannot hold everything the old one could.
 pub(in crate::app) fn map_type_noted(from: ConnectionKind, data_type: &str, to: ConnectionKind, labels: Labels) -> Mapped {
-    use ConnectionKind::{Clickhouse, Db2, Duckdb, Mariadb, Mysql, Oracle, Postgres};
+    use ConnectionKind::{Clickhouse, Db2, Duckdb, Firebird, Mariadb, Mysql, Oracle, Postgres};
     // A result column of a query is labelled by the driver with a bare type (`varchar`, `char`, `decimal`, `enum`, `datetime`): as
     // written it would make another column (CHAR(1), DECIMAL(10,0), a DATETIME with no fraction, an ENUM with no values, or an
     // error). What the label cannot say is taken from the family, which holds every value. A catalog says the size where it has
@@ -457,6 +493,12 @@ pub(in crate::app) fn map_type_noted(from: ConnectionKind, data_type: &str, to: 
         (_, Db2, Family::Decimal { precision: Some(precision), .. }) if precision > 31 => Some("DECIMAL holds 31 digits: a larger decimal is kept as DECFLOAT(34), which holds 34."),
         (_, Db2, Family::Boolean) => Some("A boolean is kept as SMALLINT: 1 and 0."),
         (_, Db2, Family::Timestamp { zoned: true }) => Some("TIMESTAMP has no time zone: the instant is stored as its UTC time of day."),
+        (_, Firebird, Family::Decimal { precision: None, .. }) => Some("No precision: NUMERIC(18,6) keeps 6 decimals, the rest is rounded. Use a text type to keep every digit."),
+        (_, Firebird, Family::Decimal { precision: Some(precision), .. }) if precision > 38 => Some("Firebird holds 38 digits: a larger decimal is kept as text."),
+        (_, Firebird, Family::Decimal { precision: Some(precision), .. }) if precision > 18 => Some("NUMERIC past 18 digits needs Firebird 4 or later."),
+        (_, Firebird, Family::Timestamp { zoned: true }) => Some("TIMESTAMP has no time zone: the instant is stored as its UTC time of day."),
+        (_, Firebird, Family::Integer { bits, unsigned }) if bits > 64 || (bits == 64 && unsigned) => Some("Firebird has no integer that wide: the number is kept as text."),
+        (_, Firebird, Family::Text { length: Some(length), .. }) if length > 8_191 => Some("A CHAR or VARCHAR holds 8,191 characters in a UTF8 database: longer text is a blob."),
         _ => None,
     };
     Mapped { data_type: render(family, to), note }
@@ -768,6 +810,64 @@ mod tests {
         assert_eq!(mapped(Mysql, "bigint unsigned", db2), "DECIMAL(20,0)");
         // The same server keeps what it reports.
         assert_eq!(mapped(db2, "VARCHAR(40)", db2), "VARCHAR(40)");
+    }
+
+    #[test]
+    fn firebird_types_map_both_ways() {
+        let firebird = ConnectionKind::Firebird;
+        for (from, to) in [
+            ("INTEGER", "integer"),
+            ("BIGINT", "bigint"),
+            ("SMALLINT", "smallint"),
+            ("NUMERIC(10,2)", "numeric(10,2)"),
+            ("DECIMAL(18,4)", "numeric(18,4)"),
+            ("INT128", "numeric(38,0)"),
+            ("DECFLOAT(34)", "text"),
+            ("DOUBLE PRECISION", "double precision"),
+            ("FLOAT", "real"),
+            ("VARCHAR(40)", "varchar(40)"),
+            ("VARCHAR(40) CHARACTER SET UTF8", "varchar(40)"),
+            ("CHAR(3)", "char(3)"),
+            ("BLOB SUB_TYPE TEXT", "text"),
+            ("BLOB SUB_TYPE BINARY", "bytea"),
+            ("VARBINARY(16)", "bytea"),
+            ("BOOLEAN", "boolean"),
+            ("DATE", "date"),
+            ("TIME", "time"),
+            ("TIMESTAMP", "timestamp"),
+            ("TIMESTAMP WITH TIME ZONE", "timestamptz"),
+        ] {
+            assert_eq!(mapped(firebird, from, Postgres), to, "{from}");
+        }
+        for (from, to) in [
+            ("smallint", "SMALLINT"),
+            ("integer", "INTEGER"),
+            ("bigint", "BIGINT"),
+            ("numeric(10,2)", "NUMERIC(10,2)"),
+            ("numeric(30,2)", "NUMERIC(30,2)"),
+            ("numeric(40,2)", "VARCHAR(80)"),
+            ("numeric", "NUMERIC(18,6)"),
+            ("double precision", "DOUBLE PRECISION"),
+            ("real", "FLOAT"),
+            ("boolean", "BOOLEAN"),
+            ("date", "DATE"),
+            ("time", "TIME"),
+            ("timestamp", "TIMESTAMP"),
+            ("timestamptz", "TIMESTAMP"),
+            ("varchar(40)", "VARCHAR(40)"),
+            ("varchar(8191)", "VARCHAR(8191)"),
+            ("varchar(8192)", "BLOB SUB_TYPE TEXT"),
+            ("char(3)", "CHAR(3)"),
+            ("text", "BLOB SUB_TYPE TEXT"),
+            ("bytea", "BLOB SUB_TYPE BINARY"),
+            ("uuid", "CHAR(36)"),
+            ("jsonb", "BLOB SUB_TYPE TEXT"),
+        ] {
+            assert_eq!(mapped(Postgres, from, firebird), to, "{from}");
+        }
+        assert_eq!(mapped(Mysql, "bigint unsigned", firebird), "VARCHAR(40)");
+        // The same server keeps what it reports.
+        assert_eq!(mapped(firebird, "VARCHAR(40)", firebird), "VARCHAR(40)");
     }
 
     #[test]

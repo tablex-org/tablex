@@ -454,6 +454,8 @@ pub(super) fn begin_error_matters(kind: ConnectionKind, error: &DriverQueryError
         // The same two answers: a second `BEGIN`, and a transaction a failed statement aborted.
         ConnectionKind::Duckdb => !(text.contains("within a transaction") || is_aborted(error)),
         ConnectionKind::Postgres => !is_aborted(error),
+        // The driver refuses a second `SET TRANSACTION` while the one it opened is still open.
+        ConnectionKind::Firebird => !text.contains("transaction is already open"),
         _ => true,
     }
 }

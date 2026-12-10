@@ -263,6 +263,9 @@ fn every_sql_dialect_reads_its_own_dependency_catalog() {
     assert!(oracle.contains("all_dependencies") && oracle.contains("referenced_owner = 'APP'") && oracle.contains("all_triggers"), "{oracle}");
     let db2 = sql_of(&subject(ConnectionKind::Db2, "APP", "ORDERS"));
     assert!(db2.contains("syscat.tabdep") && db2.contains("bschema = 'APP'") && db2.contains("syscat.routinedep") && db2.contains("syscat.triggers") && db2.contains("FETCH FIRST"), "{db2}");
+    // Firebird names no schema: the place is empty, the names come from `RDB$DEPENDENCIES` and `RDB$TRIGGERS`, trimmed.
+    let firebird = sql_of(&subject(ConnectionKind::Firebird, "", "ORDERS"));
+    assert!(firebird.contains("RDB$DEPENDENCIES") && firebird.contains("RDB$DEPENDED_ON_NAME = 'ORDERS'") && firebird.contains("RDB$TRIGGERS") && firebird.contains("TRIM(") && firebird.contains("FETCH FIRST"), "{firebird}");
     let sqlite = sql_of(&subject(ConnectionKind::Sqlite, "main", "orders"));
     assert!(sqlite.contains("sqlite_master") && sqlite.contains("tbl_name = 'orders'"), "{sqlite}");
     let duck = sql_of(&subject(ConnectionKind::Duckdb, "main", "orders"));
@@ -276,7 +279,7 @@ fn every_sql_dialect_reads_its_own_dependency_catalog() {
 
 #[test]
 fn a_view_also_asks_what_it_uses_and_a_name_with_a_quote_stays_inside_its_literal() {
-    for kind in [ConnectionKind::Postgres, ConnectionKind::Mysql, ConnectionKind::Mariadb, ConnectionKind::Sqlite, ConnectionKind::Duckdb, ConnectionKind::Clickhouse, ConnectionKind::Mssql, ConnectionKind::Oracle, ConnectionKind::Db2] {
+    for kind in [ConnectionKind::Postgres, ConnectionKind::Mysql, ConnectionKind::Mariadb, ConnectionKind::Sqlite, ConnectionKind::Duckdb, ConnectionKind::Clickhouse, ConnectionKind::Mssql, ConnectionKind::Oracle, ConnectionKind::Db2, ConnectionKind::Firebird] {
         let table = Subject { is_view: false, ..subject(kind, "s", "o'k") };
         let view = Subject { is_view: true, ..table.clone() };
         let (table_sql, view_sql) = (sql_of(&table), sql_of(&view));
@@ -288,7 +291,7 @@ fn a_view_also_asks_what_it_uses_and_a_name_with_a_quote_stays_inside_its_litera
 
 #[test]
 fn a_column_adds_the_columns_of_the_same_name_as_a_read_that_may_fail_and_the_catalog_views_some_servers_lack_are_optional() {
-    for kind in [ConnectionKind::Postgres, ConnectionKind::Mysql, ConnectionKind::Sqlite, ConnectionKind::Duckdb, ConnectionKind::Clickhouse, ConnectionKind::Mssql, ConnectionKind::Oracle, ConnectionKind::Db2] {
+    for kind in [ConnectionKind::Postgres, ConnectionKind::Mysql, ConnectionKind::Sqlite, ConnectionKind::Duckdb, ConnectionKind::Clickhouse, ConnectionKind::Mssql, ConnectionKind::Oracle, ConnectionKind::Db2, ConnectionKind::Firebird] {
         let with_column = Subject { column: Some("total".into()), ..subject(kind, "s", "orders") };
         let all = queries(&with_column);
         let last = all.last().unwrap();
@@ -373,6 +376,7 @@ fn print_queries() {
         (ConnectionKind::Mssql, "dbo"),
         (ConnectionKind::Oracle, "SHOP"),
         (ConnectionKind::Db2, "SHOP"),
+        (ConnectionKind::Firebird, ""),
         (ConnectionKind::Duckdb, "main"),
         (ConnectionKind::Sqlite, "main"),
     ];
@@ -402,6 +406,7 @@ fn the_statements_are_the_ones_the_agent_tool_runs() {
         ConnectionKind::Mssql,
         ConnectionKind::Oracle,
         ConnectionKind::Db2,
+        ConnectionKind::Firebird,
     ];
     for kind in kinds {
         let agent_kind = engine_agent::ConnectionKind::from_driver_id(kind.driver_id()).expect("the agent has every SQL kind");

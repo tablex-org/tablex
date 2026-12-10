@@ -35,6 +35,7 @@ pub fn is_sql_kind(kind: ConnectionKind) -> bool {
             | ConnectionKind::Duckdb
             | ConnectionKind::Mssql
             | ConnectionKind::Db2
+            | ConnectionKind::Firebird
     )
 }
 
@@ -54,6 +55,14 @@ impl<E: std::fmt::Display> std::fmt::Display for PageError<E> {
             Self::RepeatedCursor => f.write_str("Catalog repeated a page cursor"),
         }
     }
+}
+
+/// The one schema of a driver without a schema level. Named like its database where a table is written under it (MySQL, MariaDB,
+/// ClickHouse, SQLite: `named`); Firebird's has no name, so no table is written `"database"."table"` (the row still says the database).
+pub fn implicit_schema(connection: &str, database: &str, named: bool) -> LoadedChild {
+    let mut child = schema_child(connection, database, if named { database } else { "" });
+    child.label = database.to_owned();
+    child
 }
 
 /// The driver call that answers `load`, or `None` for a level the driver is
@@ -89,8 +98,8 @@ pub fn catalog_request(
             }
             // Tables and views come from the plain listing; every other group asks
             // for its own kind of object.
-            if let Some(kind) = group.schema_object_kind() {
-                payload["kind"] = json!(kind.as_str());
+            if let Some(kind) = group.driver_kind() {
+                payload["kind"] = json!(kind);
             }
             (Some(parent), Some(database.clone()), Some(payload))
         }
@@ -187,6 +196,8 @@ pub fn catalog_children(load: &LoadRequest, nodes: &[NavigatorNode]) -> Vec<Load
                 let table_like = match (group, node.kind.as_str()) {
                     // A Db2 alias opens, describes and lists like a table.
                     (ObjectGroup::Tables, "table" | "alias") => Some(KindOfObject::Table),
+                    // Firebird's `RDB$`, `MON$` and `SEC$` tables.
+                    (ObjectGroup::SystemTables, "system_table") => Some(KindOfObject::Table),
                     (ObjectGroup::Views, "view") => Some(KindOfObject::View),
                     (ObjectGroup::MaterializedViews, "materialized_view") => {
                         Some(KindOfObject::MaterializedView)
@@ -212,7 +223,7 @@ pub fn catalog_children(load: &LoadRequest, nodes: &[NavigatorNode]) -> Vec<Load
                 // A driver that does not know the group's kind answers tables and
                 // views: nothing of them belongs here.
                 let wanted = group.schema_object_kind().filter(|_| !group.is_table_like())?;
-                (node.kind == wanted.as_str()).then(|| {
+                (Some(node.kind.as_str()) == group.driver_kind()).then(|| {
                     let reference = SchemaObjectRef::deserialize(&node.payload).unwrap_or_else(|_| {
                         SchemaObjectRef {
                             database: Some(database.clone()),
@@ -478,6 +489,15 @@ mod tests {
             catalog_request(&schemas, true, None).unwrap().parent.as_deref(),
             Some("database:main")
         );
+    }
+
+    #[test]
+    fn the_implicit_schema_is_named_like_the_database_only_where_that_qualifies_a_table() {
+        let named = implicit_schema("c", "main", true);
+        assert_eq!((named.label.as_str(), named.id.clone()), ("main", NavigatorNodeId::Schema { connection: "c".into(), database: "main".into(), schema: "main".into() }));
+        let nameless = implicit_schema("c", "employee", false);
+        assert_eq!(nameless.label, "employee");
+        assert_eq!(nameless.id, NavigatorNodeId::Schema { connection: "c".into(), database: "employee".into(), schema: String::new() });
     }
 
     #[test]

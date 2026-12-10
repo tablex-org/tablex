@@ -285,7 +285,7 @@ impl<'a> Checker<'a, '_> {
     /// Whether the names `written` and `known` are the same name in this dialect. `quoted`: `written`
     /// was in quotes. PostgreSQL keeps the case of a quoted name; the others are read loosely.
     fn same(&self, known: &str, written: &str, quoted: bool) -> bool {
-        if quoted && self.flavor() == SqlFlavor::Postgres {
+        if quoted && matches!(self.flavor(), SqlFlavor::Postgres | SqlFlavor::Firebird) {
             known == written
         } else {
             known.eq_ignore_ascii_case(written)

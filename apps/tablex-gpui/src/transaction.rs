@@ -40,6 +40,8 @@ pub fn begin_statement(kind: ConnectionKind) -> Option<&'static str> {
         // Db2 has no BEGIN: the driver commits after every statement unless the user manages a transaction, and `BEGIN TRANSACTION`
         // (which sends nothing to the server) says so. Without it a manual tab would commit by itself.
         ConnectionKind::Db2 => Some("BEGIN TRANSACTION"),
+        // The same for Firebird, whose statement is `SET TRANSACTION`.
+        ConnectionKind::Firebird => Some("SET TRANSACTION"),
         _ => None,
     }
 }
@@ -57,6 +59,7 @@ pub fn start_transaction_statement(kind: ConnectionKind) -> &'static str {
         ConnectionKind::Mysql | ConnectionKind::Mariadb => "START TRANSACTION",
         ConnectionKind::Mssql | ConnectionKind::Db2 => "BEGIN TRANSACTION",
         ConnectionKind::Oracle => "SET TRANSACTION READ WRITE",
+        ConnectionKind::Firebird => "SET TRANSACTION",
         _ => "BEGIN",
     }
 }
@@ -761,6 +764,10 @@ mod tests {
         assert_eq!(begin_statement(ConnectionKind::Db2), Some("BEGIN TRANSACTION"));
         assert_eq!(start_transaction_statement(ConnectionKind::Db2), "BEGIN TRANSACTION");
         assert_eq!(manual_unavailable(ConnectionKind::Db2, false, false), None);
+        // Firebird too: the driver keeps the transaction `SET TRANSACTION` opens until `COMMIT` or `ROLLBACK`.
+        assert_eq!(begin_statement(ConnectionKind::Firebird), Some("SET TRANSACTION"));
+        assert_eq!(start_transaction_statement(ConnectionKind::Firebird), "SET TRANSACTION");
+        assert_eq!(manual_unavailable(ConnectionKind::Firebird, false, false), None);
         for kind in [ConnectionKind::Mysql, ConnectionKind::Mariadb, ConnectionKind::Clickhouse, ConnectionKind::Redis, ConnectionKind::Mongodb] {
             assert_eq!(begin_statement(kind), None, "{kind:?}");
         }

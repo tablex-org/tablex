@@ -40,6 +40,7 @@ mod db2;
 pub mod draft;
 mod duckdb;
 pub mod duplicate;
+mod firebird;
 mod mssql;
 mod mysql;
 mod oracle;
@@ -655,6 +656,7 @@ pub fn dialect_for(kind: ConnectionKind) -> Option<&'static dyn DdlDialect> {
         ConnectionKind::Mssql => Some(&mssql::SqlServer),
         ConnectionKind::Oracle => Some(&oracle::Oracle),
         ConnectionKind::Db2 => Some(&db2::Db2),
+        ConnectionKind::Firebird => Some(&firebird::Firebird),
         ConnectionKind::Mongodb | ConnectionKind::Redis => None,
     }
 }

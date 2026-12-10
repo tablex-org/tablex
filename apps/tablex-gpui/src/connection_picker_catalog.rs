@@ -219,7 +219,7 @@ const CATALOG: [PickerEntry; 43] = [
         id: "firebird",
         label: "Firebird",
         category: PickerCategory::Relational,
-        kind: None,
+        kind: Some(ConnectionKind::Firebird),
         monogram: "FB",
     },
     PickerEntry {
@@ -668,6 +668,9 @@ mod tests {
             .is_available(&DriverAvailability::default()));
         assert!(entry_for_kind(ConnectionKind::Db2)
             .expect("Db2 should be catalogued")
+            .is_available(&DriverAvailability::default()));
+        assert!(entry_for_kind(ConnectionKind::Firebird)
+            .expect("Firebird should be catalogued")
             .is_available(&DriverAvailability::default()));
         assert!(entry_for_kind(ConnectionKind::Redis)
             .expect("Redis should be catalogued")

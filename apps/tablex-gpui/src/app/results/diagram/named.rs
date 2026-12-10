@@ -360,6 +360,7 @@ impl AppRoot {
                     | ConnectionKind::Duckdb
                     | ConnectionKind::Mssql
                     | ConnectionKind::Db2
+                    | ConnectionKind::Firebird
             )
         })
     }

@@ -180,8 +180,8 @@ fn collated(kind: ConnectionKind, subject: &str, case_sensitive: bool) -> String
 
 /// The server's `LIKE` (PostgreSQL, DuckDB: `ILIKE` when case does not matter).
 fn like(kind: ConnectionKind, subject: &str, pattern: &str, case_sensitive: bool) -> String {
-    // Oracle and Db2 have no `ILIKE`: both sides are upper-cased (`pattern` is `'literal' ESCAPE '!'`, see `like_pattern`).
-    if matches!(kind, ConnectionKind::Oracle | ConnectionKind::Db2) && !case_sensitive {
+    // Oracle, Db2 and Firebird have no `ILIKE`: both sides are upper-cased (`pattern` is `'literal' ESCAPE '!'`, see `like_pattern`).
+    if matches!(kind, ConnectionKind::Oracle | ConnectionKind::Db2 | ConnectionKind::Firebird) && !case_sensitive {
         if let Some((text, escape)) = pattern.rsplit_once(" ESCAPE ") {
             return format!("UPPER({subject}) LIKE UPPER({text}) ESCAPE {escape}");
         }
@@ -244,8 +244,8 @@ pub(in crate::app) fn predicate(kind: ConnectionKind, column: &str, col: ColKind
         MatchMode::WholeWord => {
             let spaced = match kind {
                 ConnectionKind::Mssql => format!("CONCAT(N' ', {subject}, N' ')"),
-                // Oracle's and Db2's `CONCAT` take two arguments.
-                ConnectionKind::Oracle | ConnectionKind::Db2 => format!("(' ' || {subject} || ' ')"),
+                // Oracle's, Db2's and Firebird's `CONCAT` take two arguments (Firebird has none): `||` joins.
+                ConnectionKind::Oracle | ConnectionKind::Db2 | ConnectionKind::Firebird => format!("(' ' || {subject} || ' ')"),
                 _ => format!("CONCAT(' ', {subject}, ' ')"),
             };
             like(kind, &spaced, &like_pattern(kind, "% ", text, " %"), cs)
@@ -289,7 +289,7 @@ pub(in crate::app) fn plan(kind: ConnectionKind, qualifier: Option<&str>, table:
     let list = selected.iter().map(|name| quote("column", name)).collect::<Result<Vec<_>, _>>()?.join(", ");
     let (top, limit) = match kind {
         ConnectionKind::Mssql => (format!("TOP {ROW_LIMIT} "), String::new()),
-        ConnectionKind::Oracle | ConnectionKind::Db2 => (String::new(), format!("\nFETCH FIRST {ROW_LIMIT} ROWS ONLY")),
+        ConnectionKind::Oracle | ConnectionKind::Db2 | ConnectionKind::Firebird => (String::new(), format!("\nFETCH FIRST {ROW_LIMIT} ROWS ONLY")),
         _ => (String::new(), format!("\nLIMIT {ROW_LIMIT}")),
     };
     // ClickHouse stops the query itself when it runs longer than the per-table timeout.
@@ -589,6 +589,20 @@ mod tests {
         assert!(find(&options("ab", MatchMode::WholeWord, true)).contains("(' ' || \"NOTE\" || ' ') LIKE '% ab %' ESCAPE '!'"));
         assert!(!supports_regex(ConnectionKind::Db2));
         assert!(plan(ConnectionKind::Db2, Some("SHOP"), "T", &columns, &options("a", MatchMode::Regex, true)).is_err());
+    }
+
+    #[test]
+    fn firebird_upper_cases_both_sides_has_no_regex_and_fetches_first_rows() {
+        let columns = [column("ID", "INTEGER", true), column("NOTE", "VARCHAR(40)", false), column("DOC", "BLOB SUB_TYPE TEXT", false), column("PIC", "BLOB SUB_TYPE BINARY", false)];
+        let find = |options: &SearchOptions| plan(ConnectionKind::Firebird, None, "T", &columns, options).unwrap().unwrap().sql;
+        let sql = find(&options("a_b", MatchMode::Contains, false));
+        // A text blob is searched like a text column (the binary one is not), and no schema qualifies the table.
+        assert!(sql.starts_with("SELECT \"ID\", \"NOTE\", \"DOC\"\nFROM \"T\"\nWHERE "), "{sql}");
+        assert!(sql.contains("UPPER(\"NOTE\") LIKE UPPER('%a!_b%') ESCAPE '!'\n   OR UPPER(\"DOC\") LIKE UPPER('%a!_b%') ESCAPE '!'"), "{sql}");
+        assert!(sql.ends_with("\nFETCH FIRST 50 ROWS ONLY") && !sql.contains("LIMIT"), "{sql}");
+        assert!(find(&options("ab", MatchMode::WholeWord, true)).contains("(' ' || \"NOTE\" || ' ') LIKE '% ab %' ESCAPE '!'"));
+        assert!(!supports_regex(ConnectionKind::Firebird));
+        assert!(plan(ConnectionKind::Firebird, None, "T", &columns, &options("a", MatchMode::Regex, true)).is_err());
     }
 
     #[test]

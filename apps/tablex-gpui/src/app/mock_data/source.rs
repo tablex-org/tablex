@@ -64,6 +64,11 @@ pub(super) fn insert_sql(kind: ConnectionKind, schema: &str, table: &str, column
         let rows = rows.iter().map(|row| Ok(format!("  INTO {name} ({names}) VALUES ({})", literals_of(row)?.join(", ")))).collect::<Result<Vec<_>, String>>()?;
         return Ok(format!("INSERT ALL\n{}\nSELECT 1 FROM DUAL;", rows.join("\n")));
     }
+    // Firebird's `VALUES` takes one row: one statement for each.
+    if kind == ConnectionKind::Firebird {
+        let statements = rows.iter().map(|row| Ok(format!("INSERT INTO {name} ({names}) VALUES ({});", literals_of(row)?.join(", ")))).collect::<Result<Vec<_>, String>>()?;
+        return Ok(statements.join("\n"));
+    }
     let values = rows.iter().map(|row| Ok(format!("  ({})", literals_of(row)?.join(", ")))).collect::<Result<Vec<_>, String>>()?.join(",\n");
     Ok(format!("INSERT INTO {name} ({names}) VALUES\n{values};"))
 }

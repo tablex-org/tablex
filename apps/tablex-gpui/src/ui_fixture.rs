@@ -1581,6 +1581,10 @@ pub fn schema_object_source(
                 .collect::<Vec<_>>()
                 .join(", ")
         ),
+        // A schemaless engine (Firebird): the procedure as the driver prints it, with its body between BEGIN and END.
+        Procedure if schema.is_empty() => format!(
+            "CREATE OR ALTER PROCEDURE {name} (CUST BIGINT)\nRETURNS (N INTEGER)\nAS\nBEGIN\n  SELECT COUNT(*) FROM ORDERS WHERE CUSTOMER_ID = :CUST INTO :N;\n  SUSPEND;\nEND;"
+        ),
         Procedure => format!(
             "CREATE OR REPLACE PROCEDURE {schema}.{name}(cutoff {arguments})\n LANGUAGE sql\nAS $procedure$\n    DELETE FROM {schema}.orders WHERE created < cutoff;\n$procedure$;"
         ),

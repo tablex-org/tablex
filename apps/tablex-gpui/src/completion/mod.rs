@@ -18,6 +18,7 @@ mod sql;
 mod sql_data;
 mod sql_data_clickhouse;
 mod sql_data_duckdb;
+mod sql_data_firebird;
 mod sql_data_mssql;
 pub(crate) mod sql_lex;
 pub mod diagnose;
@@ -49,6 +50,8 @@ pub enum SqlFlavor {
     Duckdb,
     /// SQL Server: `[name]` quotes a name, `TOP`, `OFFSET .. FETCH`.
     Mssql,
+    /// Firebird: `FIRST` / `SKIP`, `ROWS`, `OFFSET .. FETCH`, `EXECUTE BLOCK`; names are quoted with `"` and fold to upper case.
+    Firebird,
 }
 
 /// What a candidate is, for the icon / ordering the menu shows.

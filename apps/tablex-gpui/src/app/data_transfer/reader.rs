@@ -111,6 +111,10 @@ pub(in crate::app) fn key_type_allowed(kind: ConnectionKind, data_type: &str) ->
         // Exact numbers, text and dates compare through a quoted literal (`'2024-01-31'`) as the database orders them; a float, a
         // DECFLOAT, bytes, a LOB and `xml` do not.
         ConnectionKind::Db2 => matches!(head, "smallint" | "integer" | "int" | "bigint" | "decimal" | "numeric" | "char" | "character" | "varchar" | "date" | "timestamp"),
+        // The same for Firebird: exact numbers, text and dates; not a float, an `INT128`, bytes (`BINARY`, `VARBINARY`), a blob or a zone.
+        ConnectionKind::Firebird => {
+            matches!(head, "smallint" | "integer" | "int" | "bigint" | "decimal" | "numeric" | "char" | "varchar" | "date" | "timestamp") && !data_type.to_ascii_lowercase().contains("zone")
+        }
         // A ClickHouse key is a sorting key: several rows can share it.
         ConnectionKind::Clickhouse | ConnectionKind::Mongodb | ConnectionKind::Redis => false,
     }
@@ -562,6 +566,8 @@ impl PageReader {
             // `ROLLBACK` below, and does not commit what it reads).
             ConnectionKind::Oracle => begun(self, "SET TRANSACTION READ ONLY"),
             ConnectionKind::Db2 => SnapshotState::Unavailable("Db2 reads each statement as of its own start unless the isolation is raised to repeatable read"),
+            // A SNAPSHOT transaction reads the database as of its start; the driver keeps it open until the `ROLLBACK` below.
+            ConnectionKind::Firebird => begun(self, "SET TRANSACTION READ ONLY ISOLATION LEVEL SNAPSHOT"),
             ConnectionKind::Mongodb | ConnectionKind::Redis => SnapshotState::Unavailable("not a SQL connection"),
         }
     }

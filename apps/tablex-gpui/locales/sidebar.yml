@@ -616,6 +616,22 @@ sidebar:
     en: Extensions
     vi: Tiện ích mở rộng
     zh-CN: 扩展
+  group_system_tables:
+    en: System Tables
+    vi: Bảng hệ thống
+    zh-CN: 系统表
+  group_packages:
+    en: Packages
+    vi: Package
+    zh-CN: 包
+  group_domains:
+    en: Domains
+    vi: Domain
+    zh-CN: 域
+  group_exceptions:
+    en: Exceptions
+    vi: Exception
+    zh-CN: 异常
   group_events:
     en: Events
     vi: Sự kiện

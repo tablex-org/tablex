@@ -565,6 +565,7 @@ fn every_kind_connects_through_its_driver_and_reports_a_missing_install(
             (ConnectionKind::Mysql, "mysql://u@h/db"),
             (ConnectionKind::Postgres, "postgres://u@h/db"),
             (ConnectionKind::Sqlite, "sqlite:///tmp/missing-driver.db"),
+            (ConnectionKind::Firebird, "firebird://u@h//data/missing-driver.fdb"),
         ]
         .map(|(kind, uri)| {
             let id = uuid::Uuid::new_v4();
@@ -586,7 +587,7 @@ fn every_kind_connects_through_its_driver_and_reports_a_missing_install(
         cx.notify();
         ids
     });
-    for (key, driver) in ids.into_iter().zip(["mysql", "postgresql", "sqlite"]) {
+    for (key, driver) in ids.into_iter().zip(["mysql", "postgresql", "sqlite", "firebird"]) {
         wait_until(visual, "the connect attempt to finish", |visual| {
             app.read_with(visual, |this, _| {
                 matches!(this.sessions.status(&key), ConnectionStatus::Failed(_))

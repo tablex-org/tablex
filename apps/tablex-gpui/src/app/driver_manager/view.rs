@@ -1325,6 +1325,7 @@ mod tests {
         assert_eq!(driver_icon("mssql"), Some("icons/sql-server.svg"));
         assert_eq!(driver_icon("mysql"), Some("icons/mysql-mark.svg"));
         assert_eq!(driver_icon("db2"), Some("icons/db2.svg"));
+        assert_eq!(driver_icon("firebird"), Some("icons/firebird.svg"));
         assert_eq!(driver_icon("unknown-db"), None);
     }
 }

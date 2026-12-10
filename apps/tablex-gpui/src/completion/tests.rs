@@ -466,6 +466,18 @@ fn keywords_follow_the_dialect() {
     assert!(run(&duckdb, "select date_tr|", &EmptyCatalog).has("DATE_TRUNC"), "PostgreSQL's functions that DuckDB has");
     assert!(run(&duckdb, "select count|", &EmptyCatalog).has("COUNT"), "the shared core");
     assert!(run(&duckdb, "create table t (a huge|", &EmptyCatalog).has("HUGEINT"));
+    // Firebird: the shared core, and its own clauses, statements, types and functions; not PostgreSQL's or MySQL's.
+    let firebird = sql_editor(SqlFlavor::Firebird);
+    assert!(run(&firebird, "select * from t whe|", &EmptyCatalog).has("WHERE"), "the shared core");
+    assert!(run(&firebird, "select * from t ord|", &EmptyCatalog).has("ORDER BY"));
+    assert!(run(&firebird, "select * from t order by a rows|", &EmptyCatalog).has("ROWS"));
+    assert!(run(&firebird, "select * from t order by a offset 5 rows fetch fir|", &EmptyCatalog).has("FETCH FIRST"));
+    assert!(run(&firebird, "execute b|", &EmptyCatalog).has("EXECUTE BLOCK"));
+    assert!(run(&firebird, "select gen_|", &EmptyCatalog).has("GEN_ID"));
+    assert!(run(&firebird, "select date|", &EmptyCatalog).has("DATEADD"));
+    assert!(run(&firebird, "create table t (a bool|", &EmptyCatalog).has("BOOLEAN"));
+    assert!(!run(&firebird, "select * from a where x il|", &EmptyCatalog).has("ILIKE"));
+    assert!(!run(&firebird, "create table t (a jsonb|", &EmptyCatalog).has("JSONB"));
     // What DuckDB does not have is not offered from PostgreSQL's list, and none of it leaks the other way.
     assert!(!run(&duckdb, "create table t (a jsonb|", &EmptyCatalog).has("JSONB"));
     assert!(!run(&duckdb, "create table t (a bigser|", &EmptyCatalog).has("BIGSERIAL"));

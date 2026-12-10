@@ -132,10 +132,19 @@ pub enum ObjectGroup {
     Events,
     /// The extensions installed in a PostgreSQL schema (read from `pg_extension`; no driver kind of their own).
     Extensions,
+    /// Firebird's `RDB$`, `MON$` and `SEC$` tables: their own group, with columns and data like the tables.
+    SystemTables,
+    /// Firebird packages (`SchemaObjectKind::Package`).
+    Packages,
+    /// Firebird domains. Not a `SchemaObjectKind`: the driver lists them under its own kind (`domain`, see [`Self::driver_kind`])
+    /// and the app keeps one as a `Type` reference, which [`Self::driver_kind`] turns back when it asks for the source.
+    Domains,
+    /// Firebird exceptions: the same, kept as an `Event` reference.
+    Exceptions,
 }
 
 impl ObjectGroup {
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 14] = [
         Self::Tables,
         Self::Views,
         Self::MaterializedViews,
@@ -146,6 +155,10 @@ impl ObjectGroup {
         Self::Types,
         Self::Events,
         Self::Extensions,
+        Self::SystemTables,
+        Self::Packages,
+        Self::Domains,
+        Self::Exceptions,
     ];
 
     pub fn title(self) -> &'static str {
@@ -160,6 +173,10 @@ impl ObjectGroup {
             Self::Types => "Types",
             Self::Events => "Events",
             Self::Extensions => "Extensions",
+            Self::SystemTables => "System Tables",
+            Self::Packages => "Packages",
+            Self::Domains => "Domains",
+            Self::Exceptions => "Exceptions",
         }
     }
 
@@ -168,21 +185,35 @@ impl ObjectGroup {
     /// answers.
     pub fn schema_object_kind(self) -> Option<SchemaObjectKind> {
         match self {
-            Self::Tables | Self::Views | Self::Extensions => None,
+            Self::Tables | Self::Views | Self::Extensions | Self::SystemTables => None,
             Self::MaterializedViews => Some(SchemaObjectKind::MaterializedView),
             Self::Functions => Some(SchemaObjectKind::Function),
             Self::Procedures => Some(SchemaObjectKind::Procedure),
             Self::Sequences => Some(SchemaObjectKind::Sequence),
             Self::Triggers => Some(SchemaObjectKind::Trigger),
             Self::Types => Some(SchemaObjectKind::Type),
-            Self::Events => Some(SchemaObjectKind::Event),
+            Self::Events | Self::Exceptions => Some(SchemaObjectKind::Event),
+            Self::Packages => Some(SchemaObjectKind::Package),
+            Self::Domains => Some(SchemaObjectKind::Type),
+        }
+    }
+
+    /// The name the driver knows what the group lists by (`payload.kind` of its catalog request and the `kind` of a
+    /// `describe_object` for one of its objects; `None`: the plain listing). Firebird's domains and exceptions are no
+    /// [`SchemaObjectKind`]: the driver has its own names for them.
+    pub fn driver_kind(self) -> Option<&'static str> {
+        match self {
+            Self::SystemTables => Some("system_table"),
+            Self::Domains => Some("domain"),
+            Self::Exceptions => Some("exception"),
+            other => other.schema_object_kind().map(SchemaObjectKind::as_str),
         }
     }
 
     /// Whether the group's objects have columns and data (tables, views,
     /// materialized views) rather than source text.
     pub fn is_table_like(self) -> bool {
-        matches!(self, Self::Tables | Self::Views | Self::MaterializedViews)
+        matches!(self, Self::Tables | Self::Views | Self::MaterializedViews | Self::SystemTables)
     }
 
     /// Whether the group's rows open as data (`SELECT` from them) for a database kind:
@@ -218,6 +249,9 @@ impl ObjectGroup {
             Some(ConnectionKind::Oracle) => &[Tables, Views, MaterializedViews, Functions, Procedures, Sequences, Triggers, Types],
             // Aliases list with the tables; the driver has no types to browse.
             Some(ConnectionKind::Db2) => &[Tables, Views, MaterializedViews, Functions, Procedures, Sequences, Triggers],
+            // No schemas: the database holds everything. Domains and exceptions are listed under their own kinds, the `RDB$`
+            // tables in a group of theirs.
+            Some(ConnectionKind::Firebird) => &[Tables, Views, Functions, Procedures, Sequences, Triggers, Packages, Domains, Exceptions, SystemTables],
             // DuckDB's navigator lists tables and views; it has no triggers or routines to browse.
             _ => &[Tables, Views],
         }
@@ -265,7 +299,8 @@ impl TableFolder {
                 | ConnectionKind::Sqlite
                 | ConnectionKind::Mssql
                 | ConnectionKind::Oracle
-                | ConnectionKind::Db2,
+                | ConnectionKind::Db2
+                | ConnectionKind::Firebird,
             ) if !view => &[Columns, Indexes, Constraints, ForeignKeys, Triggers],
             // Primary key, unique and check constraints and foreign keys; DuckDB has no triggers.
             Some(ConnectionKind::Duckdb) if !view => &[Columns, Indexes, Constraints, ForeignKeys],
@@ -280,7 +315,8 @@ impl TableFolder {
                 | ConnectionKind::Duckdb
                 | ConnectionKind::Mssql
                 | ConnectionKind::Oracle
-                | ConnectionKind::Db2,
+                | ConnectionKind::Db2
+                | ConnectionKind::Firebird,
             ) => &[Columns],
             _ => &[],
         }
@@ -1061,12 +1097,12 @@ impl NavigatorState {
         if self.connection(connection).is_some_and(|saved| saved.has_quirk(engine_connect::preset::Quirk::InformationSchemaCatalog)) {
             return matches!(group, ObjectGroup::Tables | ObjectGroup::Views | ObjectGroup::MaterializedViews);
         }
-        let Some(kind) = group.schema_object_kind().filter(|_| group != ObjectGroup::Views) else {
+        let Some(kind) = group.driver_kind().filter(|_| group != ObjectGroup::Views) else {
             return true;
         };
         self.driver_kinds
             .get(connection)
-            .is_none_or(|kinds| kinds.contains(kind.as_str()))
+            .is_none_or(|kinds| kinds.contains(kind))
     }
 
     pub fn selected(&self) -> Option<&NavigatorNodeId> {
@@ -2405,6 +2441,12 @@ pub fn schema_child(connection: &str, database: &str, schema: &str) -> LoadedChi
     }
 }
 
+/// The nameless schema Firebird's database has (see [`sql_driver::implicit_schema`]), for the captures.
+#[cfg(all(test, feature = "bench"))]
+pub fn implicit_schema_for_capture(connection: &str, database: &str) -> LoadedChild {
+    sql_driver::implicit_schema(connection, database, false)
+}
+
 pub fn object_group_child(
     connection: &str,
     database: &str,
@@ -2794,17 +2836,19 @@ pub fn driver_title(kind: ConnectionKind) -> &'static str {
         ConnectionKind::Mssql => "SQL Server",
         ConnectionKind::Oracle => "Oracle",
         ConnectionKind::Db2 => "IBM Db2",
+        ConnectionKind::Firebird => "Firebird",
     }
 }
 
 /// The order of the database-type sections.
-const DRIVER_SECTIONS: [ConnectionKind; 11] = [
+const DRIVER_SECTIONS: [ConnectionKind; 12] = [
     ConnectionKind::Postgres,
     ConnectionKind::Mysql,
     ConnectionKind::Mariadb,
     ConnectionKind::Mssql,
     ConnectionKind::Oracle,
     ConnectionKind::Db2,
+    ConnectionKind::Firebird,
     ConnectionKind::Sqlite,
     ConnectionKind::Duckdb,
     ConnectionKind::Clickhouse,
@@ -4342,10 +4386,25 @@ mod tests {
         assert_eq!(crate::navigator::TableFolder::for_kind(Some(ConnectionKind::Db2), true), [TableFolder::Columns]);
         assert_eq!(driver_title(ConnectionKind::Db2), "IBM Db2");
         assert!(crate::navigator::sql_driver::is_sql_kind(ConnectionKind::Db2));
+        // Firebird: no schemas; domains, exceptions and packages have groups, and the `RDB$` tables are a group of their own.
+        assert_eq!(
+            titles(ConnectionKind::Firebird),
+            ["Tables", "Views", "Functions", "Procedures", "Sequences", "Triggers", "Packages", "Domains", "Exceptions", "System Tables"]
+        );
+        assert_eq!(
+            crate::navigator::TableFolder::for_kind(Some(ConnectionKind::Firebird), false),
+            [TableFolder::Columns, TableFolder::Indexes, TableFolder::Constraints, TableFolder::ForeignKeys, TableFolder::Triggers]
+        );
+        assert_eq!(crate::navigator::TableFolder::for_kind(Some(ConnectionKind::Firebird), true), [TableFolder::Columns]);
+        assert_eq!(driver_title(ConnectionKind::Firebird), "Firebird");
+        assert!(crate::navigator::sql_driver::is_sql_kind(ConnectionKind::Firebird));
+        assert_eq!((Domains.driver_kind(), Exceptions.driver_kind(), SystemTables.driver_kind(), Packages.driver_kind()), (Some("domain"), Some("exception"), Some("system_table"), Some("package")));
+        assert_eq!((Tables.driver_kind(), Functions.driver_kind(), Types.driver_kind()), (None, Some("function"), Some("type")));
+        assert!(SystemTables.is_table_like() && !Domains.is_table_like());
         assert_eq!(ObjectGroup::for_kind(None), [Tables, Views]);
         // Only the table-like groups have columns; every other group asks for its own kind.
         assert!([Tables, Views, MaterializedViews].iter().all(|group| group.is_table_like()));
-        assert!([Functions, Procedures, Sequences, Triggers, Types, Events, Extensions].iter().all(|group| !group.is_table_like()));
+        assert!([Functions, Procedures, Sequences, Triggers, Types, Events, Extensions, Packages, Domains, Exceptions].iter().all(|group| !group.is_table_like()));
         assert_eq!(Extensions.schema_object_kind(), None, "the driver has no kind for them: the app reads pg_extension");
         assert_eq!(Tables.schema_object_kind(), None);
         assert_eq!(Functions.schema_object_kind(), Some(SchemaObjectKind::Function));

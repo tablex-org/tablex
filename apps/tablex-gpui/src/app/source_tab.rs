@@ -124,6 +124,21 @@ fn qualified_name(source: &SchemaObjectRef) -> String {
     }
 }
 
+/// The `describe_object` request for `reference` on a connection of `kind`. Firebird's domains and exceptions are no
+/// `SchemaObjectKind`: the navigator keeps them as `Type` and `Event` references, and the driver is asked by its own names.
+fn describe_request(kind: Option<crate::connections::ConnectionKind>, reference: &SchemaObjectRef) -> Result<serde_json::Value, serde_json::Error> {
+    let mut request = serde_json::to_value(reference)?;
+    if kind == Some(crate::connections::ConnectionKind::Firebird) {
+        let driver_kind = match reference.kind {
+            SchemaObjectKind::Type => "domain",
+            SchemaObjectKind::Event => "exception",
+            _ => return Ok(request),
+        };
+        request["kind"] = driver_kind.into();
+    }
+    Ok(request)
+}
+
 impl AppRoot {
     /// Opens (or shows) the source tab of the function, trigger, ... a sidebar row
     /// stands for. A row the navigator holds no reference for opens nothing.
@@ -241,11 +256,12 @@ impl AppRoot {
                 return self.apply_source(tab_id, fetch, Err(error), cx);
             }
         };
+        let kind = self.saved_connections.iter().find(|saved| saved.matches_id(&connection)).map(|saved| saved.kind);
         // No operation id to cancel the describe by: a server that does not answer is given up on, with a message.
         let timer = cx.background_executor().timer(super::stuck::DESCRIBE_TIMEOUT);
         let work = cx.background_executor().spawn(async move {
             let describe = smol::unblock(move || -> Result<String, SourceError> {
-                let request = serde_json::to_value(&reference).map_err(SourceError::Request)?;
+                let request = describe_request(kind, &reference).map_err(SourceError::Request)?;
                 let described = session.describe_object(&request)?;
                 serde_json::from_value::<SchemaObjectSource>(described)
                     .map(|described| described.source)

@@ -67,6 +67,9 @@ pub(super) fn explain_dialect(kind: ConnectionKind) -> Option<ExplainDialect> {
         ConnectionKind::Oracle => Some(ExplainDialect::Oracle),
         // The rows of the EXPLAIN tables; where they are is found per connection (`explain_db2`).
         ConnectionKind::Db2 => Some(ExplainDialect::Db2),
+        // Firebird has no EXPLAIN statement (its plan is the driver's `describe_object`): the dialect says the editor reads its SQL,
+        // and the engine-plan builder refuses to explain it until the plan parser exists (`ExplainError::NotAvailable`).
+        ConnectionKind::Firebird => Some(ExplainDialect::Firebird),
         // SHOWPLAN_XML is not parsed into a plan tree yet: no Explain for SQL Server.
         ConnectionKind::Mssql | ConnectionKind::Mongodb | ConnectionKind::Redis => None,
     }
@@ -82,11 +85,17 @@ impl AppRoot {
             .and_then(|saved| explain_dialect(saved.kind))
     }
 
+    /// Whether `tab_id` offers Explain: a SQL editor on a connection whose plan is explained (Firebird's is not yet: its
+    /// dialect only says the editor reads its SQL, see [`explain_dialect`]).
+    pub(super) fn explain_available(&self, tab_id: u64) -> bool {
+        self.explain_dialect_of(tab_id).is_some_and(|dialect| dialect != ExplainDialect::Firebird)
+    }
+
     /// Whether the active tab offers Explain (the palette lists the entries only then).
     pub(super) fn explain_offered(&self) -> bool {
         self.workspace
             .active_tab()
-            .is_some_and(|tab| self.explain_dialect_of(tab.id).is_some())
+            .is_some_and(|tab| self.explain_available(tab.id))
     }
 
     /// What Explain explains: the selection, else the statement under the cursor, else the whole
@@ -283,7 +292,7 @@ impl AppRoot {
 
     /// The editor header's Explain button: Explain on click, Explain Analyze in its menu.
     pub(super) fn render_explain_button(&self, tab_id: u64, cx: &mut Context<Self>) -> Option<AnyElement> {
-        self.explain_dialect_of(tab_id)?;
+        self.explain_available(tab_id).then_some(())?;
         let can_run = self
             .workspace
             .runtime(tab_id)

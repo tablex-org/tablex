@@ -332,7 +332,7 @@ mod tests {
         assert_eq!(session_schema_sql(ConnectionKind::Oracle, "HR\"X").as_deref(), Some("ALTER SESSION SET CURRENT_SCHEMA = \"HR\"\"X\""));
         assert_eq!(session_schema_sql(ConnectionKind::Db2, "App").as_deref(), Some("SET CURRENT SCHEMA \"App\""));
         assert_eq!(session_schema_sql(ConnectionKind::Duckdb, "o'k").as_deref(), Some("SET schema = 'o''k'"));
-        for kind in [ConnectionKind::Postgres, ConnectionKind::Mssql, ConnectionKind::Mysql, ConnectionKind::Mariadb, ConnectionKind::Sqlite, ConnectionKind::Clickhouse] {
+        for kind in [ConnectionKind::Postgres, ConnectionKind::Mssql, ConnectionKind::Mysql, ConnectionKind::Mariadb, ConnectionKind::Sqlite, ConnectionKind::Clickhouse, ConnectionKind::Firebird] {
             assert_eq!(session_schema_sql(kind, "x"), None, "{kind:?}");
         }
     }

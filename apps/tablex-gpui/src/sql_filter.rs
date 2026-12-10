@@ -67,6 +67,8 @@ pub enum TextCast {
     Oracle,
     /// `VARCHAR(col)`.
     Db2,
+    /// `CAST(col AS VARCHAR(255))`.
+    Firebird,
     /// `toString(col)`; an array is matched with `has(col, v)`.
     ClickHouse,
 }
@@ -81,6 +83,7 @@ impl TextCast {
             ConnectionKind::Mssql => Self::SqlServer,
             ConnectionKind::Oracle => Self::Oracle,
             ConnectionKind::Db2 => Self::Db2,
+            ConnectionKind::Firebird => Self::Firebird,
             ConnectionKind::Clickhouse => Self::ClickHouse,
             ConnectionKind::Duckdb => Self::DuckDb,
             _ => Self::of_flags(dialect),
@@ -111,6 +114,7 @@ impl TextCast {
             Self::SqlServer => format!("CAST({col} AS NVARCHAR(MAX))"),
             Self::Oracle => format!("TO_CHAR({col})"),
             Self::Db2 => format!("VARCHAR({col})"),
+            Self::Firebird => format!("CAST({col} AS VARCHAR(255))"),
             Self::ClickHouse => format!("toString({col})"),
         }
     }
@@ -890,7 +894,7 @@ mod tests {
     }
 
     /// Every engine with the cast of its own kind, as the builder gets them from the connection.
-    fn engines() -> [(&'static str, SqlDialect, TextCast); 8] {
+    fn engines() -> [(&'static str, SqlDialect, TextCast); 9] {
         let for_kind = |kind, dialect| TextCast::for_connection(kind, dialect);
         [
             ("postgres", POSTGRES, for_kind(ConnectionKind::Postgres, POSTGRES)),
@@ -898,6 +902,7 @@ mod tests {
             ("mssql", SqlDialect::MSSQL, for_kind(ConnectionKind::Mssql, SqlDialect::MSSQL)),
             ("oracle", SqlDialect::ORACLE, for_kind(ConnectionKind::Oracle, SqlDialect::ORACLE)),
             ("db2", SqlDialect::DB2, for_kind(ConnectionKind::Db2, SqlDialect::DB2)),
+            ("firebird", SqlDialect::FIREBIRD, for_kind(ConnectionKind::Firebird, SqlDialect::FIREBIRD)),
             ("sqlite", SQLITE, for_kind(ConnectionKind::Sqlite, SQLITE)),
             ("duckdb", POSTGRES, for_kind(ConnectionKind::Duckdb, POSTGRES)),
             ("clickhouse", SqlDialect::CLICKHOUSE, for_kind(ConnectionKind::Clickhouse, SqlDialect::CLICKHOUSE)),
@@ -924,6 +929,7 @@ mod tests {
             "mssql" => format!("CAST({q} AS NVARCHAR(MAX))"),
             "oracle" => format!("TO_CHAR({q})"),
             "db2" => format!("VARCHAR({q})"),
+            "firebird" => format!("CAST({q} AS VARCHAR(255))"),
             "sqlite" => q.to_string(),
             "duckdb" => format!("CAST({q} AS VARCHAR)"),
             "clickhouse" => format!("toString({q})"),

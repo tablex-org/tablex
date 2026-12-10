@@ -63,13 +63,15 @@ impl TlsFamily {
             ConnectionKind::Mysql | ConnectionKind::Mariadb => Some(Self::MySql),
             ConnectionKind::Mongodb => Some(Self::Mongo),
             ConnectionKind::Mssql => Some(Self::SqlServer),
-            // TLS is `?tls=true` (and `ca_cert`, `wallet`) in the URI options: no mode list.
+            // TLS is `?tls=true` (and `ca_cert`, `wallet`) in the URI options: no mode list. Firebird has no TLS at all: its `wire_crypt` option
+            // encrypts the stream, and has a field of its own in the form.
             ConnectionKind::Sqlite
             | ConnectionKind::Duckdb
             | ConnectionKind::Redis
             | ConnectionKind::Clickhouse
             | ConnectionKind::Oracle
-            | ConnectionKind::Db2 => None,
+            | ConnectionKind::Db2
+            | ConnectionKind::Firebird => None,
         }
     }
 

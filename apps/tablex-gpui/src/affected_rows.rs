@@ -131,6 +131,8 @@ impl Syntax {
             ExplainDialect::Oracle => base,
             // Db2's UPDATE and DELETE have no modifiers (`RETURNING` is a SELECT over `FINAL TABLE`).
             ExplainDialect::Db2 => base,
+            // Firebird's UPDATE and DELETE take `ROWS` and `RETURNING`, which the preview does not need; no other modifier.
+            ExplainDialect::Firebird => base,
         }
     }
 }
@@ -274,8 +276,8 @@ impl Change {
                 format!("SELECT count(*) FROM (SELECT 1 {from} LIMIT {limit}) AS tablex_preview"),
                 format!("SELECT * {from} LIMIT {}", limit.min(PREVIEW_ROWS as u64)),
             ),
-            // Oracle and Db2 have no `LIMIT` (and no `UPDATE ... LIMIT`, so `limit` is never set for them).
-            None if matches!(dialect, ExplainDialect::Oracle | ExplainDialect::Db2) => {
+            // Oracle, Db2 and Firebird have no `LIMIT` (and no `UPDATE ... LIMIT`, so `limit` is never set for them).
+            None if matches!(dialect, ExplainDialect::Oracle | ExplainDialect::Db2 | ExplainDialect::Firebird) => {
                 (format!("SELECT count(*) {from}"), format!("SELECT * {from} FETCH FIRST {PREVIEW_ROWS} ROWS ONLY"))
             }
             None => (format!("SELECT count(*) {from}"), format!("SELECT * {from} LIMIT {PREVIEW_ROWS}")),
@@ -695,6 +697,7 @@ mod tests {
             ExplainDialect::DuckDb => SqlLexOptions::postgres(),
             ExplainDialect::Oracle => SqlLexOptions::oracle(),
             ExplainDialect::Db2 => SqlLexOptions::db2(),
+            ExplainDialect::Firebird => SqlLexOptions::firebird(),
         }
     }
 

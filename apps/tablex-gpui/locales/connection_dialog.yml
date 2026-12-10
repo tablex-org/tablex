@@ -364,6 +364,42 @@ connection_dialog:
     en: "Optional; saved with the connection's password"
     vi: "Tuỳ chọn; lưu cùng mật khẩu của kết nối"
     zh-CN: 可选；与连接的密码一起保存
+  firebird_database_hint:
+    en: "A path on the server (an absolute one starts with a second /, a Windows one is written C:/data/app.fdb) or an alias from databases.conf"
+    vi: "Đường dẫn trên máy chủ (đường dẫn tuyệt đối bắt đầu bằng dấu / thứ hai, đường dẫn Windows viết C:/data/app.fdb) hoặc bí danh trong databases.conf"
+    zh-CN: 服务器上的路径（绝对路径以第二个 / 开头，Windows 路径写作 C:/data/app.fdb）或 databases.conf 中的别名
+  firebird_database_placeholder:
+    en: "employee or /var/lib/firebird/data/app.fdb"
+    vi: "employee hoặc /var/lib/firebird/data/app.fdb"
+    zh-CN: employee 或 /var/lib/firebird/data/app.fdb
+  firebird_user_placeholder:
+    en: "SYSDBA"
+    vi: "SYSDBA"
+    zh-CN: SYSDBA
+  firebird_charset:
+    en: Character set
+    vi: Bộ ký tự
+    zh-CN: 字符集
+  firebird_charset_placeholder:
+    en: "UTF8 (default), WIN1252, ISO8859_1, ..."
+    vi: "UTF8 (mặc định), WIN1252, ISO8859_1, ..."
+    zh-CN: UTF8（默认）、WIN1252、ISO8859_1 等
+  firebird_role:
+    en: Role
+    vi: Vai trò
+    zh-CN: 角色
+  firebird_role_placeholder:
+    en: "Optional SQL role"
+    vi: "Vai trò SQL (tuỳ chọn)"
+    zh-CN: 可选的 SQL 角色
+  firebird_wire_crypt:
+    en: Wire encryption
+    vi: Mã hoá đường truyền
+    zh-CN: 传输加密
+  firebird_wire_crypt_note:
+    en: "Disabled needs Firebird 4 or later: Firebird 3 refuses that login. The encryption is the protocol's own (Arc4), not TLS"
+    vi: "Tắt cần Firebird 4 trở lên: Firebird 3 từ chối đăng nhập đó. Mã hoá là của giao thức (Arc4), không phải TLS"
+    zh-CN: 禁用需要 Firebird 4 或更高版本：Firebird 3 会拒绝该登录。加密由协议自身提供（Arc4），不是 TLS
   use_tls_rediss:
     en: "Use TLS (rediss://)"
     vi: "Dùng TLS (rediss://)"

@@ -288,6 +288,7 @@ pub(super) fn connection_brand_asset(
         crate::connections::ConnectionKind::Mssql => Some("icons/sql-server.svg"),
         crate::connections::ConnectionKind::Oracle => Some("icons/oracle.svg"),
         crate::connections::ConnectionKind::Db2 => Some("icons/db2.svg"),
+        crate::connections::ConnectionKind::Firebird => Some("icons/firebird.svg"),
     }
 }
 
@@ -337,7 +338,7 @@ fn row_glyph(
         NavigatorNodeId::Schema { .. } => component(IconName::FolderOpen, theme::icon_schema()),
         NavigatorNodeId::ObjectGroup { group, .. } | NavigatorNodeId::SchemaObject { group, .. } => {
             match group {
-                ObjectGroup::Tables => icon(SidebarGlyph::Table, theme::icon_table()),
+                ObjectGroup::Tables | ObjectGroup::SystemTables => icon(SidebarGlyph::Table, theme::icon_table()),
                 ObjectGroup::Views | ObjectGroup::MaterializedViews => {
                     icon(SidebarGlyph::View, theme::icon_view())
                 }
@@ -347,7 +348,9 @@ fn row_glyph(
                         ObjectGroup::Procedures => ("icons/square-terminal.svg", theme::icon_schema()),
                         ObjectGroup::Sequences => ("icons/hash.svg", theme::icon_bucket()),
                         ObjectGroup::Triggers => ("icons/crosshair.svg", theme::icon_folder()),
-                        ObjectGroup::Types => ("icons/type.svg", theme::icon_collection()),
+                        ObjectGroup::Types | ObjectGroup::Domains => ("icons/type.svg", theme::icon_collection()),
+                        ObjectGroup::Packages => ("icons/plug.svg", theme::icon_bucket()),
+                        ObjectGroup::Exceptions => ("icons/crosshair.svg", theme::icon_folder()),
                         ObjectGroup::Extensions => ("icons/plug.svg", theme::icon_bucket()),
                         _ => ("icons/calendar-clock.svg", theme::icon_bucket()),
                     };
@@ -470,6 +473,10 @@ pub(super) fn row_label(row: &NavigatorRow) -> String {
                 ObjectGroup::Types => t!("sidebar.group_types"),
                 ObjectGroup::Events => t!("sidebar.group_events"),
                 ObjectGroup::Extensions => t!("sidebar.group_extensions"),
+                ObjectGroup::SystemTables => t!("sidebar.group_system_tables"),
+                ObjectGroup::Packages => t!("sidebar.group_packages"),
+                ObjectGroup::Domains => t!("sidebar.group_domains"),
+                ObjectGroup::Exceptions => t!("sidebar.group_exceptions"),
             }
             .into_owned()
         }
@@ -3893,7 +3900,7 @@ impl AppRoot {
                 LoadRequest::Schemas {
                     connection,
                     database,
-                } => vec![navigator::schema_child(connection, database, database)],
+                } => vec![navigator::sql_driver::implicit_schema(connection, database, self.schema_is_database_of(connection))],
                 _ => Vec::new(),
             };
             self.apply_navigator_load(&request, generation, Ok(children), cx);
@@ -3932,6 +3939,15 @@ impl AppRoot {
             });
         })
         .detach();
+    }
+
+    /// Whether the one schema of a driver without a schema level is named like its database (MySQL, MariaDB, ClickHouse, SQLite: a table
+    /// is written under it). Firebird's tables are named alone: its schema has no name.
+    pub(super) fn schema_is_database_of(&self, connection: &str) -> bool {
+        self.saved_connections
+            .iter()
+            .find(|saved| saved.matches_id(connection))
+            .is_none_or(|saved| saved.kind != crate::connections::ConnectionKind::Firebird)
     }
 
     /// Whether the SQL driver behind `connection` has a schema level

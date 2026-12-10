@@ -45,6 +45,45 @@ impl RedisMode {
     }
 }
 
+/// What a Firebird client asks of wire encryption. Saved as the `wire_crypt` option of the URI (nothing for
+/// [`Self::Enabled`], the driver's default).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum FirebirdWireCrypt {
+    /// Encrypt when the server can, else go on in the clear.
+    #[default]
+    Enabled,
+    /// Refuse a server that does not encrypt.
+    Required,
+    /// Ask for no encryption (needs Firebird 4 or later: Firebird 3 refuses that login).
+    Disabled,
+}
+
+impl FirebirdWireCrypt {
+    pub const ALL: [Self; 3] = [Self::Enabled, Self::Required, Self::Disabled];
+
+    /// The value of the URI's `wire_crypt` option.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Enabled => "enabled",
+            Self::Required => "required",
+            Self::Disabled => "disabled",
+        }
+    }
+
+    pub fn parse(name: &str) -> Self {
+        Self::ALL.into_iter().find(|mode| name.eq_ignore_ascii_case(mode.as_str())).unwrap_or_default()
+    }
+
+    pub fn label(self) -> String {
+        match self {
+            Self::Enabled => t!("connection_form.firebird_wire_crypt_enabled"),
+            Self::Required => t!("connection_form.firebird_wire_crypt_required"),
+            Self::Disabled => t!("connection_form.firebird_wire_crypt_disabled"),
+        }
+        .into_owned()
+    }
+}
+
 /// The nodes a Redis form lists besides its host: split at commas, spaces and line breaks, without the empty ones.
 pub fn redis_node_list(text: &str) -> Vec<&str> {
     text.split(|ch: char| ch == ',' || ch.is_whitespace()).filter(|node| !node.is_empty()).collect()
@@ -110,6 +149,11 @@ pub struct ConnectionFormState {
     /// Sentinel: the login of the Sentinels, apart from the user and password of the servers.
     pub redis_sentinel_user: String,
     pub redis_sentinel_password: String,
+    /// Firebird: the connection's character set (`charset=`; empty = the driver's UTF8), the SQL role (`role=`) and
+    /// the wire encryption (`wire_crypt=`).
+    pub firebird_charset: String,
+    pub firebird_role: String,
+    pub firebird_wire_crypt: FirebirdWireCrypt,
 }
 
 impl Default for ConnectionFormState {
@@ -146,6 +190,9 @@ impl Default for ConnectionFormState {
             redis_nodes: String::new(),
             redis_sentinel_user: String::new(),
             redis_sentinel_password: String::new(),
+            firebird_charset: String::new(),
+            firebird_role: String::new(),
+            firebird_wire_crypt: FirebirdWireCrypt::default(),
         }
     }
 }
@@ -228,7 +275,12 @@ impl ConnectionFormState {
             // `:memory:` is `memory`.
             parts.push(stem.trim_matches(':').to_owned());
         } else {
-            if form.kind != ConnectionKind::Redis {
+            if form.kind == ConnectionKind::Firebird {
+                // A path or an alias: the file's name without its folders and extension.
+                let database = form.database.trim();
+                let file = database.rsplit(['/', '\\']).next().unwrap_or(database);
+                parts.push(file.rsplit_once('.').map_or(file, |(stem, _)| stem).to_owned());
+            } else if form.kind != ConnectionKind::Redis {
                 parts.push(form.database.trim().to_owned());
             }
             parts.push(short_host(form.host.trim()));
@@ -264,6 +316,7 @@ impl ConnectionFormState {
             return Err(t!("connection_form.uri_required").into_owned());
         }
         self.validate_redis_nodes()?;
+        self.validate_firebird()?;
         if self.kind == ConnectionKind::Mongodb && connections::has_unencoded_mongodb_password(&uri) {
             return Err(t!("connection_form.mongo_password_encoding").into_owned());
         }
@@ -401,6 +454,7 @@ impl ConnectionFormState {
             ConnectionKind::Mssql => connections::DB_TYPE_MSSQL.to_string(),
             ConnectionKind::Oracle => connections::DB_TYPE_ORACLE.to_string(),
             ConnectionKind::Db2 => connections::DB_TYPE_DB2.to_string(),
+            ConnectionKind::Firebird => connections::DB_TYPE_FIREBIRD.to_string(),
         };
         let reuses_saved_password = self.password.is_empty()
             && original.is_some_and(|original| {
@@ -486,10 +540,17 @@ impl ConnectionFormState {
         self.port = port.map(|port| port.to_string()).unwrap_or_default();
         self.username = decode_uri_component(url.username());
         self.password = url.password().map(decode_uri_component).unwrap_or_default();
-        self.database = decode_uri_component(url.path().trim_start_matches('/'));
+        // Firebird: the database is what follows the first `/`, so an absolute path keeps its own (`//var/lib/app.fdb`).
+        let path = url.path();
+        self.database = decode_uri_component(if self.kind == ConnectionKind::Firebird {
+            path.strip_prefix('/').unwrap_or(path)
+        } else {
+            path.trim_start_matches('/')
+        });
         self.uri_options = url.query().unwrap_or_default().to_string();
         self.extract_connect_timeout();
         self.extract_redis_options();
+        self.extract_firebird_options();
         self.tls = TlsSettings::default();
         if let Some(family) = TlsFamily::of(self.kind) {
             let (tls, rest) = TlsSettings::extract(family, &self.uri_options);
@@ -524,7 +585,7 @@ impl ConnectionFormState {
             ConnectionKind::Postgres => Some(format!("connect_timeout={seconds}")),
             ConnectionKind::Mongodb => Some(format!("connectTimeoutMS={}", seconds * 1000)),
             ConnectionKind::Mssql => Some(format!("loginTimeout={seconds}")),
-            ConnectionKind::Oracle | ConnectionKind::Db2 => Some(format!("connect_timeout={seconds}")),
+            ConnectionKind::Oracle | ConnectionKind::Db2 | ConnectionKind::Firebird => Some(format!("connect_timeout={seconds}")),
             _ => None,
         }
     }
@@ -603,7 +664,7 @@ impl ConnectionFormState {
                 (ConnectionKind::Mssql, Some(("loginTimeout", value))) if value.parse::<u32>().is_ok() => {
                     self.connect_timeout = value.to_string();
                 }
-                (ConnectionKind::Oracle | ConnectionKind::Db2, Some(("connect_timeout", value))) if value.parse::<u32>().is_ok() => {
+                (ConnectionKind::Oracle | ConnectionKind::Db2 | ConnectionKind::Firebird, Some(("connect_timeout", value))) if value.parse::<u32>().is_ok() => {
                     self.connect_timeout = value.to_string();
                 }
                 (ConnectionKind::Mongodb, Some(("connectTimeoutMS", value))) => {
@@ -674,6 +735,61 @@ impl ConnectionFormState {
             }
         }
         self.uri_options = kept.join("&");
+    }
+
+    /// The options of the URI a Firebird form has fields for, as `key=value` text ready for the query: the character set
+    /// and the wire encryption only when they are not the driver's defaults (`UTF8`, `enabled`).
+    fn firebird_option_pairs(&self) -> Vec<(&'static str, String)> {
+        if self.kind != ConnectionKind::Firebird {
+            return Vec::new();
+        }
+        let encode = |text: &str| url::form_urlencoded::byte_serialize(text.as_bytes()).collect::<String>();
+        let mut pairs = Vec::new();
+        let charset = self.firebird_charset.trim();
+        if !charset.is_empty() && !charset.eq_ignore_ascii_case("UTF8") {
+            pairs.push(("charset", encode(charset)));
+        }
+        if !self.firebird_role.trim().is_empty() {
+            pairs.push(("role", encode(self.firebird_role.trim())));
+        }
+        if self.firebird_wire_crypt != FirebirdWireCrypt::Enabled {
+            pairs.push(("wire_crypt", self.firebird_wire_crypt.as_str().to_owned()));
+        }
+        pairs
+    }
+
+    /// Takes the Firebird options (see [`Self::firebird_option_pairs`]) out of the URL params into their fields.
+    fn extract_firebird_options(&mut self) {
+        if self.kind != ConnectionKind::Firebird {
+            return;
+        }
+        self.firebird_charset.clear();
+        self.firebird_role.clear();
+        self.firebird_wire_crypt = FirebirdWireCrypt::Enabled;
+        let mut kept = Vec::new();
+        for part in self.uri_options.split('&').filter(|part| !part.is_empty()) {
+            let (key, value) = url::form_urlencoded::parse(part.as_bytes())
+                .next()
+                .map_or((String::new(), String::new()), |(key, value)| (key.to_ascii_lowercase().replace('_', ""), value.into_owned()));
+            match key.as_str() {
+                "charset" => self.firebird_charset = value,
+                "role" => self.firebird_role = value,
+                "wirecrypt" => self.firebird_wire_crypt = FirebirdWireCrypt::parse(&value),
+                _ => kept.push(part),
+            }
+        }
+        self.uri_options = kept.join("&");
+    }
+
+    /// A Firebird connection names its database (a path on the server or an alias) and a known character set.
+    fn validate_firebird(&self) -> Result<(), String> {
+        if self.kind != ConnectionKind::Firebird || self.use_uri || self.host.trim().is_empty() {
+            return Ok(());
+        }
+        if self.database.trim().is_empty() {
+            return Err(t!("connection_form.firebird_database_required").into_owned());
+        }
+        Ok(())
     }
 
     /// A Sentinel or cluster form must say what it needs, and every node must be `host` or `host:port`.
@@ -761,7 +877,10 @@ impl ConnectionFormState {
                 .map_err(|_| t!("connection_form.invalid_uri").into_owned())?;
         }
         if !self.database.trim().is_empty() {
-            url.set_path(&format!("/{}", connections::url_userinfo(self.database.trim())));
+            // A Windows path's `\` is written `%5C` (a URL with a backslash is read differently by each parser).
+            let database = connections::url_userinfo(self.database.trim());
+            let database = if self.kind == ConnectionKind::Firebird { database.replace('\\', "%5C") } else { database.into_owned() };
+            url.set_path(&format!("/{database}"));
         }
         let tls = self.tls_in_fields();
         let mut options = match &tls {
@@ -780,7 +899,7 @@ impl ConnectionFormState {
         if let Some((family, tls, _)) = &tls {
             tls.append_to(*family, &mut options);
         }
-        for (key, value) in self.redis_option_pairs() {
+        for (key, value) in self.redis_option_pairs().into_iter().chain(self.firebird_option_pairs()) {
             if !options.is_empty() {
                 options.push('&');
             }
@@ -1726,6 +1845,95 @@ mod tests {
         assert_eq!((reopened.host.as_str(), reopened.port.as_str(), reopened.database.as_str()), ("db.example.com", "1433", "sales"));
         assert_eq!((reopened.tls.mode, reopened.connect_timeout.as_str()), (TlsMode::Require, "9"));
         assert_eq!(reopened.uri_options, "");
+    }
+
+    /// A Firebird form of `database`, with the options it has fields for.
+    fn firebird_form(database: &str) -> ConnectionFormState {
+        let mut form = ConnectionFormState::new(ConnectionKind::Firebird);
+        form.name = "Ledger".into();
+        form.host = "db.example.com".into();
+        form.username = "SYSDBA".into();
+        form.password = "p@ss".into();
+        form.database = database.into();
+        form
+    }
+
+    fn reopened(uri: &str) -> ConnectionFormState {
+        let saved = SavedConnection { id: uuid::Uuid::nil(), name: "n".into(), uri: uri.into(), kind: ConnectionKind::Firebird, save_password: false, is_pinned: false, disabled: false, ssh_tunnel: false, preset: None };
+        ConnectionFormState::from_saved(&saved)
+    }
+
+    #[test]
+    fn firebird_form_writes_and_reads_an_absolute_path_a_windows_path_and_an_alias() {
+        // An absolute path keeps its own slash (`//`), a Windows path writes its backslashes `%5C`, an alias is as it is.
+        for (database, uri) in [
+            ("/var/lib/firebird/data/app.fdb", "firebird://SYSDBA@db.example.com//var/lib/firebird/data/app.fdb"),
+            ("C:\\data\\app.fdb", "firebird://SYSDBA@db.example.com/C:%5Cdata%5Capp.fdb"),
+            ("C:/data/app.fdb", "firebird://SYSDBA@db.example.com/C:/data/app.fdb"),
+            ("employee", "firebird://SYSDBA@db.example.com/employee"),
+            ("my db#1", "firebird://SYSDBA@db.example.com/my%20db%231"),
+            ("100%", "firebird://SYSDBA@db.example.com/100%25"),
+        ] {
+            let form = firebird_form(database);
+            let written = form.persisted_uri().unwrap();
+            assert_eq!(written, uri, "{database}");
+            assert!(!written.contains("p@ss") && !written.contains("p%40ss"), "the password never reaches the stored URI: {written}");
+            // Reading it back gives the same text, and writing that again the same URI.
+            let back = reopened(&written);
+            assert_eq!(back.database, database, "{uri}");
+            assert_eq!((back.host.as_str(), back.username.as_str()), ("db.example.com", "SYSDBA"));
+            assert_eq!(back.persisted_uri().unwrap(), written);
+        }
+        // The password is the form's (and the URL box's) until the record is made.
+        assert_eq!(firebird_form("employee").runtime_uri().unwrap(), "firebird://SYSDBA:p%40ss@db.example.com/employee");
+        assert_eq!(firebird_form("/data/a.fdb").runtime_uri().unwrap(), "firebird://SYSDBA:p%40ss@db.example.com//data/a.fdb");
+    }
+
+    #[test]
+    fn firebird_form_writes_and_reads_its_charset_role_wire_crypt_and_timeout() {
+        let mut form = firebird_form("/data/app.fdb");
+        form.port = "3051".into();
+        form.connect_timeout = "9".into();
+        form.firebird_charset = "WIN1252".into();
+        form.firebird_role = "REPORT ER".into();
+        form.firebird_wire_crypt = FirebirdWireCrypt::Required;
+        let uri = form.persisted_uri().unwrap();
+        assert_eq!(uri, "firebird://SYSDBA@db.example.com:3051//data/app.fdb?connect_timeout=9&charset=WIN1252&role=REPORT+ER&wire_crypt=required");
+        let record = form.to_record(10.0, None).unwrap();
+        assert_eq!(record.db_type, "firebird");
+        let saved = SavedConnection::from_record(&record);
+        assert_eq!((saved.kind, saved.disabled), (ConnectionKind::Firebird, false));
+        let back = ConnectionFormState::from_saved(&saved);
+        assert_eq!((back.port.as_str(), back.connect_timeout.as_str(), back.firebird_charset.as_str()), ("3051", "9", "WIN1252"));
+        assert_eq!((back.firebird_role.as_str(), back.firebird_wire_crypt, back.uri_options.as_str()), ("REPORT ER", FirebirdWireCrypt::Required, ""));
+        assert_eq!(back.persisted_uri().unwrap(), uri);
+        // The defaults write nothing: UTF8, wire encryption enabled, no role.
+        let mut plain = firebird_form("employee");
+        plain.firebird_charset = "utf8".into();
+        assert_eq!(plain.persisted_uri().unwrap(), "firebird://SYSDBA@db.example.com/employee");
+        plain.firebird_wire_crypt = FirebirdWireCrypt::Disabled;
+        assert_eq!(plain.persisted_uri().unwrap(), "firebird://SYSDBA@db.example.com/employee?wire_crypt=disabled");
+        // A URL typed with the names of the options in another case and with the `_` left out reads the same way.
+        let typed = reopened("firebird://SYSDBA@h/employee?CharSet=ISO8859_1&WireCrypt=Disabled&Role=R&extra=1");
+        assert_eq!((typed.firebird_charset.as_str(), typed.firebird_wire_crypt, typed.firebird_role.as_str(), typed.uri_options.as_str()), ("ISO8859_1", FirebirdWireCrypt::Disabled, "R", "extra=1"));
+        assert_eq!(typed.persisted_uri().unwrap(), "firebird://SYSDBA@h/employee?extra=1&charset=ISO8859_1&role=R&wire_crypt=disabled");
+    }
+
+    #[test]
+    fn a_firebird_form_names_its_database_and_a_saved_connection_without_a_name_is_named_after_its_file() {
+        let mut form = firebird_form("");
+        assert_eq!(form.validate().unwrap_err(), t!("connection_form.firebird_database_required"));
+        // A URL used as entered is the driver's to read.
+        form.use_uri = true;
+        form.uri = "firebird://SYSDBA@db.example.com/employee".into();
+        assert!(form.validate().is_ok());
+        assert!(connections::validate_uri(ConnectionKind::Firebird, "firebird://h/x").is_ok());
+        assert!(connections::validate_uri(ConnectionKind::Firebird, "db2://h/x").is_err());
+        assert_eq!(firebird_form("/var/lib/firebird/data/ledger.fdb").generated_name("ab12"), "ledger-db-ab12");
+        assert_eq!(firebird_form("C:\\data\\sales.fdb").generated_name("ab12"), "sales-db-ab12");
+        assert_eq!(firebird_form("employee").generated_name("ab12"), "employee-db-ab12");
+        // No TLS tab for it: the options are written as typed.
+        assert!(crate::connection_tls::TlsFamily::of(ConnectionKind::Firebird).is_none());
     }
 
     #[test]

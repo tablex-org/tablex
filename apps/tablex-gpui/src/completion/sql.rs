@@ -579,7 +579,8 @@ impl<'a> Query<'a, '_> {
         let prefix = self.typing.prefix;
         Style {
             quote: Some(self.editor.identifier_quote),
-            folds_to_lower: self.editor.flavor == SqlFlavor::Postgres,
+            // Firebird folds an unquoted name to upper case: a name with an upper case letter is quoted, which is exact there too.
+            folds_to_lower: matches!(self.editor.flavor, SqlFlavor::Postgres | SqlFlavor::Firebird),
             inside_quote: self.typing.in_quote,
             lowercase_words: match self.editor.keyword_case {
                 KeywordCase::Upper => false,

@@ -53,6 +53,7 @@ pub(in crate::app) enum Engine {
     Clickhouse,
     Oracle,
     Db2,
+    Firebird,
 }
 
 impl Engine {
@@ -67,6 +68,7 @@ impl Engine {
             ConnectionKind::Clickhouse => Self::Clickhouse,
             ConnectionKind::Oracle => Self::Oracle,
             ConnectionKind::Db2 => Self::Db2,
+            ConnectionKind::Firebird => Self::Firebird,
             ConnectionKind::Mongodb | ConnectionKind::Redis => return None,
         })
     }
@@ -84,9 +86,9 @@ impl Engine {
         self == Self::Mssql
     }
 
-    /// A trailing `FETCH FIRST n ROWS ONLY` (Oracle 12c and later, Db2) instead of `LIMIT n`.
+    /// A trailing `FETCH FIRST n ROWS ONLY` (Oracle 12c and later, Db2, Firebird 3 and later) instead of `LIMIT n`.
     pub(in crate::app) fn fetch_first(self) -> bool {
-        matches!(self, Self::Oracle | Self::Db2)
+        matches!(self, Self::Oracle | Self::Db2 | Self::Firebird)
     }
 
     /// A table alias is written `table alias`: Oracle refuses `table AS alias`.

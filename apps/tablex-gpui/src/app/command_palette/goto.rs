@@ -330,7 +330,7 @@ impl AppRoot {
             // A driver without a schema level: its one schema is the database.
             let children = match &request {
                 LoadRequest::Schemas { connection, database } => {
-                    vec![crate::navigator::schema_child(connection, database, database)]
+                    vec![sql_driver::implicit_schema(connection, database, self.schema_is_database_of(connection))]
                 }
                 _ => Vec::new(),
             };

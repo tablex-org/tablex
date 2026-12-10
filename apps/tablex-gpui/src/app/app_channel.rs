@@ -196,7 +196,8 @@ impl AppRoot {
             // A driver without schemas has one schema named like its database.
             let schema = match schema.filter(|schema| !schema.is_empty()) {
                 Some(schema) => schema,
-                None if !self.sql_supports_schemas(&id) => database.clone(),
+                None if !self.sql_supports_schemas(&id) && self.schema_is_database_of(&id) => database.clone(),
+                None if !self.sql_supports_schemas(&id) => String::new(),
                 None => return Err("this connection has schemas: `schema` is required".into()),
             };
             (

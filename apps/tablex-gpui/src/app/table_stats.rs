@@ -266,6 +266,11 @@ pub(super) fn stats_sql(kind: ConnectionKind, database: &str, schema: &str) -> O
              WHERE t.TABSCHEMA = {} AND t.TYPE IN ('T', 'V')",
             literal(dialect, place)
         ),
+        // Firebird's catalog keeps no row count or size: only the remark of a table or view (`RDB$DESCRIPTION`, a text blob) is read.
+        ConnectionKind::Firebird => "SELECT TRIM(RDB$RELATION_NAME), CASE WHEN RDB$VIEW_BLR IS NULL THEN 'TABLE' ELSE 'VIEW' END, CAST(NULL AS BIGINT), \
+             CAST(NULL AS BIGINT), CAST(SUBSTRING(RDB$DESCRIPTION FROM 1 FOR 1000) AS VARCHAR(1000)) \
+             FROM RDB$RELATIONS WHERE COALESCE(RDB$SYSTEM_FLAG, 0) = 0 AND RDB$RELATION_TYPE <> 3"
+            .to_owned(),
         ConnectionKind::Sqlite | ConnectionKind::Duckdb | ConnectionKind::Mongodb | ConnectionKind::Redis => return None,
     })
 }

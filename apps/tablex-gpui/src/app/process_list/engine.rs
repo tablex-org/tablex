@@ -304,7 +304,8 @@ impl ProcessEngine {
             ConnectionKind::Mongodb => Some(&MONGO),
             ConnectionKind::Redis => Some(&REDIS),
             ConnectionKind::Db2 => Some(&DB2),
-            ConnectionKind::Sqlite | ConnectionKind::Duckdb => None,
+            // Firebird's attachments and statements are in the `MON$` tables: no Process List reads them yet.
+            ConnectionKind::Sqlite | ConnectionKind::Duckdb | ConnectionKind::Firebird => None,
         }
     }
 

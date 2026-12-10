@@ -129,6 +129,8 @@ pub(in crate::app) fn base_type_head(type_name: &str) -> String {
     let first = words.next().unwrap_or_default();
     let mut base = match (first, words.next()) {
         ("big", Some("int")) => "bigint".to_string(),
+        // Firebird: `blob sub_type text` (or 1) is text, `blob sub_type binary` (or 0) bytes.
+        ("blob", Some("sub_type")) if matches!(words.next(), Some("text" | "1")) => "text".to_string(),
         ("double", _) => "double".to_string(),
         (first, _) => first.trim_end_matches("[]").to_string(),
     };

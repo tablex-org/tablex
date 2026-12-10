@@ -166,6 +166,7 @@ pub fn wire_dialect(dialect: ExplainDialect) -> Dialect {
         // The formatter has no Oracle grammar either.
         ExplainDialect::Oracle => Dialect::Ansi,
         ExplainDialect::Db2 => Dialect::Ansi,
+        ExplainDialect::Firebird => Dialect::Ansi,
     }
 }
 

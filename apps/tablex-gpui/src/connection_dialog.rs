@@ -1,4 +1,4 @@
-use crate::connection_form::{ConnectionFormState, RedisMode};
+use crate::connection_form::{ConnectionFormState, FirebirdWireCrypt, RedisMode};
 use crate::connection_tls::{TlsFamily, TlsMode, TlsSettings};
 use crate::connections::ConnectionKind;
 use crate::agent_access::{agent_select, AgentChoice};
@@ -172,6 +172,11 @@ pub struct ConnectionDialogInputs {
     redis_mode_applied: Rc<Cell<RedisMode>>,
     /// Whether the installed Redis driver reaches Sentinels and clusters (`None`: not known).
     redis_topology_support: Rc<Cell<Option<bool>>>,
+    /// Firebird: the wire encryption (and the `Select` that picks it), the character set and the SQL role.
+    pub firebird_wire_crypt: Rc<Cell<FirebirdWireCrypt>>,
+    firebird_wire_crypt_select: Entity<SelectState<Vec<gpui::SharedString>>>,
+    firebird_charset: Entity<InputState>,
+    firebird_role: Entity<InputState>,
     /// DuckDB: open the file read-only (`?mode=ro`).
     pub read_only: Rc<Cell<bool>>,
     /// The TLS/SSL tab (PostgreSQL, MySQL / MariaDB, MongoDB).
@@ -515,7 +520,21 @@ impl ConnectionDialogInputs {
         let redis_nodes = redis_input(window, cx, &form.redis_nodes, t!("connection_dialog.redis_nodes_placeholder").into_owned(), false);
         let redis_sentinel_user = redis_input(window, cx, &form.redis_sentinel_user, t!("connection_dialog.redis_sentinel_user_placeholder").into_owned(), false);
         let redis_sentinel_password = redis_input(window, cx, &form.redis_sentinel_password, t!("connection_dialog.redis_sentinel_password_placeholder").into_owned(), true);
+        let firebird_wire_crypt_select = cx.new(|cx| {
+            SelectState::new(
+                FirebirdWireCrypt::ALL.iter().map(|mode| gpui::SharedString::from(mode.label())).collect::<Vec<_>>(),
+                Some(gpui_component::IndexPath::default().row(FirebirdWireCrypt::ALL.iter().position(|mode| *mode == form.firebird_wire_crypt).unwrap_or(0))),
+                window,
+                cx,
+            )
+        });
+        let firebird_charset = redis_input(window, cx, &form.firebird_charset, t!("connection_dialog.firebird_charset_placeholder").into_owned(), false);
+        let firebird_role = redis_input(window, cx, &form.firebird_role, t!("connection_dialog.firebird_role_placeholder").into_owned(), false);
         let mut this = Self {
+            firebird_wire_crypt: Rc::new(Cell::new(form.firebird_wire_crypt)),
+            firebird_wire_crypt_select,
+            firebird_charset,
+            firebird_role,
             redis_mode: Rc::new(Cell::new(form.redis_mode)),
             redis_mode_select,
             redis_master,
@@ -851,6 +870,9 @@ impl ConnectionDialogInputs {
         form.redis_nodes = self.redis_nodes.read(cx).value().to_string();
         form.redis_sentinel_user = self.redis_sentinel_user.read(cx).value().to_string();
         form.redis_sentinel_password = self.redis_sentinel_password.read(cx).value().to_string();
+        form.firebird_wire_crypt = self.firebird_wire_crypt.get();
+        form.firebird_charset = self.firebird_charset.read(cx).value().trim().to_string();
+        form.firebird_role = self.firebird_role.read(cx).value().trim().to_string();
         form.read_only = self.read_only.get();
         form.tls = self.tls.read(cx);
         form.color_hex = self.color.borrow().clone();
@@ -1026,6 +1048,12 @@ impl ConnectionDialogInputs {
                 "50000",
                 "localhost",
             ),
+            ConnectionKind::Firebird => (
+                "firebird://SYSDBA:password@host:3050/employee",
+                t!("connection_dialog.firebird_database_placeholder"),
+                "3050",
+                "localhost",
+            ),
             ConnectionKind::Redis => (
                 "redis://user:password@host:6379/0",
                 t!("connection_dialog.database_index_defaults_to_0"),
@@ -1042,6 +1070,7 @@ impl ConnectionDialogInputs {
         set(&self.port, port.into(), window, cx);
         set(&self.host, host.into(), window, cx);
         set(&self.auth_database, t!("connection_dialog.optional_often_admin").into(), window, cx);
+        set(&self.username, if kind == ConnectionKind::Firebird { t!("connection_dialog.firebird_user_placeholder").into() } else { "".into() }, window, cx);
         set(
             &self.uri_options,
             match kind {
@@ -1307,6 +1336,9 @@ impl ConnectionDialogInputs {
             "connection-config-database",
             Input::new(&self.database).appearance(true),
         ));
+        if kind == ConnectionKind::Firebird {
+            fields = fields.child(self.firebird_rows());
+        }
         if supports_database_scope(kind) {
             fields = fields.child(self.only_database_row());
         }
@@ -1385,6 +1417,41 @@ impl ConnectionDialogInputs {
                 "connection-config-ca-cert",
                 Input::new(&self.ca_cert).appearance(true),
             ))
+            .into_any_element()
+    }
+
+    /// Firebird: what the database field takes (a path of the server or an alias), the character set, the SQL role and the wire
+    /// encryption.
+    fn firebird_rows(&self) -> AnyElement {
+        let note = |selector: &'static str, text: String| {
+            div()
+                .debug_selector(move || selector.into())
+                .pl(px(LABEL_WIDTH + 12.0))
+                .text_size(px(11.0))
+                .text_color(theme::text_muted())
+                .child(text)
+        };
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(14.0))
+            .child(note("connection-config-firebird-database-hint", t!("connection_dialog.firebird_database_hint").into_owned()))
+            .child(config_row(
+                t!("connection_dialog.firebird_charset"),
+                "connection-config-firebird-charset",
+                Input::new(&self.firebird_charset).appearance(true),
+            ))
+            .child(config_row(
+                t!("connection_dialog.firebird_role"),
+                "connection-config-firebird-role",
+                Input::new(&self.firebird_role).appearance(true),
+            ))
+            .child(config_row(
+                t!("connection_dialog.firebird_wire_crypt"),
+                "connection-config-firebird-wire-crypt",
+                div().debug_selector(|| "connection-config-firebird-wire-crypt-select".into()).w(px(220.0)).child(Select::new(&self.firebird_wire_crypt_select)),
+            ))
+            .child(note("connection-config-firebird-wire-crypt-note", t!("connection_dialog.firebird_wire_crypt_note").into_owned()))
             .into_any_element()
     }
 
@@ -2236,6 +2303,8 @@ impl ConnectionDialogInputs {
             &self.redis_master,
             &self.redis_nodes,
             &self.redis_sentinel_user,
+            &self.firebird_charset,
+            &self.firebird_role,
         ] {
             let field_handler = handler.clone();
             subscriptions.push(cx.subscribe(input, move |_, event: &InputEvent, cx| {
@@ -2253,6 +2322,17 @@ impl ConnectionDialogInputs {
                 mode.set(RedisMode::ALL[row.min(RedisMode::ALL.len() - 1)]);
                 cx.refresh_windows();
                 defer_sync(handle, &mode_handler, cx, Self::redis_mode_changed);
+            }
+        }));
+        // The Firebird wire encryption: the URL box says it.
+        let crypt = self.firebird_wire_crypt.clone();
+        let crypt_handler = handler.clone();
+        subscriptions.push(cx.subscribe(&self.firebird_wire_crypt_select, move |select, event: &SelectEvent<Vec<gpui::SharedString>>, cx| {
+            if matches!(event, SelectEvent::Confirm(Some(_))) {
+                let row = select.read(cx).selected_index(cx).map_or(0, |index| index.row);
+                crypt.set(FirebirdWireCrypt::ALL[row.min(FirebirdWireCrypt::ALL.len() - 1)]);
+                cx.refresh_windows();
+                defer_sync(handle, &crypt_handler, cx, Self::sync_url_from_fields);
             }
         }));
         // A TLS parameter typed into the URL params moves onto the TLS tab once the box is done
@@ -2369,6 +2449,19 @@ impl ConnectionDialogInputs {
         }
     }
 
+    /// The Firebird options of a URL that was read: the character set, the role and the wire encryption.
+    fn set_firebird_options(&self, form: &ConnectionFormState, window: &mut Window, cx: &mut App) {
+        if form.kind != ConnectionKind::Firebird {
+            return;
+        }
+        self.firebird_wire_crypt.set(form.firebird_wire_crypt);
+        let at = FirebirdWireCrypt::ALL.iter().position(|mode| *mode == form.firebird_wire_crypt).unwrap_or(0);
+        self.firebird_wire_crypt_select
+            .update(cx, |select, cx| select.set_selected_index(Some(gpui_component::IndexPath::default().row(at)), window, cx));
+        replace_input(&self.firebird_charset, &form.firebird_charset, window, cx);
+        replace_input(&self.firebird_role, &form.firebird_role, window, cx);
+    }
+
     /// A field changed: the URL box spells the fields again (the password as the mask, or as it
     /// is while the eye is open). Not while the fields cannot make a URL (no host, a bad port),
     /// nor for a cluster URL, which the fields do not show.
@@ -2397,6 +2490,9 @@ impl ConnectionDialogInputs {
             redis_master: self.redis_master.read(cx).value().to_string(),
             redis_nodes: self.redis_nodes.read(cx).value().to_string(),
             redis_sentinel_user: self.redis_sentinel_user.read(cx).value().to_string(),
+            firebird_wire_crypt: self.firebird_wire_crypt.get(),
+            firebird_charset: self.firebird_charset.read(cx).value().trim().to_string(),
+            firebird_role: self.firebird_role.read(cx).value().trim().to_string(),
             tls: self.tls.read(cx),
             tls_secure_default: self.tls_secure_default,
             ssh: Some(crate::ssh_tunnel::SshSettings { enabled: self.ssh.enabled.get(), ..Default::default() }),
@@ -2597,6 +2693,7 @@ impl ConnectionDialogInputs {
                 replace_input(&self.ca_cert, &form.ca_cert, window, cx);
                 self.secure.set(form.secure);
                 self.set_redis_mode(&form, window, cx);
+                self.set_firebird_options(&form, window, cx);
                 self.read_only.set(form.read_only);
                 self.tls.fill(&form.tls, window, cx);
                 replace_input(&self.file_path, &form.file_path, window, cx);
@@ -2971,6 +3068,7 @@ fn kind_named_by(uri: &str) -> Option<ConnectionKind> {
         "clickhouse" => ConnectionKind::Clickhouse,
         "sqlserver" | "mssql" => ConnectionKind::Mssql,
         "db2" => ConnectionKind::Db2,
+        "firebird" => ConnectionKind::Firebird,
         _ => return None,
     })
 }
@@ -3645,6 +3743,7 @@ fn database_asset(kind: ConnectionKind) -> Option<&'static str> {
         ConnectionKind::Mssql => Some("icons/sql-server.svg"),
         ConnectionKind::Oracle => Some("icons/oracle.svg"),
         ConnectionKind::Db2 => Some("icons/db2.svg"),
+        ConnectionKind::Firebird => Some("icons/firebird.svg"),
     }
 }
 
@@ -3727,7 +3826,8 @@ fn category_for_kind(kind: ConnectionKind) -> PickerCategory {
         | ConnectionKind::Mariadb
         | ConnectionKind::Mssql
         | ConnectionKind::Oracle
-        | ConnectionKind::Db2 => PickerCategory::Relational,
+        | ConnectionKind::Db2
+        | ConnectionKind::Firebird => PickerCategory::Relational,
         ConnectionKind::Clickhouse | ConnectionKind::Duckdb => PickerCategory::Analytics,
         ConnectionKind::Sqlite => PickerCategory::Lightweight,
         ConnectionKind::Mongodb | ConnectionKind::Redis => PickerCategory::DocsCacheSearch,
@@ -3768,6 +3868,7 @@ pub(crate) fn kind_label(kind: ConnectionKind) -> &'static str {
         ConnectionKind::Mssql => "SQL Server",
         ConnectionKind::Oracle => "Oracle",
         ConnectionKind::Db2 => "IBM Db2",
+        ConnectionKind::Firebird => "Firebird",
     }
 }
 
@@ -4265,6 +4366,7 @@ mod tests {
             "connection-picker-sql-server",
             "connection-picker-oracle",
             "connection-picker-db2",
+            "connection-picker-firebird",
             // Presets: a database that speaks a driver's protocol.
             "connection-picker-cockroachdb",
             "connection-picker-tidb",
@@ -4274,7 +4376,6 @@ mod tests {
             assert!(cx.debug_bounds(selector).is_some(), "missing entry: {selector}");
         }
         for selector in [
-            "connection-picker-firebird",
             "connection-picker-informix",
             "connection-picker-jdbcx",
             "connection-picker-cloud-spanner",
@@ -6405,6 +6506,35 @@ mod tests {
         );
         assert_eq!(form.to_record(1.0, None).unwrap().db_type, "db2");
         assert_eq!(kind_label(ConnectionKind::Db2), "IBM Db2");
+    }
+
+    #[gpui::test]
+    fn a_firebird_url_fills_the_fields_and_keeps_the_slash_of_an_absolute_path(cx: &mut TestAppContext) {
+        cx.dispatcher.allow_parking();
+        let (cx, inputs) = open_form(cx, plain_form(ConnectionKind::Postgres));
+        let value = |cx: &mut gpui::VisualTestContext, input: &Entity<InputState>| text_of(cx, input);
+        paste_in(
+            cx,
+            &inputs.uri,
+            "firebird://SYSDBA:p%40ss@db.example.com:3051//var/lib/firebird/data/app.fdb?charset=WIN1252&role=REPORTER&wire_crypt=required&connect_timeout=7",
+        );
+        assert_eq!(inputs.selected_kind(), ConnectionKind::Firebird);
+        assert_eq!((value(cx, &inputs.host).as_str(), value(cx, &inputs.port).as_str()), ("db.example.com", "3051"));
+        assert_eq!((value(cx, &inputs.username).as_str(), value(cx, &inputs.password).as_str()), ("SYSDBA", "p@ss"));
+        assert_eq!(value(cx, &inputs.database), "/var/lib/firebird/data/app.fdb");
+        assert_eq!((value(cx, &inputs.firebird_charset).as_str(), value(cx, &inputs.firebird_role).as_str()), ("WIN1252", "REPORTER"));
+        assert_eq!((inputs.firebird_wire_crypt.get(), value(cx, &inputs.connect_timeout).as_str(), value(cx, &inputs.uri_options).as_str()), (FirebirdWireCrypt::Required, "7", ""));
+        let mut form = cx.read(|app| inputs.read_form(app, ConnectionFormState::new(ConnectionKind::Firebird)));
+        form.name = "n".into();
+        assert_eq!(
+            form.persisted_uri().unwrap(),
+            "firebird://SYSDBA@db.example.com:3051//var/lib/firebird/data/app.fdb?connect_timeout=7&charset=WIN1252&role=REPORTER&wire_crypt=required"
+        );
+        assert_eq!(form.to_record(1.0, None).unwrap().db_type, "firebird");
+        assert_eq!(kind_label(ConnectionKind::Firebird), "Firebird");
+        // Editing a field writes the URL box again, the options included.
+        type_in(cx, &inputs.firebird_role, "AUDITOR");
+        assert!(text_of(cx, &inputs.uri).contains("role=AUDITOR") && !text_of(cx, &inputs.uri).contains("REPORTER"), "{}", text_of(cx, &inputs.uri));
     }
 
     #[gpui::test]
