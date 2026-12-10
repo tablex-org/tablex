@@ -58,7 +58,7 @@ impl std::fmt::Debug for ToolEndpoint {
 /// Why a URI cannot be used by a native tool.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ToolEndpointError {
-    /// The connection is not a PostgreSQL, MySQL or MariaDB one.
+    /// The connection is not a PostgreSQL, MySQL, MariaDB or Firebird one.
     UnsupportedKind(ConnectionKind),
     /// The URI does not parse. The text is not kept: it holds the password.
     Invalid,
@@ -69,7 +69,7 @@ pub enum ToolEndpointError {
 impl std::fmt::Display for ToolEndpointError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::UnsupportedKind(_) => f.write_str("Native backup tools exist for PostgreSQL, MySQL, MariaDB and MongoDB connections."),
+            Self::UnsupportedKind(_) => f.write_str("Native backup tools exist for PostgreSQL, MySQL, MariaDB, Firebird and MongoDB connections."),
             Self::Invalid => f.write_str("The connection's address could not be read."),
             Self::Scheme(scheme) => write!(f, "The connection's address starts with {scheme}://, which does not belong to this kind of connection."),
         }
@@ -92,6 +92,9 @@ fn decoded(text: &str) -> String {
 impl ToolEndpoint {
     /// Reads `uri`, a URI of a `kind` connection (a saved one without its password, or any text in tests).
     pub fn parse(kind: ConnectionKind, uri: &str) -> Result<Self, ToolEndpointError> {
+        if kind == ConnectionKind::Firebird {
+            return Self::parse_firebird(uri);
+        }
         let postgres = match kind {
             ConnectionKind::Postgres => true,
             ConnectionKind::Mysql | ConnectionKind::Mariadb => false,
@@ -113,6 +116,26 @@ impl ToolEndpoint {
             user: Some(decoded(url.username())).filter(|user| !user.is_empty()),
             password: url.password().map(|password| Secret::new(decoded(password))).filter(|password| !password.is_empty()),
             database,
+            query: without_secrets(url.query().unwrap_or_default()),
+        })
+    }
+}
+
+impl ToolEndpoint {
+    /// `firebird://user:password@host:3050/<path or alias>`: the database is what follows the first `/` (an absolute path starts with a
+    /// second one, a Windows path is percent-encoded), as the driver reads it.
+    fn parse_firebird(uri: &str) -> Result<Self, ToolEndpointError> {
+        let url = url::Url::parse(uri).map_err(|_| ToolEndpointError::Invalid)?;
+        if url.scheme() != "firebird" {
+            return Err(ToolEndpointError::Scheme(url.scheme().to_owned()));
+        }
+        Ok(Self {
+            host: url.host_str().map(decoded).unwrap_or_default(),
+            host_addr: None,
+            port: url.port(),
+            user: Some(decoded(url.username())).filter(|user| !user.is_empty()),
+            password: url.password().map(|password| Secret::new(decoded(password))).filter(|password| !password.is_empty()),
+            database: decoded(url.path().strip_prefix('/').unwrap_or(url.path())),
             query: without_secrets(url.query().unwrap_or_default()),
         })
     }
@@ -259,6 +282,21 @@ mod tests {
         assert!(shown.contains("sslmode") && shown.contains("has_password: true"), "{shown}");
         let mysql = ToolEndpoint::parse(ConnectionKind::Mysql, "mysql://u@h/d?ssl-mode=REQUIRED&password=x").unwrap();
         assert_eq!(mysql.query, "ssl-mode=REQUIRED");
+    }
+
+    #[test]
+    fn a_firebird_uri_gives_its_host_port_user_and_database_path_or_alias() {
+        let endpoint = |uri: &str| ToolEndpoint::parse(ConnectionKind::Firebird, uri).unwrap();
+        let absolute = endpoint("firebird://SYSDBA:p%3Ass@db.example.com:3051//var/lib/firebird/data/ledger.fdb?role=AUDIT&wire_crypt=required&password=x");
+        assert_eq!((absolute.host.as_str(), absolute.port, absolute.user.as_deref(), absolute.database.as_str()), ("db.example.com", Some(3051), Some("SYSDBA"), "/var/lib/firebird/data/ledger.fdb"));
+        assert_eq!(absolute.password.as_ref().map(Secret::expose), Some("p:ss"));
+        assert_eq!(absolute.query, "role=AUDIT&wire_crypt=required", "a secret of the query is dropped");
+        assert!(!format!("{absolute:?}").contains("p:ss"));
+        assert_eq!(endpoint("firebird://SYSDBA@h/C:%5Cdata%5Capp.fdb").database, "C:\\data\\app.fdb");
+        let alias = endpoint("firebird://SYSDBA@h/employee");
+        assert_eq!((alias.database.as_str(), alias.port, alias.password.is_none()), ("employee", None, true));
+        assert_eq!(ToolEndpoint::parse(ConnectionKind::Firebird, "postgres://u:secret@h/d").unwrap_err(), ToolEndpointError::Scheme("postgres".into()));
+        assert_eq!(ToolEndpoint::parse(ConnectionKind::Firebird, "not a uri secret").unwrap_err(), ToolEndpointError::Invalid);
     }
 
     #[test]
