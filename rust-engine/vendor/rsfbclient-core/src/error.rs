@@ -21,6 +21,11 @@ pub enum FbError {
 
     #[error("error: {0}")]
     Other(String),
+
+    /// The client refused to go on with a request (a limit it was given was passed) after reading
+    /// every reply to its end: the connection is in step and can be used again.
+    #[error("{0}")]
+    Refused(String),
 }
 
 /// Machine-readable information from the Firebird status vector.

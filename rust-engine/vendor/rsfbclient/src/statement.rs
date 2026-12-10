@@ -267,6 +267,17 @@ where
             .fetch(&mut conn.handle, &mut tr.handle, &mut self.handle)
     }
 
+    /// Passes over up to `count` rows of the executed cursor without reading their blobs.
+    pub fn skip(
+        &mut self,
+        conn: &mut Connection<C>,
+        tr: &mut TransactionData<C>,
+        count: u64,
+    ) -> Result<u64, FbError> {
+        conn.cli
+            .skip_rows(&mut conn.handle, &mut tr.handle, &mut self.handle, count)
+    }
+
     /// Closes the statement cursor, if it was open
     pub fn close_cursor(&mut self, conn: &mut Connection<C>) -> Result<(), FbError> {
         conn.cli.free_statement(&mut self.handle, FreeStmtOp::Close)

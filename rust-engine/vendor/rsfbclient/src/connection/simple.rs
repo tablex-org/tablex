@@ -349,6 +349,19 @@ impl SimpleConnection {
         }
     }
 
+    /// Bounds what the blobs of a result may cost to read. See
+    /// [`Connection::set_blob_limits`](crate::Connection::set_blob_limits).
+    pub fn set_blob_limits(&mut self, cell: usize, statement: usize) {
+        match &mut self.inner {
+            #[cfg(feature = "linking")]
+            TypeConnectionContainer::NativeDynLink(c) => c.set_blob_limits(cell, statement),
+            #[cfg(feature = "dynamic_loading")]
+            TypeConnectionContainer::NativeDynLoad(c) => c.set_blob_limits(cell, statement),
+            #[cfg(feature = "pure_rust")]
+            TypeConnectionContainer::PureRust(c) => c.set_blob_limits(cell, statement),
+        }
+    }
+
     /// The attachment is still there: `false` once a reply that could not be read to the end closed
     /// it (the stream is out of step), and for a connection that was never attached.
     pub fn is_attached(&self) -> bool {
@@ -613,6 +626,17 @@ impl PageConnection for SimpleConnection {
             TypeConnectionContainer::NativeDynLoad(c) => c.fetch_page(cursor, limit),
             #[cfg(feature = "pure_rust")]
             TypeConnectionContainer::PureRust(c) => c.fetch_page(cursor, limit),
+        }
+    }
+
+    fn skip_page(&mut self, cursor: &mut PausedPagedQuery, count: usize) -> Result<usize, FbError> {
+        match &mut self.inner {
+            #[cfg(feature = "linking")]
+            TypeConnectionContainer::NativeDynLink(c) => c.skip_page(cursor, count),
+            #[cfg(feature = "dynamic_loading")]
+            TypeConnectionContainer::NativeDynLoad(c) => c.skip_page(cursor, count),
+            #[cfg(feature = "pure_rust")]
+            TypeConnectionContainer::PureRust(c) => c.skip_page(cursor, count),
         }
     }
 

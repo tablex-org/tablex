@@ -3,8 +3,36 @@
 use std::{
     io::{Read, Write},
     net::{SocketAddr, TcpStream},
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, MutexGuard, TryLockError},
+    time::{Duration, Instant},
 };
+
+/// How long a cancel waits for the writer of the wire: a write that is stuck (a peer that does not
+/// read) holds it, and the cancel must not wait with it.
+pub(crate) const WRITER_LOCK_WAIT: Duration = Duration::from_secs(2);
+
+/// Locks `mutex`, giving up after `wait`.
+pub(crate) fn lock_within<T>(
+    mutex: &Mutex<T>,
+    wait: Duration,
+) -> std::io::Result<MutexGuard<'_, T>> {
+    let deadline = Instant::now() + wait;
+    loop {
+        match mutex.try_lock() {
+            Ok(guard) => return Ok(guard),
+            Err(TryLockError::Poisoned(_)) => return Err(writer_lock_error()),
+            Err(TryLockError::WouldBlock) if Instant::now() < deadline => {
+                std::thread::sleep(Duration::from_millis(2));
+            }
+            Err(TryLockError::WouldBlock) => {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::TimedOut,
+                    "the wire is busy with a write that has not finished",
+                ))
+            }
+        }
+    }
+}
 
 #[derive(Clone)]
 pub struct Arc4 {
@@ -85,7 +113,7 @@ impl Arc4Stream<TcpStream> {
         let cipher = self.write_rc4.clone();
         let socket = self.clone_socket()?;
         Ok(move || {
-            let mut cipher = cipher.lock().map_err(|_| writer_lock_error())?;
+            let mut cipher = lock_within(&cipher, WRITER_LOCK_WAIT)?;
             write_encrypted_all(&mut &socket, &mut cipher, &mut [0; 8], &packet)
         })
     }

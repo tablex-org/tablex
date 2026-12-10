@@ -5,9 +5,12 @@ use std::{
     collections::VecDeque,
     env,
     io::{Read, Write},
-    net::{SocketAddr, TcpStream, ToSocketAddrs},
-    sync::{Arc, Mutex},
-    time::Duration,
+    net::{IpAddr, Shutdown, SocketAddr, TcpStream, ToSocketAddrs},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        mpsc, Arc, Mutex,
+    },
+    time::{Duration, Instant},
 };
 
 use crate::{
@@ -32,44 +35,26 @@ type RustDbHandle = DbHandle;
 type RustTrHandle = TrHandle;
 type RustStmtHandle = StmtHandle;
 
-/// How many rows to request per op_fetch (round-trip). Configurable via
-/// FB_FETCH_BATCH; defaults to 200. The crate originally used 1 (one row per round-trip).
+/// How many rows to request per op_fetch (round-trip); the crate originally used 1.
 ///
 /// The server may end a batch earlier than requested (it stops after
 /// MAX_PACKETS_PER_BATCH = 16 of its send buffers once at least 10 rows went
-/// out), so a bigger value is a ceiling, not a promise — and the whole batch is
-/// buffered in memory before rows are handed out.
+/// out), so a bigger value is a ceiling, not a promise: the rows of the whole
+/// batch are buffered in memory (their blobs are not, see [`PrefetchedRow`]).
 fn fetch_batch_size() -> u32 {
-    env::var("FB_FETCH_BATCH")
-        .ok()
-        .and_then(|v| v.parse().ok())
-        .filter(|&n| n > 0)
-        .unwrap_or(200)
+    200
 }
 
-/// Highest wire protocol version offered to the server (10..=19), defaults to
-/// 19. `FB_MAX_PROTOCOL=13` is the escape hatch back to the pre-fork
-/// negotiation (Firebird 3+ then stays at protocol 13: no inline blobs, but
-/// also none of the version-gated execute fields).
+/// Highest wire protocol version offered to the server (10..=19).
 fn max_protocol() -> u16 {
-    env::var("FB_MAX_PROTOCOL")
-        .ok()
-        .and_then(|v| v.parse::<u16>().ok())
-        .map(|n| n.clamp(10, 19))
-        .unwrap_or(19)
+    19
 }
 
 /// Largest blob (data + 2-byte segment framing) the server may inline with a
-/// row at protocol 19+. Defaults to the protocol maximum, 65535 — the same
-/// default as fbclient's `MaxInlineBlobSize`. `FB_INLINE_BLOB_SIZE=0`
-/// disables inlining; the pipelined open/get_segment/close path then handles
-/// every blob.
+/// row at protocol 19+. Defaults to the protocol maximum, 65535 - the same
+/// default as fbclient's `MaxInlineBlobSize`.
 fn inline_blob_size() -> u32 {
-    env::var("FB_INLINE_BLOB_SIZE")
-        .ok()
-        .and_then(|v| v.parse::<u32>().ok())
-        .map(|n| n.min(BLOB_SEGMENT_BUFFER))
-        .unwrap_or(BLOB_SEGMENT_BUFFER)
+    BLOB_SEGMENT_BUFFER
 }
 
 /// Blobs opened per pipelined round in `resolve_blobs`. Each open blob holds
@@ -117,6 +102,41 @@ enum Framed {
     End,
     /// A fully consumed SQL error, after any completed rows.
     Error(FbError),
+}
+
+/// Limits of what the blobs of a result may cost; `usize::MAX` is no limit.
+#[derive(Debug, Clone, Copy)]
+struct BlobLimits {
+    /// The largest blob.
+    cell: usize,
+    /// All the blobs read for one executed statement.
+    statement: usize,
+}
+
+impl Default for BlobLimits {
+    fn default() -> Self {
+        Self {
+            cell: usize::MAX,
+            statement: usize::MAX,
+        }
+    }
+}
+
+/// A blob cell waiting for its data.
+struct PendingBlob {
+    row: usize,
+    col: usize,
+    binary: bool,
+    id: BlobId,
+    name: Arc<str>,
+}
+
+/// A row read ahead of its caller.
+enum PrefetchedRow {
+    Ready(Vec<Column>),
+    /// A row with blobs not read yet: only the rows a caller asks for need them, so a row that is
+    /// skipped never costs its blobs.
+    Parsed(Vec<ParsedColumn>),
 }
 
 /// Firebird client implemented in pure rust
@@ -179,6 +199,15 @@ pub struct FirebirdWireConnection {
     /// Lazy responses to read
     lazy_count: u32,
 
+    /// A reply could not be read to its end (see [`read_with`]): the stream is at an unknown place
+    /// and the owner closes the connection.
+    desynced: bool,
+
+    /// What reading blobs may cost (see [`FirebirdClientSqlOps::set_blob_limits`]).
+    blob_limits: BlobLimits,
+    /// Bytes of blobs the statement being fetched may still read.
+    blob_budget: usize,
+
     /// Max blob size the server may inline with rows (protocol 19+), as sent
     /// in every op_execute. 0 when the protocol or the user turned it off.
     inline_blob_size: u32,
@@ -210,7 +239,7 @@ pub struct StmtHandleData {
     /// Number of parameters
     param_count: usize,
     /// Rows already fetched in a batch but not yet delivered (batch fetch).
-    prefetched: VecDeque<Vec<Column>>,
+    prefetched: VecDeque<PrefetchedRow>,
     /// Cursor exhausted on the server (do not request more batches).
     cursor_eof: bool,
     fetch_error: Option<FbError>,
@@ -236,6 +265,10 @@ impl RustFbClient {
     /// (`err_client_not_connected`) instead of misreading the stream.
     fn drop_if_out_of_step<T>(&mut self, result: Result<T, FbError>) -> Result<T, FbError> {
         match result {
+            // `with_conn` closed it already, with the same note.
+            Err(error) if self.conn.is_none() => Err(error),
+            // Refused after every reply was read to its end: the stream is in step.
+            Err(error @ FbError::Refused(_)) => Err(error),
             Err(error) if !matches!(error, FbError::Sql { .. }) => {
                 self.conn = None;
                 Err(FbError::Other(format!(
@@ -244,6 +277,34 @@ impl RustFbClient {
             }
             other => other,
         }
+    }
+
+    /// Runs `call` on the connection. A call that left the stream out of step (a reply cut, timed out
+    /// or not the one expected: see [`read_with`]) closes the client, whichever operation it was, so
+    /// that every later call fails with "not connected" instead of reading the rest of that reply as
+    /// its own.
+    fn with_conn<T>(
+        &mut self,
+        call: impl FnOnce(&mut FirebirdWireConnection) -> Result<T, FbError>,
+    ) -> Result<T, FbError> {
+        let Some(conn) = self.conn.as_mut() else {
+            return err_client_not_connected();
+        };
+        let result = call(conn);
+        self.close_if_desynced(result)
+    }
+
+    /// See [`Self::with_conn`].
+    fn close_if_desynced<T>(&mut self, result: Result<T, FbError>) -> Result<T, FbError> {
+        if !self.conn.as_ref().is_some_and(|conn| conn.desynced) {
+            return result;
+        }
+        self.conn = None;
+        result.map_err(|error| {
+            FbError::Other(format!(
+                "{error} (the connection was closed: its reply could not be read to the end)"
+            ))
+        })
     }
 
     /// Bound every read and write on the attachment's socket. See
@@ -278,16 +339,17 @@ impl RustFbClient {
     }
 
     pub fn probe_attachment(&mut self, handle: &mut RustDbHandle) -> Result<(), FbError> {
-        let connection = self.conn.as_mut().ok_or("Firebird is not attached")?;
         let request = info_request(
             WireOp::InfoDatabase,
             handle.0,
             &[ibase::db_info_types_isc_info_reads as u8],
         );
-        connection.socket.write_all(&request)?;
-        connection.socket.flush()?;
-        connection.read_response()?;
-        Ok(())
+        self.with_conn(|connection| {
+            connection.socket.write_all(&request)?;
+            connection.socket.flush()?;
+            connection.read_response()?;
+            Ok(())
+        })
     }
 
     /// Send Firebird's asynchronous cancellation packet without closing the attachment.
@@ -311,7 +373,9 @@ impl RustFbClient {
                 let socket = socket.try_clone()?;
                 let gate = gate.clone();
                 Box::new(move || {
-                    let _guard = gate.lock().map_err(|_| "Wire writer lock is unavailable")?;
+                    // A write that is stuck holds the gate: do not wait for it for ever (the caller
+                    // has the monitoring tables or the socket to cut as a way out).
+                    let _guard = lock_within(&gate, WRITER_LOCK_WAIT)?;
                     (&socket).write_all(&packet)?;
                     Ok(())
                 })
@@ -349,43 +413,46 @@ impl FirebirdClientDbOps for RustFbClient {
         };
 
         // Take the existing connection, or connects
+        let mut pending_login = None;
         let mut conn = match self.conn.take() {
             Some(conn) => conn,
-            None => FirebirdWireConnection::connect(
-                host,
-                port,
-                db_name,
-                user,
-                pass,
-                self.charset.clone(),
-                config.connect_timeout.unwrap_or(CONNECT_TIMEOUT),
-                config.wire_crypt,
-            )?,
+            None => {
+                let (conn, login) = FirebirdWireConnection::connect(
+                    host,
+                    port,
+                    db_name,
+                    user,
+                    pass,
+                    self.charset.clone(),
+                    config.connect_timeout.unwrap_or(CONNECT_TIMEOUT),
+                    config.wire_crypt,
+                )?;
+                pending_login = Some(login);
+                conn
+            }
         };
 
         let attach_result =
             conn.attach_database(db_name, user, pass, role, dialect, no_db_triggers);
+        let attach_result = match pending_login {
+            Some(login) => login.finish(attach_result),
+            None => attach_result,
+        };
 
         // Put the connection back
         self.conn.replace(conn);
         // Attached (or refused): the login limit ends, later waits are as long as a statement takes.
         let _ = self.bound_io(None);
 
-        attach_result
+        self.close_if_desynced(attach_result)
     }
 
     fn detach_database(&mut self, db_handle: &mut RustDbHandle) -> Result<(), FbError> {
-        self.conn
-            .as_mut()
-            .map(|conn| conn.detach_database(db_handle))
-            .unwrap_or_else(err_client_not_connected)
+        self.with_conn(|conn| conn.detach_database(db_handle))
     }
 
     fn drop_database(&mut self, db_handle: &mut RustDbHandle) -> Result<(), FbError> {
-        self.conn
-            .as_mut()
-            .map(|conn| conn.drop_database(db_handle))
-            .unwrap_or_else(err_client_not_connected)
+        self.with_conn(|conn| conn.drop_database(db_handle))
     }
 
     fn create_database(
@@ -405,28 +472,37 @@ impl FirebirdClientDbOps for RustFbClient {
         };
 
         // Take the existing connection, or connects
+        let mut pending_login = None;
         let mut conn = match self.conn.take() {
             Some(conn) => conn,
-            None => FirebirdWireConnection::connect(
-                host,
-                port,
-                db_name,
-                user,
-                pass,
-                self.charset.clone(),
-                config.connect_timeout.unwrap_or(CONNECT_TIMEOUT),
-                config.wire_crypt,
-            )?,
+            None => {
+                let (conn, login) = FirebirdWireConnection::connect(
+                    host,
+                    port,
+                    db_name,
+                    user,
+                    pass,
+                    self.charset.clone(),
+                    config.connect_timeout.unwrap_or(CONNECT_TIMEOUT),
+                    config.wire_crypt,
+                )?;
+                pending_login = Some(login);
+                conn
+            }
         };
 
         let attach_result = conn.create_database(db_name, user, pass, page_size, role, dialect);
+        let attach_result = match pending_login {
+            Some(login) => login.finish(attach_result),
+            None => attach_result,
+        };
 
         // Put the connection back
         self.conn.replace(conn);
         // Attached (or refused): the login limit ends, later waits are as long as a statement takes.
         let _ = self.bound_io(None);
 
-        attach_result
+        self.close_if_desynced(attach_result)
     }
 }
 
@@ -442,22 +518,19 @@ impl FirebirdClientSqlOps for RustFbClient {
         id: ArrayId,
         slice: &ArraySlice,
     ) -> Result<Vec<u8>, FbError> {
-        let conn = self.conn.as_mut().ok_or("Client is not connected")?;
         let packet = array_wire::request(WireOp::GetSlice, tr.0, id, slice, &[])?;
-        conn.socket.write_all(&packet)?;
-        conn.socket.flush()?;
-        let result = read_with(
-            &mut conn.socket,
-            &mut conn.buff,
-            &mut conn.pending,
-            &mut conn.lazy_count,
-            |resp, lazy| array_wire::response(resp, lazy, slice),
-        );
-        if matches!(&result, Err(FbError::Io(error)) if error.kind() == std::io::ErrorKind::InvalidData)
-        {
-            self.conn = None;
-        }
-        result
+        self.with_conn(|conn| {
+            conn.socket.write_all(&packet)?;
+            conn.socket.flush()?;
+            read_with(
+                &mut conn.socket,
+                &mut conn.buff,
+                &mut conn.pending,
+                &mut conn.lazy_count,
+                &mut conn.desynced,
+                |resp, lazy| array_wire::response(resp, lazy, slice),
+            )
+        })
     }
 
     fn put_array(
@@ -470,11 +543,12 @@ impl FirebirdClientSqlOps for RustFbClient {
     ) -> Result<ArrayId, FbError> {
         slice.validate(values)?;
         let packet = array_wire::request(WireOp::PutSlice, tr.0, temporary, slice, values)?;
-        let conn = self.conn.as_mut().ok_or("Client is not connected")?;
-        conn.socket.write_all(&packet)?;
-        conn.socket.flush()?;
-        conn.read_response()
-            .map(|response| ArrayId::from_u64(response.object_id))
+        self.with_conn(|conn| {
+            conn.socket.write_all(&packet)?;
+            conn.socket.flush()?;
+            conn.read_response()
+                .map(|response| ArrayId::from_u64(response.object_id))
+        })
     }
 
     fn read_integer_array(
@@ -484,26 +558,20 @@ impl FirebirdClientSqlOps for RustFbClient {
         id: ArrayId,
         slice: &IntegerArraySlice,
     ) -> Result<Vec<i32>, FbError> {
-        let conn = self
-            .conn
-            .as_mut()
-            .ok_or_else(|| FbError::from("Client is not connected"))?;
         let packet = integer_slice_request(WireOp::GetSlice, tr.0, id, slice, &[]);
-        conn.socket.write_all(&packet)?;
-        conn.socket.flush()?;
-        let result = read_with(
-            &mut conn.socket,
-            &mut conn.buff,
-            &mut conn.pending,
-            &mut conn.lazy_count,
-            |resp, lazy| parse_integer_slice_response(resp, lazy, slice),
-        );
-        if matches!(&result, Err(FbError::Io(error)) if error.kind() == std::io::ErrorKind::InvalidData)
-        {
-            // An invalid payload has no safe frame boundary for subsequent commands.
-            self.conn = None;
-        }
-        result
+        // An invalid payload has no safe frame boundary for subsequent commands: `with_conn` closes.
+        self.with_conn(|conn| {
+            conn.socket.write_all(&packet)?;
+            conn.socket.flush()?;
+            read_with(
+                &mut conn.socket,
+                &mut conn.buff,
+                &mut conn.pending,
+                &mut conn.lazy_count,
+                &mut conn.desynced,
+                |resp, lazy| parse_integer_slice_response(resp, lazy, slice),
+            )
+        })
     }
 
     fn put_integer_array(
@@ -517,15 +585,13 @@ impl FirebirdClientSqlOps for RustFbClient {
         if values.len() != slice.count() {
             return Err("The INTEGER array element count does not match its bounds".into());
         }
-        let conn = self
-            .conn
-            .as_mut()
-            .ok_or_else(|| FbError::from("Client is not connected"))?;
         let packet = integer_slice_request(WireOp::PutSlice, tr.0, temporary, slice, values);
-        conn.socket.write_all(&packet)?;
-        conn.socket.flush()?;
-        conn.read_response()
-            .map(|response| ArrayId::from_u64(response.object_id))
+        self.with_conn(|conn| {
+            conn.socket.write_all(&packet)?;
+            conn.socket.flush()?;
+            conn.read_response()
+                .map(|response| ArrayId::from_u64(response.object_id))
+        })
     }
 
     fn begin_transaction(
@@ -533,10 +599,7 @@ impl FirebirdClientSqlOps for RustFbClient {
         db_handle: &mut Self::DbHandle,
         confs: TransactionConfiguration,
     ) -> Result<Self::TrHandle, FbError> {
-        self.conn
-            .as_mut()
-            .map(|conn| conn.begin_transaction(db_handle, confs))
-            .unwrap_or_else(err_client_not_connected)
+        self.with_conn(|conn| conn.begin_transaction(db_handle, confs))
     }
 
     fn transaction_operation(
@@ -544,10 +607,7 @@ impl FirebirdClientSqlOps for RustFbClient {
         tr_handle: &mut Self::TrHandle,
         op: TrOp,
     ) -> Result<(), FbError> {
-        self.conn
-            .as_mut()
-            .map(|conn| conn.transaction_operation(tr_handle, op))
-            .unwrap_or_else(err_client_not_connected)
+        self.with_conn(|conn| conn.transaction_operation(tr_handle, op))
     }
 
     fn exec_immediate(
@@ -557,10 +617,7 @@ impl FirebirdClientSqlOps for RustFbClient {
         dialect: Dialect,
         sql: &str,
     ) -> Result<(), FbError> {
-        self.conn
-            .as_mut()
-            .map(|conn| conn.exec_immediate(tr_handle, dialect, sql))
-            .unwrap_or_else(err_client_not_connected)
+        self.with_conn(|conn| conn.exec_immediate(tr_handle, dialect, sql))
     }
 
     fn prepare_statement(
@@ -570,10 +627,7 @@ impl FirebirdClientSqlOps for RustFbClient {
         dialect: Dialect,
         sql: &str,
     ) -> Result<(StmtType, Self::StmtHandle), FbError> {
-        self.conn
-            .as_mut()
-            .map(|conn| conn.prepare_statement(db_handle, tr_handle, dialect, sql))
-            .unwrap_or_else(err_client_not_connected)
+        self.with_conn(|conn| conn.prepare_statement(db_handle, tr_handle, dialect, sql))
     }
 
     fn output_column_names(&self, stmt_handle: &Self::StmtHandle) -> Vec<String> {
@@ -603,27 +657,23 @@ impl FirebirdClientSqlOps for RustFbClient {
         ),
         FbError,
     > {
-        let conn = self
-            .conn
-            .as_mut()
-            .ok_or_else(|| FbError::from("Client is not connected"))?;
-        let charset = conn.charset.clone();
-        rsfbclient_core::read_statement_descriptors(&charset, |request| {
-            conn.socket
-                .write_all(&info_sql(statement.handle.0, request))?;
-            conn.socket.flush()?;
-            Ok(conn.read_response()?.data.to_vec())
+        self.with_conn(|conn| {
+            let charset = conn.charset.clone();
+            rsfbclient_core::read_statement_descriptors(&charset, |request| {
+                conn.socket
+                    .write_all(&info_sql(statement.handle.0, request))?;
+                conn.socket.flush()?;
+                Ok(conn.read_response()?.data.to_vec())
+            })
         })
     }
 
     fn info_sql(&mut self, statement: &mut Self::StmtHandle, items: &[u8]) -> Result<Vec<u8>, FbError> {
-        let conn = self
-            .conn
-            .as_mut()
-            .ok_or_else(|| FbError::from("Client is not connected"))?;
-        conn.socket.write_all(&info_sql(statement.handle.0, items))?;
-        conn.socket.flush()?;
-        Ok(conn.read_response()?.data.to_vec())
+        self.with_conn(|conn| {
+            conn.socket.write_all(&info_sql(statement.handle.0, items))?;
+            conn.socket.flush()?;
+            Ok(conn.read_response()?.data.to_vec())
+        })
     }
 
     fn free_statement(
@@ -631,10 +681,7 @@ impl FirebirdClientSqlOps for RustFbClient {
         stmt_handle: &mut Self::StmtHandle,
         op: FreeStmtOp,
     ) -> Result<(), FbError> {
-        self.conn
-            .as_mut()
-            .map(|conn| conn.free_statement(stmt_handle, op))
-            .unwrap_or_else(err_client_not_connected)
+        self.with_conn(|conn| conn.free_statement(stmt_handle, op))
     }
 
     fn execute(
@@ -644,10 +691,7 @@ impl FirebirdClientSqlOps for RustFbClient {
         stmt_handle: &mut Self::StmtHandle,
         params: Vec<SqlType>,
     ) -> Result<usize, FbError> {
-        self.conn
-            .as_mut()
-            .map(|conn| conn.execute(tr_handle, stmt_handle, &params))
-            .unwrap_or_else(err_client_not_connected)
+        self.with_conn(|conn| conn.execute(tr_handle, stmt_handle, &params))
     }
 
     fn execute_cursor(
@@ -657,10 +701,7 @@ impl FirebirdClientSqlOps for RustFbClient {
         stmt_handle: &mut Self::StmtHandle,
         params: Vec<SqlType>,
     ) -> Result<(), FbError> {
-        self.conn
-            .as_mut()
-            .map(|conn| conn.execute_cursor(tr_handle, stmt_handle, &params))
-            .unwrap_or_else(err_client_not_connected)
+        self.with_conn(|conn| conn.execute_cursor(tr_handle, stmt_handle, &params))
     }
 
     fn execute2(
@@ -670,11 +711,7 @@ impl FirebirdClientSqlOps for RustFbClient {
         stmt_handle: &mut Self::StmtHandle,
         params: Vec<SqlType>,
     ) -> Result<Vec<Column>, FbError> {
-        let result = self
-            .conn
-            .as_mut()
-            .map(|conn| conn.execute2(tr_handle, stmt_handle, &params))
-            .unwrap_or_else(err_client_not_connected);
+        let result = self.with_conn(|conn| conn.execute2(tr_handle, stmt_handle, &params));
         self.drop_if_out_of_step(result)
     }
 
@@ -684,12 +721,25 @@ impl FirebirdClientSqlOps for RustFbClient {
         tr_handle: &mut Self::TrHandle,
         stmt_handle: &mut Self::StmtHandle,
     ) -> Result<Option<Vec<Column>>, FbError> {
-        let result = self
-            .conn
-            .as_mut()
-            .map(|conn| conn.fetch(tr_handle, stmt_handle))
-            .unwrap_or_else(err_client_not_connected);
+        let result = self.with_conn(|conn| conn.fetch(tr_handle, stmt_handle));
         self.drop_if_out_of_step(result)
+    }
+
+    fn skip_rows(
+        &mut self,
+        _db_handle: &mut Self::DbHandle,
+        tr_handle: &mut Self::TrHandle,
+        stmt_handle: &mut Self::StmtHandle,
+        count: u64,
+    ) -> Result<u64, FbError> {
+        let result = self.with_conn(|conn| conn.skip_rows(tr_handle, stmt_handle, count));
+        self.drop_if_out_of_step(result)
+    }
+
+    fn set_blob_limits(&mut self, cell: usize, statement: usize) {
+        if let Some(conn) = self.conn.as_mut() {
+            conn.blob_limits = BlobLimits { cell, statement };
+        }
     }
 }
 
@@ -699,10 +749,7 @@ impl FirebirdClientDbEvents for RustFbClient {
         db_handle: &mut Self::DbHandle,
         name: String,
     ) -> Result<(), FbError> {
-        self.conn
-            .as_mut()
-            .map(|conn| conn.wait_for_event(db_handle, &name))
-            .unwrap_or_else(err_client_not_connected)
+        self.with_conn(|conn| conn.wait_for_event(db_handle, &name))
     }
 }
 
@@ -731,11 +778,7 @@ impl RustFbClient {
     where
         V: FnMut(&[RawValue]) -> Result<(), FbError>,
     {
-        let result = self
-            .conn
-            .as_mut()
-            .map(|conn| conn.stream_raw(stmt_handle, visit))
-            .unwrap_or_else(err_client_not_connected);
+        let result = self.with_conn(|conn| conn.stream_raw(stmt_handle, visit));
         self.drop_if_out_of_step(result)
     }
 }
@@ -751,8 +794,36 @@ impl FirebirdWireConnection {
         charset: Charset,
         connect_timeout: Duration,
         wire_crypt: WireCrypt,
+    ) -> Result<(Self, LoginDeadline), FbError> {
+        // One deadline for the lookup of the name, the TCP connect, the login and the attach
+        // (`LoginDeadline::finish`): each step gets what the ones before it left.
+        let deadline = Instant::now() + connect_timeout;
+        let socket = connect_tcp_until(host, port, deadline)?;
+        let login = LoginDeadline::start(&socket, deadline)?;
+        match Self::log_in(
+            socket,
+            db_name,
+            user,
+            pass,
+            charset,
+            connect_timeout,
+            wire_crypt,
+        ) {
+            Ok(connection) => Ok((connection, login)),
+            Err(error) => Err(login.explain(error)),
+        }
+    }
+
+    /// The login on a connected socket: the protocol, the authentication and the wire encryption.
+    fn log_in(
+        socket: TcpStream,
+        db_name: &str,
+        user: &str,
+        pass: &str,
+        charset: Charset,
+        connect_timeout: Duration,
+        wire_crypt: WireCrypt,
     ) -> Result<Self, FbError> {
-        let socket = connect_tcp(host, port, connect_timeout)?;
         // The login is bounded too: a server that takes the socket and never answers must not
         // hold the caller. `RustFbClient::attach_database` lifts the limit once attached.
         socket.set_read_timeout(Some(connect_timeout))?;
@@ -799,7 +870,7 @@ impl FirebirdWireConnection {
             version,
             mut auth_plugin,
             continue_auth,
-        } = read_with(&mut socket, &mut buff, &mut pending, &mut 0, |resp, _| {
+        } = read_with(&mut socket, &mut buff, &mut pending, &mut 0, &mut false, |resp, _| {
             parse_accept(resp)
         })?;
 
@@ -843,6 +914,7 @@ impl FirebirdWireConnection {
                                 &mut buff,
                                 &mut pending,
                                 &mut 0,
+                                &mut false,
                                 |resp, _| parse_cont_auth(resp),
                             )?;
                         }
@@ -884,12 +956,24 @@ impl FirebirdWireConnection {
                                 &mut buff,
                                 &mut pending,
                                 &mut 0,
+                                &mut false,
                                 |resp, _| parse_cont_auth(resp),
                             )?;
                         }
                     }
                 }
             }
+        }
+
+        // `Required` is the client's own demand, not only a hint to the server: a peer that answers
+        // `op_accept` or `op_accept_data` (authenticated, or login deferred to the attach) never
+        // reaches the Arc4 switch above, and would otherwise carry the whole session in clear text.
+        if wire_crypt == WireCrypt::Required && !matches!(socket, FbStream::Arc4(_)) {
+            return Err(FbError::Other(
+                "wire encryption is required (wire_crypt=required) but the server did not set it up; \
+                 the connection was refused rather than used unencrypted"
+                    .into(),
+            ));
         }
 
         // Inline blobs exist from protocol 19 on; an older server would reject
@@ -906,6 +990,9 @@ impl FirebirdWireConnection {
             buff,
             pending,
             lazy_count: 0,
+            desynced: false,
+            blob_limits: BlobLimits::default(),
+            blob_budget: usize::MAX,
             inline_blob_size,
             charset,
             auth_plugin: if continue_auth {
@@ -1228,6 +1315,7 @@ impl FirebirdWireConnection {
             &mut self.buff,
             &mut self.pending,
             &mut self.lazy_count,
+            &mut self.desynced,
             |resp, lazy_count| {
                 // Alloc resp
                 let op_code = skip_lazy_responses(resp, lazy_count)?;
@@ -1344,6 +1432,7 @@ impl FirebirdWireConnection {
         // Reopen the cursor: drop prefetched rows and the batch-fetch EOF flag
         // from the previous execution. Without this, re-executing the same
         // statement would inherit cursor_eof=true and fetch nothing.
+        self.blob_budget = self.blob_limits.statement;
         stmt_handle.prefetched.clear();
         stmt_handle.fetch_error = None;
         stmt_handle.cursor_eof = false;
@@ -1405,6 +1494,7 @@ impl FirebirdWireConnection {
 
         // Reopen the cursor (same reason as execute): reset the batch-fetch
         // state from the previous execution.
+        self.blob_budget = self.blob_limits.statement;
         stmt_handle.prefetched.clear();
         stmt_handle.fetch_error = None;
         stmt_handle.cursor_eof = false;
@@ -1431,6 +1521,7 @@ impl FirebirdWireConnection {
             &mut self.buff,
             &mut self.pending,
             &mut self.lazy_count,
+            &mut self.desynced,
             |resp, lazy_count| parse_execute2_response(resp, lazy_count, xsqlda, version, &charset),
         )?;
 
@@ -1443,9 +1534,10 @@ impl FirebirdWireConnection {
     }
 
     /// Fetch ONE row. Served from a buffer filled in batches: when the buffer
-    /// empties, a single op_fetch requests `FB_FETCH_BATCH` rows in one
+    /// empties, a single op_fetch requests `fetch_batch_size()` rows in one
     /// round-trip (it used to be one row per round-trip). Streaming is
-    /// preserved — rows come out one at a time, memory bounded to one batch.
+    /// preserved - rows come out one at a time, memory bounded to one batch. The blobs of a row
+    /// are read when the row is asked for, a window of them at a time.
     pub fn fetch(
         &mut self,
         tr_handle: &mut TrHandle,
@@ -1454,8 +1546,17 @@ impl FirebirdWireConnection {
         let count = fetch_batch_size();
         let mut empty_batches = 0u32;
         loop {
-            if let Some(row) = stmt_handle.prefetched.pop_front() {
-                return Ok(Some(row));
+            match stmt_handle.prefetched.front() {
+                Some(PrefetchedRow::Ready(_)) => {
+                    if let Some(PrefetchedRow::Ready(row)) = stmt_handle.prefetched.pop_front() {
+                        return Ok(Some(row));
+                    }
+                }
+                Some(PrefetchedRow::Parsed(_)) => {
+                    self.resolve_prefetched(tr_handle, stmt_handle)?;
+                    continue;
+                }
+                None => {}
             }
             if let Some(error) = stmt_handle.fetch_error.take() {
                 return Err(error);
@@ -1471,11 +1572,71 @@ impl FirebirdWireConnection {
         }
     }
 
+    /// Passes over up to `count` rows without reading their blobs. Returns how many it passed:
+    /// fewer than `count` when the cursor ended.
+    pub fn skip_rows(
+        &mut self,
+        tr_handle: &mut TrHandle,
+        stmt_handle: &mut StmtHandleData,
+        count: u64,
+    ) -> Result<u64, FbError> {
+        let batch = fetch_batch_size();
+        let mut skipped = 0u64;
+        let mut empty_batches = 0u32;
+        while skipped < count {
+            if stmt_handle.prefetched.pop_front().is_some() {
+                skipped += 1;
+                continue;
+            }
+            if let Some(error) = stmt_handle.fetch_error.take() {
+                return Err(error);
+            }
+            if stmt_handle.cursor_eof {
+                break;
+            }
+            self.fetch_batch(tr_handle, stmt_handle, batch)?;
+            empty_batches += 1;
+            if empty_batches > 1000 {
+                return Err("fetch: too many empty batches without end of cursor".into());
+            }
+        }
+        Ok(skipped)
+    }
+
+    /// Reads the blobs of the rows at the front of the buffer that still need them, about a
+    /// window of blobs at a time, and makes those rows ready.
+    fn resolve_prefetched(
+        &mut self,
+        tr_handle: &mut TrHandle,
+        stmt_handle: &mut StmtHandleData,
+    ) -> Result<(), FbError> {
+        let mut rows = Vec::new();
+        let mut blobs = 0;
+        while blobs < BLOB_OPEN_WINDOW {
+            match stmt_handle.prefetched.front() {
+                Some(PrefetchedRow::Parsed(_)) => {}
+                _ => break,
+            }
+            let Some(PrefetchedRow::Parsed(row)) = stmt_handle.prefetched.pop_front() else {
+                break;
+            };
+            blobs += row
+                .iter()
+                .filter(|column| matches!(column, ParsedColumn::Blob { .. }))
+                .count();
+            rows.push(row);
+        }
+        for row in self.resolve_blobs(tr_handle, rows)?.into_iter().rev() {
+            stmt_handle.prefetched.push_front(PrefetchedRow::Ready(row));
+        }
+        Ok(())
+    }
+
     /// Requests `count` rows in one op_fetch and reads every op_fetch_response
     /// that arrives, filling `stmt_handle.prefetched`.
     fn fetch_batch(
         &mut self,
-        tr_handle: &mut TrHandle,
+        _tr_handle: &mut TrHandle,
         stmt_handle: &mut StmtHandleData,
         count: u32,
     ) -> Result<(), FbError> {
@@ -1484,7 +1645,7 @@ impl FirebirdWireConnection {
         self.socket.flush()?;
 
         if stmt_handle.has_blob {
-            self.read_batch_deferring_blobs(tr_handle, stmt_handle, count)
+            self.read_batch_deferring_blobs(stmt_handle, count)
         } else {
             self.read_batch_columns(stmt_handle, count)
         }
@@ -1514,6 +1675,7 @@ impl FirebirdWireConnection {
                 &mut self.buff,
                 &mut self.pending,
                 &mut self.lazy_count,
+                &mut self.desynced,
                 |resp, lazy_count| {
                     parse_one_fetch_response_columns(resp, lazy_count, xsqlda, version, &charset)
                 },
@@ -1545,16 +1707,17 @@ impl FirebirdWireConnection {
 
         stmt_handle.cursor_eof = cursor_eof;
         stmt_handle.fetch_error = fetch_error;
-        stmt_handle.prefetched.extend(rows);
+        stmt_handle
+            .prefetched
+            .extend(rows.into_iter().map(PrefetchedRow::Ready));
 
         Ok(())
     }
 
-    /// Reads a batch of a statement with blob columns: the rows are parsed first
-    /// and the blobs resolved afterwards, once the batch is fully consumed.
+    /// Reads a batch of a statement with blob columns: the rows are parsed first, with their blobs
+    /// left to be read (`PrefetchedRow::Parsed`) when a row is asked for.
     fn read_batch_deferring_blobs(
         &mut self,
-        tr_handle: &mut TrHandle,
         stmt_handle: &mut StmtHandleData,
         count: u32,
     ) -> Result<(), FbError> {
@@ -1576,6 +1739,7 @@ impl FirebirdWireConnection {
                 &mut self.buff,
                 &mut self.pending,
                 &mut self.lazy_count,
+                &mut self.desynced,
                 |resp, lazy_count| {
                     parse_one_fetch_response(resp, lazy_count, xsqlda, version, &charset)
                 },
@@ -1612,11 +1776,27 @@ impl FirebirdWireConnection {
         stmt_handle.cursor_eof = cursor_eof;
         stmt_handle.fetch_error = fetch_error;
 
-        // All blobs of the batch in a few pipelined round trips, instead of
-        // open + get_segment… + close per blob.
+        // Their blobs are read later (`resolve_prefetched`), in a few pipelined round trips instead
+        // of open + get_segment... + close per blob, and not at all for a row that is skipped.
         stmt_handle
             .prefetched
-            .extend(self.resolve_blobs(tr_handle, rows)?);
+            .extend(rows.into_iter().map(|row| {
+                if row
+                    .iter()
+                    .any(|column| matches!(column, ParsedColumn::Blob { .. }))
+                {
+                    PrefetchedRow::Parsed(row)
+                } else {
+                    PrefetchedRow::Ready(
+                        row.into_iter()
+                            .filter_map(|column| match column {
+                                ParsedColumn::Complete(column) => Some(column),
+                                ParsedColumn::Blob { .. } => None,
+                            })
+                            .collect(),
+                    )
+                }
+            }));
 
         Ok(())
     }
@@ -1648,15 +1828,7 @@ impl FirebirdWireConnection {
         tr_handle: &mut TrHandle,
         rows: Vec<Vec<ParsedColumn>>,
     ) -> Result<Vec<Vec<Column>>, FbError> {
-        /// A blob cell waiting for its data
-        struct Pending {
-            row: usize,
-            col: usize,
-            binary: bool,
-            id: BlobId,
-        }
-
-        let mut pending: Vec<Pending> = Vec::new();
+        let mut pending: Vec<PendingBlob> = Vec::new();
         let mut out: Vec<Vec<Column>> = Vec::with_capacity(rows.len());
 
         for (row, parsed) in rows.into_iter().enumerate() {
@@ -1669,11 +1841,12 @@ impl FirebirdWireConnection {
                         id,
                         col_name,
                     } => {
-                        pending.push(Pending {
+                        pending.push(PendingBlob {
                             row,
                             col,
                             binary,
                             id,
+                            name: col_name.clone(),
                         });
                         // Placeholder, filled below.
                         cols.push(Column::new(col_name, ibase::SQL_BLOB, SqlType::Null));
@@ -1683,6 +1856,24 @@ impl FirebirdWireConnection {
             out.push(cols);
         }
 
+        // Bytes read so far for this call, against what the statement may still read: a blob is
+        // refused while its segments arrive, not after the batch is in memory.
+        let budget = self.blob_budget;
+        let mut used = 0usize;
+        let result = self.read_blob_windows(tr_handle, &pending, &mut out, budget, &mut used);
+        self.blob_budget = budget.saturating_sub(used);
+        result.map(|()| out)
+    }
+
+    /// The pipelined reading of [`Self::resolve_blobs`], window by window, into `out`.
+    fn read_blob_windows(
+        &mut self,
+        tr_handle: &mut TrHandle,
+        pending: &[PendingBlob],
+        out: &mut [Vec<Column>],
+        allowed: usize,
+        used: &mut usize,
+    ) -> Result<(), FbError> {
         for window in pending.chunks(BLOB_OPEN_WINDOW) {
             // 1. Open every blob of the window in one round trip.
             let mut req = BytesMut::with_capacity(16 * window.len());
@@ -1747,7 +1938,32 @@ impl FirebirdWireConnection {
                             // handle == 2 (isc_segstr_eof): no more data after this.
                             let end = resp.handle == 2;
                             match unframe_segments(resp.data) {
-                                Ok(segment) => data[i].extend_from_slice(&segment),
+                                Ok(segment) => {
+                                    *used += segment.len();
+                                    if data[i].len() + segment.len() > self.blob_limits.cell {
+                                        // Stop reading this blob; the segments already asked
+                                        // for still arrive and are read, to stay in step.
+                                        eof[i] = true;
+                                        data[i] = Vec::new();
+                                        first_err.get_or_insert(FbError::Refused(format!(
+                                            "the BLOB in column {} is larger than {} MiB, the most one cell reads; select part of it (SUBSTRING)",
+                                            window[i].name,
+                                            self.blob_limits.cell >> 20
+                                        )));
+                                        continue;
+                                    }
+                                    if *used > allowed {
+                                        eof[i] = true;
+                                        data[i] = Vec::new();
+                                        first_err.get_or_insert(FbError::Refused(format!(
+                                            "the BLOBs of the rows read so far (column {}) are more than {} MiB; read fewer rows, or select part of the BLOB (SUBSTRING)",
+                                            window[i].name,
+                                            self.blob_limits.statement >> 20
+                                        )));
+                                        continue;
+                                    }
+                                    data[i].extend_from_slice(&segment)
+                                }
                                 Err(e) => {
                                     eof[i] = true;
                                     first_err.get_or_insert(e);
@@ -1793,7 +2009,7 @@ impl FirebirdWireConnection {
             }
         }
 
-        Ok(out)
+        Ok(())
     }
 
     /// Streaming fetch that decodes each row straight into a reusable
@@ -1876,6 +2092,7 @@ impl FirebirdWireConnection {
                 &mut self.buff,
                 &mut self.pending,
                 &mut self.lazy_count,
+                &mut self.desynced,
                 |resp, lazy_count| {
                     parse_one_fetch_response_raw(resp, lazy_count, xsqlda, version, row)
                 },
@@ -1995,6 +2212,7 @@ impl FirebirdWireConnection {
             &mut self.buff,
             &mut self.pending,
             &mut self.lazy_count,
+            &mut self.desynced,
         )
     }
 }
@@ -2011,7 +2229,26 @@ impl FirebirdWireConnection {
 ///
 /// `parse` may consume from `lazy_count`; a failed attempt is rolled back so the
 /// retry starts from the same state.
+///
+/// Any error but the server's own (`FbError::Sql`: a whole reply, read to its end) leaves the stream
+/// at an unknown place (a reply that was cut, timed out, or was not the one expected), so it sets
+/// `desynced`: the owner of the connection must not use it again.
 fn read_with<T>(
+    socket: &mut impl Read,
+    buff: &mut [u8],
+    pending: &mut Bytes,
+    lazy_count: &mut u32,
+    desynced: &mut bool,
+    parse: impl FnMut(&mut Bytes, &mut u32) -> Result<T, FbError>,
+) -> Result<T, FbError> {
+    let result = read_until_parsed(socket, buff, pending, lazy_count, parse);
+    if matches!(&result, Err(error) if !matches!(error, FbError::Sql { .. })) {
+        *desynced = true;
+    }
+    result
+}
+
+fn read_until_parsed<T>(
     socket: &mut impl Read,
     buff: &mut [u8],
     pending: &mut Bytes,
@@ -2332,8 +2569,9 @@ fn read_response(
     buff: &mut [u8],
     pending: &mut Bytes,
     lazy_count: &mut u32,
+    desynced: &mut bool,
 ) -> Result<Response, FbError> {
-    read_with(socket, buff, pending, lazy_count, |resp, lazy_count| {
+    read_with(socket, buff, pending, lazy_count, desynced, |resp, lazy_count| {
         let op_code = skip_lazy_responses(resp, lazy_count)?;
 
         if op_code != WireOp::Response as u32 {
@@ -2393,7 +2631,7 @@ where
     ))?;
     socket.flush()?;
 
-    read_response(&mut socket, buff, pending, &mut 0)?;
+    read_response(&mut socket, buff, pending, &mut 0, &mut false)?;
 
     // Enable wire encryption
     socket.write_all(&crypt("Arc4", "Symmetric"))?;
@@ -2410,7 +2648,7 @@ where
 
     // A server that offers wire encryption but not Arc4 (`WireCryptPlugin = ChaCha` or `ChaCha64`
     // only) refuses here. This copy has no ChaCha, so say what the way out is.
-    read_response(&mut socket, buff, pending, &mut 0).map_err(|error| {
+    read_response(&mut socket, buff, pending, &mut 0, &mut false).map_err(|error| {
         FbError::Other(format!(
             "{error}; the wire encryption could not be set up: this client speaks Arc4 only (not ChaCha or ChaCha64), so the server must list Arc4 in WireCryptPlugin or set WireCrypt = Enabled or Disabled"
         ))
@@ -2482,12 +2720,51 @@ impl FbStream {
 /// unreachable. The system's own limit is a minute or more.
 pub const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 
-/// Open the socket to `host:port`, trying each address it resolves to, each
-/// bounded by `timeout`, with keep-alive tuned (see [`keep_alive`]).
+/// Open the socket to `host:port` within `timeout` altogether (the lookup of the name and every
+/// address tried), with keep-alive tuned (see [`keep_alive`]).
 fn connect_tcp(host: &str, port: u16, timeout: Duration) -> Result<TcpStream, FbError> {
+    connect_tcp_until(host, port, Instant::now() + timeout)
+}
+
+/// [`connect_tcp`] up to `deadline`. The lookup of a name has no time limit of its own (the
+/// system's resolver may take minutes), so it runs on a thread that is left behind when it
+/// is too slow; an address that is a number is not looked up. Each address gets an equal share of
+/// what is left, so one that never answers does not take the others' turn.
+fn connect_tcp_until(host: &str, port: u16, deadline: Instant) -> Result<TcpStream, FbError> {
+    let timed_out = || {
+        std::io::Error::new(
+            std::io::ErrorKind::TimedOut,
+            format!("connecting to {host}:{port} timed out"),
+        )
+    };
+    let addresses: Vec<SocketAddr> = match host.parse::<IpAddr>() {
+        Ok(ip) => vec![SocketAddr::new(ip, port)],
+        Err(_) => {
+            let (send, receive) = mpsc::channel();
+            let name = host.to_owned();
+            std::thread::Builder::new()
+                .name("firebird-resolve".into())
+                .spawn(move || {
+                    let _ = send.send(
+                        (name.as_str(), port)
+                            .to_socket_addrs()
+                            .map(|found| found.collect::<Vec<_>>()),
+                    );
+                })?;
+            receive
+                .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+                .map_err(|_| timed_out())??
+        }
+    };
     let mut last = None;
-    for addr in (host, port).to_socket_addrs()? {
-        match TcpStream::connect_timeout(&addr, timeout) {
+    for (index, addr) in addresses.iter().enumerate() {
+        let left = (addresses.len() - index) as u32;
+        let share = deadline.saturating_duration_since(Instant::now()) / left;
+        if share.is_zero() {
+            last = Some(timed_out());
+            break;
+        }
+        match TcpStream::connect_timeout(addr, share) {
             Ok(socket) => {
                 keep_alive(&socket);
                 return Ok(socket);
@@ -2503,6 +2780,79 @@ fn connect_tcp(host: &str, port: u16, timeout: Duration) -> Result<TcpStream, Fb
             )
         })
         .into())
+}
+
+/// The one time limit of a connect: a watchdog that shuts the socket down when `deadline` passes
+/// before [`Self::finish`] (called when the attachment is made), so that every read or write the
+/// login is blocked in fails at once, however the time was spent.
+pub struct LoginDeadline {
+    /// Whoever sets it first decides: the watchdog (the connect failed) or `finish` (it did not).
+    decided: Arc<AtomicBool>,
+    /// Set by the watchdog when it shut the socket down.
+    fired: Arc<AtomicBool>,
+    timeout: Duration,
+    /// Dropping it wakes the watchdog, which ends.
+    _stop: mpsc::Sender<()>,
+}
+
+impl LoginDeadline {
+    fn start(socket: &TcpStream, deadline: Instant) -> Result<Self, FbError> {
+        let timer = socket.try_clone()?;
+        let (stop, wait) = mpsc::channel::<()>();
+        let decided = Arc::new(AtomicBool::new(false));
+        let fired = Arc::new(AtomicBool::new(false));
+        let (watch_decided, watch_fired) = (decided.clone(), fired.clone());
+        let left = deadline.saturating_duration_since(Instant::now());
+        std::thread::Builder::new()
+            .name("firebird-login".into())
+            .spawn(move || {
+                if let Err(mpsc::RecvTimeoutError::Timeout) = wait.recv_timeout(left) {
+                    if !watch_decided.swap(true, Ordering::SeqCst) {
+                        watch_fired.store(true, Ordering::SeqCst);
+                        let _ = timer.shutdown(Shutdown::Both);
+                    }
+                }
+            })?;
+        Ok(Self {
+            decided,
+            fired,
+            timeout: left,
+            _stop: stop,
+        })
+    }
+
+    /// The error of a step that failed: the time limit when the watchdog cut the socket.
+    fn explain(&self, error: FbError) -> FbError {
+        if self.fired.load(Ordering::SeqCst) {
+            FbError::Io(std::io::Error::new(
+                std::io::ErrorKind::TimedOut,
+                format!(
+                    "the connect and login did not finish within {} s",
+                    self.timeout.as_secs().max(1)
+                ),
+            ))
+        } else {
+            error
+        }
+    }
+
+    /// The attachment was made (or refused): the deadline is over. A watchdog that was first has
+    /// cut the socket, so the attachment that "succeeded" is not usable: that is the time limit.
+    fn finish<T>(self, result: Result<T, FbError>) -> Result<T, FbError> {
+        let in_time = !self.decided.swap(true, Ordering::SeqCst);
+        match result {
+            Ok(value) if in_time => Ok(value),
+            Ok(_) => Err(self.explain(FbError::Other("the login timed out".into()))),
+            Err(error) => Err(self.explain(error)),
+        }
+    }
+}
+
+impl Drop for LoginDeadline {
+    fn drop(&mut self) {
+        // A connection that is gone needs no watchdog to cut it.
+        self.decided.store(true, Ordering::SeqCst);
+    }
 }
 
 /// Probe an idle connection after 30 s, every 10 s, three times: a server
@@ -2599,7 +2949,7 @@ mod read_tests {
         let mut buff = vec![0u8; 2048];
         let mut pending = Bytes::new();
 
-        let resp = read_response(&mut socket, &mut buff, &mut pending, &mut 0);
+        let resp = read_response(&mut socket, &mut buff, &mut pending, &mut 0, &mut false);
         (resp, pending)
     }
 
@@ -2645,6 +2995,7 @@ mod read_tests {
                 &mut buffer,
                 &mut pending,
                 &mut lazy,
+                &mut false,
                 |bytes, lazy| {
                     parse_execute2_response(bytes, lazy, &[], ProtocolVersion::V13, &UTF_8)
                 },
@@ -2663,7 +3014,7 @@ mod read_tests {
                     .unwrap_or_else(|error| panic!("chunk {chunk}: {error}"))
                     .is_empty());
             }
-            let next = read_response(&mut socket, &mut buffer, &mut pending, &mut lazy).unwrap();
+            let next = read_response(&mut socket, &mut buffer, &mut pending, &mut lazy, &mut false).unwrap();
             assert_eq!(next.handle, 123, "chunk {chunk}");
             assert!(pending.is_empty());
         }
@@ -2700,6 +3051,7 @@ mod read_tests {
                 &mut buffer,
                 &mut pending,
                 &mut lazy,
+                &mut false,
                 |bytes, lazy| {
                     parse_execute2_response(bytes, lazy, &columns, ProtocolVersion::V13, &UTF_8)
                 },
@@ -2708,7 +3060,7 @@ mod read_tests {
             assert!(
                 matches!(&parsed[0],ParsedColumn::Complete(column) if matches!(&column.value,SqlType::Integer(21)))
             );
-            let response = read_response(&mut socket, &mut buffer, &mut pending, &mut lazy)
+            let response = read_response(&mut socket, &mut buffer, &mut pending, &mut lazy, &mut false)
                 .unwrap_or_else(|error| panic!("chunk {chunk}: {error}"));
             assert_eq!(response.handle, 123);
             assert!(pending.is_empty());
@@ -2749,6 +3101,7 @@ mod read_tests {
                 &mut buffer,
                 &mut pending,
                 &mut lazy,
+                &mut false,
                 |bytes, lazy| {
                     parse_execute2_response(bytes, lazy, &columns, ProtocolVersion::V19, &UTF_8)
                 },
@@ -2757,7 +3110,7 @@ mod read_tests {
             assert!(matches!(&parsed[0], ParsedColumn::Complete(column)
                 if matches!(&column.value, SqlType::Text(value) if value == "memo")));
             assert_eq!(
-                read_response(&mut socket, &mut buffer, &mut pending, &mut lazy)
+                read_response(&mut socket, &mut buffer, &mut pending, &mut lazy, &mut false)
                     .unwrap()
                     .handle,
                 123
@@ -2826,13 +3179,13 @@ mod read_tests {
         let mut buff = vec![0u8; 2048];
         let mut pending = Bytes::new();
 
-        let first = read_response(&mut socket, &mut buff, &mut pending, &mut 0).unwrap();
+        let first = read_response(&mut socket, &mut buff, &mut pending, &mut 0, &mut false).unwrap();
         assert_eq!(first.handle, 1);
         assert!(!pending.is_empty(), "second response was dropped");
 
         // The second read must be served from `pending` without touching the
         // socket, which is now exhausted.
-        let second = read_response(&mut socket, &mut buff, &mut pending, &mut 0).unwrap();
+        let second = read_response(&mut socket, &mut buff, &mut pending, &mut 0, &mut false).unwrap();
         assert_eq!(second.handle, 2);
         assert!(pending.is_empty());
     }
@@ -3139,6 +3492,9 @@ mod pipeline_tests {
             buff: vec![0; READ_BUFFER_LEN].into_boxed_slice(),
             pending: Bytes::new(),
             lazy_count: 0,
+            desynced: false,
+            blob_limits: BlobLimits::default(),
+            blob_budget: usize::MAX,
             inline_blob_size: if version >= ProtocolVersion::V19 {
                 65535
             } else {
@@ -3280,6 +3636,95 @@ mod pipeline_tests {
         // 65 533 B → 1 data + 1 EOF; 70 000 → 2; empty → 1; text → 1 (×2).
         assert!(s.segments >= 6 + 4, "{s:?}");
         assert!(s.segments <= 24, "runaway over-reading: {s:?}");
+    }
+
+    /// A server with `rows` rows of one 4 MB blob each (the same blob id, one batch).
+    fn server_of_big_blobs(rows: usize, stats: Arc<Mutex<Stats>>) -> FakeServer {
+        let mut blobs = HashMap::new();
+        blobs.insert(1, big(4_000_000, 5));
+        FakeServer {
+            blobs,
+            batches: vec![Batch {
+                rows: (0..rows).map(|_| vec![Cell::Blob(Some(1))]).collect(),
+                status: 100,
+            }],
+            inline_size: 0,
+            inline_overstate: false,
+            seg_max: 30_000,
+            stats,
+        }
+    }
+
+    /// A blob over the cell limit is refused while its segments arrive (the rest of it is never
+    /// asked for), and the stream stays in step: the next call works.
+    #[test]
+    fn a_blob_over_the_cell_limit_is_refused_without_reading_it_to_its_end() {
+        let stats = Arc::new(Mutex::new(Stats::default()));
+        let mut conn = connect_to(server_of_big_blobs(3, stats.clone()), ProtocolVersion::V13);
+        conn.blob_limits = BlobLimits {
+            cell: 1_000_000,
+            statement: usize::MAX,
+        };
+        let mut st = stmt(&[("BIN", 0)]);
+        let error = conn.fetch(&mut TrHandle(1), &mut st).unwrap_err();
+        assert!(matches!(error, FbError::Refused(_)), "{error:?}");
+        assert!(error.to_string().contains("BIN"), "{error}");
+        assert!(!conn.desynced);
+        // Each blob of 134 segments (30 kB each) stopped at the limit, about 34: 3 x 134 would be
+        // 402 if they were read to their end.
+        assert!(stats.lock().unwrap().segments < 150, "{:?}", stats.lock().unwrap());
+        conn.transaction_operation(&mut TrHandle(1), TrOp::Commit).unwrap();
+    }
+
+    /// The blobs of one statement share a budget, charged as segments arrive: 50 rows of 4 MB do
+    /// not pile up in memory behind a 10 MB budget.
+    #[test]
+    fn the_blobs_of_a_statement_share_a_budget_charged_as_they_arrive() {
+        let stats = Arc::new(Mutex::new(Stats::default()));
+        let mut conn = connect_to(server_of_big_blobs(50, stats.clone()), ProtocolVersion::V13);
+        conn.blob_limits = BlobLimits {
+            cell: usize::MAX,
+            statement: 10_000_000,
+        };
+        conn.blob_budget = 10_000_000;
+        let mut st = stmt(&[("BIN", 0)]);
+        let mut tr = TrHandle(1);
+        let mut rows = 0;
+        let error = loop {
+            match conn.fetch(&mut tr, &mut st) {
+                Ok(Some(_)) => rows += 1,
+                Ok(None) => panic!("the budget was not enforced"),
+                Err(error) => break error,
+            }
+        };
+        assert!(matches!(error, FbError::Refused(_)), "{error:?}");
+        assert!(rows <= 3, "rows before the refusal: {rows}");
+        // The 10 MB are 334 segments of 30 kB; 50 blobs read to their end are 6700.
+        assert!(stats.lock().unwrap().segments < 400, "{:?}", stats.lock().unwrap());
+        assert!(!conn.desynced);
+        conn.transaction_operation(&mut TrHandle(1), TrOp::Commit).unwrap();
+    }
+
+    /// Rows that are skipped cost no blob at all: no open, no segment.
+    #[test]
+    fn skipped_rows_never_open_their_blobs() {
+        let stats = Arc::new(Mutex::new(Stats::default()));
+        let mut conn = connect_to(server_of_big_blobs(30, stats.clone()), ProtocolVersion::V13);
+        let mut st = stmt(&[("BIN", 0)]);
+        let mut tr = TrHandle(1);
+        assert_eq!(conn.skip_rows(&mut tr, &mut st, 25).unwrap(), 25);
+        {
+            let s = stats.lock().unwrap();
+            assert_eq!((s.opens, s.segments), (0, 0), "{s:?}");
+        }
+        // The five rows left are read in full, blobs and all.
+        let rows = fetch_all(&mut conn, &mut st);
+        assert_eq!(rows.len(), 5);
+        assert_eq!(binary(&rows[0][0]).len(), 4_000_000);
+        assert_eq!(stats.lock().unwrap().opens, 5);
+        // The cursor is at its end: a skip passes over nothing.
+        assert_eq!(conn.skip_rows(&mut tr, &mut st, 10).unwrap(), 0);
+        conn.transaction_operation(&mut TrHandle(1), TrOp::Commit).unwrap();
     }
 
     /// Protocol 19: blobs the server inlines cost no open/get_segment/close at
@@ -3437,7 +3882,7 @@ fn connection_test() {
     let user = "SYSDBA";
     let pass = "masterkey";
 
-    let mut conn =
+    let (mut conn, _login) =
         FirebirdWireConnection::connect("127.0.0.1", 3050, db_name, user, pass, UTF_8, CONNECT_TIMEOUT, WireCrypt::Enabled).unwrap();
 
     let mut db_handle = conn
@@ -3553,6 +3998,9 @@ mod cursor_execution_tests {
                 buff: vec![0; buffer_size].into_boxed_slice(),
                 pending: Bytes::new(),
                 lazy_count: 0,
+                desynced: false,
+                blob_limits: BlobLimits::default(),
+                blob_budget: usize::MAX,
                 inline_blob_size: 0,
                 charset: UTF_8,
                 auth_plugin: None,
@@ -3565,7 +4013,7 @@ mod cursor_execution_tests {
                 xsqlda: vec![],
                 blr: Bytes::new(),
                 param_count: 0,
-                prefetched: VecDeque::from([vec![]]),
+                prefetched: VecDeque::from([PrefetchedRow::Ready(vec![])]),
                 cursor_eof: true,
                 fetch_error: Some("previous fetch failed".into()),
                 has_blob: false,
@@ -3591,27 +4039,107 @@ mod cursor_execution_tests {
 mod out_of_step_tests {
     use super::*;
     use rsfbclient_core::charset::UTF_8;
+    use std::net::{TcpListener, TcpStream};
 
-    /// A reply that could not be read to its end leaves the stream at an unknown place: the client
-    /// is closed and every later call says so, where an error the server reported keeps it.
+    /// A client attached (as far as the wire goes) to a peer that answers every request with one
+    /// op code nobody expects, whatever was asked.
+    fn client_of_a_confused_peer() -> RustFbClient {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut request = [0u8; 4096];
+            while stream.read(&mut request).is_ok_and(|len| len > 0) {
+                stream.write_all(&0x7777_u32.to_be_bytes()).unwrap();
+            }
+        });
+        let socket = TcpStream::connect(addr).unwrap();
+        let connection = FirebirdWireConnection {
+            socket: FbStream::plain(socket),
+            version: ProtocolVersion::V13,
+            buff: vec![0; READ_BUFFER_LEN].into_boxed_slice(),
+            pending: Bytes::new(),
+            lazy_count: 0,
+            desynced: false,
+            blob_limits: BlobLimits::default(),
+            blob_budget: usize::MAX,
+            inline_blob_size: 0,
+            charset: UTF_8,
+            auth_plugin: None,
+            srp_key: [0; 32],
+            event_channel: None,
+            next_event_id: 1,
+        };
+        RustFbClient {
+            conn: Some(connection),
+            charset: UTF_8,
+        }
+    }
+
+    fn statement() -> StmtHandleData {
+        StmtHandleData {
+            handle: StmtHandle(7),
+            xsqlda: Vec::new(),
+            blr: Bytes::new(),
+            param_count: 0,
+            prefetched: VecDeque::new(),
+            cursor_eof: false,
+            fetch_error: None,
+            has_blob: false,
+        }
+    }
+
+    /// A reply that is not the one expected leaves the stream at an unknown place, whichever call
+    /// read it: the client is closed, and the driver sees "not connected" from then on.
     #[test]
-    fn a_failed_read_closes_the_client_and_a_server_error_does_not() {
-        let mut client = RustFbClient::new(UTF_8);
-        // No attachment to drop here: the closing is observed through the error text.
+    fn an_unexpected_op_code_closes_the_client_whichever_call_read_it() {
+        let mut db = DbHandle(1);
+        let mut tr = TrHandle(2);
+
+        let mut client = client_of_a_confused_peer();
+        let error = client
+            .execute(&mut db, &mut tr, &mut statement(), Vec::new())
+            .unwrap_err();
+        assert!(error.to_string().contains("could not be read to the end"), "{error}");
+        assert!(!client.is_attached());
+        let later = client.transaction_operation(&mut tr, TrOp::Commit).unwrap_err().to_string();
+        assert!(later.contains("not connected"), "{later}");
+
+        // The same for the calls that were not covered before.
+        let mut client = client_of_a_confused_peer();
+        client.transaction_operation(&mut tr, TrOp::Commit).unwrap_err();
+        assert!(!client.is_attached());
+
+        let mut client = client_of_a_confused_peer();
+        client.info_sql(&mut statement(), &[1]).unwrap_err();
+        assert!(!client.is_attached());
+
+        let mut client = client_of_a_confused_peer();
+        assert!(client
+            .prepare_statement(&mut db, &mut tr, Dialect::D3, "SELECT 1 FROM RDB$DATABASE")
+            .is_err());
+        assert!(!client.is_attached());
+    }
+
+    /// An error the server reported is a whole reply, read to its end: the client stays.
+    #[test]
+    fn a_server_error_keeps_the_client_and_a_failed_read_closes_it() {
+        let mut client = client_of_a_confused_peer();
         let server_error = FbError::Sql {
             msg: "refused".into(),
             code: -104,
             diagnostics: Default::default(),
         };
         assert!(matches!(
-            client.drop_if_out_of_step::<()>(Err(server_error)),
+            client.close_if_desynced::<()>(Err(server_error)),
             Err(FbError::Sql { .. })
         ));
-        let lost = client.drop_if_out_of_step::<()>(Err("Connection closed by the server".into()));
-        let message = lost.unwrap_err().to_string();
-        assert!(message.contains("could not be read to the end"), "{message}");
-        assert!(client.conn.is_none());
-        assert!(client.drop_if_out_of_step(Ok(1)).is_ok());
+        assert!(client.is_attached());
+        client.conn.as_mut().unwrap().desynced = true;
+        let lost = client.close_if_desynced::<()>(Err("Connection closed by the server".into()));
+        assert!(lost.unwrap_err().to_string().contains("could not be read to the end"));
+        assert!(!client.is_attached());
+        assert!(client.close_if_desynced(Ok(1)).is_ok());
     }
 }
 
@@ -3626,6 +4154,113 @@ mod connect_tests {
         let addr = listener.local_addr().unwrap();
         let socket = connect_tcp(&addr.ip().to_string(), addr.port(), CONNECT_TIMEOUT).unwrap();
         assert!(socket2::SockRef::from(&socket).keepalive().unwrap());
+    }
+
+    /// A peer that takes the connect packet and answers `reply`, then closes.
+    fn peer_answering(reply: Vec<u8>) -> u16 {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut packet = [0u8; 4096];
+            let _ = stream.read(&mut packet);
+            stream.write_all(&reply).unwrap();
+            // Whatever follows the accept is not answered.
+            let _ = stream.read(&mut packet);
+        });
+        port
+    }
+
+    fn accept_data(authenticated: bool) -> Vec<u8> {
+        let mut reply = BytesMut::new();
+        reply.put_u32(WireOp::AcceptData as u32);
+        reply.put_u32(ProtocolVersion::V13 as u32);
+        reply.put_u32(1); // architecture
+        reply.put_u32(5); // type
+        reply.put_wire_bytes(&[]); // no SRP data
+        reply.put_wire_bytes(b"Srp256");
+        reply.put_u32(u32::from(authenticated));
+        reply.put_wire_bytes(&[]);
+        reply.to_vec()
+    }
+
+    fn plain_accept() -> Vec<u8> {
+        let mut reply = BytesMut::new();
+        reply.put_u32(WireOp::Accept as u32);
+        reply.put_u32(ProtocolVersion::V13 as u32);
+        reply.put_u32(1);
+        reply.put_u32(5);
+        reply.to_vec()
+    }
+
+    /// `wire_crypt=required` is the client's own demand: a peer that accepts without ever switching
+    /// Arc4 on is refused, whatever it answers, and a client that did not ask for it goes on.
+    #[test]
+    fn required_wire_encryption_refuses_a_peer_that_never_sets_it_up() {
+        for reply in [accept_data(true), plain_accept()] {
+            let port = peer_answering(reply.clone());
+            let error = FirebirdWireConnection::connect(
+                "127.0.0.1",
+                port,
+                "db",
+                "user",
+                "pass",
+                rsfbclient_core::charset::UTF_8,
+                Duration::from_secs(5),
+                WireCrypt::Required,
+            )
+            .err()
+            .expect("an unencrypted session must be refused");
+            assert!(error.to_string().contains("did not set it up"), "{error}");
+
+            let port = peer_answering(reply);
+            let connection = FirebirdWireConnection::connect(
+                "127.0.0.1",
+                port,
+                "db",
+                "user",
+                "pass",
+                rsfbclient_core::charset::UTF_8,
+                Duration::from_secs(5),
+                WireCrypt::Enabled,
+            );
+            assert!(connection.is_ok(), "{:?}", connection.err());
+        }
+    }
+
+    /// The login has one deadline, not one per read: a peer that sends its answer a byte at a
+    /// time keeps every single read inside the limit, and the login still ends on time.
+    #[test]
+    fn a_login_that_is_answered_a_byte_at_a_time_ends_at_the_deadline() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let reply = plain_accept();
+        std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut packet = [0u8; 4096];
+            let _ = stream.read(&mut packet);
+            for byte in reply {
+                std::thread::sleep(Duration::from_millis(300));
+                if stream.write_all(&[byte]).is_err() {
+                    break;
+                }
+            }
+        });
+        let started = Instant::now();
+        let error = FirebirdWireConnection::connect(
+            "127.0.0.1",
+            port,
+            "db",
+            "user",
+            "pass",
+            rsfbclient_core::charset::UTF_8,
+            Duration::from_millis(1000),
+            WireCrypt::Enabled,
+        )
+        .err()
+        .expect("the answer takes 4.8 s");
+        assert!(started.elapsed() < Duration::from_millis(2500), "{:?}", started.elapsed());
+        assert!(error.to_string().contains("did not finish within"), "{error}");
     }
 
     #[test]

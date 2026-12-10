@@ -231,6 +231,28 @@ pub trait FirebirdClientSqlOps {
         tr_handle: &mut Self::TrHandle,
         stmt_handle: &mut Self::StmtHandle,
     ) -> Result<Option<Vec<Column>>, FbError>;
+
+    /// Passes over up to `count` rows of the executed statement without reading their blobs.
+    /// Returns how many were passed over: fewer than `count` when the cursor ended.
+    fn skip_rows(
+        &mut self,
+        db_handle: &mut Self::DbHandle,
+        tr_handle: &mut Self::TrHandle,
+        stmt_handle: &mut Self::StmtHandle,
+        count: u64,
+    ) -> Result<u64, FbError> {
+        let mut skipped = 0;
+        while skipped < count && self.fetch(db_handle, tr_handle, stmt_handle)?.is_some() {
+            skipped += 1;
+        }
+        Ok(skipped)
+    }
+
+    /// Bounds what the blobs of a result may cost to read: no blob of more than `cell` bytes, and
+    /// no more than `statement` bytes of blobs for one executed statement. A blob past either is
+    /// refused with [`FbError::Refused`] while its segments arrive, so a huge one is never read to
+    /// its end. The default is no limit; a client that cannot bound its reads ignores this.
+    fn set_blob_limits(&mut self, _cell: usize, _statement: usize) {}
 }
 
 /// Firebird base event API

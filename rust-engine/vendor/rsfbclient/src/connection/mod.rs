@@ -331,6 +331,14 @@ impl<C: FirebirdClient> Connection<C> {
         self.cli.set_io_timeout(timeout)
     }
 
+    /// Bounds what the blobs of a result may cost to read: no blob of more than `cell` bytes, and
+    /// no more than `statement` bytes of blobs for one executed statement (`usize::MAX`: no limit,
+    /// the default). A blob past either is refused with [`FbError::Refused`] while its segments
+    /// arrive, so a huge blob is never read to its end; the connection stays usable.
+    pub fn set_blob_limits(&mut self, cell: usize, statement: usize) {
+        self.cli.set_blob_limits(cell, statement);
+    }
+
     /// Enable or disable measurement of statement preparation on this connection.
     ///
     /// Timing is disabled by default. It excludes binding, execution and fetch.

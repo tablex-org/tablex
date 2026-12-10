@@ -41,6 +41,15 @@ impl<'a> PagedQuery<'a> {
             .fetch_page(self.state.as_mut().unwrap(), limit)
     }
 
+    /// Pass over up to `count` rows without reading their blobs, which `fetch` would. Returns how
+    /// many were passed over; fewer than `count` means the cursor ended (a deferred error is
+    /// returned instead). A page that was fetched before leaves its look-ahead row, which counts as
+    /// the first.
+    pub fn skip(&mut self, count: usize) -> Result<usize, FbError> {
+        self.connection
+            .skip_page(self.state.as_mut().unwrap(), count)
+    }
+
     /// Report a fetch error deferred by the last page, without fetching again.
     ///
     /// Use this after a cancellation request to report the actual outcome.
@@ -95,6 +104,7 @@ pub(super) trait PageConnection: Send {
         cursor: &mut PausedPagedQuery,
         limit: usize,
     ) -> Result<(Vec<Row>, bool), FbError>;
+    fn skip_page(&mut self, cursor: &mut PausedPagedQuery, count: usize) -> Result<usize, FbError>;
     fn check_page(&mut self, cursor: &mut PausedPagedQuery) -> Result<(), FbError>;
     fn close_page(&mut self, cursor: &mut PausedPagedQuery) -> Result<(), FbError>;
 }
@@ -225,6 +235,45 @@ impl<C: FirebirdClient> PageConnection for Connection<C> {
                 }
                 self.paged_statements.push(entry);
                 Ok((rows, more))
+            }
+            Err(error) => {
+                cursor.exhausted = true;
+                entry.statement.close(self).ok();
+                Err(error)
+            }
+        }
+    }
+
+    fn skip_page(&mut self, cursor: &mut PausedPagedQuery, count: usize) -> Result<usize, FbError> {
+        if cursor.exhausted {
+            return Err("The SELECT cursor is no longer open".into());
+        }
+        let index = self.paged_statement_index(cursor)?;
+        let mut entry = self.paged_statements.swap_remove(index);
+        let result = self.use_transaction(self.def_confs_tr, |tr| {
+            let mut skipped = 0;
+            if let Some(look_ahead) = cursor.pending.take() {
+                look_ahead?;
+                skipped = 1;
+            }
+            if skipped < count {
+                skipped += entry
+                    .statement
+                    .skip(tr.conn, &mut tr.data, (count - skipped) as u64)? as usize;
+            }
+            Ok(skipped)
+        });
+        match result {
+            Ok(skipped) => {
+                if skipped < count {
+                    cursor.exhausted = true;
+                    if let Err(error) = entry.statement.close_cursor(self) {
+                        entry.statement.close(self).ok();
+                        return Err(error);
+                    }
+                }
+                self.paged_statements.push(entry);
+                Ok(skipped)
             }
             Err(error) => {
                 cursor.exhausted = true;

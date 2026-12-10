@@ -65,7 +65,7 @@ change we take is taken from `master` (patch 3); the other patches have no upstr
    (not used), `rsfbclient-native` and the services API (native client only) are not part of the copy;
    the features `linking`, `dynamic_loading` and `native_client` are declared empty so the code that
    names them still reads, and stay off. Tests that need a live server (`mk_tests_default!`) are
-   removed; the self-contained ones are kept (94 tests).
+   removed; the self-contained ones are kept.
 7. **ChaCha and ChaCha64 wire encryption are not implemented.** The client speaks Arc4 only. A server
    that offers wire encryption without Arc4 (`WireCryptPlugin = ChaCha` or `ChaCha64` only) refuses
    the connection; the error now says what to change on the server (`client.rs`, `srp_auth`). A
@@ -90,5 +90,52 @@ change we take is taken from `master` (patch 3); the other patches have no upstr
 12. **Lints.** The three crates allow the style lints and the deprecated chrono calls their code had
    before (crate-level `#![allow(..)]` in each `lib.rs`), so `cargo clippy -D warnings` passes without
    rewriting upstream code.
+13. **`wire_crypt = required` is enforced by the client** (`rsfbclient-rust` `client.rs`,
+    `FirebirdWireConnection::connect`). Arc4 is switched on only after the Srp login of an
+    `op_cond_accept`; a peer that answered `op_accept` or `op_accept_data` carried the whole session in
+    clear text even at `Required`. Now the connect fails when the level is `Required` and the stream is
+    not Arc4. Test: `connect_tests::required_wire_encryption_refuses_a_peer_that_never_sets_it_up`.
+14. **Any read that goes out of step closes the client** (`rsfbclient-rust` `client.rs`). Only `fetch`,
+    `execute2` and `stream_raw` did (patch 2); `execute`, `prepare_statement`, `info_sql`, the
+    transaction operations, the array and blob reads did not, and the next call read the rest of the
+    cut reply as its own. `read_with` now sets `FirebirdWireConnection::desynced` on any error that is not
+    a server error (`FbError::Sql`), and `RustFbClient::with_conn` (every call goes through it) closes
+    the client when it is set: later calls fail with "Client not connected". Test:
+    `out_of_step_tests::an_unexpected_op_code_closes_the_client_whichever_call_read_it`.
+15. **Blobs have limits, and rows that are skipped never read theirs** (`rsfbclient-core`
+    `FirebirdClientSqlOps::skip_rows` and `set_blob_limits`, `FbError::Refused`; `rsfbclient-rust`
+    `client.rs`; `rsfbclient` `SimpleConnection::set_blob_limits`, `PagedQuery::skip`). The blobs of a
+    fetched batch were all read before its first row was handed out, whatever the caller wanted of
+    it, with no limit. Now a row keeps its blob ids (`PrefetchedRow::Parsed`) until it is asked for, a
+    window of blobs at a time; `skip_rows` / `PagedQuery::skip` pass over rows without opening them.
+    `set_blob_limits(cell, statement)` bounds one blob and all the blobs read for one executed statement:
+    a blob past either is refused with `FbError::Refused` while its segments arrive (the segments already
+    asked for are read, so the connection stays in step and is kept). Blobs the server inlines (up to
+    64 KB) are not counted. Tests: `pipeline_tests::a_blob_over_the_cell_limit_is_refused_without_reading_it_to_its_end`,
+    `the_blobs_of_a_statement_share_a_budget_charged_as_they_arrive`, `skipped_rows_never_open_their_blobs`.
+16. **No environment variables.** `FB_FETCH_BATCH` (200), `FB_MAX_PROTOCOL` (19) and `FB_INLINE_BLOB_SIZE`
+    (65535) were read by the client; they are constants now. (`USER` and `USERNAME`, the client's user
+    name in the connect packet, are still read.)
+17. **One deadline for the connect** (`rsfbclient-rust` `client.rs`: `connect_tcp_until`,
+    `LoginDeadline`). The lookup of the host name (on a thread, left behind when it is too slow), the TCP
+    connect to each address (an equal share of what is left), the login and the attach share the connect
+    timeout: when it passes, a watchdog shuts the socket down, so a peer that answers a byte at a time
+    cannot stretch the login to the sum of its reads. A cancel waits at most 2 s for the writer of the
+    wire (`lock_within`) instead of for ever behind a stuck write. Test:
+    `connect_tests::a_login_that_is_answered_a_byte_at_a_time_ends_at_the_deadline`.
+18. **Dates and times are converted with chrono, and `ibase` is a short list** (`rsfbclient-core`
+    `date_time.rs`, `ibase.rs`). The conversions were ported from the Firebird sources (with their
+    comments) and panicked on a value out of range; they are written again from the documented
+    representation (`ISC_DATE`: days from 17 November 1858, `ISC_TIME`: 1/10000 s from midnight), return
+    an error for a value chrono cannot hold, and are tested against known values. `ibase.rs` was the
+    bindgen output of `ibase.h` (2 700 lines, almost all unused); it is now the 150 numeric constants the
+    client uses, each group citing the public document it comes from. The messages of
+    `rsfbclient-rust` (`consts.rs`, function `gds_to_msg`, and `firebird_status_map.txt`) come from sources
+    under the InterBase Public License 1.0 and carry its notice; see `licenses/README.md`.
+19. **A plan that does not fit is marked, and column names read lossily** (`rsfbclient-core`
+    `statement_info.rs`). A reply cut by `isc_info_truncated` read as "no plan"; `StatementPlan::truncated`
+    says so now (an item of the reply holds at most 64 KB, so a bigger buffer cannot help). The names of
+    columns, fields, relations and owners of `describe_statement` are decoded lossily, like all text
+    (patch 2), where a name that is no text in the connection's charset failed the statement.
 
 All of this is small and could go upstream; drop these directories when upstream has it.
