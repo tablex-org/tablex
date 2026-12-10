@@ -146,7 +146,7 @@ fn schema_columns_query(
     limit: u64,
 ) -> (String, Vec<mysql_async::Value>) {
     let mut sql = String::from(
-        "SELECT TABLE_NAME, ORDINAL_POSITION, COLUMN_NAME, COLUMN_TYPE, IS_NULLABLE, COLUMN_KEY, EXTRA \
+        "SELECT TABLE_NAME, ORDINAL_POSITION, COLUMN_NAME, COLUMN_TYPE, IS_NULLABLE, COALESCE(COLUMN_KEY, ''), COALESCE(EXTRA, '') \
          FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = ?",
     );
     let mut params: Vec<mysql_async::Value> = vec![database.into()];
@@ -378,7 +378,7 @@ fn query_for(
             " AND",
         ),
         Target::Columns { database, table } => (
-            "SELECT COLUMN_NAME, COLUMN_TYPE, IS_NULLABLE, COLUMN_KEY, EXTRA \
+            "SELECT COLUMN_NAME, COLUMN_TYPE, IS_NULLABLE, COALESCE(COLUMN_KEY, ''), COALESCE(EXTRA, '') \
              FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ?"
                 .to_owned(),
             vec![database.as_str().into(), table.as_str().into()],

@@ -149,21 +149,22 @@ pub(super) async fn schema_properties_page(
         params.extend(objects.iter().map(|(name, _)| mysql_async::Value::from(name.as_str())));
         params
     };
-    let column_rows: Vec<BulkColumnRow> = conn
-        .exec(
-            quirks.adapt(format!(
-                "SELECT COLUMN_NAME, COLUMN_TYPE, DATA_TYPE, IS_NULLABLE, COLUMN_KEY, \
-                 COLUMN_DEFAULT, EXTRA, GENERATION_EXPRESSION, COLUMN_COMMENT, \
-                 CHARACTER_SET_NAME, COLLATION_NAME, TABLE_NAME \
-                 FROM information_schema.COLUMNS \
-                 WHERE TABLE_SCHEMA = ? AND TABLE_NAME IN ({marks}) \
-                 ORDER BY TABLE_NAME, ORDINAL_POSITION"
-            )),
-            params(),
-        )
-        .await
-        .map_err(failed)?;
-    let declared: Vec<(String, String, String)> = conn
+    let column_sql = |generation: &str| {
+        quirks.adapt(format!(
+            "SELECT COLUMN_NAME, COLUMN_TYPE, DATA_TYPE, IS_NULLABLE, COALESCE(COLUMN_KEY, ''), \
+             COLUMN_DEFAULT, COALESCE(EXTRA, ''), {generation}, COLUMN_COMMENT, \
+             CHARACTER_SET_NAME, COLLATION_NAME, TABLE_NAME \
+             FROM information_schema.COLUMNS \
+             WHERE TABLE_SCHEMA = ? AND TABLE_NAME IN ({marks}) \
+             ORDER BY TABLE_NAME, ORDINAL_POSITION"
+        ))
+    };
+    let column_rows: Result<Vec<BulkColumnRow>, _> = conn.exec(column_sql("GENERATION_EXPRESSION"), params()).await;
+    let column_rows: Vec<BulkColumnRow> = match column_rows {
+        Err(error) if missing_column(&error) => conn.exec(column_sql("NULL"), params()).await.map_err(failed)?,
+        other => other.map_err(failed)?,
+    };
+    let declared: Result<Vec<(String, String, String)>, _> = conn
         .exec(
             format!(
                 "SELECT CONSTRAINT_NAME, CONSTRAINT_TYPE, TABLE_NAME \
@@ -173,8 +174,8 @@ pub(super) async fn schema_properties_page(
             ),
             params(),
         )
-        .await
-        .map_err(failed)?;
+        .await;
+    let declared = no_checks_without_the_view(declared)?;
     let members: Vec<(String, String, String)> = conn
         .exec(
             format!(
@@ -347,20 +348,22 @@ async fn columns(
     database: &str,
     object: &str,
 ) -> Result<Vec<TableColumn>, BackendError> {
-    let rows: Vec<ColumnRow> = conn
-        .exec(
-            quirks.adapt(
-                "SELECT COLUMN_NAME, COLUMN_TYPE, DATA_TYPE, IS_NULLABLE, COLUMN_KEY, \
-                 COLUMN_DEFAULT, EXTRA, GENERATION_EXPRESSION, COLUMN_COMMENT, \
-                 CHARACTER_SET_NAME, COLLATION_NAME \
-                 FROM information_schema.COLUMNS \
-                 WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ? ORDER BY ORDINAL_POSITION"
-                    .to_owned(),
-            ),
-            (database, object),
-        )
-        .await
-        .map_err(failed)?;
+    // A server that leaves the key or extra of a column NULL reads as none, and one without `GENERATION_EXPRESSION` (Databend) has no
+    // generated column.
+    let column_sql = |generation: &str| {
+        quirks.adapt(format!(
+            "SELECT COLUMN_NAME, COLUMN_TYPE, DATA_TYPE, IS_NULLABLE, COALESCE(COLUMN_KEY, ''), \
+             COLUMN_DEFAULT, COALESCE(EXTRA, ''), {generation}, COLUMN_COMMENT, \
+             CHARACTER_SET_NAME, COLLATION_NAME \
+             FROM information_schema.COLUMNS \
+             WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ? ORDER BY ORDINAL_POSITION"
+        ))
+    };
+    let rows: Result<Vec<ColumnRow>, _> = conn.exec(column_sql("GENERATION_EXPRESSION"), (database, object)).await;
+    let rows: Vec<ColumnRow> = match rows {
+        Err(error) if missing_column(&error) => conn.exec(column_sql("NULL"), (database, object)).await.map_err(failed)?,
+        other => other.map_err(failed)?,
+    };
     Ok(rows.into_iter().map(|row| column_of(dialect, row)).collect())
 }
 
@@ -476,15 +479,16 @@ async fn keys(
     database: &str,
     object: &str,
 ) -> Result<Vec<TableConstraint>, BackendError> {
-    let declared: Vec<(String, String)> = conn
+    let declared: Result<Vec<(String, String)>, _> = conn
         .exec(
             "SELECT CONSTRAINT_NAME, CONSTRAINT_TYPE FROM information_schema.TABLE_CONSTRAINTS \
              WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ? \
              AND CONSTRAINT_TYPE IN ('PRIMARY KEY', 'UNIQUE')",
             (database, object),
         )
-        .await
-        .map_err(failed)?;
+        .await;
+    // A server without the view (Databend) declares no keys.
+    let declared = no_checks_without_the_view(declared)?;
     let members: Vec<(String, String)> = conn
         .exec(
             "SELECT CONSTRAINT_NAME, COLUMN_NAME FROM information_schema.KEY_COLUMN_USAGE \
@@ -532,7 +536,11 @@ fn missing_column(error: &mysql_async::Error) -> bool {
     match error {
         mysql_async::Error::Server(server) => {
             let message = server.message.to_ascii_lowercase();
-            server.code == 1054 || message.contains("cannot be resolved") || message.contains("unknown column")
+            server.code == 1054
+                || message.contains("cannot be resolved")
+                || message.contains("unknown column")
+                // Databend: `column generation_expression doesn't exist`.
+                || (message.contains("column") && message.contains("doesn't exist"))
         }
         _ => false,
     }
@@ -786,15 +794,16 @@ async fn triggers(
     database: &str,
     object: &str,
 ) -> Result<Vec<TableTrigger>, BackendError> {
-    let rows: Vec<(String, String, String, String)> = conn
+    let rows: Result<Vec<(String, String, String, String)>, _> = conn
         .exec(
             "SELECT TRIGGER_NAME, ACTION_TIMING, EVENT_MANIPULATION, ACTION_STATEMENT \
              FROM information_schema.TRIGGERS \
              WHERE EVENT_OBJECT_SCHEMA = ? AND EVENT_OBJECT_TABLE = ? ORDER BY TRIGGER_NAME",
             (database, object),
         )
-        .await
-        .map_err(failed)?;
+        .await;
+    // A server without triggers or the view (Databend) lists none.
+    let rows = no_checks_without_the_view(rows)?;
     Ok(rows
         .into_iter()
         .map(|(name, timing, event, statement)| {
@@ -844,6 +853,8 @@ mod tests {
             server_error(1146, "Table 'information_schema.CHECK_CONSTRAINTS' doesn't exist"),
             server_error(1051, "errCode = 2, detailMessage = Unknown table 'check_constraints'"),
             server_error(5502, "Getting analyzing error. Detail message: Unknown table 'information_schema.CHECK_CONSTRAINTS'."),
+            // Databend (`TABLE_CONSTRAINTS`, `TRIGGERS`): code 1105 with the words of its own error.
+            server_error(1105, "UnknownTable. Code: 1025, Text = error: Unknown table \"default\".\"information_schema\".table_constraints ."),
         ] {
             assert!(missing_view(&error), "{error}");
             assert_eq!(no_checks_without_the_view::<(String, String)>(Err(error)).unwrap(), Vec::new());
@@ -860,6 +871,7 @@ mod tests {
     fn a_missing_expression_column_is_told_from_other_errors() {
         assert!(missing_column(&server_error(1054, "Unknown column 'EXPRESSION' in 'field list'")));
         assert!(missing_column(&server_error(1064, "Getting analyzing error. Detail message: Column 'EXPRESSION' cannot be resolved.")));
+        assert!(missing_column(&server_error(1105, "SemanticError. Code: 1065, Text = error: column generation_expression doesn't exist")));
         assert!(!missing_column(&server_error(1142, "SELECT command denied to user")));
         assert!(!missing_column(&server_error(1064, "You have an error in your SQL syntax")));
     }
