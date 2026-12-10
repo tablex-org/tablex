@@ -75,6 +75,10 @@ pub struct SqlLexOptions {
     /// PostgreSQL `E'…'` strings: backslash escapes even if
     /// `backslash_escapes` is off.
     pub e_strings: bool,
+    /// Oracle's and Firebird's alternative string literal `q'X…X'` (and Oracle's `nq'X…X'`): `X` is
+    /// any one character that is not white space, the string ends at the first `X'` (`[` `{` `(` `<`
+    /// end at `]` `}` `)` `>`), and nothing inside it is an escape.
+    pub q_strings: bool,
     /// `/* /* */ */` nests (PostgreSQL); otherwise the first `*/` ends it.
     pub nested_block_comments: bool,
     /// `[name]` quotes an identifier (SQLite, SQL Server); `]]` escapes `]`.
@@ -118,6 +122,7 @@ impl SqlLexOptions {
             backtick_identifiers: false,
             dollar_quotes: true,
             e_strings: true,
+            q_strings: false,
             nested_block_comments: true,
             bracket_identifiers: false,
             hash_comments: false,
@@ -131,25 +136,29 @@ impl SqlLexOptions {
         }
     }
 
-    /// Oracle: `'…'` strings (`q'[…]'` is not read), `"…"` identifiers, `--` and `/* */` comments (not nested).
+    /// Oracle: `'…'` strings and `q'[…]'` alternative literals, `"…"` identifiers, `--` and `/* */`
+    /// comments (not nested).
     pub const fn oracle() -> Self {
         let mut options = Self::postgres();
         options.dollar_quotes = false;
         options.e_strings = false;
+        options.q_strings = true;
         options.nested_block_comments = false;
         options.line_comment_ends_at_cr = false;
         options
     }
 
     /// Db2 (LUW): `'…'` strings (`''` escapes), `"…"` identifiers, `--` and `/* */` comments (not
-    /// nested); the same reading as Oracle's.
+    /// nested); the same reading as Oracle's, but for the `q'[…]'` literal, which Db2 does not have.
     pub const fn db2() -> Self {
-        Self::oracle()
+        let mut options = Self::oracle();
+        options.q_strings = false;
+        options
     }
 
-    /// Firebird (3 and later): `'…'` strings (`''` escapes; the `q'[…]'` alternative literal is not
-    /// read, as with Oracle), `"…"` identifiers, `--` and `/* */` comments (not nested); the same
-    /// reading as Oracle's and Db2's. `;` ends a statement unless the script changed the terminator
+    /// Firebird (3 and later): `'…'` strings (`''` escapes) and `q'[…]'` alternative literals,
+    /// `"…"` identifiers, `--` and `/* */` comments (not nested); the same reading as Oracle's.
+    /// `;` ends a statement unless the script changed the terminator
     /// (`SET TERM`) or the statement is a `BEGIN … END` block: both are the driver's to read.
     pub const fn firebird() -> Self {
         Self::oracle()
@@ -174,6 +183,7 @@ impl SqlLexOptions {
             backtick_identifiers: true,
             dollar_quotes: false,
             e_strings: false,
+            q_strings: false,
             nested_block_comments: false,
             bracket_identifiers: false,
             hash_comments: true,
@@ -216,6 +226,7 @@ impl SqlLexOptions {
             backtick_identifiers: true,
             dollar_quotes: true,
             e_strings: false,
+            q_strings: false,
             nested_block_comments: false,
             bracket_identifiers: false,
             hash_comments: true,
@@ -240,6 +251,7 @@ impl SqlLexOptions {
             backtick_identifiers: false,
             dollar_quotes: false,
             e_strings: false,
+            q_strings: false,
             nested_block_comments: true,
             bracket_identifiers: true,
             hash_comments: false,
@@ -1000,6 +1012,11 @@ impl<'a> Lexer<'a> {
                     self.pos += 2;
                 }
                 b'\'' => {
+                    // `q'X…X'`, `nq'X…X'`: the word `q` or `nq` and, right after it, a string
+                    // that is one token whatever it holds (the prefix stays the word it was).
+                    if self.options.q_strings && self.follows_q_prefix(start) && self.skip_q_string() {
+                        return self.token(TokenKind::Quoted, start);
+                    }
                     self.pos += 1;
                     self.skip_quoted(b'\'', self.options.backslash_escapes);
                     return self.token(TokenKind::Quoted, start);
@@ -1236,6 +1253,60 @@ impl<'a> Lexer<'a> {
             }
         }
         self.unterminated = true;
+    }
+
+    /// The quote at `quote_at` comes right after the word `q` or `nq` (the prefix of an alternative
+    /// literal): the word before it, up to the last word byte, is that and nothing longer.
+    fn follows_q_prefix(&self, quote_at: usize) -> bool {
+        let mut word_start = quote_at;
+        while word_start > 0 && is_word_continue(self.bytes[word_start - 1]) {
+            word_start -= 1;
+        }
+        let word = &self.bytes[word_start..quote_at];
+        word.eq_ignore_ascii_case(b"q") || word.eq_ignore_ascii_case(b"nq")
+    }
+
+    /// At the `'` that follows the prefix of a `q'X…X'` literal: skips the whole literal and returns
+    /// `true`; returns `false` (consuming nothing) when the character after the quote is white space
+    /// or a quote, which is not a delimiter (the prefix is then a word and the quote starts a string).
+    /// A literal that is not closed runs to the end of the input.
+    fn skip_q_string(&mut self) -> bool {
+        let delimiter_at = self.pos + 1;
+        let Some(first) = self.byte_at(delimiter_at) else {
+            return false;
+        };
+        if first.is_ascii_whitespace() || first == b'\'' {
+            return false;
+        }
+        // One character: a UTF-8 sequence for a byte that starts one.
+        let width = match first {
+            0xC0..=0xDF => 2,
+            0xE0..=0xEF => 3,
+            0xF0..=0xF7 => 4,
+            _ => 1,
+        };
+        if self.byte_at(delimiter_at + width - 1).is_none() {
+            return false;
+        }
+        let opening = &self.bytes[delimiter_at..delimiter_at + width];
+        let mut ending = match opening {
+            b"[" => b"]".to_vec(),
+            b"{" => b"}".to_vec(),
+            b"(" => b")".to_vec(),
+            b"<" => b">".to_vec(),
+            other => other.to_vec(),
+        };
+        ending.push(b'\'');
+        let body_start = delimiter_at + width;
+        match find_subslice(&self.bytes[body_start..], &ending) {
+            Some(offset) => self.pos = body_start + offset + ending.len(),
+            None => {
+                self.pos = self.bytes.len();
+                self.unterminated = true;
+                self.starved.set(true);
+            }
+        }
+        true
     }
 
     /// At `$`: skips a complete `$tag$ … $tag$` literal and returns `true`;
@@ -1776,7 +1847,7 @@ mod tests {
 
     #[test]
     fn pieces_of_any_size_give_the_tokens_of_the_whole_text() {
-        let samples: [(&str, SqlLexOptions); 12] = [
+        let samples: [(&str, SqlLexOptions); 14] = [
             ("select 'it''s;ok', \"q;\"\"x\" from t; -- c;\n/* a /* b */ ; */ select 1.5e3 + $1;", SqlLexOptions::postgres()),
             ("create function f() returns int as $body$ begin return 1; end $body$ language plpgsql; select $$a$$, $a$b$a$;", SqlLexOptions::postgres()),
             ("select E'a\\'b;', e'\\\\' ; select 2 -- x\r; select 3", SqlLexOptions::postgres()),
@@ -1789,6 +1860,8 @@ mod tests {
             ("select $tag$ unterminated; select 2", SqlLexOptions::postgres()),
             ("select 1 /* unterminated; select 2", SqlLexOptions::mysql()),
             ("-", SqlLexOptions::mysql()),
+            ("select q'[a;b]', NQ'{c}', q'\u{e9}x'y\u{e9}' from t; select q' x'; select q'<un;", SqlLexOptions::firebird()),
+            ("select q'", SqlLexOptions::oracle()),
         ];
         for (text, options) in samples {
             let expected = whole(text.as_bytes(), &options);
@@ -3497,6 +3570,65 @@ mod tests {
         let c = classify("SELECT 'it''s;' FROM t /* a /* b */; DELETE FROM t WHERE a = 1", &db2);
         assert_eq!(c.statements.len(), 2);
         assert!(c.danger.is_none());
+    }
+
+    /// `q'X…X'` (Oracle and Firebird): the word `q` (or `nq`) and one string, whatever its body holds,
+    /// ending at `X'`.
+    #[test]
+    fn q_strings_are_one_string_in_the_oracle_and_firebird_presets() {
+        let strings = |sql: &str, options: &SqlLexOptions| -> Vec<String> {
+            let scan = tokens(sql, options);
+            scan.tokens
+                .iter()
+                .filter(|token| token.kind == SqlTokenKind::Quoted)
+                .map(|token| sql[token.range.clone()].to_owned())
+                .collect()
+        };
+        for options in [SqlLexOptions::oracle(), SqlLexOptions::firebird()] {
+            // The four pairs, and any other single character; the prefix is read in either case.
+            for text in [
+                "q'[it's]'", "Q'{a ; b}'", "q'(a)b)'", "q'<a > b>'", "q'#a'b#'", "q'!x!'", "Q'|x|'", "q'\u{e9}a\u{e9}'",
+                "nq'[x]'", "NQ'{y}'",
+            ] {
+                let sql = format!("SELECT {text} FROM t");
+                let string = text.trim_start_matches(['q', 'Q', 'n', 'N']);
+                assert_eq!(strings(&sql, &options), [string.to_owned()], "{sql}");
+            }
+            // A bracket opens one pair only: `q'[ ]]'` ends at the first `]'`.
+            assert_eq!(strings("SELECT q'[a]' || 'b' FROM t", &options), ["'[a]'", "'b'"]);
+            // A plain string, a word that merely ends in q, and a `q` before a blank are not q-strings.
+            assert_eq!(strings("SELECT 'q', faq'x' FROM t", &options), ["'q'", "'x'"]);
+            assert_eq!(strings("SELECT q 'x' FROM t", &options), ["'x'"]);
+            assert_eq!(strings("SELECT q' x' FROM t", &options), ["' x'"]);
+            // Not closed: it runs to the end of the text.
+            let open = "SELECT q'{a'; DELETE FROM t";
+            let scan = tokens(open, &options);
+            assert!(scan.unterminated);
+            assert_eq!(strings(open, &options), ["'{a'; DELETE FROM t"]);
+        }
+        // Only those two presets read it: Db2 and the others do not.
+        assert_eq!(strings("SELECT q'[x]' FROM t", &SqlLexOptions::db2()), ["'[x]'"]);
+        assert_eq!(strings("SELECT q'[x]' FROM t", &SqlLexOptions::postgres()), ["'[x]'"]);
+        // Db2 ends the string at the next quote: the `;` is a terminator and the rest is another string.
+        assert_eq!(strings("SELECT q'[x'; y]' FROM t", &SqlLexOptions::db2()), ["'[x'", "' FROM t"]);
+    }
+
+    /// A `WHERE` inside a q-string is no `WHERE`: the statement is a `DELETE` of every row.
+    #[test]
+    fn a_where_inside_a_q_string_is_not_a_where() {
+        let sql = "DELETE FROM t ORDER BY q'{ ' WHERE id = 1 ' }'";
+        for options in [SqlLexOptions::oracle(), SqlLexOptions::firebird()] {
+            let classified = classify(sql, &options);
+            assert_eq!(classified.statements.len(), 1, "{options:?}");
+            assert!(
+                classified.danger.is_some_and(|danger| danger.reason.contains("DELETE without WHERE")),
+                "{options:?}"
+            );
+        }
+        // With a real WHERE it is not dangerous, q-string or not.
+        assert!(classify("DELETE FROM t WHERE a = q'{x'y}'", &SqlLexOptions::firebird()).danger.is_none());
+        // Where q-strings are not read (Db2) the same text has a WHERE after a short string.
+        assert!(classify(sql, &SqlLexOptions::db2()).danger.is_none());
     }
 
     #[test]
