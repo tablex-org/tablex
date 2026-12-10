@@ -184,6 +184,7 @@ impl ToolLayer {
             ConnectionKind::MongoDb => Some("seeing other users' operations needs the inprog privilege (clusterMonitor); only an operation can be cancelled (killOp), a client's connection stays"),
             ConnectionKind::Redis => Some("clients, not statements: the `query` is the last command, `seconds` the age of the connection; needs a Redis driver of 0.1.4 or later. On a cluster every node lists its own clients: an `id` is `number@host:port`, and the `own` ones are this call's own connections"),
             ConnectionKind::Db2 => Some("reading the monitoring functions needs the EXECUTE privilege on MON_GET_CONNECTION, SYSIBMADM.MON_CURRENT_SQL and SYSIBMADM.MON_LOCKWAITS and one of DATAACCESS, DBADM, SQLADM or WLMADM; Db2 can only end a session (terminate), not stop its statement"),
+            ConnectionKind::Firebird => Some("an attachment is listed with its oldest active statement; an account that is not SYSDBA or the owner of the database sees its own attachments only, and can end only those"),
             _ => None,
         };
         Ok(ListProcessesResult {
@@ -243,6 +244,7 @@ impl ToolLayer {
                     ConnectionKind::Mssql => Some("needs VIEW SERVER STATE (VIEW SERVER PERFORMANCE STATE on SQL Server 2022 and later); the `*_total` ones are cumulative counters the server counts per second since start"),
                     ConnectionKind::Oracle => Some("needs SELECT_CATALOG_ROLE"),
                     ConnectionKind::Db2 => Some("needs EXECUTE on MON_GET_DATABASE and MON_GET_TRANSACTION_LOG and one of DATAACCESS, DBADM, SQLADM or WLMADM; the counters are totals since the database was activated"),
+                    ConnectionKind::Firebird => Some("the counters are totals of the database since its first attachment opened it, and start again when the last one leaves; `transactions_total` counts the transactions started, `oldest_active_transaction_gap` how many started since the oldest active one (a gap that keeps growing is a transaction holding back garbage collection); an account that is not SYSDBA or the owner sees its own attachments only"),
                     _ => None,
                 };
                 (stats::from_rows(kind, map, &result.rows), note)
@@ -412,6 +414,15 @@ impl ToolLayer {
             (ConnectionKind::PostgreSql, Some(answer)) if answer.trim() == "false" => (
                 false,
                 Some("the server did not signal the session (it may have ended already, or belong to a role you cannot signal)".to_owned()),
+            ),
+            // A DELETE from the monitoring tables that found no row: the attachment is gone, has no active statement, or is not one
+            // this account may end.
+            (ConnectionKind::Firebird, _) if result.affected_rows == Some(0) => (
+                false,
+                Some(match mode {
+                    KillMode::Cancel => "no attachment with this id is running a statement (it may have finished, or belong to another user)".to_owned(),
+                    KillMode::Terminate => "no attachment with this id was found (it may have ended already, or belong to another user)".to_owned(),
+                }),
             ),
             _ => (true, None),
         };

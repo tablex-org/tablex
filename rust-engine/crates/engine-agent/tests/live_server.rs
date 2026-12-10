@@ -13,6 +13,7 @@
 //! TABLEX_TEST_REDIS_CLUSTER_URI='redis://127.0.0.1:7000?mode=cluster&nodes=127.0.0.1:7001,127.0.0.1:7002'
 //! TABLEX_TEST_REDIS_SENTINEL_URI='redis://127.0.0.1:27000?mode=sentinel&master=mymaster&nodes=127.0.0.1:27001,127.0.0.1:27002'
 //! TABLEX_TEST_DB2_URI=db2://user:password@127.0.0.1:50000/DB   (read-only: nothing is killed)
+//! TABLEX_TEST_FIREBIRD_URI=firebird://SYSDBA:password@127.0.0.1:3050//var/lib/firebird/data/test.fdb
 //! cargo nextest run -p engine-agent --test live_server --run-ignored all --test-threads 1
 //! ```
 //!
@@ -454,6 +455,22 @@ fn redis_cluster_clients_stats_and_commands() {
 #[ignore = "needs TABLEX_TEST_VALKEY_URI"]
 fn valkey_clients_and_stats() {
     mongo_or_redis(ConnectionKind::Redis, "dbengine-redis", "TABLEX_TEST_VALKEY_URI", Victim::Redis, &["terminate"], "commands_total");
+}
+
+/// Firebird 3, 4 and 5: the list reads `MON$ATTACHMENTS` and `MON$STATEMENTS`. The victim is a block that counts to four billion; a
+/// cancel is a `DELETE` from `MON$STATEMENTS` (the attachment stays), a terminate one from `MON$ATTACHMENTS`.
+#[test]
+#[ignore = "needs TABLEX_TEST_FIREBIRD_URI"]
+fn firebird_processes_and_stats() {
+    sql_case(
+        ConnectionKind::Firebird,
+        "dbengine-firebird",
+        "",
+        "TABLEX_TEST_FIREBIRD_URI",
+        format!("EXECUTE BLOCK AS DECLARE I BIGINT = 0; BEGIN /* {MARKER} */ WHILE (I < 4000000000) DO I = I + 1; END"),
+        &["cancel", "terminate"],
+        "sessions_active",
+    );
 }
 
 /// Db2: reads only. The list must show the tools' own session; `server_stats` says why not; a

@@ -34,13 +34,14 @@ struct Fixture {
     ran: Arc<Mutex<Vec<(String, bool, bool)>>>,
 }
 
-const KINDS: [(&str, ConnectionKind); 9] = [
+const KINDS: [(&str, ConnectionKind); 10] = [
     ("pg", ConnectionKind::PostgreSql),
     ("my", ConnectionKind::MySql),
     ("ch", ConnectionKind::ClickHouse),
     ("ms", ConnectionKind::Mssql),
     ("ora", ConnectionKind::Oracle),
     ("db2", ConnectionKind::Db2),
+    ("fb", ConnectionKind::Firebird),
     ("lite", ConnectionKind::Sqlite),
     ("mongo", ConnectionKind::MongoDb),
     ("redis", ConnectionKind::Redis),
@@ -57,7 +58,7 @@ fn fixture(decision: ApprovalDecision, access: AgentAccess) -> Fixture {
         session.set_behavior(Behavior::Script(Box::new(move |request: &RunRequest<'_>, _| {
             log.lock().unwrap().push((request.text.to_owned(), request.read_only, request.confirmed));
             // Which session this is: 7 on every engine; the list has one row of nine columns.
-            if request.text.contains("pg_backend_pid()::text") && !request.text.contains("FROM") || request.text.starts_with("SELECT CAST(CONNECTION_ID()") || request.text.starts_with("SELECT CAST(@@SPID") || request.text.starts_with("SELECT queryID()") || request.text.starts_with("SELECT sid || ','") || request.text.starts_with("SELECT CAST(MON_GET_APPLICATION_HANDLE()") {
+            if request.text.contains("pg_backend_pid()::text") && !request.text.contains("FROM") || request.text.starts_with("SELECT CAST(CONNECTION_ID()") || request.text.starts_with("SELECT CAST(@@SPID") || request.text.starts_with("SELECT queryID()") || request.text.starts_with("SELECT sid || ','") || request.text.starts_with("SELECT CAST(MON_GET_APPLICATION_HANDLE()") || request.text.starts_with("SELECT CAST(CURRENT_CONNECTION") {
                 return Ok(table(vec![vec![if request.text.starts_with("SELECT sid") { "7,70" } else { "7" }]]));
             }
             if request.text.starts_with("SELECT 'sessions_active'") {
@@ -96,7 +97,8 @@ fn fixture(decision: ApprovalDecision, access: AgentAccess) -> Fixture {
                 ]));
             }
             let mut done = table(vec![]);
-            done.affected_rows = Some(0);
+            // A DELETE from the monitoring tables of Firebird says how many attachments or statements it ended; the id 99 is none.
+            done.affected_rows = Some(if request.text.starts_with("DELETE FROM MON$") { u64::from(!request.text.contains("= 99 ")) } else { 0 });
             Ok(done)
         })));
         if kind == ConnectionKind::MongoDb {
@@ -151,7 +153,7 @@ fn value(outcome: ToolOutcome) -> Value {
 #[test]
 fn the_list_is_a_read_only_sample_with_the_own_session_marked_and_credentials_hidden() {
     let fx = fixture(ApprovalDecision::Approve, AgentAccess::ReadWrite);
-    for id in ["pg", "my", "ch", "ms", "ora", "db2"] {
+    for id in ["pg", "my", "ch", "ms", "ora", "db2", "fb"] {
         fx.ran.lock().unwrap().clear();
         let listed = value(fx.layer.call("list_processes", json!({"connection_id": id})));
         assert_eq!(listed["count"], 3, "{id}: {listed}");
@@ -174,8 +176,10 @@ fn the_list_is_a_read_only_sample_with_the_own_session_marked_and_credentials_hi
     fx.ran.lock().unwrap().clear();
     value(fx.layer.call("list_processes", json!({"connection_id": "pg", "database": "app"})));
     assert!(fx.ran.lock().unwrap()[0].0.contains("datname = 'app'"));
-    let refused = fx.layer.call("list_processes", json!({"connection_id": "ora", "database": "app"}));
-    assert_eq!(code(&refused), "agent.invalid_arguments", "{}", message(&refused));
+    for id in ["ora", "fb"] {
+        let refused = fx.layer.call("list_processes", json!({"connection_id": id, "database": "app"}));
+        assert_eq!(code(&refused), "agent.invalid_arguments", "{id}: {}", message(&refused));
+    }
 }
 
 #[test]
@@ -225,6 +229,7 @@ fn a_kill_is_put_to_the_user_and_runs_only_after_a_yes() {
         ("ms", "42", "KILL 42", "terminate"),
         ("ora", "42,99", "ALTER SYSTEM CANCEL SQL '42,99'", "cancel"),
         ("db2", "42", "FORCE APPLICATION (42)", "terminate"),
+        ("fb", "42", "DELETE FROM MON$STATEMENTS WHERE MON$ATTACHMENT_ID = 42 AND MON$STATE = 1 AND MON$ATTACHMENT_ID <> CURRENT_CONNECTION", "cancel"),
     ] {
         fx.ran.lock().unwrap().clear();
         fx.approver.asked.lock().unwrap().clear();
@@ -255,7 +260,7 @@ fn a_decline_runs_nothing_and_the_own_session_is_never_the_target() {
     assert!(fx.ran.lock().unwrap().iter().all(|(text, _, _)| !text.starts_with("KILL")), "{:?}", fx.ran.lock().unwrap());
     // The session that runs the tools is 7 on the fakes.
     let approving = fixture(ApprovalDecision::Approve, AgentAccess::ReadWrite);
-    for (id, own) in [("pg", "7"), ("my", "7"), ("ms", "7"), ("db2", "7"), ("ora", "7,70")] {
+    for (id, own) in [("pg", "7"), ("my", "7"), ("ms", "7"), ("db2", "7"), ("fb", "7"), ("ora", "7,70")] {
         let outcome = approving.layer.call("kill_process", json!({"connection_id": id, "id": own}));
         assert_eq!(code(&outcome), "agent.invalid_arguments", "{id}: {}", message(&outcome));
         assert!(message(&outcome).contains("never ends it"), "{id}");
@@ -291,6 +296,8 @@ fn a_mode_the_server_does_not_have_and_an_id_that_is_not_one_are_refused_before_
     for (id, session, mode) in [
         ("ms", "42", Some("cancel")),
         ("db2", "42", Some("cancel")),
+        ("fb", "42 OR 1=1", None),
+        ("fb", "-3", Some("terminate")),
         ("ch", "q-1", Some("terminate")),
         ("pg", "42; DROP TABLE t", None),
         ("my", "-1", None),
@@ -306,6 +313,22 @@ fn a_mode_the_server_does_not_have_and_an_id_that_is_not_one_are_refused_before_
     }
     assert!(fx.approver.asked.lock().unwrap().is_empty());
     assert!(fx.sessions.iter().all(|(_, session)| session.run_count() <= 1));
+}
+
+#[test]
+fn a_firebird_kill_that_found_no_attachment_says_so_and_a_terminate_is_a_delete_of_the_attachment() {
+    let fx = fixture(ApprovalDecision::Approve, AgentAccess::ReadWrite);
+    let ended = value(fx.layer.call("kill_process", json!({"connection_id": "fb", "id": "42", "mode": "terminate"})));
+    assert_eq!((ended["done"].as_bool(), ended["mode"].as_str()), (Some(true), Some("terminate")), "{ended}");
+    assert!(fx.ran.lock().unwrap().iter().any(|(text, flag, confirmed)| text == "DELETE FROM MON$ATTACHMENTS WHERE MON$ATTACHMENT_ID = 42 AND MON$ATTACHMENT_ID <> CURRENT_CONNECTION" && !*flag && *confirmed));
+    // The server deleted no row: the attachment is gone already, or is not the account's to end.
+    let none = value(fx.layer.call("kill_process", json!({"connection_id": "fb", "id": "99", "mode": "terminate"})));
+    assert_eq!(none["done"], false, "{none}");
+    assert!(none["note"].as_str().unwrap().contains("no attachment with this id"), "{none}");
+    let none = value(fx.layer.call("kill_process", json!({"connection_id": "fb", "id": "99"})));
+    assert_eq!((none["mode"].as_str(), none["done"].as_bool()), (Some("cancel"), Some(false)));
+    let listed = value(fx.layer.call("list_processes", json!({"connection_id": "fb"})));
+    assert!(listed["note"].as_str().unwrap().contains("SYSDBA"), "{listed}");
 }
 
 #[test]
@@ -352,6 +375,12 @@ fn server_stats_is_one_snapshot_of_named_numbers_with_units() {
     let names: Vec<&str> = db2["stats"].as_array().unwrap().iter().map(|item| item["name"].as_str().unwrap()).collect();
     assert_eq!(names, ["commits_total", "log_used_bytes"]);
     assert_eq!(db2["stats"][1]["unit"], "bytes");
+    // Firebird's rows come from the monitoring tables, named as the others'.
+    let fb = value(fx.layer.call("server_stats", json!({"connection_id": "fb"})));
+    assert_eq!(fb["kind"], "firebird");
+    assert_eq!(fb["stats"][0]["name"], "sessions_active");
+    assert_eq!(fb["stats"][1]["unit"], "counter");
+    assert!(fb["note"].as_str().unwrap().contains("transactions_total"), "{fb}");
     assert!(db2["note"].as_str().unwrap().contains("MON_GET_DATABASE"));
     assert!(fx.ran.lock().unwrap().iter().any(|(text, flag, confirmed)| text.contains("MON_GET_DATABASE") && *flag && !*confirmed));
     assert!(fx.approver.asked.lock().unwrap().is_empty());

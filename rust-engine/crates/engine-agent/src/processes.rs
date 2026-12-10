@@ -9,7 +9,7 @@
 //!
 //! The lists are the ones the app's Process List reads (PostgreSQL `pg_stat_activity`, MySQL and
 //! MariaDB `information_schema.PROCESSLIST`, ClickHouse `system.processes`, SQL Server's session
-//! views, Oracle `v$session`), plus Db2 `MON_GET_CONNECTION`.
+//! views, Oracle `v$session`), plus Db2 `MON_GET_CONNECTION` and Firebird `MON$ATTACHMENTS`.
 
 use crate::error::AgentError;
 use crate::ports::ConnectionKind;
@@ -84,8 +84,9 @@ pub(crate) fn modes(kind: ConnectionKind) -> &'static [KillMode] {
         Mssql | Db2 | Redis => &[Terminate],
         // `killOp` stops an operation; the client's connection stays.
         MongoDb => &[Cancel],
-        // Firebird: the monitoring tables (`MON$ATTACHMENTS`) are not read yet.
-        Sqlite | DuckDb | Firebird => &[],
+        // `DELETE FROM MON$STATEMENTS` stops the statement of an attachment, `DELETE FROM MON$ATTACHMENTS` ends it.
+        Firebird => &[Cancel, Terminate],
+        Sqlite | DuckDb => &[],
     }
 }
 
@@ -95,8 +96,6 @@ pub(crate) fn not_applicable(kind: ConnectionKind) -> Option<&'static str> {
         ConnectionKind::Sqlite | ConnectionKind::DuckDb => {
             Some("SQLite and DuckDB run inside the process that opened them: there is no server with other sessions")
         }
-        // The monitoring tables are `MON$ATTACHMENTS` and `MON$STATEMENTS`; no tool reads them yet.
-        ConnectionKind::Firebird => Some("the process list of Firebird is not available yet"),
         _ => None,
     }
 }
@@ -177,7 +176,25 @@ pub(crate) fn list_sql(kind: ConnectionKind, database: Option<&str>) -> Result<O
                  ORDER BY c.APPLICATION_HANDLE"
             )
         }
-        ConnectionKind::Sqlite | ConnectionKind::DuckDb | ConnectionKind::Firebird | ConnectionKind::MongoDb | ConnectionKind::Redis => return Ok(None),
+        ConnectionKind::Firebird => {
+            if database.is_some() {
+                return Err(rejects());
+            }
+            // The attachments of the database (the server's own system ones left out) with the oldest statement each is running
+            // now. Every statement the session runs is a transaction of its own, and the monitoring tables are a snapshot taken when
+            // a transaction first reads them, so each call reads them anew. The seconds are of the active statement only.
+            format!(
+                "SELECT CAST(a.MON$ATTACHMENT_ID AS VARCHAR(20)), TRIM(COALESCE(a.MON$USER, '')), CAST('' AS VARCHAR(1)), COALESCE(a.MON$REMOTE_ADDRESS, ''), \
+                 CASE WHEN q.MON$ATTACHMENT_ID IS NULL THEN 'idle' ELSE 'active' END, \
+                 CASE WHEN q.MON$ATTACHMENT_ID IS NULL THEN '' ELSE CAST(DATEDIFF(SECOND, q.MON$TIMESTAMP, CURRENT_TIMESTAMP) AS VARCHAR(20)) END, \
+                 CAST('' AS VARCHAR(1)), COALESCE(CAST(SUBSTRING(q.MON$SQL_TEXT FROM 1 FOR {QUERY_CHARS}) AS VARCHAR({QUERY_CHARS})), ''), \
+                 CASE WHEN a.MON$ATTACHMENT_ID = CURRENT_CONNECTION THEN '1' ELSE '0' END \
+                 FROM MON$ATTACHMENTS a LEFT JOIN (SELECT MON$ATTACHMENT_ID, MON$TIMESTAMP, MON$SQL_TEXT, \
+                 ROW_NUMBER() OVER (PARTITION BY MON$ATTACHMENT_ID ORDER BY MON$TIMESTAMP) AS RN FROM MON$STATEMENTS WHERE MON$STATE = 1) q \
+                 ON q.MON$ATTACHMENT_ID = a.MON$ATTACHMENT_ID AND q.RN = 1 WHERE a.MON$SYSTEM_FLAG = 0 ORDER BY a.MON$ATTACHMENT_ID"
+            )
+        }
+        ConnectionKind::Sqlite | ConnectionKind::DuckDb | ConnectionKind::MongoDb | ConnectionKind::Redis => return Ok(None),
     }))
 }
 
@@ -191,6 +208,7 @@ pub(crate) fn own_id_sql(kind: ConnectionKind) -> Option<&'static str> {
         ConnectionKind::Oracle => "SELECT sid || ',' || serial# FROM v$session WHERE sid = SYS_CONTEXT('USERENV', 'SID')",
         ConnectionKind::Db2 => "SELECT CAST(MON_GET_APPLICATION_HANDLE() AS VARCHAR(20)) FROM SYSIBM.SYSDUMMY1",
         ConnectionKind::ClickHouse => "SELECT queryID()",
+        ConnectionKind::Firebird => "SELECT CAST(CURRENT_CONNECTION AS VARCHAR(20)) FROM RDB$DATABASE",
         ConnectionKind::Redis => "CLIENT ID",
         _ => return None,
     })
@@ -231,6 +249,14 @@ pub(crate) fn action_sql(kind: ConnectionKind, id: &str, mode: KillMode) -> Resu
                 Cancel => format!("ALTER SYSTEM CANCEL SQL '{sid},{serial}'"),
                 Terminate => format!("ALTER SYSTEM KILL SESSION '{sid},{serial}' IMMEDIATE"),
             }
+        }
+        // Guarded in the statement itself, as PostgreSQL's: the agent's own attachment matches nothing.
+        (ConnectionKind::Firebird, Cancel) => format!(
+            "DELETE FROM MON$STATEMENTS WHERE MON$ATTACHMENT_ID = {} AND MON$STATE = 1 AND MON$ATTACHMENT_ID <> CURRENT_CONNECTION",
+            digits(id)?
+        ),
+        (ConnectionKind::Firebird, Terminate) => {
+            format!("DELETE FROM MON$ATTACHMENTS WHERE MON$ATTACHMENT_ID = {} AND MON$ATTACHMENT_ID <> CURRENT_CONNECTION", digits(id)?)
         }
         (ConnectionKind::Redis, Terminate) => format!("CLIENT KILL ID {}", redis_client_id(id)?.0),
         (ConnectionKind::MongoDb, Cancel) => {
@@ -512,9 +538,9 @@ mod tests {
     fn every_sql_engine_has_a_list_that_answers_nine_columns_and_the_others_say_why() {
         for kind in ConnectionKind::ALL {
             let sql = list_sql(kind, None).unwrap();
-            let sql_engine = !matches!(kind, ConnectionKind::Sqlite | ConnectionKind::DuckDb | ConnectionKind::Firebird | ConnectionKind::MongoDb | ConnectionKind::Redis);
+            let sql_engine = !matches!(kind, ConnectionKind::Sqlite | ConnectionKind::DuckDb | ConnectionKind::MongoDb | ConnectionKind::Redis);
             assert_eq!(sql.is_some(), sql_engine, "{kind:?}");
-            if matches!(kind, ConnectionKind::Sqlite | ConnectionKind::DuckDb | ConnectionKind::Firebird) {
+            if matches!(kind, ConnectionKind::Sqlite | ConnectionKind::DuckDb) {
                 assert!(not_applicable(kind).is_some());
             }
             // Nine selected expressions: eight commas at the top level of the select list.
@@ -546,6 +572,7 @@ mod tests {
         }
         assert!(list_sql(ConnectionKind::Oracle, Some("x")).is_err());
         assert!(list_sql(ConnectionKind::Db2, Some("x")).is_err());
+        assert!(list_sql(ConnectionKind::Firebird, Some("x")).is_err());
         assert!(list_sql(ConnectionKind::Mssql, Some("x")).unwrap().unwrap().contains("DB_NAME(s.database_id) = 'x'"));
     }
 
@@ -563,6 +590,8 @@ mod tests {
             (Oracle, "12,345", Cancel, "ALTER SYSTEM CANCEL SQL '12,345'"),
             (Oracle, "12,345", Terminate, "ALTER SYSTEM KILL SESSION '12,345' IMMEDIATE"),
             (ClickHouse, "a1b2-c3.d4:e5_f6", Cancel, "KILL QUERY WHERE query_id = 'a1b2-c3.d4:e5_f6' SYNC"),
+            (Firebird, "31", Terminate, "DELETE FROM MON$ATTACHMENTS WHERE MON$ATTACHMENT_ID = 31 AND MON$ATTACHMENT_ID <> CURRENT_CONNECTION"),
+            (Firebird, "31", Cancel, "DELETE FROM MON$STATEMENTS WHERE MON$ATTACHMENT_ID = 31 AND MON$STATE = 1 AND MON$ATTACHMENT_ID <> CURRENT_CONNECTION"),
         ] {
             let sql = action_sql(kind, id, mode).unwrap();
             assert!(sql.contains(wanted), "{kind:?} {mode:?}: {sql}");
@@ -577,6 +606,8 @@ mod tests {
             (Oracle, "12,3' OR '1'='1"),
             (ClickHouse, "x' OR 1=1 --"),
             (ClickHouse, ""),
+            (Firebird, "31 OR 1=1"),
+            (Firebird, "-1"),
         ] {
             let mode = modes(kind)[0];
             assert!(action_sql(kind, id, mode).is_err(), "{kind:?} {id:?}");

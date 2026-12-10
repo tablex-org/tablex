@@ -1,8 +1,8 @@
 //! `server_stats`: one snapshot of the numbers a server shows on its load, per engine, as
 //! `name -> value` with a unit. The sources are the ones the app's Server Dashboard reads
 //! (PostgreSQL `pg_stat_*`, MySQL and MariaDB `SHOW GLOBAL STATUS`, ClickHouse `system.metrics` and
-//! `system.events`, SQL Server `sys.dm_os_performance_counters`, Oracle `v$sysstat`, Db2 `MON_GET_DATABASE`, Redis `INFO`,
-//! MongoDB `serverStatus`). Pure text and parsing; nothing here talks to a server.
+//! `system.events`, SQL Server `sys.dm_os_performance_counters`, Oracle `v$sysstat`, Db2 `MON_GET_DATABASE`, Firebird the `MON$` tables,
+//! Redis `INFO`, MongoDB `serverStatus`). Pure text and parsing; nothing here talks to a server.
 //!
 //! Names say what they are: `*_total` is a counter that only grows since the server started (a
 //! rate needs two samples, `sampled_at` apart), `*_bytes`, `*_seconds` and `*_percent` carry their
@@ -46,8 +46,6 @@ pub(crate) fn not_available(kind: ConnectionKind) -> Option<&'static str> {
         ConnectionKind::Sqlite | ConnectionKind::DuckDb => {
             Some("SQLite and DuckDB run inside the process that opened them: there is no server load to show")
         }
-        // The monitoring tables (`MON$DATABASE`, `MON$ATTACHMENTS`, `MON$IO_STATS`) are read by no tool yet.
-        ConnectionKind::Firebird => Some("the server load of Firebird is not available yet"),
         _ => None,
     }
 }
@@ -172,6 +170,38 @@ pub(crate) fn sql(kind: ConnectionKind) -> Option<(&'static str, &'static [(&'st
              ('buffer_pool_physical_reads_total', CAST(t.physical_reads AS DECIMAL(31, 0))), \
              ('buffer_pool_hit_percent', CAST(ROUND(100.0 * (t.logical_reads - t.physical_reads) / NULLIF(t.logical_reads, 0), 2) AS DECIMAL(31, 2))), \
              ('log_used_bytes', CAST(t.log_used AS DECIMAL(31, 0))), ('log_available_bytes', CAST(t.log_available AS DECIMAL(31, 0)))) AS u(n, v)",
+            &[],
+        ),
+        // The monitoring tables the app's dashboard reads (`MON$DATABASE`, `MON$ATTACHMENTS`, `MON$STATEMENTS`, `MON$TRANSACTIONS`,
+        // `MON$IO_STATS`, `MON$RECORD_STATS`, `MON$MEMORY_USAGE`), as (name, value) rows. The counters are totals of the database since its first
+        // attachment opened it (group 0 of the statistics); `transactions_total` is the number the next transaction gets, so it counts the
+        // transactions started. The sessions are those of clients other than this one. Firebird 3 and later.
+        ConnectionKind::Firebird => (
+            "SELECT 'sessions_active', CAST(COUNT(*) AS VARCHAR(40)) FROM MON$ATTACHMENTS x WHERE x.MON$SYSTEM_FLAG = 0 AND x.MON$ATTACHMENT_ID <> CURRENT_CONNECTION \
+             AND EXISTS (SELECT 1 FROM MON$STATEMENTS s WHERE s.MON$ATTACHMENT_ID = x.MON$ATTACHMENT_ID AND s.MON$STATE = 1) \
+             UNION ALL SELECT 'sessions_idle', CAST(COUNT(*) AS VARCHAR(40)) FROM MON$ATTACHMENTS x WHERE x.MON$SYSTEM_FLAG = 0 AND x.MON$ATTACHMENT_ID <> CURRENT_CONNECTION \
+             AND NOT EXISTS (SELECT 1 FROM MON$STATEMENTS s WHERE s.MON$ATTACHMENT_ID = x.MON$ATTACHMENT_ID AND s.MON$STATE = 1) \
+             AND NOT EXISTS (SELECT 1 FROM MON$TRANSACTIONS t WHERE t.MON$ATTACHMENT_ID = x.MON$ATTACHMENT_ID) \
+             UNION ALL SELECT 'sessions_idle_in_transaction', CAST(COUNT(*) AS VARCHAR(40)) FROM MON$ATTACHMENTS x WHERE x.MON$SYSTEM_FLAG = 0 AND x.MON$ATTACHMENT_ID <> CURRENT_CONNECTION \
+             AND NOT EXISTS (SELECT 1 FROM MON$STATEMENTS s WHERE s.MON$ATTACHMENT_ID = x.MON$ATTACHMENT_ID AND s.MON$STATE = 1) \
+             AND EXISTS (SELECT 1 FROM MON$TRANSACTIONS t WHERE t.MON$ATTACHMENT_ID = x.MON$ATTACHMENT_ID) \
+             UNION ALL SELECT 'longest_query_seconds', CAST(COALESCE(MAX(DATEDIFF(SECOND, MON$TIMESTAMP, CURRENT_TIMESTAMP)), 0) AS VARCHAR(40)) FROM MON$STATEMENTS \
+             WHERE MON$STATE = 1 AND MON$ATTACHMENT_ID <> CURRENT_CONNECTION \
+             UNION ALL SELECT 'transactions_total', CAST(MON$NEXT_TRANSACTION AS VARCHAR(40)) FROM MON$DATABASE \
+             UNION ALL SELECT 'oldest_active_transaction_gap', CAST(MON$NEXT_TRANSACTION - MON$OLDEST_ACTIVE AS VARCHAR(40)) FROM MON$DATABASE \
+             UNION ALL SELECT 'database_size_bytes', CAST(CAST(MON$PAGES AS BIGINT) * MON$PAGE_SIZE AS VARCHAR(40)) FROM MON$DATABASE \
+             UNION ALL SELECT 'page_reads_total', CAST(COALESCE(SUM(MON$PAGE_READS), 0) AS VARCHAR(40)) FROM MON$IO_STATS WHERE MON$STAT_GROUP = 0 \
+             UNION ALL SELECT 'page_writes_total', CAST(COALESCE(SUM(MON$PAGE_WRITES), 0) AS VARCHAR(40)) FROM MON$IO_STATS WHERE MON$STAT_GROUP = 0 \
+             UNION ALL SELECT 'page_fetches_total', CAST(COALESCE(SUM(MON$PAGE_FETCHES), 0) AS VARCHAR(40)) FROM MON$IO_STATS WHERE MON$STAT_GROUP = 0 \
+             UNION ALL SELECT 'cache_hit_percent', CAST(COALESCE(ROUND(100.0 * (SUM(MON$PAGE_FETCHES) - SUM(MON$PAGE_READS)) / NULLIF(SUM(MON$PAGE_FETCHES), 0), 2), 0) AS VARCHAR(40)) \
+             FROM MON$IO_STATS WHERE MON$STAT_GROUP = 0 \
+             UNION ALL SELECT 'rows_read_sequential_total', CAST(COALESCE(SUM(MON$RECORD_SEQ_READS), 0) AS VARCHAR(40)) FROM MON$RECORD_STATS WHERE MON$STAT_GROUP = 0 \
+             UNION ALL SELECT 'rows_read_indexed_total', CAST(COALESCE(SUM(MON$RECORD_IDX_READS), 0) AS VARCHAR(40)) FROM MON$RECORD_STATS WHERE MON$STAT_GROUP = 0 \
+             UNION ALL SELECT 'rows_inserted_total', CAST(COALESCE(SUM(MON$RECORD_INSERTS), 0) AS VARCHAR(40)) FROM MON$RECORD_STATS WHERE MON$STAT_GROUP = 0 \
+             UNION ALL SELECT 'rows_updated_total', CAST(COALESCE(SUM(MON$RECORD_UPDATES), 0) AS VARCHAR(40)) FROM MON$RECORD_STATS WHERE MON$STAT_GROUP = 0 \
+             UNION ALL SELECT 'rows_deleted_total', CAST(COALESCE(SUM(MON$RECORD_DELETES), 0) AS VARCHAR(40)) FROM MON$RECORD_STATS WHERE MON$STAT_GROUP = 0 \
+             UNION ALL SELECT 'memory_bytes', CAST(COALESCE(SUM(MON$MEMORY_USED), 0) AS VARCHAR(40)) FROM MON$MEMORY_USAGE WHERE MON$STAT_GROUP = 0 \
+             UNION ALL SELECT 'memory_peak_bytes', CAST(COALESCE(SUM(MON$MAX_MEMORY_USED), 0) AS VARCHAR(40)) FROM MON$MEMORY_USAGE WHERE MON$STAT_GROUP = 0",
             &[],
         ),
         _ => return None,
