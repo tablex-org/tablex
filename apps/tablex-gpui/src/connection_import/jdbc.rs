@@ -16,6 +16,11 @@ pub(super) struct JdbcTarget {
     pub tls: bool,
     /// `trustServerCertificate=true` (SQL Server).
     pub trust_certificate: bool,
+    /// URI options of tablex the URL's properties map to, as `key=value` text (Firebird: `charset`, `role`, `wire_crypt`,
+    /// `connect_timeout`).
+    pub options: String,
+    /// Why tablex cannot open what the URL names (a Firebird `embedded:` or `native:` URL), said as the product's label.
+    pub unsupported: Option<&'static str>,
 }
 
 /// `jdbc:<subprotocol>://[user[:password]@]host[:port][,more-hosts][/database][?options]`,
@@ -41,6 +46,10 @@ pub(super) fn parse(jdbc_url: &str) -> JdbcTarget {
 
     if lower.starts_with("oracle:") {
         return oracle_target(url);
+    }
+    // `firebirdsql:` is the subprotocol of Jaybird, `firebird:` the older one.
+    if lower.starts_with("firebirdsql:") || lower.starts_with("firebird:") {
+        return firebird_target(url);
     }
 
     let Some((scheme, rest)) = url.split_once("://") else {
@@ -103,7 +112,87 @@ pub(super) fn parse(jdbc_url: &str) -> JdbcTarget {
         password: Secret::new(if password.is_empty() { param_password } else { password }),
         tls,
         trust_certificate,
+        ..JdbcTarget::default()
     }
+}
+
+/// Jaybird's URLs: `firebirdsql://host[:port]/<path or alias>[?properties]` and the older `firebirdsql:host[/port]:<path or alias>`.
+/// What follows the first `/` after the host is the database as the server reads it (an absolute Unix path starts with a second
+/// `/`), the same as in tablex's own URL. `embedded:` and `native:` name a Firebird client library, not the wire protocol: they stay
+/// unsupported. The properties `encoding`, `roleName`, `wireCrypt` and `connectTimeout` become tablex's `charset`, `role`,
+/// `wire_crypt` and `connect_timeout`; a Firebird URL never asks for TLS (there is none).
+fn firebird_target(url: &str) -> JdbcTarget {
+    let after = url.split_once(':').map_or("", |(_, rest)| rest);
+    let lower = after.to_ascii_lowercase();
+    if lower.starts_with("embedded:") || lower.starts_with("local:") {
+        return JdbcTarget { unsupported: Some("Firebird (embedded: no server to reach)"), ..JdbcTarget::default() };
+    }
+    if lower.starts_with("native:") || lower.starts_with("ora:") {
+        return JdbcTarget { unsupported: Some("Firebird (through the client library)"), ..JdbcTarget::default() };
+    }
+    let decode = |text: &str| percent_decode_str(text).decode_utf8_lossy().into_owned();
+    let (body, properties) = after.split_once(['?', ';']).unwrap_or((after, ""));
+    let (host, port, database) = match body.strip_prefix("//") {
+        Some(rest) => {
+            let (hostport, database) = rest.split_once('/').unwrap_or((rest, ""));
+            let (host, port) = split_host_port(hostport);
+            (host, port, database)
+        }
+        // `host[/port]:<path or alias>`; the path may start with a drive (`C:/data/app.fdb`).
+        None => {
+            let split = if let Some(bracketed) = body.strip_prefix('[') {
+                bracketed.find(']').map(|close| close + 2).filter(|at| body[*at..].starts_with([':', '/'])).map(|at| (&body[..at], &body[at..]))
+            } else {
+                body.split_once(['/', ':']).map(|(host, _)| (host, &body[host.len()..]))
+            };
+            match split {
+                Some((host, tail)) => {
+                    let host = host.trim_start_matches('[').trim_end_matches(']');
+                    // `/3050:path` or `:path`.
+                    match tail.strip_prefix('/').and_then(|tail| tail.split_once(':')) {
+                        Some((port, database)) => (host.to_owned(), parse_port(port), database),
+                        None => (host.to_owned(), None, tail.strip_prefix(':').unwrap_or_default()),
+                    }
+                }
+                None => (String::new(), None, body),
+            }
+        }
+    };
+    let (mut user, mut password, mut options) = (String::new(), String::new(), Vec::new());
+    for (key, value) in properties.split(['&', ';']).filter_map(|pair| pair.split_once('=')) {
+        let value = decode(value);
+        match key.to_ascii_lowercase().as_str() {
+            "user" | "username" => user = value,
+            "password" => password = value,
+            "encoding" if !value.is_empty() => options.push(format!("charset={}", encode_option(&value))),
+            "rolename" | "sqlrole" if !value.is_empty() => options.push(format!("role={}", encode_option(&value))),
+            "wirecrypt" => {
+                if let mode @ ("required" | "enabled" | "disabled") = value.to_ascii_lowercase().as_str() {
+                    options.push(format!("wire_crypt={mode}"));
+                }
+            }
+            "connecttimeout" => {
+                if let Some(seconds) = value.parse::<u32>().ok().filter(|seconds| (1..=600).contains(seconds)) {
+                    options.push(format!("connect_timeout={seconds}"));
+                }
+            }
+            _ => {}
+        }
+    }
+    JdbcTarget {
+        host,
+        port,
+        database: decode(database),
+        user,
+        password: Secret::new(password),
+        options: options.join("&"),
+        ..JdbcTarget::default()
+    }
+}
+
+/// An option value written into a URL's query.
+fn encode_option(value: &str) -> String {
+    url::form_urlencoded::byte_serialize(value.as_bytes()).collect()
 }
 
 /// `oracle:thin:@[//]host[:port][/service | :SID][?options]`: the part after the `@` is the address. A SID is taken as the service name
@@ -191,6 +280,31 @@ pub(super) fn expand_home(path: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn firebird_urls_name_the_database_after_the_first_slash_and_map_their_properties() {
+        let url = parse("jdbc:firebirdsql://db.example.com:3051//var/lib/firebird/data/app.fdb?encoding=WIN1252&roleName=REPORTER&wireCrypt=REQUIRED&connectTimeout=9");
+        assert_eq!((url.host.as_str(), url.port, url.database.as_str()), ("db.example.com", Some(3051), "/var/lib/firebird/data/app.fdb"));
+        assert_eq!(url.options, "charset=WIN1252&role=REPORTER&wire_crypt=required&connect_timeout=9");
+        assert!(!url.tls && url.unsupported.is_none());
+        // A Windows path and an alias; a default wire crypt and a timeout out of range say nothing.
+        let windows = parse("jdbc:firebirdsql://localhost/C:/data/app.fdb?wireCrypt=DEFAULT&connectTimeout=0&user=SYSDBA");
+        assert_eq!((windows.host.as_str(), windows.port, windows.database.as_str(), windows.user.as_str()), ("localhost", None, "C:/data/app.fdb", "SYSDBA"));
+        assert_eq!(windows.options, "");
+        let alias = parse("jdbc:firebirdsql://[::1]:3050/employee");
+        assert_eq!((alias.host.as_str(), alias.port, alias.database.as_str()), ("::1", Some(3050), "employee"));
+        // The older subprotocol and the older address form: host, an optional port after a slash, then the path.
+        let legacy = parse("jdbc:firebirdsql:db.example.com/3050:/var/lib/firebird/data/app.fdb");
+        assert_eq!((legacy.host.as_str(), legacy.port, legacy.database.as_str()), ("db.example.com", Some(3050), "/var/lib/firebird/data/app.fdb"));
+        let no_port = parse("jdbc:firebird:db.example.com:C:/data/app.fdb");
+        assert_eq!((no_port.host.as_str(), no_port.port, no_port.database.as_str()), ("db.example.com", None, "C:/data/app.fdb"));
+        let alias_only = parse("jdbc:firebirdsql:db.example.com:employee?encoding=UTF8");
+        assert_eq!((alias_only.host.as_str(), alias_only.database.as_str(), alias_only.options.as_str()), ("db.example.com", "employee", "charset=UTF8"));
+        // A client library or an embedded engine is no server to reach.
+        for url in ["jdbc:firebirdsql:embedded:/data/app.fdb", "jdbc:firebirdsql:native:db.example.com/3050:/data/app.fdb", "jdbc:firebirdsql:local:/data/app.fdb"] {
+            assert!(parse(url).unsupported.is_some(), "{url}");
+        }
+    }
 
     #[test]
     fn authority_form_with_port_database_and_credentials() {

@@ -468,6 +468,11 @@ pub fn parse(
             let kind = kind_of(&fragment)?;
             let sqlite = kind.supported() == Some(ConnectionKind::Sqlite);
             let target = jdbc::parse(&fragment.jdbc_url);
+            // A Firebird URL for a client library or an embedded engine: listed, not importable.
+            let kind = match target.unsupported {
+                Some(reason) if kind.supported() == Some(ConnectionKind::Firebird) => ImportKind::Unsupported(reason.to_owned()),
+                _ => kind,
+            };
             let host = if target.host.is_empty() && !sqlite {
                 "127.0.0.1".to_string()
             } else {
@@ -489,6 +494,7 @@ pub fn parse(
             connection.password = target.password;
             connection.tls = target.tls;
             connection.trust_certificate = target.trust_certificate;
+            connection.options = target.options;
             if connection.kind.supported() == Some(ConnectionKind::Mongodb) {
                 connection.uri = jdbc::mongo_multi_host_uri(&fragment.jdbc_url);
             }

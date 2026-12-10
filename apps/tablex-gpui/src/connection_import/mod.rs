@@ -166,6 +166,7 @@ pub fn kind_label(kind: ConnectionKind) -> &'static str {
         ConnectionKind::Mssql => "SQL Server",
         ConnectionKind::Oracle => "Oracle",
         ConnectionKind::Db2 => "IBM Db2",
+        ConnectionKind::Firebird => "Firebird",
     }
 }
 
@@ -309,6 +310,9 @@ pub struct ImportedConnection {
     pub tls: bool,
     /// The source says to accept the server certificate without checking it (JDBC `trustServerCertificate=true`).
     pub trust_certificate: bool,
+    /// URI options of tablex the source's properties map to (`key=value&key=value`): Firebird's character set, role, wire
+    /// encryption and connect timeout.
+    pub options: String,
     /// A multi-host / SRV MongoDB URI (no password) that the host/port
     /// fields cannot express.
     pub uri: Option<String>,
@@ -331,6 +335,7 @@ impl ImportedConnection {
             password: None,
             tls: false,
             trust_certificate: false,
+            options: String::new(),
             uri: None,
             ssh: None,
             proxy: None,
@@ -512,8 +517,12 @@ impl ImportedConnection {
                             form.uri_options = if self.trust_certificate { "encrypt=true&trustServerCertificate=true" } else { "encrypt=true" }.into()
                         }
                         ConnectionKind::Oracle | ConnectionKind::Db2 => form.uri_options = "tls=true".into(),
-                        ConnectionKind::Sqlite | ConnectionKind::Duckdb => {}
+                        // Firebird has no TLS: a source that asks for it asks for something there is not.
+                        ConnectionKind::Firebird | ConnectionKind::Sqlite | ConnectionKind::Duckdb => {}
                     }
+                }
+                if kind == &ConnectionKind::Firebird {
+                    form.uri_options = self.options.clone();
                 }
             }
         }
@@ -836,6 +845,8 @@ const PRODUCTS: &[Product] = &[
     product("easysearch", "Easysearch", None),
     product("questdb", "QuestDB", None),
     product("influxdb", "InfluxDB", None),
+    product("firebird", "Firebird", Some(ConnectionKind::Firebird)),
+    product("jaybird", "Firebird", Some(ConnectionKind::Firebird)),
     // Last of the substring matches: `db2` also appears in host and file names.
     product("db2", "IBM Db2", Some(ConnectionKind::Db2)),
     exact("h2", "H2", None),
@@ -895,6 +906,11 @@ mod tests {
         // So is Db2, by its JDBC subprotocol or its product name.
         assert_eq!(kind("jdbc:db2://h:50000/SAMPLE"), Some(ImportKind::Supported(ConnectionKind::Db2)));
         assert_eq!(kind("IBM Db2"), Some(ImportKind::Supported(ConnectionKind::Db2)));
+        // And Firebird, by its JDBC subprotocols, its driver (Jaybird) or its name; a host called db2 does not make it Db2.
+        assert_eq!(kind("jdbc:firebirdsql://db2.internal/employee"), Some(ImportKind::Supported(ConnectionKind::Firebird)));
+        assert_eq!(kind("jdbc:firebird:h:employee"), Some(ImportKind::Supported(ConnectionKind::Firebird)));
+        assert_eq!(kind("Jaybird"), Some(ImportKind::Supported(ConnectionKind::Firebird)));
+        assert_eq!(kind("Firebird"), Some(ImportKind::Supported(ConnectionKind::Firebird)));
         // Redis is a kind the shell drives (the key browser).
         assert_eq!(
             kind("redis"),

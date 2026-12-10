@@ -334,6 +334,11 @@ fn connection_of(id: &str, entry: &Value, credentials: &Value) -> Option<Importe
     let sqlite = kind.supported() == Some(ConnectionKind::Sqlite);
 
     let target = jdbc::parse(&url);
+    // A Firebird URL for a client library or an embedded engine: listed, not importable.
+    let kind = match target.unsupported {
+        Some(reason) if kind.supported() == Some(ConnectionKind::Firebird) => ImportKind::Unsupported(reason.to_owned()),
+        _ => kind,
+    };
     let secure = credentials
         .get(id)
         .and_then(|entry| entry.get("#connection"))
@@ -380,6 +385,7 @@ fn connection_of(id: &str, entry: &Value, credentials: &Value) -> Option<Importe
     connection.password = Secret::new(password).or(target.password);
     connection.tls = target.tls;
     connection.trust_certificate = target.trust_certificate;
+    connection.options = target.options;
     if let Some((ssh, note)) = ssh_of(config, id, credentials) {
         connection.ssh = Some(ssh);
         connection.route_note = note;
