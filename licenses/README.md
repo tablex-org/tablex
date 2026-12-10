@@ -20,6 +20,7 @@ with the client library of its database, which keeps its own licence:
 | ClickHouse | none (HTTP with `ureq`) | MIT OR Apache-2.0 |
 | IBM Db2 | `engine-drda` (our own clean-room DRDA client, `rust-engine/crates/engine-drda`; no IBM client libraries) | Apache-2.0 (the project's own) |
 | Oracle | `oracledb` (Oracle's own pure-Rust client, vendored in `rust-engine/vendor/oracledb`, changed; no Oracle Client libraries) | UPL-1.0 OR Apache-2.0 |
+| Firebird | `rsfbclient`, `rsfbclient-core`, `rsfbclient-rust` (the pure-Rust Firebird client, vendored in `rust-engine/vendor`, changed; no `fbclient` library), and what it brings in (`encoding-next` MIT, with its `encoding-next-index-*` tables CC0-1.0; `num_enum` BSD-3-Clause OR MIT OR Apache-2.0; `lru-cache` MIT OR Apache-2.0) | MIT |
 
 ## Vendored code
 
@@ -27,4 +28,5 @@ with the client library of its database, which keeps its own licence:
 | --- | --- | --- | --- |
 | `tiberius` 0.13.0 | `rust-engine/vendor/tiberius` | MIT OR Apache-2.0 | see its `PATCHES.md` |
 | `oracledb` 26.0.0-beta.6 | `rust-engine/vendor/oracledb` | UPL-1.0 OR Apache-2.0 | see its `PATCHES.md` |
+| `rsfbclient` 0.30.0, `rsfbclient-core` 0.30.0, `rsfbclient-rust` 0.30.0 | `rust-engine/vendor/rsfbclient`, `rust-engine/vendor/rsfbclient-core`, `rust-engine/vendor/rsfbclient-rust` | MIT | see `rust-engine/vendor/rsfbclient/PATCHES.md` |
 | `gpui-pre-macros` 0.3.15 | `vendor/gpui-pre-macros` | Apache-2.0 | proc macros (build time only); test teardown changed, see its `PATCHES.md` |
