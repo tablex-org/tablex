@@ -11,7 +11,7 @@
 use super::super::*;
 use super::diagram::export::{rasterize, ExportFormat};
 use super::diagram::layout::{DiagramPoint, DiagramRect, Viewport};
-use super::plan_diagram::{box_text, tint, Labels, PlanLayout, BOX_H, BOX_W};
+use super::plan_diagram::{box_text, tint, Edge, Labels, PlanLayout, BOX_H, BOX_W};
 use crate::plan_view::{fmt_share, PlanView};
 use gpui::{canvas, point, size, Bounds, FontWeight, MouseButton, MouseDownEvent, MouseMoveEvent, PinchEvent, Pixels, Rgba, ScrollEvent, SharedString, TextAlign, TruncateFrom};
 use std::cell::Cell;
@@ -20,6 +20,8 @@ use std::sync::Arc;
 
 /// Margin kept round the plan by Fit, in pixels.
 const FIT_PADDING: f32 = 24.0;
+/// The zoom a plan opens at, when it does not fit whole at it or more: its boxes carry all their text.
+const DETAIL_ZOOM: f32 = 0.7;
 /// A Fit never enlarges a plan past its natural size.
 const FIT_MAX_ZOOM: f32 = 1.0;
 /// The toolbar's zoom buttons.
@@ -36,6 +38,8 @@ const OUTLINE_ZOOM: f32 = 0.12;
 /// Below this zoom the edges are not drawn: they would be a smear.
 const EDGE_ZOOM: f32 = 0.03;
 const TOOLBAR_HEIGHT: f32 = 32.0;
+/// Children of the selected box whose edges are highlighted (a fan-out of thousands is not worth the paths).
+const MAX_HIGHLIGHTED: usize = 256;
 
 #[cfg(test)]
 #[derive(Debug, Default, Clone, Copy, PartialEq)]
@@ -48,6 +52,8 @@ pub(in crate::app) struct PaintStats {
     pub(in crate::app) flagged: usize,
     /// The plan node drawn as selected.
     pub(in crate::app) selected: Option<usize>,
+    /// Edges drawn in the accent: those of the selected box to its parent and its children.
+    pub(in crate::app) highlighted: usize,
     /// Time the paint closure took, in nanoseconds.
     pub(in crate::app) nanos: u128,
 }
@@ -55,7 +61,7 @@ pub(in crate::app) struct PaintStats {
 #[cfg(test)]
 thread_local! {
     /// What the last frame of the diagram drew (tests prove that only the boxes in view are).
-    pub(in crate::app) static PLAN_PAINT: Cell<PaintStats> = const { Cell::new(PaintStats { boxes: 0, edges: 0, texts: 0, flagged: 0, selected: None, nanos: 0 }) };
+    pub(in crate::app) static PLAN_PAINT: Cell<PaintStats> = const { Cell::new(PaintStats { boxes: 0, edges: 0, texts: 0, flagged: 0, selected: None, highlighted: 0, nanos: 0 }) };
 }
 
 /// What a tab keeps of its plan diagram.
@@ -67,6 +73,8 @@ pub(in crate::app) struct DiagramState {
     /// The user has not panned or zoomed: the plan is fitted again when its size or the area changes.
     auto_fit: bool,
     needs_fit: bool,
+    /// Fit (the button) was pressed: the whole plan is shown, not the opening view.
+    whole: bool,
     /// The area the viewport was last fitted to.
     fitted: gpui::Size<Pixels>,
     /// The plan (`PlanView::id`) the state belongs to.
@@ -87,6 +95,7 @@ impl Default for DiagramState {
             area: Rc::default(),
             auto_fit: true,
             needs_fit: true,
+            whole: false,
             fitted: gpui::Size::default(),
             plan: 0,
             reveal: None,
@@ -107,6 +116,12 @@ impl DiagramState {
     #[cfg(test)]
     pub(in crate::app) fn is_fitted(&self) -> bool {
         self.layout.is_some() && !self.needs_fit && self.size().is_some()
+    }
+
+    /// The whole plan is in view since Fit (tests).
+    #[cfg(test)]
+    pub(in crate::app) fn is_whole(&self) -> bool {
+        self.whole && self.is_fitted()
     }
 
     /// Whether a pan drag is going on (tests).
@@ -151,6 +166,25 @@ fn fit(bounds: DiagramRect, width: f32, height: f32) -> Viewport {
         },
         zoom,
         min_zoom: zoom.min(Viewport::SCHEMA_MIN_ZOOM),
+    }
+}
+
+/// The view a plan opens in: the whole plan when it fits at [`DETAIL_ZOOM`] or more, so that its boxes carry
+/// their text; else the plan at [`DETAIL_ZOOM`] with its root at the left and the root's column centred, for
+/// the user to pan along. (Fit, the button, is [`fit`]: always the whole plan.)
+fn opening(bounds: DiagramRect, root: DiagramRect, width: f32, height: f32) -> Viewport {
+    let whole = fit(bounds, width, height);
+    if whole.zoom >= DETAIL_ZOOM {
+        return whole;
+    }
+    let zoom = DETAIL_ZOOM;
+    // A plan that is not too tall for the area is centred on its height, a taller one on its root.
+    let middle = if bounds.height * zoom <= height - 2.0 * FIT_PADDING { bounds.y + bounds.height / 2.0 } else { root.center().y };
+    Viewport {
+        origin: DiagramPoint { x: bounds.x - FIT_PADDING / zoom, y: middle - height / 2.0 / zoom },
+        zoom,
+        // Down to the whole plan, so the user can zoom out to it.
+        min_zoom: whole.min_zoom,
     }
 }
 
@@ -212,7 +246,11 @@ impl AppRoot {
             state.needs_fit = true;
         }
         if state.needs_fit {
-            state.viewport = fit(layout.bounds(), width, height);
+            state.viewport = if state.whole || layout.len() == 0 {
+                fit(layout.bounds(), width, height)
+            } else {
+                opening(layout.bounds(), layout.rect(0), width, height)
+            };
             state.needs_fit = false;
             state.fitted = area;
         }
@@ -297,6 +335,7 @@ impl AppRoot {
         let state = &mut self.view_mut(tab_id).plan_diagram;
         state.needs_fit = true;
         state.auto_fit = true;
+        state.whole = true;
         self.notify_tab(tab_id, cx);
     }
 
@@ -524,6 +563,15 @@ fn segment(window: &mut Window, from: (f32, f32), to: (f32, f32), thickness: f32
     window.paint_quad(gpui::fill(bounds, color));
 }
 
+/// An elbow edge: out of the parent, along the channel, into the child.
+fn paint_edge(window: &mut Window, edge: &Edge, to_pixels: &impl Fn(f32, f32) -> (f32, f32), thickness: f32, color: Rgba) {
+    let (from, to) = (to_pixels(edge.from.x, edge.from.y), to_pixels(edge.to.x, edge.to.y));
+    let channel = to_pixels(edge.channel, 0.0).0;
+    segment(window, from, (channel, from.1), thickness, color);
+    segment(window, (channel, from.1), (channel, to.1), thickness, color);
+    segment(window, (channel, to.1), to, thickness, color);
+}
+
 /// A line of text of a box, cut with an ellipsis at `max_width`.
 struct Text<'a> {
     text: &'a str,
@@ -580,21 +628,30 @@ fn paint_plan(layout: &PlanLayout, viewport: Viewport, selected: Option<usize>, 
         (f32::from(bounds.origin.x) + (x - viewport.origin.x) * zoom, f32::from(bounds.origin.y) + (y - viewport.origin.y) * zoom)
     };
 
+    let dark = theme::mode() == gpui_component::theme::ThemeMode::Dark;
     if zoom >= EDGE_ZOOM {
-        let thickness = (1.2 * zoom).clamp(1.0, 2.0);
-        let color = theme::text_faint();
+        let thickness = (1.2 * zoom).clamp(1.25, 2.0);
+        // The faint text color is a quiet line on white and too quiet on the dark background.
+        let color = if dark { theme::text_muted() } else { theme::text_faint() };
         for position in layout.edges_in(in_view) {
-            let Some(edge) = layout.edge(position) else {
-                continue;
-            };
-            let (from, to) = (to_pixels(edge.from.x, edge.from.y), to_pixels(edge.to.x, edge.to.y));
-            let channel = to_pixels(edge.channel, 0.0).0;
-            segment(window, from, (channel, from.1), thickness, color);
-            segment(window, (channel, from.1), (channel, to.1), thickness, color);
-            segment(window, (channel, to.1), to, thickness, color);
-            #[cfg(test)]
-            {
-                stats.edges += 1;
+            if let Some(edge) = layout.edge(position) {
+                paint_edge(window, &edge, &to_pixels, thickness, color);
+                #[cfg(test)]
+                {
+                    stats.edges += 1;
+                }
+            }
+        }
+        // The edges of the selected box, over the rest, in the accent: to its parent and to its children.
+        if let Some(chosen) = selected {
+            for position in std::iter::once(chosen).chain(layout.children(chosen).take(MAX_HIGHLIGHTED)) {
+                if let Some(edge) = layout.edge(position) {
+                    paint_edge(window, &edge, &to_pixels, thickness + 1.0, theme::accent());
+                    #[cfg(test)]
+                    {
+                        stats.highlighted += 1;
+                    }
+                }
             }
         }
     }
@@ -610,7 +667,7 @@ fn paint_plan(layout: &PlanLayout, viewport: Viewport, selected: Option<usize>, 
         let extent = size(px((BOX_W * zoom).max(1.0)), px((BOX_H * zoom).max(1.0)));
         let box_bounds = Bounds::new(origin, extent);
         let chosen = selected == Some(position);
-        let fill = blend(accent, surface, tint(layout.share(position)));
+        let fill = blend(accent, surface, tint(layout.share(position), dark));
         let (radius, border, border_color) = if chosen {
             (px(4.0 * zoom), px(2.0), accent)
         } else if outlined {

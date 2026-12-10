@@ -8,9 +8,10 @@
 // tab, through the real completion path of an Explain run, and writes one PNG per screen and theme:
 // `plan-postgres-analyze` (a node selected, with its detail pane), `plan-mysql-analyze` (nodes whose estimate is off by more than 10x, highlighted),
 // `plan-mysql-estimate` (costs only, no actuals), `plan-postgres-raw` (the Raw view of the same plan), and the Diagram:
-// `plan-diagram-postgres` (a node selected), `plan-diagram-mysql` (the misestimate markers), `plan-diagram-sqlite` (no costs, no tint),
-// `plan-diagram-large` (a 400 node Analyze plan fitted), `plan-diagram-large-zoom` (the same at natural size),
-// `plan-diagram-huge` (10 000 nodes fitted) and `plan-diagram-collapsed` (a collapsed node with its hidden count).
+// `plan-diagram-postgres` (a node selected, as a plan opens) and `plan-diagram-postgres-fit` (the same after Fit),
+// `plan-diagram-mysql` (the misestimate markers), `plan-diagram-sqlite` (no costs, no tint),
+// `plan-diagram-large` (a 400 node Analyze plan after Fit), `plan-diagram-large-open` (as it opens), `plan-diagram-large-zoom` (natural size),
+// `plan-diagram-huge` (10 000 nodes after Fit) and `plan-diagram-collapsed` (a collapsed node with its hidden count).
 
 #[test]
 #[ignore = "writes PNGs to TABLEX_CAPTURE_DIR"]
@@ -26,8 +27,10 @@ fn capture_explain_screens() {
     enum Show {
         Tree,
         Raw,
-        /// The diagram fitted.
+        /// The diagram as a plan opens.
         Diagram,
+        /// The diagram after Fit: the whole plan.
+        DiagramFit,
         /// The diagram at a zoom, a point of the plan at its top left.
         DiagramAt(f32, f32, f32),
         /// The diagram with node 1 collapsed.
@@ -100,7 +103,25 @@ fn capture_explain_screens() {
             DiagramAt(1.0, -20.0, -20.0),
         ),
         (
+            "plan-diagram-postgres-fit",
+            ConnectionKind::Postgres,
+            ExplainDialect::Postgres,
+            ExplainMode::Analyze,
+            "postgres/cte_analyze.json",
+            Some(3),
+            DiagramFit,
+        ),
+        (
             "plan-diagram-large",
+            ConnectionKind::Postgres,
+            ExplainDialect::Postgres,
+            ExplainMode::Analyze,
+            "synthetic:400",
+            Some(17),
+            DiagramFit,
+        ),
+        (
+            "plan-diagram-large-open",
             ConnectionKind::Postgres,
             ExplainDialect::Postgres,
             ExplainMode::Analyze,
@@ -124,7 +145,7 @@ fn capture_explain_screens() {
             ExplainMode::Analyze,
             "synthetic:10000",
             None,
-            Diagram,
+            DiagramFit,
         ),
         (
             "plan-diagram-collapsed",
@@ -209,7 +230,7 @@ fn capture_explain_screens() {
                     match show {
                         Raw => this.set_plan_raw(tab, true, cx),
                         Tree => {}
-                        Diagram | DiagramAt(..) | DiagramCollapsed => this.set_plan_diagram(tab, true, cx),
+                        Diagram | DiagramFit | DiagramAt(..) | DiagramCollapsed => this.set_plan_diagram(tab, true, cx),
                     }
                     if matches!(show, DiagramCollapsed) {
                         this.toggle_plan_node(tab, 1, cx);
@@ -236,6 +257,21 @@ fn capture_explain_screens() {
                             min_zoom,
                         });
                         this.notify_tab(tab, cx);
+                    });
+                })
+                .unwrap();
+                for _ in 0..10 {
+                    cx.run_until_parked();
+                    cx.update_window(handle, |_, window, _| window.refresh()).unwrap();
+                    std::thread::sleep(std::time::Duration::from_millis(15));
+                }
+            }
+            // Fit is pressed once the diagram has measured its area (before that it has no state to keep it in).
+            if matches!(show, DiagramFit) {
+                cx.update_window(handle, |_, _, app_cx| {
+                    app.update(app_cx, |this, cx| {
+                        let tab = this.workspace.active_tab().expect("the tab").id;
+                        this.plan_diagram_fit(tab, cx);
                     });
                 })
                 .unwrap();

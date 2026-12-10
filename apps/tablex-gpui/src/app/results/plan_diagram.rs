@@ -32,14 +32,24 @@ const PITCH_X: f32 = BOX_W + GAP_X;
 const PITCH_Y: f32 = BOX_H + GAP_Y;
 const NONE: u32 = u32::MAX;
 
-/// The strongest tint of a box (its share of 1), as the opacity of the accent over the surface: the text
-/// stays readable on it in both themes.
+/// The tint of a box (its share of 1), as the opacity of the accent over the surface. The text stays readable on
+/// the strongest one in both themes.
 pub(in crate::app) const MAX_TINT: f32 = 0.42;
+/// The same on the dark theme. The dark accent is close to the dark surface in lightness, so a tint that shows on
+/// light needs more opacity and a floor to show at all; the strongest one is held where the light text keeps
+/// 4:1 on it.
+pub(in crate::app) const MAX_TINT_DARK: f32 = 0.5;
+const TINT_FLOOR_DARK: f32 = 0.06;
 
 /// The tint of a box with `share` of the plan's cost (or time): the square root spreads the small
-/// shares, which are most of them, so a 4% node still differs from a 0% one.
-pub(in crate::app) fn tint(share: f32) -> f32 {
-    MAX_TINT * share.clamp(0.0, 1.0).sqrt()
+/// shares, which are most of them, so a 4% node still differs from a 0% one. `dark` is the dark theme.
+pub(in crate::app) fn tint(share: f32, dark: bool) -> f32 {
+    let share = share.clamp(0.0, 1.0);
+    match (dark, share > 0.0) {
+        (_, false) => 0.0,
+        (false, true) => MAX_TINT * share.sqrt(),
+        (true, true) => TINT_FLOOR_DARK + (MAX_TINT_DARK - TINT_FLOOR_DARK) * share.sqrt(),
+    }
 }
 
 /// The boxes of the visible nodes of one plan, laid out. Built once per plan and per set of
@@ -254,6 +264,15 @@ impl PlanLayout {
         })
     }
 
+    /// The boxes whose parent is the box at `position`: one stretch of the next column, as the parents are in the
+    /// order of their children.
+    pub(in crate::app) fn children(&self, position: usize) -> impl Iterator<Item = usize> + '_ {
+        let column = self.columns.get(self.node(position).depth as usize + 1).map_or(&[][..], Vec::as_slice);
+        let first = column.partition_point(|&at| self.parent[at as usize] < position as u32);
+        let end = column.partition_point(|&at| self.parent[at as usize] <= position as u32);
+        column[first..end].iter().map(|&at| at as usize)
+    }
+
     /// The vertical extent of the edge into a box (a root has none: its own middle).
     fn span(&self, position: usize) -> (f32, f32) {
         let middle = self.top[position] + BOX_H / 2.0;
@@ -408,7 +427,7 @@ impl PlanLayout {
             let (node, rect) = (self.node(position), self.rect(position));
             let text = box_text(node, labels);
             let share = self.share(position);
-            let fill = mix(ACCENT, SURFACE, tint(share));
+            let fill = mix(ACCENT, SURFACE, tint(share, false));
             let _ = writeln!(
                 svg,
                 "<rect x=\"{}\" y=\"{}\" width=\"{BOX_W}\" height=\"{BOX_H}\" rx=\"4\" fill=\"{fill}\" stroke=\"{OUTLINE}\"/>",
@@ -625,6 +644,24 @@ mod tests {
     }
 
     #[test]
+    fn the_children_of_a_box_are_the_boxes_that_name_it_as_their_parent() {
+        for (dialect, mode, path) in [
+            (ExplainDialect::Postgres, ExplainMode::Estimate, "postgres/cte_estimate.json"),
+            (ExplainDialect::MySql, ExplainMode::Analyze, "mysql/union_analyze.txt"),
+        ] {
+            let layout = fixture(dialect, mode, path);
+            let mut counted = 0;
+            for position in 0..layout.len() {
+                let children: Vec<usize> = layout.children(position).collect();
+                let expected: Vec<usize> = (0..layout.len()).filter(|child| layout.parent[*child] == position as u32).collect();
+                assert_eq!(children, expected, "{path}: box {position}");
+                counted += children.len();
+            }
+            assert_eq!(counted, layout.len() - 1, "{path}: every box but the root is somebody's child");
+        }
+    }
+
+    #[test]
     fn a_click_finds_the_box_and_the_gaps_find_none() {
         let layout = fixture(ExplainDialect::Postgres, ExplainMode::Analyze, "postgres/join_analyze.json");
         let first = layout.rect(0);
@@ -687,7 +724,11 @@ mod tests {
         // SQLite has neither.
         let sqlite = fixture(ExplainDialect::Sqlite, ExplainMode::Estimate, "sqlite/join_estimate.tsv");
         assert!(!sqlite.plan_has_shares());
-        assert!(tint(0.0) == 0.0 && (tint(1.0) - MAX_TINT).abs() < 1e-6 && tint(0.04) > tint(0.0));
+        assert!(tint(0.0, false) == 0.0 && tint(0.0, true) == 0.0);
+        assert!((tint(1.0, false) - MAX_TINT).abs() < 1e-6 && (tint(1.0, true) - MAX_TINT_DARK).abs() < 1e-6);
+        // A small share shows in both, and the dark theme's is the stronger.
+        assert!(tint(0.04, false) > 0.05 && tint(0.04, true) > tint(0.04, false));
+        assert!(tint(0.5, false) < tint(0.9, false) && tint(0.5, true) < tint(0.9, true), "monotonic");
     }
 
     #[test]

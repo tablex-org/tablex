@@ -838,6 +838,14 @@ impl ExplainRig<'_> {
         settle(self.visual);
     }
 
+    /// Opens the Diagram and presses Fit: the whole plan, as the button shows it.
+    fn show_whole(&mut self, tab: u64) {
+        self.show_diagram(tab);
+        self.click("plan-diagram-fit");
+        self.until("the whole plan is fitted", |rig| rig.diagram(tab, |state| state.is_whole()));
+        settle(self.visual);
+    }
+
     /// What the last frame of the diagram drew.
     fn paint(&self) -> PaintStats {
         PLAN_PAINT.with(|paint| paint.get())
@@ -937,7 +945,7 @@ fn the_diagram_draws_a_box_for_every_node_with_its_texts_and_the_misestimate_mar
     let mut rig = ExplainRig::new(cx);
     let tab = rig.connected_tab(ConnectionKind::Mysql);
     rig.show_fixture(tab, ExplainDialect::MySql, ExplainMode::Analyze, "mysql/union_analyze.txt");
-    rig.show_diagram(tab);
+    rig.show_whole(tab);
     let (nodes, flagged) = rig.with_plan(tab, |view| {
         (view.plan.nodes.len(), view.plan.nodes.iter().filter(|node| node.misestimate.is_some()).count())
     });
@@ -952,7 +960,7 @@ fn the_diagram_draws_a_box_for_every_node_with_its_texts_and_the_misestimate_mar
     // A plan without flagged nodes marks none.
     let other = rig.connected_tab(ConnectionKind::Postgres);
     rig.show_fixture(other, ExplainDialect::Postgres, ExplainMode::Analyze, "postgres/cte_analyze.json");
-    rig.show_diagram(other);
+    rig.show_whole(other);
     assert_eq!(rig.paint().flagged, 0);
 }
 
@@ -973,7 +981,7 @@ fn every_dialect_with_an_explain_renders_as_a_diagram(cx: &mut TestAppContext) {
     for (kind, dialect, mode, fixture) in plans {
         let tab = rig.connected_tab(kind);
         rig.show_fixture(tab, dialect, mode, fixture);
-        rig.show_diagram(tab);
+        rig.show_whole(tab);
         let nodes = rig.with_plan(tab, |view| view.plan.nodes.len());
         assert!(rig.rendered("plan-diagram"), "{fixture}");
         let painted = rig.paint();
@@ -992,7 +1000,7 @@ fn the_diagram_and_the_tree_share_the_selection_the_collapsed_nodes_and_the_keys
     let nodes = rig.with_plan(tab, |view| view.plan.nodes.len());
     // Selected in the tree, drawn selected in the diagram.
     rig.click_at("plan-row-3".into());
-    rig.show_diagram(tab);
+    rig.show_whole(tab);
     assert_eq!(rig.paint().selected, Some(3));
     assert_eq!(rig.paint().boxes, nodes);
     assert!(rig.rendered("plan-detail-field-0"), "the detail pane is the tree's");
@@ -1001,6 +1009,12 @@ fn the_diagram_and_the_tree_share_the_selection_the_collapsed_nodes_and_the_keys
     rig.click_box(tab, 2, 1);
     assert_eq!(rig.selected(tab), Some(2));
     assert_eq!(rig.paint().selected, Some(2));
+    // The edges to its parent and to its children are drawn in the accent.
+    let layout = rig.diagram(tab, |state| state.layout().unwrap());
+    let position = layout.position_of(2).unwrap();
+    let expected = usize::from(layout.edge(position).is_some()) + layout.children(position).count();
+    assert!(expected > 0);
+    assert_eq!(rig.paint().highlighted, expected);
     // The arrow keys are the tree's: down and up step through the nodes in order, left collapses, right expands.
     rig.visual.simulate_keystrokes("down");
     settle(rig.visual);
@@ -1046,7 +1060,7 @@ fn the_diagram_pans_zooms_and_fits(cx: &mut TestAppContext) {
     let mut rig = ExplainRig::new(cx);
     let tab = rig.connected_tab(ConnectionKind::Postgres);
     rig.show_fixture(tab, ExplainDialect::Postgres, ExplainMode::Analyze, "postgres/nested_analyze.json");
-    rig.show_diagram(tab);
+    rig.show_whole(tab);
     let fitted = rig.diagram(tab, |state| state.viewport);
     assert!(fitted.zoom > 0.0 && fitted.zoom <= 1.0, "a fit never enlarges: {}", fitted.zoom);
     let nodes = rig.with_plan(tab, |view| view.plan.nodes.len());
@@ -1105,8 +1119,61 @@ fn the_diagram_pans_zooms_and_fits(cx: &mut TestAppContext) {
 
     // Fit brings the whole plan back.
     rig.click("plan-diagram-fit");
-    rig.until("fitted again", |rig| rig.diagram(tab, |state| state.is_fitted() && state.viewport == fitted));
+    rig.until("fitted again", |rig| rig.diagram(tab, |state| state.is_whole() && state.viewport == fitted));
     assert_eq!(rig.paint().boxes, nodes);
+}
+
+#[gpui::test]
+fn a_plan_opens_at_a_readable_zoom_and_fit_shows_all_of_it_centred(cx: &mut TestAppContext) {
+    let mut rig = ExplainRig::new(cx);
+    // Centre of the whole plan, on screen, against the middle of the canvas.
+    let centred = |rig: &ExplainRig, tab: u64| {
+        rig.diagram(tab, |state| {
+            let bounds = state.layout().unwrap().bounds();
+            let middle = state.viewport.to_screen(bounds.center());
+            let area = state.area.get();
+            (middle.x - f32::from(area.size.width) / 2.0, middle.y - f32::from(area.size.height) / 2.0)
+        })
+    };
+    // A plan that fits at natural size opens whole, centred, with its text.
+    let small = rig.connected_tab(ConnectionKind::Sqlite);
+    rig.show_fixture(small, ExplainDialect::Sqlite, ExplainMode::Estimate, "sqlite/join_estimate.tsv");
+    rig.show_diagram(small);
+    let nodes = rig.with_plan(small, |view| view.plan.nodes.len());
+    let painted = rig.paint();
+    assert_eq!((painted.boxes, painted.texts), (nodes, nodes), "{painted:?}");
+    let (dx, dy) = centred(&rig, small);
+    assert!(dx.abs() < 1.0 && dy.abs() < 1.0, "centred on both axes: {dx} {dy}");
+
+    // A wide plan opens at the readable zoom with its root at the left and its text on; Fit shows all of it.
+    let wide = rig.connected_tab(ConnectionKind::Postgres);
+    rig.show_fixture(wide, ExplainDialect::Postgres, ExplainMode::Analyze, "postgres/cte_analyze.json");
+    rig.show_diagram(wide);
+    let nodes = rig.with_plan(wide, |view| view.plan.nodes.len());
+    let area = rig.diagram(wide, |state| state.area.get());
+    let (opening, root) = rig.diagram(wide, |state| {
+        let layout = state.layout().unwrap();
+        (state.viewport, state.viewport.to_screen(layout.rect(0).center()))
+    });
+    assert!((opening.zoom - 0.7).abs() < 1e-6, "it did not fit at 0.7 in {:?}: opens at {}", area.size, opening.zoom);
+    assert!((root.x - (24.0 + 0.7 * 118.0)).abs() < 1.0, "the root's box starts at the padding: {root:?}");
+    let (bounds_height, area_height) = (rig.diagram(wide, |state| state.layout().unwrap().bounds().height), f32::from(area.size.height));
+    let (_, dy) = centred(&rig, wide);
+    // Not too tall for the area: the plan is centred on its height; else the root is.
+    if bounds_height * 0.7 <= area_height - 48.0 {
+        assert!(dy.abs() < 1.0, "centred on its height: {dy}");
+    } else {
+        assert!((root.y - area_height / 2.0).abs() < 1.0, "the root is centred: {root:?}");
+    }
+    let painted = rig.paint();
+    assert!(painted.boxes > 0 && painted.boxes < nodes && painted.texts == painted.boxes, "{painted:?}");
+    rig.click("plan-diagram-fit");
+    rig.until("the whole plan is fitted", |rig| rig.diagram(wide, |state| state.is_whole()));
+    settle(rig.visual);
+    assert_eq!(rig.paint().boxes, nodes);
+    assert!(rig.diagram(wide, |state| state.viewport.zoom) < 0.7);
+    let (dx, dy) = centred(&rig, wide);
+    assert!(dx.abs() < 1.0 && dy.abs() < 1.0, "centred on both axes: {dx} {dy}");
 }
 
 #[gpui::test]
@@ -1121,7 +1188,14 @@ fn a_ten_thousand_node_diagram_draws_only_what_is_in_view(cx: &mut TestAppContex
     );
     let started = std::time::Instant::now();
     rig.show_diagram(tab);
-    eprintln!("10000 nodes: switch to the diagram, laid out and fitted: {:?}", started.elapsed());
+    eprintln!("10000 nodes: switch to the diagram, laid out and opened: {:?}", started.elapsed());
+    // It opens at a readable zoom at the root, not on ten thousand sliver boxes.
+    let opened = rig.paint();
+    eprintln!("10000 nodes, opening view: {opened:?}");
+    assert!(opened.boxes > 0 && opened.boxes < 100 && opened.texts == opened.boxes, "{opened:?}");
+    rig.click("plan-diagram-fit");
+    rig.until("the whole plan is fitted", |rig| rig.diagram(tab, |state| state.is_whole()));
+    settle(rig.visual);
     let fitted = rig.paint();
     eprintln!("10000 nodes, fitted (zoom {:.4}): {fitted:?}", rig.diagram(tab, |state| state.viewport.zoom));
     assert_eq!(fitted.boxes, 10_000, "fitted, the whole plan is one view");
