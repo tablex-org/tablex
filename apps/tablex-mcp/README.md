@@ -180,11 +180,11 @@ change or hide what runs, so the tools refuse them like other session statements
 
 ## Sessions of the server: `list_processes` and `kill_process`
 
-| | PostgreSQL | MySQL, MariaDB | ClickHouse | SQL Server | Oracle | Db2 | SQLite, DuckDB, Firebird (not yet), MongoDB, Redis |
-|---|---|---|---|---|---|---|---|
-| `list_processes` (needs `read`) | `pg_stat_activity` | `PROCESSLIST` | `system.processes` | session and request views | `v$session` | `MON_GET_CONNECTION` with the longest activity (`MON_CURRENT_SQL`) and who holds the lock it waits for (`MON_LOCKWAITS`) | not available |
-| `kill_process` `cancel` | yes | yes | yes | no | yes | no | not available |
-| `kill_process` `terminate` | yes | yes | no | yes | yes | yes | not available |
+| | PostgreSQL | MySQL, MariaDB | ClickHouse | SQL Server | Oracle | Db2 | Firebird | SQLite, DuckDB, MongoDB, Redis |
+|---|---|---|---|---|---|---|---|---|
+| `list_processes` (needs `read`) | `pg_stat_activity` | `PROCESSLIST` | `system.processes` | session and request views | `v$session` | `MON_GET_CONNECTION` with the longest activity (`MON_CURRENT_SQL`) and who holds the lock it waits for (`MON_LOCKWAITS`) | `MON$ATTACHMENTS` with the oldest active statement (`MON$STATEMENTS`) | not available |
+| `kill_process` `cancel` | yes | yes | yes | no | yes | no | yes (`DELETE FROM MON$STATEMENTS`) | not available |
+| `kill_process` `terminate` | yes | yes | no | yes | yes | yes | yes (`DELETE FROM MON$ATTACHMENTS`) | not available |
 
 `list_processes` is one sample (`sampled_at`) of what the server says. A statement that mentions a
 credential (`password`, `identified by`, `secret`, `token`, ...) is not shown. What the list needs
@@ -204,11 +204,13 @@ connections, one per node).
 One snapshot of the numbers the Server Dashboard charts, as `name`, `value` and `unit` (`count`,
 `bytes`, `seconds`, `percent`, `counter`), with `sampled_at`. A name ending in `_total` is a counter
 since the server started: a rate is the difference of two calls over the difference of their
-`sampled_at`. PostgreSQL, MySQL, MariaDB, ClickHouse, SQL Server, Oracle, Db2, MongoDB and Redis (a
-cluster: the masters' numbers added up, the uptime the shortest); SQLite, DuckDB and Firebird (not yet) say why not. It needs
+`sampled_at`. PostgreSQL, MySQL, MariaDB, ClickHouse, SQL Server, Oracle, Db2, Firebird, MongoDB and Redis (a
+cluster: the masters' numbers added up, the uptime the shortest); SQLite and DuckDB say why not. It needs
 access `read`. On Db2 the numbers come from `MON_GET_DATABASE` and
 `MON_GET_TRANSACTION_LOG` (counters since the database was activated; the monitoring functions need
-`EXECUTE` and DATAACCESS, DBADM, SQLADM or WLMADM).
+`EXECUTE` and DATAACCESS, DBADM, SQLADM or WLMADM). On Firebird they come from the `MON$` tables (`MON$DATABASE`,
+`MON$ATTACHMENTS`, `MON$IO_STATS`, `MON$RECORD_STATS`, `MON$MEMORY_USAGE`): counters since the database was opened by its
+first attachment, and an account that is not SYSDBA or the owner sees its own attachments only.
 
 ## Structure: `get_ddl`
 
