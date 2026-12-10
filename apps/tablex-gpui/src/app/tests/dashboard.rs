@@ -940,6 +940,8 @@ fn live_sql(cx: &mut TestAppContext, kind: ConnectionKind, driver: (&'static str
             }
         }
         let _ = worker.run("DROP TABLE IF EXISTS tablex_dash_load");
+        // Firebird has no IF EXISTS.
+        let _ = worker.run("DROP TABLE tablex_dash_load");
     });
     let moved = live_wait_for(&mut rig, "the rates move under load", |snapshot| {
         expect.iter().all(|(id, series)| chart(snapshot, id).current.get(*series).copied().flatten().is_some_and(|value| value > 0.0))
@@ -991,6 +993,25 @@ fn live_mysql_the_rates_move_under_load(cx: &mut TestAppContext) {
             "DELETE FROM tablex_dash_load WHERE id % 5 = 0",
         ],
         &[("qps", 0), ("rows_read", 0), ("traffic", 0)],
+    );
+}
+
+#[gpui::test]
+#[ignore = "needs TABLEX_TEST_FIREBIRD_URI (a Firebird server of its own, SYSDBA)"]
+fn live_firebird_the_rates_move_under_load(cx: &mut TestAppContext) {
+    live_sql(
+        cx,
+        ConnectionKind::Firebird,
+        FIREBIRD_DRIVER,
+        "TABLEX_TEST_FIREBIRD_URI",
+        &[
+            "CREATE TABLE tablex_dash_load (id BIGINT NOT NULL PRIMARY KEY, v INTEGER)",
+            "INSERT INTO tablex_dash_load (id, v) SELECT COALESCE(MAX(id), 0) + 1, 1 FROM tablex_dash_load",
+            "UPDATE tablex_dash_load SET v = v + 1",
+            "SELECT COUNT(*) FROM tablex_dash_load",
+            "DELETE FROM tablex_dash_load WHERE MOD(id, 5) = 0",
+        ],
+        &[("tps", 0), ("rows_written", 0), ("rows_read", 0)],
     );
 }
 

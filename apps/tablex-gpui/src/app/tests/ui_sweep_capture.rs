@@ -438,6 +438,12 @@ const SWEEP_SCRIPTS: &[(&str, &str, &str, SweepScript)] = &[
     ("v021-firebird-sidebar", "connection-tree", "sample", |c| sweep_v021_firebird_sidebar(c, false)),
     ("v021-firebird-ddl", "connection-tree", "sample", |c| sweep_v021_firebird_sidebar(c, true)),
     ("v021-firebird-grid", "result-grid", "populated", sweep_v021_firebird_grid),
+    ("v021-firebird-explain", "result-grid", "sample", |c| sweep_v021_firebird_explain(c, false)),
+    ("v021-firebird-explain-diagram", "result-grid", "sample", |c| sweep_v021_firebird_explain(c, true)),
+    ("v021-firebird-processes", "connection-tree", "sample", sweep_v021_firebird_processes),
+    ("v021-firebird-dashboard", "connection-tree", "sample", sweep_v021_firebird_dashboard),
+    ("v021-firebird-backup", "connection-tree", "sample", |c| sweep_v021_firebird_backup(c, false)),
+    ("v021-firebird-restore", "connection-tree", "sample", |c| sweep_v021_firebird_backup(c, true)),
     ("v018b-completion-detail", "connection-tree", "sample", sweep_v018b_completion_detail),
     ("v019-hover-connection", "connection-tree", "sample", |c| sweep_v019_hover_card(c, "connection")),
     ("v019-hover-mongo-collection", "connection-tree", "sample", |c| sweep_v019_hover_card(c, "mongo")),
@@ -2458,6 +2464,15 @@ impl crate::app::dashboard::DashSession for SweepDash {
                 row(&["sess_inactive", "31"]),
                 row(&["sess_blocked", "1"]),
             ]);
+        }
+        if sql.starts_with("SELECT a.att_active") {
+            return Ok(vec![row(&["9", "31", "2", "14", "5000000", "11", "4000000000", "900000", "40000", "90000000", "300000000", "40000000", "100000", "60000", "8000", "60000000", "80000000"])]);
+        }
+        if sql.contains("RDB$RELATION_FIELDS") {
+            return Ok(vec![row(&["1"])]);
+        }
+        if sql.contains("SUM(MON$RECORD_WAITS)") {
+            return Ok(vec![row(&["120"])]);
         }
         if sql.contains("MON_GET_DATABASE") {
             return Ok(vec![row(&["38", "6", "1000000", "5000", "100000000", "9000000", "1000000", "400000", "100000", "300", "2", "5", "40", "5000000000", "50000000", "2000000000", "6000000000"])]);
@@ -4667,6 +4682,185 @@ fn sweep_v021_firebird_grid(c: &mut SweepCapture) -> Result<(), String> {
     c.type_text("SELECT * FROM \"ORDERS\" FETCH FIRST 50 ROWS ONLY");
     let name = c.name.clone();
     c.shot(&name, c.handle)
+}
+
+/// The fixture's PostgreSQL connection made a Firebird one (the kind decides what Explain, the Process List, the dashboard and Backup do).
+fn sweep_make_firebird(c: &mut SweepCapture) {
+    c.with_app(|this, _, cx| {
+        let saved = this.saved_connections.iter_mut().find(|saved| saved.matches_id(crate::ui_fixture::POSTGRES_ID)).expect("the fixture connection");
+        saved.kind = crate::connections::ConnectionKind::Firebird;
+        saved.name = "Firebird ledger".into();
+        saved.uri = "firebird://SYSDBA@db.example.com:3050//var/lib/firebird/data/ledger.fdb".into();
+        this.navigator.set_connections(this.saved_connections.clone());
+        this.sync_sidebar_connections(cx);
+    });
+    c.settle();
+}
+
+/// The Plan view of a Firebird statement (the explained plan as a real server printed it, with its sub-query), as the tree or, with
+/// `diagram`, the Explain Diagram.
+fn sweep_v021_firebird_explain(c: &mut SweepCapture, diagram: bool) -> Result<(), String> {
+    c.with_app(|this, _, cx| {
+        let mut settings = (**this.settings).clone();
+        settings.results.plan_diagram = diagram;
+        *this.settings = Arc::new(settings);
+        cx.notify();
+    });
+    sweep_explain_plan(c, crate::connections::ConnectionKind::Firebird, engine_plan::ExplainDialect::Firebird, "firebird/join_estimate.txt", 7)
+}
+
+/// A Firebird server for the Process List: an attachment that runs a long report, one that waits for its next request, a service
+/// and the app's own.
+struct SweepFirebirdServer;
+
+impl crate::app::process_list::ProcessSession for SweepFirebirdServer {
+    fn rows(&mut self, _: &str) -> Result<crate::sql_account::catalog::TextRows, crate::sql_account::catalog::ReadError> {
+        let row = |cells: &[&str]| -> Vec<Option<String>> { cells.iter().map(|cell| Some((*cell).to_owned())).collect() };
+        // id, user, status, seconds of the statement, address, application, attached at, oldest transaction, own, statement.
+        let attachment = |id: &str, user: &str, status: &str, seconds: &str, address: &str, application: &str, transaction: &str, own: &str, query: &str| {
+            row(&[id, user, status, seconds, address, application, "2026-12-10 08:30:00", transaction, own, query])
+        };
+        Ok(vec![
+            attachment("41", "ORDERS_APP", "idle", "0", "10.0.0.5/52114", "/opt/orders/bin/orders-service", "", "0", ""),
+            attachment("42", "REPORTING", "active", "310", "10.0.0.7/40872", "/usr/bin/python3", "2026-12-10 09:00:10", "0", "SELECT c.name, SUM(o.total) FROM orders o JOIN customers c ON c.id = o.customer_id GROUP BY c.name ORDER BY 2 DESC"),
+            attachment("43", "ORDERS_APP", "active", "2", "10.0.0.5/52120", "/opt/orders/bin/orders-service", "2026-12-10 09:04:58", "0", "UPDATE orders SET status = 'paid' WHERE id = 1001"),
+            attachment("44", "ORDERS_APP", "idle", "0", "10.0.0.5/52131", "/opt/orders/bin/orders-service", "2026-12-10 08:41:02", "0", ""),
+            attachment("47", "SYSDBA", "active", "0", "10.0.0.9/41022", "tablex", "2026-12-10 09:05:00", "1", "SELECT CAST(a.MON$ATTACHMENT_ID AS VARCHAR(20)) FROM MON$ATTACHMENTS a"),
+        ])
+    }
+
+    fn run(&mut self, _: &str) -> Result<(), crate::sql_account::catalog::ReadError> {
+        Ok(())
+    }
+}
+
+/// The Process List of a Firebird database: the attachments of `MON$ATTACHMENTS` with the statement each is running.
+fn sweep_v021_firebird_processes(c: &mut SweepCapture) -> Result<(), String> {
+    sweep_make_firebird(c);
+    let name = c.name.clone();
+    c.with_app(|this, window, cx| {
+        this.process_list_injected = Some(Arc::new(|| -> Box<dyn crate::app::process_list::ProcessSession> { Box::new(SweepFirebirdServer) })
+            as Arc<crate::app::process_list::InjectedSession>);
+        this.open_process_list(crate::ui_fixture::POSTGRES_ID, window, cx);
+    });
+    for _ in 0..10 {
+        c.settle();
+    }
+    c.shot(&name, c.handle)
+}
+
+/// The fed history of a Firebird database: 180 readings five seconds apart, with waves so every card has a line to look at.
+fn sweep_firebird_dash_history() -> Vec<crate::app::dashboard::Sample> {
+    use crate::app::dashboard::{Raw, Sample, Top};
+    let (mut next_tx, mut reads, mut writes, mut fetches, mut sequential, mut indexed) = (5.0e6, 9.0e5, 4.0e4, 9.0e7, 3.0e8, 4.0e7);
+    let (mut inserted, mut updated, mut deleted, mut waits) = (1.0e5, 6.0e4, 8.0e3, 120.0);
+    let mut samples = Vec::new();
+    for k in 1..=180u32 {
+        let (t, at) = (f64::from(k), f64::from(k) * 5.0);
+        let wave = |period: f64, amp: f64| (t / period).sin() * amp;
+        next_tx += (22.0 + wave(6.0, 9.0)) * 5.0;
+        reads += (180.0 + wave(9.0, 90.0)) * 5.0;
+        writes += (14.0 + wave(7.0, 8.0)) * 5.0;
+        fetches += (21000.0 + wave(5.0, 6000.0)) * 5.0;
+        sequential += (48000.0 + wave(10.0, 20000.0)) * 5.0;
+        indexed += (6500.0 + wave(12.0, 2500.0)) * 5.0;
+        inserted += (30.0 + wave(7.0, 25.0)) * 5.0;
+        updated += (18.0 + wave(9.0, 12.0)) * 5.0;
+        deleted += (3.0 + wave(11.0, 2.5)) * 5.0;
+        waits += if k % 17 < 3 { 2.0 } else { 0.0 };
+        let values: Vec<(&'static str, f64)> = vec![
+            ("att_active", (6.0 + wave(7.0, 4.0)).round().max(0.0)),
+            ("att_idle", (28.0 + wave(13.0, 5.0)).round()),
+            ("att_idle_tx", (2.0 + wave(19.0, 2.0)).round().max(0.0)),
+            ("longest_query", (14.0 + wave(11.0, 12.0)).max(0.0)),
+            ("next_tx", next_tx),
+            ("tx_gap", 40.0 + t * 3.0 + wave(15.0, 25.0)),
+            ("db_size", 4.0e9 + t * 2.0e6),
+            ("page_reads", reads),
+            ("page_writes", writes),
+            ("page_fetches", fetches),
+            ("cache_hits", fetches - reads),
+            ("seq_reads", sequential),
+            ("idx_reads", indexed),
+            ("rec_inserts", inserted),
+            ("rec_updates", updated),
+            ("rec_deletes", deleted),
+            ("rec_waits", waits),
+            ("mem_used", 6.0e7 + wave(17.0, 4.0e6)),
+            ("mem_max", 8.0e7 + t * 1.0e5),
+        ];
+        samples.push(Sample { raw: Raw { at, values }, top: Top::Hidden });
+    }
+    samples
+}
+
+/// The Server Dashboard of a Firebird database that has run for 15 minutes.
+fn sweep_v021_firebird_dashboard(c: &mut SweepCapture) -> Result<(), String> {
+    sweep_make_firebird(c);
+    let name = c.name.clone();
+    SWEEP_DASH_NOW.store(0, std::sync::atomic::Ordering::Relaxed);
+    c.with_app(|this, window, cx| {
+        this.dashboard_injected = Some(Arc::new(crate::app::dashboard::Injected {
+            make: Box::new(|| Box::new(SweepDash) as Box<dyn crate::app::dashboard::DashSession>),
+            clock: Arc::new(|| f64::from(SWEEP_DASH_NOW.fetch_add(5, std::sync::atomic::Ordering::Relaxed))),
+        }));
+        this.open_dashboard(crate::ui_fixture::POSTGRES_ID, window, cx);
+        let view = this.dashboards.values().next().cloned().expect("a Server Dashboard tab");
+        view.update(cx, |view, _| view.stop_clock());
+    });
+    let view = c.with_app(|this, _, _| this.dashboards.values().next().cloned().expect("a Server Dashboard tab"));
+    for _ in 0..500 {
+        if c.cx.update(|app| view.read(app).snapshot().samples) >= 1 {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+        c.settle();
+    }
+    for sample in sweep_firebird_dash_history() {
+        c.cx.update_window(c.handle, |_, _, app| view.update(app, |view, cx| view.feed(sample, cx))).unwrap();
+    }
+    for _ in 0..8 {
+        c.settle();
+    }
+    c.shot(&name, c.handle)
+}
+
+/// The Backup (or, with `restore`, the Restore) wizard of a Firebird database on its Settings step, with a fake `gbak` that only answers `-z`.
+fn sweep_v021_firebird_backup(c: &mut SweepCapture, restore: bool) -> Result<(), String> {
+    use std::os::unix::fs::PermissionsExt as _;
+    sweep_make_firebird(c);
+    let name = c.name.clone();
+    let dir = std::env::temp_dir().join(format!("tablex-sweep-firebird-backup-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).map_err(|error| error.to_string())?;
+    let gbak = dir.join("gbak");
+    std::fs::write(&gbak, "#!/bin/sh\necho 'gbak:gbak version LI-V5.0.4.1812 Firebird 5.0'\n").map_err(|error| error.to_string())?;
+    std::fs::set_permissions(&gbak, std::fs::Permissions::from_mode(0o755)).map_err(|error| error.to_string())?;
+    let archive = dir.join("ledger-20261210.fbk");
+    std::fs::write(&archive, [0x00, 0x02, 0x04, 0x0b, 0, 0, 0, 4]).map_err(|error| error.to_string())?;
+    let connection = crate::ui_fixture::POSTGRES_ID;
+    let path = gbak.display().to_string();
+    c.with_app(|this, _, cx| {
+        let mut settings = (**this.settings).clone();
+        settings.query.gbak_path = path;
+        *this.settings = Arc::new(settings);
+        this.driver_runtime.session_uris.insert(connection.into(), engine_connect::records::RuntimeUri::new("firebird://SYSDBA@db.example.com:3050//var/lib/firebird/data/ledger.fdb".to_owned()));
+        cx.notify();
+    });
+    c.settle();
+    let target = crate::app::data_transfer::Namespace { connection: connection.into(), database: "ledger.fdb".into(), schema: String::new() };
+    let init = crate::app::backup::BackupInit { mode: if restore { crate::app::backup::Mode::Restore } else { crate::app::backup::Mode::Backup }, target, tables: Vec::new(), archive: restore.then(|| archive.clone()) };
+    c.with_app(|this, window, cx| this.open_backup(init, window, cx));
+    for _ in 0..6 {
+        c.settle();
+    }
+    let wizard = c.with_app(|this, _, _| this.backups.values().next().cloned().expect("the wizard"));
+    c.cx.update_window(c.handle, |_, window, app| wizard.update(app, |view, cx| view.next(window, cx))).unwrap();
+    for _ in 0..4 {
+        c.settle();
+    }
+    let shot = c.shot(&name, c.handle);
+    let _ = std::fs::remove_dir_all(&dir);
+    shot
 }
 
 /// The completion list on function names, whose details are long: cut with an ellipsis at the edge of the popup.

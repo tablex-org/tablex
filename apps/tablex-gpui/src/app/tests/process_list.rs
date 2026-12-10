@@ -1651,6 +1651,21 @@ fn live_clickhouse_a_long_query_is_found_and_cancelled(cx: &mut TestAppContext) 
 }
 
 #[gpui::test]
+#[ignore = "needs TABLEX_TEST_FIREBIRD_URI (a Firebird server of its own, SYSDBA)"]
+fn live_firebird_a_long_statement_is_found_cancelled_and_its_attachment_ended(cx: &mut TestAppContext) {
+    // A block that counts to four billion: a cancel is a DELETE from MON$STATEMENTS (the attachment stays), a kill one from MON$ATTACHMENTS.
+    pl_live(
+        cx,
+        ConnectionKind::Firebird,
+        FIREBIRD_DRIVER,
+        "TABLEX_TEST_FIREBIRD_URI",
+        "EXECUTE BLOCK AS DECLARE I BIGINT = 0; BEGIN /* TAG */ WHILE (I < 4000000000) DO I = I + 1; END",
+        true,
+        true,
+    );
+}
+
+#[gpui::test]
 #[ignore = "needs TABLEX_TEST_DB2_URI (a Db2 server of its own, a user who may FORCE APPLICATION)"]
 fn live_db2_a_long_statement_is_found_and_its_session_killed(cx: &mut TestAppContext) {
     // Db2 has no cancel of another session's statement that keeps the session: the dialog offers Kill only. The statement is a cross
