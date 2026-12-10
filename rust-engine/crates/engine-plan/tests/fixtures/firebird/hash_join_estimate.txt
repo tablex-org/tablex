@@ -1,0 +1,15 @@
+-- server: Firebird 5.0.4 (container), tables customers and orders, an index on orders.placed
+-- columns: the `explained` text of describe_object kind=plan (the plan isql prints with SET EXPLAIN ON)
+-- statement: SELECT c.name, SUM(o.total) FROM customers c JOIN orders o ON o.customer_id = c.id WHERE o.placed > DATE '2024-01-01' GROUP BY c.name ORDER BY 2 DESC
+Select Expression
+    -> Sort (record length: 124, key length: 20)
+        -> Aggregate
+            -> Sort (record length: 166, key length: 88)
+                -> Filter
+                    -> Hash Join (inner)
+                        -> Table "CUSTOMERS" as "C" Full Scan
+                        -> Record Buffer (record length: 49)
+                            -> Filter
+                                -> Table "ORDERS" as "O" Access By ID
+                                    -> Bitmap
+                                        -> Index "IX_ORDERS_PLACED" Range Scan (lower bound: 1/1)

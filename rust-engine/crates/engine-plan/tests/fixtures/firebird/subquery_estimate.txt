@@ -1,0 +1,11 @@
+-- server: Firebird 5.0.4 (container), tables customers and orders, an index on orders.placed
+-- columns: the `explained` text of describe_object kind=plan (the plan isql prints with SET EXPLAIN ON)
+-- statement: SELECT c.name FROM customers c WHERE EXISTS (SELECT 1 FROM orders o WHERE o.customer_id = c.id)
+Sub-query
+    -> Filter
+        -> Table "ORDERS" as "O" Access By ID
+            -> Bitmap
+                -> Index "RDB$FOREIGN3" Range Scan (full match)
+Select Expression
+    -> Filter
+        -> Table "CUSTOMERS" as "C" Full Scan

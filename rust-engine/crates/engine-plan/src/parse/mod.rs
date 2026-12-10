@@ -2,6 +2,7 @@
 
 pub(crate) mod clickhouse;
 pub(crate) mod duckdb;
+pub(crate) mod firebird;
 pub(crate) mod mysql;
 pub(crate) mod mysql_tree;
 pub(crate) mod oracle;

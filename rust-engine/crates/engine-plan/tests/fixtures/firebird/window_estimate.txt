@@ -1,0 +1,12 @@
+-- server: Firebird 5.0.4 (container), tables customers and orders, an index on orders.placed
+-- columns: the `explained` text of describe_object kind=plan (the plan isql prints with SET EXPLAIN ON)
+-- statement: SELECT id, SUM(total) OVER (PARTITION BY customer_id ORDER BY placed) FROM orders
+Select Expression
+    -> Window
+        -> Window Partition
+            -> Record Buffer (record length: 82)
+                -> Sort (record length: 84, key length: 20)
+                    -> Window Partition
+                        -> Window Buffer
+                            -> Record Buffer (record length: 57)
+                                -> Table "ORDERS" Full Scan

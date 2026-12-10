@@ -24,6 +24,7 @@ use crate::{ExplainDialect, ExplainError, ExplainMode, ExplainStatement, PlanFor
 /// | DuckDB | `EXPLAIN (FORMAT JSON) s` | `EXPLAIN ANALYZE (FORMAT JSON) s` |
 /// | Oracle | `EXPLAIN PLAN SET STATEMENT_ID = '…' FOR s;` then a `SELECT` of the `PLAN_TABLE` rows | refused |
 /// | Db2 | `EXPLAIN PLAN SET QUERYTAG = '…' FOR s;` then a `SELECT` of the `EXPLAIN_*` rows (see [`explain_sql_in`]) | refused |
+/// | Firebird | `s` itself, which is not run: the plan is the driver's `describe_object` answer for it ([`PlanFormat::Describe`]) | refused |
 pub fn explain_sql(
     dialect: ExplainDialect,
     mode: ExplainMode,
@@ -57,9 +58,6 @@ pub fn explain_sql_in(
         let word = single.keyword_range.as_ref().map_or("", |r| &statement[r.clone()]);
         return Err(ExplainError::AlreadyExplain(word.to_ascii_uppercase()));
     }
-    if dialect == ExplainDialect::Firebird {
-        return Err(ExplainError::NotAvailable(dialect));
-    }
     if mode == ExplainMode::Analyze {
         if !dialect.supports_analyze() {
             return Err(ExplainError::AnalyzeUnsupported(dialect));
@@ -70,6 +68,9 @@ pub fn explain_sql_in(
     }
 
     let body = statement[single.range.clone()].trim();
+    if dialect == ExplainDialect::Firebird {
+        return Ok(ExplainStatement { sql: body.to_owned(), format: PlanFormat::Describe });
+    }
     if dialect == ExplainDialect::Oracle {
         return Ok(ExplainStatement { sql: oracle_script(body), format: PlanFormat::Rows });
     }

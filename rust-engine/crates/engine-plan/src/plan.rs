@@ -155,9 +155,6 @@ impl Plan {
         if mode == ExplainMode::Analyze && !dialect.supports_analyze() {
             return Err(ExplainError::AnalyzeUnsupported(dialect));
         }
-        if dialect == ExplainDialect::Firebird {
-            return Err(ExplainError::NotAvailable(dialect));
-        }
         let bytes = rows.byte_len();
         if bytes > MAX_RAW_BYTES {
             return Err(ExplainError::OutputTooLarge { bytes, limit: MAX_RAW_BYTES });
@@ -167,6 +164,8 @@ impl Plan {
             parse::sqlite::parse(rows)?
         } else if matches!(dialect, ExplainDialect::Oracle | ExplainDialect::Db2) {
             parse::oracle::parse(rows)?
+        } else if dialect == ExplainDialect::Firebird {
+            parse::firebird::parse(rows)?
         } else {
             let raw = if dialect == ExplainDialect::DuckDb { rows.last_column_text() } else { rows.first_column_text() };
             if raw.trim().is_empty() {

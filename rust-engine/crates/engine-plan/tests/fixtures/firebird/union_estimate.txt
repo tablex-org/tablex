@@ -1,0 +1,8 @@
+-- server: Firebird 4.0.7 (container), tables customers and orders, an index on orders.placed
+-- columns: the `explained` text of describe_object kind=plan (the plan isql prints with SET EXPLAIN ON)
+-- statement: SELECT id FROM customers UNION SELECT id FROM orders
+Select Expression
+    -> Unique Sort (record length: 52, key length: 12)
+        -> Union
+            -> Table "CUSTOMERS" Full Scan
+            -> Table "ORDERS" Full Scan

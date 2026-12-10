@@ -70,12 +70,27 @@ pub fn db2_rows(payload: &str) -> PlanRows {
     }
 }
 
+/// The row of a Firebird fixture: the driver's `describe_object` answer, whose `legacy` or `explained` text the file holds
+/// (a file named `legacy_*` holds the classic text).
+pub fn firebird_rows(path: &str, payload: &str) -> PlanRows {
+    let legacy = path.rsplit('/').next().is_some_and(|name| name.starts_with("legacy_"));
+    PlanRows {
+        columns: ["legacy", "explained", "truncated"].map(String::from).to_vec(),
+        rows: vec![vec![
+            legacy.then(|| payload.to_string()),
+            (!legacy).then(|| payload.to_string()),
+            Some("false".to_string()),
+        ]],
+    }
+}
+
 pub fn parse_fixture(dialect: ExplainDialect, mode: ExplainMode, path: &str) -> Plan {
     let payload = fixture_payload(path);
     let rows = match dialect {
         ExplainDialect::Sqlite => sqlite_rows(&payload),
         ExplainDialect::Oracle => oracle_rows(&payload),
         ExplainDialect::Db2 => db2_rows(&payload),
+        ExplainDialect::Firebird => firebird_rows(path, &payload),
         _ => cell(&payload),
     };
     Plan::parse(dialect, mode, &rows).unwrap_or_else(|e| panic!("{path}: {e}"))

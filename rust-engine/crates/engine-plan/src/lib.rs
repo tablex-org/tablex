@@ -53,9 +53,8 @@ pub enum ExplainDialect {
     DuckDb,
     Oracle,
     Db2,
-    /// Firebird: named here so the editor reads its statements (lexer, `affected_rows`); no plan is built or parsed for it yet
-    /// ([`ExplainError::NotAvailable`]). The server has no `EXPLAIN` statement: the plan is the driver's `describe_object`
-    /// `{"kind": "plan", "sql": ..}` (`legacy` and `explained` texts).
+    /// Firebird: the server has no `EXPLAIN` statement. The plan is the driver's `describe_object` `{"kind": "plan", "sql": ..}`
+    /// (`legacy`, `explained` and `truncated`), see [`PlanFormat::Describe`].
     Firebird,
 }
 
@@ -115,6 +114,9 @@ pub enum PlanFormat {
     Tree,
     /// One result row per plan step (SQLite: `id`, `parent`, `notused`, `detail`; Oracle: the `PLAN_TABLE` columns).
     Rows,
+    /// Firebird: nothing is run. [`ExplainStatement::sql`] is the statement to ask the driver's `describe_object` the plan of
+    /// (`{"kind": "plan", "sql": ..}`); its answer is one row, the columns `legacy`, `explained` and `truncated`.
+    Describe,
 }
 
 /// The statement to send to the server and the format of what comes back.

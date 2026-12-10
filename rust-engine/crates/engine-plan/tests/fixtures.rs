@@ -28,6 +28,7 @@ fn all_fixtures() -> Vec<(D, M, String)> {
         (D::DuckDb, "duckdb"),
         (D::Oracle, "oracle"),
         (D::Db2, "db2"),
+        (D::Firebird, "firebird"),
     ] {
         let path = format!("{}/tests/fixtures/{dir}", env!("CARGO_MANIFEST_DIR"));
         for entry in std::fs::read_dir(path).unwrap() {
@@ -43,7 +44,7 @@ fn all_fixtures() -> Vec<(D, M, String)> {
 #[test]
 fn every_fixture_has_a_header_and_parses() {
     let fixtures = all_fixtures();
-    assert_eq!(fixtures.len(), 42);
+    assert_eq!(fixtures.len(), 48);
     for (d, m, path) in fixtures {
         let full = format!("{}/tests/fixtures/{path}", env!("CARGO_MANIFEST_DIR"));
         let text = std::fs::read_to_string(full).unwrap();
@@ -60,8 +61,8 @@ fn every_fixture_has_a_header_and_parses() {
                     assert!(p < i, "{path}");
                     assert_eq!(plan.nodes[p].depth + 1, n.depth, "{path}");
                 }
-                // Only SQLite plans have several top-level steps.
-                None => assert!(d == D::Sqlite && n.depth == 0, "{path}: node {i}"),
+                // Only SQLite plans have several top-level steps, and a Firebird one a header per cursor.
+                None => assert!(matches!(d, D::Sqlite | D::Firebird) && n.depth == 0, "{path}: node {i}"),
             }
         }
         if m == M::Analyze {
@@ -101,6 +102,12 @@ fn node_counts_and_roots() {
         ("duckdb/join_analyze.json", M::Analyze, D::DuckDb, 14, "Result Collector"),
         ("oracle/join_estimate.tsv", M::Estimate, D::Oracle, 12, "SELECT STATEMENT"),
         ("db2/join_estimate.tsv", M::Estimate, D::Db2, 11, "RETURN"),
+        ("firebird/join_estimate.txt", M::Estimate, D::Firebird, 13, "Select Expression"),
+        ("firebird/hash_join_estimate.txt", M::Estimate, D::Firebird, 12, "Select Expression"),
+        ("firebird/subquery_estimate.txt", M::Estimate, D::Firebird, 8, "Sub-query"),
+        ("firebird/window_estimate.txt", M::Estimate, D::Firebird, 9, "Select Expression"),
+        ("firebird/union_estimate.txt", M::Estimate, D::Firebird, 5, "Select Expression"),
+        ("firebird/legacy_join_estimate.txt", M::Estimate, D::Firebird, 23, "PLAN"),
     ];
     for (path, mode, dialect, count, root) in expected {
         let plan = parse_fixture(dialect, mode, path);
@@ -434,4 +441,28 @@ fn raw_is_the_original_text() {
     let payload = fixture_payload("postgres/join_estimate.json");
     let p = parse_fixture(D::Postgres, M::Estimate, "postgres/join_estimate.json");
     assert_eq!(p.raw, payload);
+}
+
+#[test]
+fn firebird_values() {
+    let join = parse_fixture(D::Firebird, M::Estimate, "firebird/join_estimate.txt");
+    let scan = find(&join, "Table Full Scan", Some("CUSTOMERS AS C"));
+    assert_eq!(scan.depth, 5);
+    let lookup = find(&join, "Index Range Scan", Some("IX_ORDERS_PLACED"));
+    assert_eq!(lookup.detail.as_deref(), Some("lower bound: 1/1"));
+    assert!(lookup.props.contains(&("lower bound".to_owned(), "1/1".to_owned())));
+    let sort = find(&join, "Sort", None);
+    assert!(sort.props.iter().any(|(name, _)| name == "key length"));
+    assert!(join.warnings.is_empty() && join.total_cost.is_none());
+    // The hash join of Firebird 5 and the cursors of a statement with a sub-query.
+    let hash = parse_fixture(D::Firebird, M::Estimate, "firebird/hash_join_estimate.txt");
+    assert_eq!(find(&hash, "Hash Join", None).detail.as_deref(), Some("inner"));
+    let sub = parse_fixture(D::Firebird, M::Estimate, "firebird/subquery_estimate.txt");
+    assert_eq!(sub.nodes.iter().filter(|node| node.parent.is_none()).map(|node| node.operation.as_str()).collect::<Vec<_>>(), ["Sub-query", "Select Expression"]);
+    // The classic text of the same statements: eight PLAN lines.
+    let legacy = parse_fixture(D::Firebird, M::Estimate, "firebird/legacy_join_estimate.txt");
+    assert_eq!(legacy.nodes.iter().filter(|node| node.parent.is_none()).count(), 8);
+    assert!(legacy.nodes.iter().any(|node| node.operation == "INDEX" && node.object.as_deref() == Some("O")));
+    // No Analyze on Firebird.
+    assert!(matches!(Plan::parse(D::Firebird, M::Analyze, &PlanRows::default()), Err(engine_plan::ExplainError::AnalyzeUnsupported(D::Firebird))));
 }

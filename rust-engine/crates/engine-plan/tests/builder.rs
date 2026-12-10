@@ -338,3 +338,16 @@ fn db2_refuses_what_other_dialects_refuse() {
     // A `;` inside a quoted name or a string is not a separator.
     assert!(explain_sql(D::Db2, M::Estimate, "select \"a;b\", 'c;d' from t", true).is_ok());
 }
+
+#[test]
+fn firebird_asks_the_driver_for_the_plan_of_the_statement_itself() {
+    // Nothing is wrapped: the statement is what `describe_object` prepares, without its `;`.
+    let statement = explain_sql(D::Firebird, M::Estimate, "  select * from orders where note = ';' ;  ", true).unwrap();
+    assert_eq!((statement.sql.as_str(), statement.format), ("select * from orders where note = ';'", PlanFormat::Describe));
+    // A write has a plan too, and preparing it executes nothing.
+    assert!(explain_sql(D::Firebird, M::Estimate, "delete from orders", false).is_ok());
+    assert_eq!(err(D::Firebird, M::Analyze, "select 1 from rdb$database", true), E::AnalyzeUnsupported(D::Firebird));
+    assert_eq!(err(D::Firebird, M::Estimate, "select 1 from rdb$database; select 2 from rdb$database", true), E::MultipleStatements);
+    assert_eq!(err(D::Firebird, M::Estimate, " ; ", true), E::EmptyStatement);
+    assert_eq!(err(D::Firebird, M::Estimate, "explain select 1", true), E::AlreadyExplain("EXPLAIN".into()));
+}

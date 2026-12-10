@@ -1,0 +1,11 @@
+-- server: Firebird 4.0.7 (container), tables customers and orders, an index on orders.placed
+-- columns: the `legacy` text of describe_object kind=plan (the classic plan, no explained one)
+-- statement: SELECT c.name, SUM(o.total) FROM customers c JOIN orders o ON o.customer_id = c.id WHERE o.placed > DATE '2024-01-01' GROUP BY c.name ORDER BY 2 DESC; and the statements of the other fixtures
+PLAN SORT (SORT (JOIN (C NATURAL, O INDEX (RDB$FOREIGN3, IX_ORDERS_PLACED))))
+PLAN (ORDERS INDEX (RDB$PRIMARY2))
+PLAN (O INDEX (RDB$FOREIGN3))
+PLAN (C NATURAL)
+PLAN SORT (CUSTOMERS NATURAL, ORDERS NATURAL)
+PLAN SORT (ORDERS NATURAL)
+PLAN (X ORDERS ORDER RDB$FOREIGN3)
+PLAN (ORDERS ORDER IX_ORDERS_PLACED)
