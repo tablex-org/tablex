@@ -156,6 +156,9 @@ case "${DRIVER_ID}" in
     db2)
         REQUIRED_FEATURES='["navigator", "query.sql", "query.arrow_c_data", "operation.cancel", "metadata.table_properties"]'
         ;;
+    firebird)
+        REQUIRED_FEATURES='["navigator", "query.sql", "query.arrow_c_data", "operation.cancel", "metadata.table_properties"]'
+        ;;
     redis)
         REQUIRED_FEATURES='["navigator", "query.redis_key", "query.redis_command"]'
         ;;
