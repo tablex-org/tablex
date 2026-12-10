@@ -86,7 +86,12 @@ pub fn find(sql: &str, lex: &SqlLexOptions) -> Vec<Parameter> {
     let text = |token: &SqlToken| &sql[token.range.clone()];
     let touching = |left: &SqlToken, right: &SqlToken| left.range.end == right.range.start;
     let mut parameters: Vec<Parameter> = Vec::new();
+    let psql = psql_ranges(sql, lex);
     let mut add = |name: &str, occurrence: Range<usize>| {
+        // Firebird: the `:name` of a PSQL block is a variable of it, bound by the server.
+        if psql.iter().any(|range| range.contains(&occurrence.start)) {
+            return;
+        }
         match parameters.iter_mut().find(|parameter| parameter.name == name) {
             Some(parameter) => parameter.occurrences.push(occurrence),
             None => parameters.push(Parameter { name: name.to_owned(), occurrences: vec![occurrence] }),
@@ -129,6 +134,34 @@ pub fn find(sql: &str, lex: &SqlLexOptions) -> Vec<Parameter> {
         at += 1;
     }
     parameters
+}
+
+/// The statements of `sql` that are Firebird PSQL (`EXECUTE BLOCK`, `CREATE [OR ALTER] PROCEDURE | FUNCTION | TRIGGER | PACKAGE`).
+fn psql_ranges(sql: &str, lex: &SqlLexOptions) -> Vec<Range<usize>> {
+    if !lex.psql_blocks {
+        return Vec::new();
+    }
+    crate::sql_script::statement_ranges(sql, lex)
+        .into_iter()
+        .filter(|range| {
+            let text = &sql[range.clone()];
+            let words: Vec<String> = tokens(text, lex)
+                .tokens
+                .iter()
+                .filter(|token| token.kind == SqlTokenKind::Word)
+                .take(4)
+                .map(|token| text[token.range.clone()].to_ascii_lowercase())
+                .collect();
+            let words: Vec<&str> = words.iter().map(String::as_str).collect();
+            let kind = |word: Option<&&str>| word.is_some_and(|word| ["procedure", "function", "trigger", "package"].contains(word));
+            match words.as_slice() {
+                ["execute", "block", ..] => true,
+                ["create" | "alter" | "recreate", "or", "alter", rest @ ..] => kind(rest.first()),
+                ["create" | "alter" | "recreate", rest @ ..] => kind(rest.first()),
+                _ => false,
+            }
+        })
+        .collect()
 }
 
 /// `${name}` starting at token `at`: the index after its last token.
@@ -327,6 +360,18 @@ mod tests {
         )
         .unwrap();
         assert_eq!(out, "select 'it''s', -12.5e3, NULL, now(), 'it''s'");
+    }
+
+    #[test]
+    fn a_firebird_psql_block_has_variables_not_parameters() {
+        let firebird = SqlLexOptions::firebird();
+        let names = |sql: &str| find(sql, &firebird).into_iter().map(|parameter| parameter.name).collect::<Vec<_>>();
+        assert_eq!(names("EXECUTE BLOCK AS DECLARE I INTEGER = 1; BEGIN INSERT INTO t VALUES (:I); END"), Vec::<String>::new());
+        assert_eq!(names("CREATE OR ALTER PROCEDURE p (A INT) AS BEGIN UPDATE t SET b = :A; END"), Vec::<String>::new());
+        // A plain statement next to a block keeps its parameter.
+        assert_eq!(names("SELECT :a FROM t; EXECUTE BLOCK AS BEGIN x = :y; END"), ["a"]);
+        // Another dialect reads the same text as it always did.
+        assert_eq!(find("EXECUTE BLOCK AS BEGIN x = :y; END", &SqlLexOptions::oracle()).len(), 1);
     }
 
     #[test]

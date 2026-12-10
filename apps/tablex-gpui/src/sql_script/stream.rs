@@ -17,6 +17,10 @@
 //!
 //! * MySQL / MariaDB `DELIMITER xx` lines ([`Syntax::delimiter_command`]): the statement ends at `xx`
 //!   (a procedure body keeps its `;`) until `DELIMITER ;`;
+//! * Firebird's PSQL blocks ([`SqlLexOptions::psql_blocks`]): an `EXECUTE BLOCK`, or a `CREATE [OR ALTER] PROCEDURE | FUNCTION | TRIGGER |
+//!   PACKAGE` that has its `AS ... BEGIN ... END`, is one statement, the `;` of its body included (`BEGIN`, `CASE` and `END` are counted);
+//! * Firebird's `SET TERM xx ;` lines ([`SqlLexOptions::psql_blocks`]): the same, as `isql` reads them (the new terminator is the first word
+//!   after `SET TERM`; the line ends at the old one);
 //! * PostgreSQL's psql lines ([`Syntax::psql_commands`]): a line starting with `\` (`\connect`, `\set`)
 //!   is a [`Piece::Command`], and the data lines after `COPY … FROM stdin;` up to `\.` are dropped
 //!   ([`Piece::CopyFromStdin`] stands for the whole block).
@@ -66,10 +70,10 @@ pub enum Step {
     End,
 }
 
-/// The first three tokens of the statement being read.
+/// The first four tokens of the statement being read.
 #[derive(Debug, Default)]
 struct Head {
-    tokens: [Option<(SqlTokenKind, Range<usize>)>; 3],
+    tokens: [Option<(SqlTokenKind, Range<usize>)>; 4],
     seen: usize,
     /// `COPY`: the words `FROM stdin` are looked for.
     copy: bool,
@@ -79,9 +83,34 @@ struct Head {
     from_stdin: bool,
 }
 
+/// Where the statement being read stands in a Firebird PSQL block.
+#[derive(Debug, Default)]
+struct Psql {
+    /// Whether its first words say what it is (`false` until they are read).
+    decided: bool,
+    /// It is a PSQL statement.
+    active: bool,
+    /// `AS` was read: the body follows.
+    seen_as: bool,
+    seen_begin: bool,
+    /// Open `BEGIN` and `CASE` words.
+    depth: u32,
+    parens: i32,
+}
+
+impl Psql {
+    /// A `;` ends the statement here: not inside the body of a PSQL block (the parentheses of its parameters included).
+    fn inside(&self) -> bool {
+        self.active && (self.parens != 0 || (self.seen_as && !(self.seen_begin && self.depth == 0)))
+    }
+}
+
 #[derive(Debug)]
 pub struct Splitter {
     syntax: Syntax,
+    /// Firebird: a PSQL block holds `;`.
+    psql_blocks: bool,
+    psql: Psql,
     /// SQLite: `CREATE TRIGGER` bodies hold `;`.
     trigger_bodies: bool,
     stream: TokenStream,
@@ -104,6 +133,8 @@ impl Splitter {
     pub fn new(lex: SqlLexOptions, syntax: Syntax) -> Self {
         Self {
             syntax,
+            psql_blocks: lex.psql_blocks,
+            psql: Psql::default(),
             trigger_bodies: lex.bracket_identifiers,
             stream: TokenStream::new(lex),
             delimiter: None,
@@ -210,8 +241,15 @@ impl Splitter {
         if head.seen < head.tokens.len() {
             head.tokens[head.seen] = Some((token.kind, token.range.clone()));
             head.seen += 1;
+            if self.psql_blocks && self.delimiter.is_none() && !self.psql.decided {
+                self.psql.decide(buffer, head);
+            }
             head.copy = self.syntax.psql_commands && head.tokens[0].as_ref().is_some_and(|(kind, range)| *kind == SqlTokenKind::Word && word_is(buffer, range, b"copy"));
         }
+        if self.psql.active {
+            self.psql.read(buffer, token);
+        }
+        let head = &mut self.head;
         if head.copy {
             match token.kind {
                 SqlTokenKind::Open => {
@@ -234,7 +272,7 @@ impl Splitter {
     /// Where the statement ends in or at `token`: the `;` token, or the custom delimiter found in it.
     fn terminator(&self, buffer: &[u8], token: &SqlToken, last: bool) -> Result<Option<(usize, usize)>, NeedMore> {
         let Some(delimiter) = &self.delimiter else {
-            return Ok((token.kind == SqlTokenKind::Semicolon).then_some((token.range.start, token.range.end)));
+            return Ok((token.kind == SqlTokenKind::Semicolon && !self.psql.inside()).then_some((token.range.start, token.range.end)));
         };
         if token.kind == SqlTokenKind::Quoted {
             return Ok(None);
@@ -260,6 +298,7 @@ impl Splitter {
     /// The statement ended at `from..to`: its piece, if it is one.
     fn complete(&mut self, buffer: &[u8], from: usize, to: usize) -> Option<Piece> {
         let had_token = std::mem::replace(&mut self.has_token, false);
+        self.psql = Psql::default();
         let head = std::mem::take(&mut self.head);
         let range = trimmed(buffer, self.start..from);
         self.start = to;
@@ -297,6 +336,19 @@ impl Splitter {
             self.at = (end + 1).min(buffer.len());
             self.start = self.at;
             return Command::Handled;
+        }
+        if self.psql_blocks && token.kind == SqlTokenKind::Word && text.eq_ignore_ascii_case(b"set") {
+            let Some(end) = line_end(buffer, token.range.start, last) else { return Command::NeedMore };
+            let line = trimmed(buffer, token.range.start..end);
+            let mut words = buffer[line].split(u8::is_ascii_whitespace).filter(|word| !word.is_empty());
+            if let (Some(_), Some(term), Some(new)) = (words.next(), words.next(), words.next()) {
+                if term.eq_ignore_ascii_case(b"term") {
+                    self.delimiter = delimiter_of(new);
+                    self.at = (end + 1).min(buffer.len());
+                    self.start = self.at;
+                    return Command::Handled;
+                }
+            }
         }
         if self.syntax.psql_commands && token.kind == SqlTokenKind::Other && text == b"\\" {
             let Some(end) = line_end(buffer, token.range.start, last) else { return Command::NeedMore };
@@ -348,6 +400,54 @@ fn word_is(buffer: &[u8], range: &Range<usize>, word: &[u8]) -> bool {
 
 fn head_word(buffer: &[u8], head: &Head, index: usize, word: &[u8]) -> bool {
     matches!(&head.tokens[index], Some((SqlTokenKind::Word, range)) if word_is(buffer, range, word))
+}
+
+impl Psql {
+    /// Decides from the words so far whether the statement is a PSQL block, as soon as they say (`EXECUTE BLOCK` after two,
+    /// `CREATE OR ALTER PROCEDURE` after four).
+    fn decide(&mut self, buffer: &[u8], head: &Head) {
+        let word = |index: usize| match &head.tokens[index] {
+            Some((SqlTokenKind::Word, range)) => Some(String::from_utf8_lossy(&buffer[range.clone()]).to_ascii_lowercase()),
+            _ => None,
+        };
+        let is = |index: usize, wanted: &[&str]| word(index).is_some_and(|word| wanted.contains(&word.as_str()));
+        const KINDS: &[&str] = &["procedure", "function", "trigger", "package"];
+        match head.seen {
+            1 if !is(0, &["execute", "create", "alter", "recreate"]) => self.decided = true,
+            2 if is(0, &["execute"]) => (self.decided, self.active) = (true, is(1, &["block"])),
+            2 if is(0, &["create", "alter", "recreate"]) && !is(1, &["or"]) => (self.decided, self.active) = (true, is(1, KINDS)),
+            2 if is(0, &["create", "alter", "recreate"]) => {}
+            // `CREATE OR ALTER ...`: the kind is the fourth word.
+            4 => (self.decided, self.active) = (true, is(0, &["create"]) && is(1, &["or"]) && is(2, &["alter"]) && is(3, KINDS)),
+            _ => {}
+        }
+        // Words that decide nothing yet (the `OR` of `CREATE OR`): wait.
+        if head.seen >= 4 {
+            self.decided = true;
+        }
+    }
+
+    /// One more token of a PSQL block.
+    fn read(&mut self, buffer: &[u8], token: &SqlToken) {
+        match token.kind {
+            SqlTokenKind::Open => self.parens += 1,
+            SqlTokenKind::Close => self.parens -= 1,
+            SqlTokenKind::Word => {
+                let word = buffer[token.range.clone()].to_ascii_lowercase();
+                match word.as_slice() {
+                    b"as" if self.parens == 0 && self.depth == 0 => self.seen_as = true,
+                    b"begin" if self.seen_as => {
+                        self.depth += 1;
+                        self.seen_begin = true;
+                    }
+                    b"case" if self.seen_begin => self.depth += 1,
+                    b"end" if self.seen_begin => self.depth = self.depth.saturating_sub(1),
+                    _ => {}
+                }
+            }
+            _ => {}
+        }
+    }
 }
 
 /// `CREATE [TEMP|TEMPORARY] TRIGGER`.
@@ -564,7 +664,11 @@ mod tests {
 
     /// Every piece of `text` read through a reader in chunks of `chunk` bytes: `(kind, text, line)`.
     fn pieces(text: &[u8], lex: SqlLexOptions, chunk: usize) -> Vec<(char, String, u64)> {
-        let mut reader = ScriptReader::with_limits(std::io::Cursor::new(text.to_vec()), lex, syntax_for(&lex), chunk, MAX_STATEMENT);
+        pieces_with(text, lex, syntax_for(&lex), chunk)
+    }
+
+    fn pieces_with(text: &[u8], lex: SqlLexOptions, syntax: Syntax, chunk: usize) -> Vec<(char, String, u64)> {
+        let mut reader = ScriptReader::with_limits(std::io::Cursor::new(text.to_vec()), lex, syntax, chunk, MAX_STATEMENT);
         let mut found = Vec::new();
         while let Some(item) = reader.next().unwrap() {
             let kind = match item.piece {
@@ -640,6 +744,59 @@ mod tests {
         // The lines are the file's own: the procedure starts on line 2, `select 4` on line 11.
         let found = pieces(script.as_bytes(), MY(), 7);
         assert_eq!(found.iter().map(|(_, _, line)| *line).collect::<Vec<_>>(), [2, 9, 11, 11, 13]);
+    }
+
+    #[test]
+    fn a_firebird_set_term_keeps_the_semicolons_of_a_procedure_and_a_chunk_edge_inside_it_changes_nothing() {
+        let script = "SET TERM ^ ;\r\nCREATE PROCEDURE p AS\r\nBEGIN\r\n  INSERT INTO t VALUES ('a;^b');\r\n  -- c ^ d\r\n  DELETE FROM t;\r\nEND^\r\nSET TERM ; ^\r\nSELECT 3;\r\nset term !! ;\nselect 4!! select 5; select 6 !!\nSET TERM ; !!\nselect 7";
+        let expected = [
+            "CREATE PROCEDURE p AS\r\nBEGIN\r\n  INSERT INTO t VALUES ('a;^b');\r\n  -- c ^ d\r\n  DELETE FROM t;\r\nEND",
+            "SELECT 3",
+            "select 4",
+            "select 5; select 6",
+            "select 7",
+        ];
+        for chunk in (1..=40).chain([1000]) {
+            let found = pieces_with(script.as_bytes(), SqlLexOptions::firebird(), Syntax::default(), chunk);
+            assert_eq!(texts(&found), expected, "chunks of {chunk}");
+        }
+        // Another dialect sends a `SET TERM` to the server like any other statement.
+        let found = pieces_with(b"SET TERM ^ ;\nselect 1^", SqlLexOptions::oracle(), Syntax::default(), 5);
+        assert_eq!(texts(&found), ["SET TERM ^", "select 1^"]);
+    }
+
+    #[test]
+    fn a_firebird_psql_block_is_one_statement_with_the_semicolons_of_its_body() {
+        let script = "SELECT 1;\n\
+             EXECUTE BLOCK (X INTEGER = 1) AS\nDECLARE I INTEGER = 1;\nBEGIN\n  WHILE (I <= 3) DO\n  BEGIN\n    INSERT INTO t VALUES (:I);\n    I = CASE WHEN I = 2 THEN 3 ELSE I + 1 END;\n  END\nEND;\n\
+             CREATE OR ALTER PROCEDURE p (A INTEGER) RETURNS (B INTEGER) AS\nBEGIN\n  B = A;\n  SUSPEND;\nEND;\n\
+             CREATE PACKAGE pkg AS\nBEGIN\n  FUNCTION f (X INTEGER) RETURNS INTEGER;\nEND;\n\
+             CREATE TRIGGER tr FOR t BEFORE INSERT AS BEGIN NEW.A = 1; END;\n\
+             EXECUTE PROCEDURE q (1);\n\
+             CREATE PROCEDURE e EXTERNAL NAME 'lib!e' ENGINE UDR;\n\
+             SET TRANSACTION READ ONLY;\n\
+             SELECT 2";
+        let expected = [
+            "SELECT 1",
+            "EXECUTE BLOCK (X INTEGER = 1) AS\nDECLARE I INTEGER = 1;\nBEGIN\n  WHILE (I <= 3) DO\n  BEGIN\n    INSERT INTO t VALUES (:I);\n    I = CASE WHEN I = 2 THEN 3 ELSE I + 1 END;\n  END\nEND",
+            "CREATE OR ALTER PROCEDURE p (A INTEGER) RETURNS (B INTEGER) AS\nBEGIN\n  B = A;\n  SUSPEND;\nEND",
+            "CREATE PACKAGE pkg AS\nBEGIN\n  FUNCTION f (X INTEGER) RETURNS INTEGER;\nEND",
+            "CREATE TRIGGER tr FOR t BEFORE INSERT AS BEGIN NEW.A = 1; END",
+            "EXECUTE PROCEDURE q (1)",
+            "CREATE PROCEDURE e EXTERNAL NAME 'lib!e' ENGINE UDR",
+            "SET TRANSACTION READ ONLY",
+            "SELECT 2",
+        ];
+        for chunk in (1..=40).chain([1000]) {
+            let found = pieces_with(script.as_bytes(), SqlLexOptions::firebird(), Syntax::default(), chunk);
+            assert_eq!(texts(&found), expected, "chunks of {chunk}");
+        }
+        // Another dialect reads the same text at every `;`.
+        let found = pieces_with(b"EXECUTE BLOCK AS BEGIN a; b; END", SqlLexOptions::oracle(), Syntax::default(), 7);
+        assert_eq!(texts(&found), ["EXECUTE BLOCK AS BEGIN a", "b", "END"]);
+        // A block at the end of the text without its `END` is what is left.
+        let found = pieces_with(b"EXECUTE BLOCK AS BEGIN a; b;", SqlLexOptions::firebird(), Syntax::default(), 7);
+        assert_eq!(texts(&found), ["EXECUTE BLOCK AS BEGIN a; b;"]);
     }
 
     #[test]
