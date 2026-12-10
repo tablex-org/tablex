@@ -716,20 +716,12 @@ grid:
     en: Execute query
     vi: Thực thi truy vấn
     zh-CN: 执行查询
-  unpin_column:
-    en: Unpin column
-    vi: Bỏ ghim cột
-    zh-CN: 取消固定列
-  pin_column:
-    en: Pin column
-    vi: Ghim cột
-    zh-CN: 固定列
   freeze_first_column:
-    en: Freeze first column
+    en: Freeze First Column
     vi: Cố định cột đầu
     zh-CN: 冻结第一列
   unpin_all_columns:
-    en: Unpin all columns
+    en: Unpin All Columns
     vi: Bỏ ghim tất cả cột
     zh-CN: 取消固定所有列
   sort_database_ascending:
@@ -1056,3 +1048,99 @@ grid:
     en: 'Use "%{name}"'
     vi: 'Dùng "%{name}"'
     zh-CN: '使用 "%{name}"'
+  copy_column_metadata:
+    en: Copy Column Metadata
+    vi: Sao chép siêu dữ liệu cột
+    zh-CN: 复制列元数据
+  copy_column_metadata_count:
+    en: "Copy Column Metadata (%{count})"
+    vi: "Sao chép siêu dữ liệu cột (%{count})"
+    zh-CN: "复制列元数据（%{count}）"
+  copy_column_names_count:
+    en: "Copy Column Names (%{count})"
+    vi: "Sao chép tên cột (%{count})"
+    zh-CN: "复制列名（%{count}）"
+  highlight:
+    en: Highlight
+    vi: Tô màu
+    zh-CN: 高亮
+  highlight_none:
+    en: None
+    vi: Không
+    zh-CN: 无
+  highlight_blue:
+    en: Blue
+    vi: Xanh dương
+    zh-CN: 蓝色
+  highlight_green:
+    en: Green
+    vi: Xanh lá
+    zh-CN: 绿色
+  highlight_yellow:
+    en: Yellow
+    vi: Vàng
+    zh-CN: 黄色
+  highlight_red:
+    en: Red
+    vi: Đỏ
+    zh-CN: 红色
+  highlight_purple:
+    en: Purple
+    vi: Tím
+    zh-CN: 紫色
+  hide_column:
+    en: Hide This Column
+    vi: Ẩn cột này
+    zh-CN: 隐藏此列
+  hide_columns_count:
+    en: "Hide Selected Columns (%{count})"
+    vi: "Ẩn các cột đã chọn (%{count})"
+    zh-CN: "隐藏所选列（%{count}）"
+  hide_identical_columns:
+    en: "Hide Columns with Identical Values (%{count})"
+    vi: "Ẩn các cột có giá trị giống nhau (%{count})"
+    zh-CN: "隐藏值相同的列（%{count}）"
+  identical_based_on_loaded:
+    en: Based on the loaded rows
+    vi: Dựa trên các dòng đã tải
+    zh-CN: 基于已加载的行
+  hide_unavailable:
+    en: Columns can be hidden in table data and MongoDB results only
+    vi: Chỉ ẩn được cột ở dữ liệu bảng và kết quả MongoDB
+    zh-CN: 仅表数据和 MongoDB 结果可以隐藏列
+  freeze_current_column:
+    en: Freeze Current Column
+    vi: Cố định cột hiện tại
+    zh-CN: 冻结当前列
+  freeze_selected_columns:
+    en: "Freeze Selected Columns (%{count})"
+    vi: "Cố định các cột đã chọn (%{count})"
+    zh-CN: "冻结所选列（%{count}）"
+  freeze_to_column:
+    en: Freeze to This Column
+    vi: Cố định đến cột này
+    zh-CN: 冻结到此列
+  freeze_unavailable:
+    en: MongoDB and Redis results cannot freeze columns
+    vi: Kết quả MongoDB và Redis không cố định được cột
+    zh-CN: MongoDB 和 Redis 结果无法冻结列
+  edit_unavailable_redis:
+    en: Redis elements are edited one at a time
+    vi: Phần tử Redis được sửa từng cái một
+    zh-CN: Redis 元素只能逐个编辑
+  edit_unavailable_read_only:
+    en: This result is read-only
+    vi: Kết quả này chỉ để đọc
+    zh-CN: 此结果为只读
+  screenshot_selected_columns:
+    en: Screenshot Selected Columns
+    vi: Chụp ảnh các cột đã chọn
+    zh-CN: 截取所选列
+  selected_columns:
+    en: Selected columns
+    vi: Các cột đã chọn
+    zh-CN: 所选列
+  keep_one_column:
+    en: At least one column stays visible
+    vi: Luôn giữ lại ít nhất một cột
+    zh-CN: 至少保留một列可见

@@ -177,6 +177,18 @@ impl AppRoot {
         self.notify_tab(tab_id, cx);
     }
 
+    /// Hides the columns called `names` of the document grid (the header menu); one always stays.
+    pub(in crate::app) fn hide_mongo_columns(&mut self, tab_id: u64, names: &[String], cx: &mut Context<Self>) {
+        if let Some(runtime) = self.workspace.runtime_mut(tab_id) {
+            for name in names {
+                runtime.mongo.set_visible_column(name, false);
+            }
+            rebuild_mongo_pending_overlay(runtime);
+        }
+        self.reset_tab_view(tab_id);
+        self.notify_tab(tab_id, cx);
+    }
+
     pub(in crate::app) fn show_all_mongo_columns(&mut self, tab_id: u64, cx: &mut Context<Self>) {
         if let Some(runtime) = self.workspace.runtime_mut(tab_id) {
             let result_columns = (0..runtime.grid.column_count())

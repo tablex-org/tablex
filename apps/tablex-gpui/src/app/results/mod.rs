@@ -5,6 +5,7 @@ pub(super) mod context_menu;
 pub(super) mod apply_in_place;
 pub(super) mod binary_view;
 pub(super) mod chart;
+pub(super) mod column_menu;
 pub(super) mod column_pick;
 pub(super) mod column_picker;
 pub(super) mod column_select;
@@ -163,6 +164,8 @@ pub(super) struct GridUiState {
     pub(super) context_header: Option<usize>,
     /// Display column whose header sort menu is open (its button stays shown).
     pub(super) sort_menu: Option<usize>,
+    /// The columns highlighted from the header menu, by name: their cells are tinted. Per tab, kept for the session.
+    pub(super) column_tints: std::collections::HashMap<String, column_menu::ColumnTint>,
     /// Footer SUM/AVG cache, recomputed only when its key changes.
     pub(super) selection_stats: Option<(footer::SelectionStatsKey, crate::selection_stats::SelectionStats)>,
     /// Resolved header type labels for the tab's result (see `column_type`).
@@ -190,6 +193,7 @@ impl Default for GridUiState {
             context_cell: None,
             context_header: None,
             sort_menu: None,
+            column_tints: std::collections::HashMap::new(),
             selection_stats: None,
             column_types: None,
             zone_marks: None,
@@ -488,6 +492,19 @@ impl TabView {
             self.grid_horizontal_scroll
                 .set_offset(gpui::point(px(-target_left), offset.y));
         }
+    }
+
+    /// The first and last of the `rows` rows the list shows now (a row cut at an edge counts); `None` for no rows.
+    pub(super) fn visible_rows(&self, rows: usize) -> Option<(usize, usize)> {
+        let last_row = rows.checked_sub(1)?;
+        let (bounds, offset) = {
+            let state = self.grid_scroll.0.borrow();
+            (state.base_handle.bounds(), state.base_handle.offset())
+        };
+        let top = (-f32::from(offset.y)).max(0.0);
+        let first = ((top / theme::ROW_HEIGHT) as usize).min(last_row);
+        let end = ((top + f32::from(bounds.size.height)) / theme::ROW_HEIGHT).ceil() as usize;
+        Some((first, end.saturating_sub(1).clamp(first, last_row)))
     }
 
     /// Rows a PageUp / PageDown moves: the visible rows but one, so the last

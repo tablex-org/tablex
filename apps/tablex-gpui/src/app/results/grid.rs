@@ -24,102 +24,6 @@ pub(super) fn pending_cell_preview(text: &Arc<str>) -> gpui::SharedString {
 /// columns) may take; wider ones scroll like the other columns.
 const STICKY_MAX_SHARE: f32 = 0.6;
 
-/// What the header cells' right-click menu needs to offer Pin / Unpin.
-#[derive(Clone)]
-struct HeaderPinMenu {
-    /// Pinning applies to this result.
-    available: bool,
-    /// Staged edits forbid changing the pinned set now.
-    locked: bool,
-    /// Number of pinned (leading) columns.
-    pinned: usize,
-    /// The result's first column is pinned ("Freeze first column" is on).
-    first_frozen: bool,
-    root: gpui::WeakEntity<AppRoot>,
-}
-
-impl HeaderPinMenu {
-    /// Pin / Unpin this column, "Freeze first column", and Unpin all.
-    fn build(
-        &self,
-        menu: gpui_component::menu::PopupMenu,
-        tab_id: u64,
-        column: usize,
-        profile: bool,
-        time: Option<super::super::column_time::TimeMenu>,
-    ) -> gpui_component::menu::PopupMenu {
-        // "Show as Date-Time…" / "Time Zone…": how this column's values read (display only).
-        let with_time = |menu: gpui_component::menu::PopupMenu| {
-            let Some(kind) = time else {
-                return menu;
-            };
-            let root = self.root.clone();
-            menu.item(
-                PopupMenuItem::element(move |_, _| {
-                    div().debug_selector(|| "header-menu-time-format".into()).child(match kind {
-                        super::super::column_time::TimeMenu::Integer => t!("time_zone.menu_show_as_date_time"),
-                        super::super::column_time::TimeMenu::DateTime => t!("time_zone.menu_time_zone"),
-                    })
-                })
-                .icon(cell_menu_icon("icons/calendar-clock.svg"))
-                .on_click(move |_, window, app| {
-                    let _ = root.update(app, |this, cx| this.open_column_time_dialog(tab_id, column, window, cx));
-                }),
-            )
-        };
-        // Column Profile: the column's numbers, in a tab of their own (the tab shows a table's data, so it has a table to read).
-        let with_profile = |menu: gpui_component::menu::PopupMenu| {
-            let menu = with_time(menu);
-            if !profile {
-                return menu;
-            }
-            let root = self.root.clone();
-            menu.item(
-                PopupMenuItem::element(|_, _| {
-                    div().debug_selector(|| "header-menu-profile".into()).child(t!("profile.menu_column"))
-                })
-                .icon(cell_menu_icon("icons/chart-column-big.svg"))
-                .on_click(move |_, _, app| {
-                    let _ = root.update(app, |this, cx| this.profile_column_of_tab(tab_id, column, cx));
-                }),
-            )
-        };
-        if !self.available {
-            return with_profile(menu);
-        }
-        let is_pinned = column < self.pinned;
-        let item = |label: std::borrow::Cow<'static, str>, checked: bool, action: fn(&mut AppRoot, u64, usize, &mut Context<AppRoot>)| {
-            let root = self.root.clone();
-            PopupMenuItem::new(label)
-                .icon(cell_menu_icon("icons/pin.svg"))
-                .checked(checked)
-                .disabled(self.locked)
-                .on_click(move |_, _, app| {
-                    let _ = root.update(app, |this, cx| action(this, tab_id, column, cx));
-                })
-        };
-        let mut menu = menu.item(if is_pinned {
-            item(t!("grid.unpin_column"), false, AppRoot::unpin_column)
-        } else {
-            item(t!("grid.pin_column"), false, AppRoot::pin_column)
-        });
-        menu = menu.item(item(
-            t!("grid.freeze_first_column"),
-            self.first_frozen,
-            |this, tab_id, _, cx| this.toggle_freeze_first_column(tab_id, cx),
-        ));
-        if self.pinned > 0 {
-            menu = menu.item(item(t!("grid.unpin_all_columns"), false, |this, tab_id, _, cx| {
-                this.unpin_all_columns(tab_id, cx)
-            }));
-        }
-        if self.locked {
-            menu = menu.item(PopupMenuItem::new(super::pinning::PIN_LOCKED_HINT).disabled(true));
-        }
-        with_profile(menu)
-    }
-}
-
 /// The text of body cell (`row`, `column`); of a column that can slide under the sticky block it is
 /// shifted at prepaint to the block's visible edge.
 fn cell_text(
@@ -141,6 +45,52 @@ fn cell_text(
     #[cfg(not(test))]
     let _ = (row, column);
     under_sticky(scroll, shift, text)
+}
+
+/// The Generate Value submenu of the cell menu and of the header menu: the values staged over the selected cells.
+pub(in crate::app) fn generate_value_submenu(
+    root: gpui::WeakEntity<AppRoot>,
+    tab_id: u64,
+) -> impl Fn(gpui_component::menu::PopupMenu, &mut Window, &mut Context<gpui_component::menu::PopupMenu>) -> gpui_component::menu::PopupMenu + 'static {
+    move |submenu, _, _| {
+        let generate_root = root.clone();
+        let submenu = [
+            ("Empty String", crate::app::results::context_menu::GenerateKind::EmptyString, "icons/type.svg"),
+            ("NULL", crate::app::results::context_menu::GenerateKind::Null, "icons/circle-x.svg"),
+            ("Current DateTime", crate::app::results::context_menu::GenerateKind::CurrentDateTime, "icons/calendar-clock.svg"),
+            ("Current Date", crate::app::results::context_menu::GenerateKind::CurrentDate, "icons/calendar-days.svg"),
+            ("UUID", crate::app::results::context_menu::GenerateKind::Uuid, "icons/key-round.svg"),
+        ].into_iter().fold(submenu, |submenu, (label, kind, icon)| {
+            let root = generate_root.clone();
+            submenu.item(PopupMenuItem::new(label).icon(cell_menu_icon(icon)).on_click(move |_, _, app| {
+                let _ = root.update(app, |this, cx| {
+                    if let Err(error) = this.generate_context_selection(tab_id, kind, cx) {
+                        this.view_mut(tab_id).detail_ui.error = Some(error); this.notify_tab(tab_id, cx);
+                    }
+                });
+            }))
+        });
+        submenu
+            .item(PopupMenuItem::new(t!("grid.increment")).icon(cell_menu_icon("icons/hash.svg")).on_click({
+                let root = generate_root.clone();
+                move |_, window, app| {
+                    let _ = root.update(app, |this, cx| this.open_context_increment_dialog(tab_id, window, cx));
+                }
+            }))
+            .separator()
+            .item(
+                PopupMenuItem::new(t!("grid.snowflake"))
+                    .icon(cell_menu_icon("icons/snowflake.svg"))
+                    .on_click({
+                        let root = generate_root.clone();
+                        move |_, window, app| {
+                            let _ = root.update(app, |this, cx| {
+                                this.open_context_snowflake_dialog(tab_id, window, cx)
+                            });
+                        }
+                    }),
+            )
+    }
 }
 
 /// The outline of picked columns, drawn over one cell: the sides that are an edge of the block.
@@ -502,6 +452,8 @@ impl AppRoot {
             .filter(|panel| panel.source != crate::app::ddl_compare::CompareSource::Documents)
             .map(|panel| panel.at.normalized())
             .filter(|range| range.start.row <= row && row <= range.end.row);
+        // Columns highlighted from the header menu (a name lookup per cell only when some are).
+        let tints = &view.grid_ui.column_tints;
         let pinned_segment = crate::grid::ColumnSegment {
             columns: 0..frozen,
             spacer: 0.0,
@@ -519,6 +471,7 @@ impl AppRoot {
                     continue;
                 };
                 let in_selection = selection.includes(CellPosition { row, column });
+                let tint = if tints.is_empty() { None } else { grid.column_name(source_column).and_then(|name| tints.get(name)) };
                 let position = CellPosition { row, column };
                 let find_match = !find_row.is_empty()
                     && find_row
@@ -655,6 +608,8 @@ impl AppRoot {
                         cell = cell.bg(theme::find_match());
                     } else if in_selection {
                         cell = cell.bg(theme::accent_surface());
+                    } else if let Some(tint) = tint {
+                        cell = cell.bg(tint.cell());
                     }
                     // A marked or compared cell shows its own outline instead of the selection's: the two would mix (the
                     // marked cell is the selected one right after Mark, the target right after a compare).
@@ -1282,47 +1237,7 @@ impl AppRoot {
                     t!("grid.generate_value"),
                     window,
                     cx,
-                    {
-                        let generate_root = generate_root.clone();
-                        move |submenu, _, _| {
-                            let submenu = [
-                                ("Empty String", crate::app::results::context_menu::GenerateKind::EmptyString, "icons/type.svg"),
-                                ("NULL", crate::app::results::context_menu::GenerateKind::Null, "icons/circle-x.svg"),
-                                ("Current DateTime", crate::app::results::context_menu::GenerateKind::CurrentDateTime, "icons/calendar-clock.svg"),
-                                ("Current Date", crate::app::results::context_menu::GenerateKind::CurrentDate, "icons/calendar-days.svg"),
-                                ("UUID", crate::app::results::context_menu::GenerateKind::Uuid, "icons/key-round.svg"),
-                            ].into_iter().fold(submenu, |submenu, (label, kind, icon)| {
-                                let root = generate_root.clone();
-                                submenu.item(PopupMenuItem::new(label).icon(cell_menu_icon(icon)).on_click(move |_, _, app| {
-                                    let _ = root.update(app, |this, cx| {
-                                        if let Err(error) = this.generate_context_selection(tab_id, kind, cx) {
-                                            this.view_mut(tab_id).detail_ui.error = Some(error); this.notify_tab(tab_id, cx);
-                                        }
-                                    });
-                                }))
-                            });
-                            submenu
-                                .item(PopupMenuItem::new(t!("grid.increment")).icon(cell_menu_icon("icons/hash.svg")).on_click({
-                                    let root = generate_root.clone();
-                                    move |_, window, app| {
-                                        let _ = root.update(app, |this, cx| this.open_context_increment_dialog(tab_id, window, cx));
-                                    }
-                                }))
-                                .separator()
-                                .item(
-                                    PopupMenuItem::new(t!("grid.snowflake"))
-                                        .icon(cell_menu_icon("icons/snowflake.svg"))
-                                        .on_click({
-                                            let root = generate_root.clone();
-                                            move |_, window, app| {
-                                                let _ = root.update(app, |this, cx| {
-                                                    this.open_context_snowflake_dialog(tab_id, window, cx)
-                                                });
-                                            }
-                                        }),
-                                )
-                        }
-                    },
+                    generate_value_submenu(generate_root.clone(), tab_id),
                 )
                 .menu_with_icon(
                     t!("grid.transpose_row"),
@@ -1714,18 +1629,14 @@ impl AppRoot {
         let zone_marks = view.grid_ui.zone_marks.clone();
         // The picked columns' spans, a few numbers (the header tints and outlines them).
         let picked_columns = view.grid_ui.selection.borrow().columns.clone();
+        let column_tints = &view.grid_ui.column_tints;
         let can_database_sort = can_stage_row || can_sql_sort;
         let pinned_segment = crate::grid::ColumnSegment {
             columns: 0..frozen,
             spacer: 0.0,
         };
-        let pin_menu = HeaderPinMenu {
-            available: self.pinning_available(tab_id),
-            locked: self.pinning_locked(tab_id),
-            pinned: view.grid_ui.pinned,
-            first_frozen: self.first_column_frozen(tab_id),
-            root: cx.entity().downgrade(),
-        };
+        let pinned_count = view.grid_ui.pinned;
+        let menu_root = cx.entity().downgrade();
         let gutter_header = div()
             .w(px(layout.gutter_width))
             .h_full()
@@ -1885,7 +1796,7 @@ impl AppRoot {
                                         .text_color(theme::text())
                                         .child(column_name.clone()),
                                 )
-                                .when(column < pin_menu.pinned, |this| {
+                                .when(column < pinned_count, |this| {
                                     this.child(
                                         Icon::empty()
                                             .path("icons/pin.svg")
@@ -1899,7 +1810,7 @@ impl AppRoot {
                                     tab_id,
                                     column,
                                     column_sort,
-                                    pin_menu.root.clone(),
+                                    menu_root.clone(),
                                     column_comments
                                         .get(column_name.as_str())
                                         .map(|comment| (column_name.clone().into(), (*comment).to_owned().into())),
@@ -1950,6 +1861,18 @@ impl AppRoot {
                                 }))
                         })
                         .child(resize_handle)
+                        .when_some(column_tints.get(column_name.as_str()), |this, tint| {
+                            this.child(
+                                div()
+                                    .debug_selector(move || format!("grid-header-tint-{column}"))
+                                    .absolute()
+                                    .left_0()
+                                    .right_0()
+                                    .bottom_0()
+                                    .h(px(2.0))
+                                    .bg(tint.strip()),
+                            )
+                        })
                         .when_some(picked_columns.as_ref().filter(|_| picked), |this, pick| {
                             let (left, right) = pick.edges(column);
                             this.child(
@@ -1977,37 +1900,24 @@ impl AppRoot {
         let header = header
             .on_mouse_down(
                 MouseButton::Right,
-                cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                cx.listener(move |this, event: &MouseDownEvent, window, cx| {
                     let source_columns = this.grid(tab_id).column_count();
                     let column = this.view(tab_id).header_column_at(event.position, source_columns);
                     this.view_mut(tab_id).grid_ui.context_header = column;
                     if let Some(column) = column {
+                        // The grid takes the keyboard, so the menu's Refresh (an action) reaches it.
+                        this.view_mut(tab_id).grid_focus(cx).focus(window, cx);
                         this.context_click_header_column(tab_id, column, cx);
                     }
                 }),
             )
             .context_menu({
-                let pin_menu = pin_menu.clone();
-                move |menu, _, cx| {
-                    let target = pin_menu
-                        .root
-                        .read_with(&*cx, |this, _| this.view(tab_id).grid_ui.context_header)
-                        .ok()
-                        .flatten();
+                let root = menu_root.clone();
+                move |menu, window, cx| {
                     // Read when the menu opens, not on every render.
-                    let profile = pin_menu
-                        .root
-                        .read_with(&*cx, |this, _| this.profile_target_of_tab(tab_id).is_some())
-                        .unwrap_or(false);
-                    match target {
-                        Some(column) => {
-                            let time = pin_menu
-                                .root
-                                .read_with(&*cx, |this, _| this.time_menu_of(tab_id, column))
-                                .ok()
-                                .flatten();
-                            pin_menu.build(menu, tab_id, column, profile, time)
-                        }
+                    let model = root.read_with(&*cx, |this, _| this.column_menu(tab_id, root.clone())).ok().flatten();
+                    match model {
+                        Some(model) => model.build(crate::ui::fit_menu_to_window(menu, window), window, cx),
                         None => menu,
                     }
                 }

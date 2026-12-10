@@ -1124,6 +1124,7 @@ mod tests {
     include!("tests/pinned_columns.rs");
     include!("tests/header_sort.rs");
     include!("tests/column_select.rs");
+    include!("tests/column_menu.rs");
     include!("tests/record_view.rs");
     include!("tests/chart.rs");
     include!("tests/map.rs");
@@ -1310,6 +1311,7 @@ mod tests {
         include!("tests/r8_capture.rs");
         include!("tests/mongo_document_edit_capture.rs");
         include!("tests/cell_detail_capture.rs");
+        include!("tests/column_menu_capture.rs");
         include!("tests/find_data_capture.rs");
         include!("tests/filter_inputs_capture.rs");
         include!("tests/query_history_capture.rs");

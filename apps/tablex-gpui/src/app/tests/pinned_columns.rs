@@ -2,24 +2,11 @@
 // row gutter) at the left edge while the grid scrolls horizontally, selection and keyboard across the
 // boundary, persistence per tab, and a script run's result tabs.
 
-/// Right-clicks header cell `column` and picks the `item`-th entry of its menu with the keyboard
-/// (0 = the first).
+/// Right-clicks header cell `column` and clicks the `item`-th of the freeze entries of its menu (0 = Freeze Current
+/// Column / Unpin Column, 1 = Freeze First Column, 2 = Unpin All Columns).
 fn pick_header_menu_item(visual: &mut gpui::VisualTestContext, column: usize, item: usize) {
-    let selector: &'static str = Box::leak(format!("grid-header-cell-{column}").into_boxed_str());
-    let header = visual.debug_bounds(selector).unwrap_or_else(|| panic!("{selector} is painted"));
-    visual.simulate_event(gpui::MouseDownEvent {
-        button: MouseButton::Right,
-        position: header.center(),
-        modifiers: Default::default(),
-        click_count: 1,
-        first_mouse: false,
-    });
-    settle(visual);
-    for _ in 0..=item {
-        visual.simulate_keystrokes("down");
-    }
-    visual.simulate_keystrokes("enter");
-    settle(visual);
+    open_header_menu(visual, column);
+    click_menu_entry(visual, ["header-menu-pin", "header-menu-freeze-first", "header-menu-unpin-all"][item]);
 }
 
 /// A pin as the tests write it: `name` for the first column of that name, `name#n` for the n-th.

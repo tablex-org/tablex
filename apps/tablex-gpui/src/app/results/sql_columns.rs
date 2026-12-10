@@ -24,7 +24,7 @@ impl AppRoot {
             .collect()
     }
 
-    fn sql_columns_locked(&self, tab_id: u64) -> bool {
+    pub(in crate::app) fn sql_columns_locked(&self, tab_id: u64) -> bool {
         self.workspace.tab_has_staged_changes(tab_id)
     }
 
@@ -75,6 +75,25 @@ impl AppRoot {
             hidden.remove(position);
         } else {
             hidden.push(name);
+        }
+        self.set_sql_hidden_columns(tab_id, hidden, cx);
+    }
+
+    /// Hides the result columns called `names` (the header menu); one column always stays, and nothing is hidden while
+    /// changes are staged.
+    pub(in crate::app) fn hide_sql_columns(&mut self, tab_id: u64, names: Vec<String>, cx: &mut Context<Self>) {
+        if self.sql_columns_locked(tab_id) {
+            return;
+        }
+        let mut hidden = self
+            .workspace
+            .tab(tab_id)
+            .map(|tab| tab.table_hidden_columns.clone())
+            .unwrap_or_default();
+        for name in names {
+            if !hidden.contains(&name) {
+                hidden.push(name);
+            }
         }
         self.set_sql_hidden_columns(tab_id, hidden, cx);
     }

@@ -49,6 +49,36 @@ impl AppRoot {
         }
     }
 
+    /// Freeze Selected Columns: pins the columns shown at `display_columns` after the ones already pinned, in
+    /// display order.
+    pub(in crate::app) fn pin_columns(&mut self, tab_id: u64, display_columns: &[usize], cx: &mut Context<Self>) {
+        if self.pinning_locked(tab_id) || !self.pinning_available(tab_id) {
+            return;
+        }
+        let mut pins = self.pinned_columns(tab_id).to_vec();
+        let before = pins.len();
+        for pin in display_columns.iter().filter_map(|column| self.pin_at(tab_id, *column)) {
+            if !pins.contains(&pin) {
+                pins.push(pin);
+            }
+        }
+        if pins.len() != before {
+            self.set_pinned(tab_id, pins, cx);
+        }
+    }
+
+    /// Freeze to This Column: pins every column from the first shown one to the one shown at `display_column`, and
+    /// leaves the ones after it loose.
+    pub(in crate::app) fn freeze_to_column(&mut self, tab_id: u64, display_column: usize, cx: &mut Context<Self>) {
+        if self.pinning_locked(tab_id) || !self.pinning_available(tab_id) {
+            return;
+        }
+        let pins: Vec<PinnedColumn> = (0..=display_column).filter_map(|column| self.pin_at(tab_id, column)).collect();
+        if pins != self.pinned_columns(tab_id) {
+            self.set_pinned(tab_id, pins, cx);
+        }
+    }
+
     /// Unpins the column shown at `display_column`; it returns to its place
     /// among the unpinned columns.
     pub(in crate::app) fn unpin_column(&mut self, tab_id: u64, display_column: usize, cx: &mut Context<Self>) {

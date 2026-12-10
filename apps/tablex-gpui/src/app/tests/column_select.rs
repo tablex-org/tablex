@@ -290,33 +290,54 @@ fn a_right_click_on_a_header_picks_its_column_unless_it_is_picked_already(cx: &m
     app.read_with(visual, |this, _| assert_eq!(this.av().grid_ui.context_header, Some(3)));
 }
 
-#[gpui::test]
-#[ignore = "on-demand measurement; run with --release --ignored --nocapture"]
-fn picking_a_column_of_a_million_rows_costs_the_same_as_of_ten(cx: &mut TestAppContext) {
+/// Measures a header click on a column of `rows` rows: the click, the frame after it, the model alone, and the header menu's
+/// scan for identical values.
+fn measure_pick(cx: &mut TestAppContext, rows: usize) {
     use std::time::Instant;
-    let (app, visual, tab_id) = column_pick_app(cx, 1_000_000);
-    let secondary = secondary_modifiers(visual);
-    // The click itself (selection model + the panels that follow it).
+    let (app, visual, tab_id) = column_pick_app(cx, rows);
     let started = Instant::now();
     let at = header_center(visual, 1);
     visual.simulate_click(at, Default::default());
     let click = started.elapsed();
-    // The frame that draws it (the rows on screen only).
     let started = Instant::now();
     settle(visual);
     let frame = started.elapsed();
-    // Shift, Cmd and the model alone.
     let started = Instant::now();
     app.update(visual, |this, _| {
         for _ in 0..1000 {
-            this.view(tab_id).grid_ui.selection.borrow_mut().pick_column(2, 1_000_000, crate::grid::ColumnPickMode::Replace);
+            this.view(tab_id).grid_ui.selection.borrow_mut().pick_column(2, rows, crate::grid::ColumnPickMode::Replace);
             let _ = this.selection_blocks(tab_id);
         }
     });
     let model = started.elapsed() / 1000;
-    eprintln!("PICK 1M rows: click {click:?}, frame {frame:?}, pick + blocks {model:?}");
-    assert_eq!(app.read_with(visual, |this, _| this.selection_blocks(tab_id)[0].end.row), 999_999);
-    let _ = secondary;
+    assert_eq!(app.read_with(visual, |this, _| this.selection_blocks(tab_id)[0].end.row), rows - 1);
+    app.update(visual, |this, _| {
+        let started = Instant::now();
+        let found = this.identical_value_columns(tab_id);
+        let differ = started.elapsed();
+        this.workspace.runtime_mut(tab_id).unwrap().grid = identical_values_grid(rows);
+        this.reset_tab_view(tab_id);
+        let started = Instant::now();
+        let found_identical = this.identical_value_columns(tab_id);
+        eprintln!(
+            "PICK {rows} rows: click {click:?}, frame {frame:?}, pick + blocks {model:?}; identical scan: {differ:?} on columns that differ ({} found), {:?} with 3 identical ({} found)",
+            found.len(),
+            started.elapsed(),
+            found_identical.len()
+        );
+    });
+}
+
+#[gpui::test]
+#[ignore = "on-demand measurement; run with --ignored --nocapture"]
+fn picking_a_column_of_forty_rows_measured(cx: &mut TestAppContext) {
+    measure_pick(cx, 40);
+}
+
+#[gpui::test]
+#[ignore = "on-demand measurement; run with --ignored --nocapture"]
+fn picking_a_column_of_a_million_rows_measured(cx: &mut TestAppContext) {
+    measure_pick(cx, 1_000_000);
 }
 
 /// What the pick costs does not depend on the rows: the same few allocations for ten rows and for a million.

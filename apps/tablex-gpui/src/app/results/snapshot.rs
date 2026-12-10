@@ -440,6 +440,34 @@ impl super::super::AppRoot {
             Ok(table) => table,
             Err(error) => return self.snapshot_failed(tab_id, error, cx),
         };
+        self.copy_snapshot_table(tab_id, table, cx);
+    }
+
+    /// "Screenshot Selected Columns" of the header menu: `columns` (display columns) over the rows the grid shows now, as
+    /// a PNG on the clipboard. The picture is made on the background executor.
+    pub(in crate::app) fn copy_columns_snapshot_image(&mut self, tab_id: u64, columns: &[usize], cx: &mut gpui::Context<Self>) {
+        let rows = self.grid(tab_id).row_count();
+        let table = self
+            .view(tab_id)
+            .visible_rows(rows)
+            .ok_or_else(|| "No rows to capture".to_string())
+            .and_then(|(first, last)| {
+                let blocks: Vec<crate::grid::CellRange> = super::column_menu::column_spans(columns)
+                    .into_iter()
+                    .map(|(start, end)| crate::grid::CellRange {
+                        start: crate::grid::CellPosition { row: first, column: start },
+                        end: crate::grid::CellPosition { row: last, column: end },
+                    })
+                    .collect();
+                self.prepare_blocks_snapshot(tab_id, &blocks)
+            });
+        match table {
+            Ok(table) => self.copy_snapshot_table(tab_id, table, cx),
+            Err(error) => self.snapshot_failed(tab_id, error, cx),
+        }
+    }
+
+    fn copy_snapshot_table(&mut self, tab_id: u64, table: SnapshotTable, cx: &mut gpui::Context<Self>) {
         cx.spawn(async move |this, cx| {
             match cx.background_executor().spawn(async move { table.render_png() }).await {
                 Ok(png) => {
