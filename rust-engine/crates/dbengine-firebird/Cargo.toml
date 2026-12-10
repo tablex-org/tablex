@@ -1,0 +1,31 @@
+[package]
+name = "dbengine-firebird"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+
+# The oldest tablex this driver works with (read by scripts/package-driver.sh into the catalog's
+# minAppVersion): the Firebird driver is new in 0.1.21.
+[package.metadata.tablex]
+min-app-version = "0.1.21"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+name = "dbengine_firebird"
+
+[dependencies]
+arrow-array = { version = "60", features = ["ffi"] }
+arrow-schema = "60"
+chrono = { version = "0.4", default-features = false }
+engine-driver-kit = { path = "../engine-driver-kit" }
+percent-encoding = "2"
+# Firebird's wire protocol in pure Rust (no fbclient), vendored with fixes: see vendor/rsfbclient/PATCHES.md.
+rsfbclient = { path = "../../vendor/rsfbclient" }
+rsfbclient-core = { path = "../../vendor/rsfbclient-core" }
+serde = "1.0"
+serde_json = "1.0"
+
+[dev-dependencies]
+engine-driver-api = { path = "../engine-driver-api" }
+engine-driver-conformance = { path = "../engine-driver-conformance" }
+engine-driver-host = { path = "../engine-driver-host" }
