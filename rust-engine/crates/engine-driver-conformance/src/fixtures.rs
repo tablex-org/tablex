@@ -1347,8 +1347,9 @@ impl SqlFixture for Db2Fixture {
 #[derive(Debug, Default, Clone, Copy)]
 pub struct FirebirdFixture;
 
-/// The table whose presence says that the database is a scratch of the fixture.
-const MARKER: &str = "CF_SCRATCH_MARKER";
+/// The table whose presence says that the database is a scratch of the fixture. Its name has no `_`: the
+/// navigator scenario filters by a literal `_` and expects no table to match.
+const MARKER: &str = "CFSCRATCHMARKER";
 
 impl SqlFixture for FirebirdFixture {
     fn label(&self) -> &str {
