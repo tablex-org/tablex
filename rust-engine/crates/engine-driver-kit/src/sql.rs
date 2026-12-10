@@ -147,6 +147,14 @@ impl SqlLexOptions {
         Self::oracle()
     }
 
+    /// Firebird (3 and later): `'…'` strings (`''` escapes; the `q'[…]'` alternative literal is not
+    /// read, as with Oracle), `"…"` identifiers, `--` and `/* */` comments (not nested); the same
+    /// reading as Oracle's and Db2's. `;` ends a statement unless the script changed the terminator
+    /// (`SET TERM`) or the statement is a `BEGIN … END` block: both are the driver's to read.
+    pub const fn firebird() -> Self {
+        Self::oracle()
+    }
+
     /// DuckDB (its PEG parser's tokenizer, `src/parser/peg/tokenizer`): PostgreSQL's strings,
     /// dollar quotes and nested block comments, plus `` `…` `` identifiers (`` ` `` ends a word
     /// and opens a name wherever a token starts) and the word and number rules of
@@ -3489,5 +3497,19 @@ mod tests {
         let c = classify("SELECT 'it''s;' FROM t /* a /* b */; DELETE FROM t WHERE a = 1", &db2);
         assert_eq!(c.statements.len(), 2);
         assert!(c.danger.is_none());
+    }
+
+    #[test]
+    fn the_firebird_preset_reads_quotes_and_comments_like_standard_sql() {
+        let firebird = SqlLexOptions::firebird();
+        assert_eq!(firebird, SqlLexOptions::oracle());
+        assert!(firebird.double_quote_is_identifier && !firebird.backslash_escapes && !firebird.dollar_quotes);
+        // `''` stays inside the string, a quoted name may hold a `;`, a block comment does not nest.
+        let c = classify("SELECT 'it''s;', \"a;b\" FROM t /* a /* b */; DELETE FROM t WHERE a = 1", &firebird);
+        assert_eq!(c.statements.len(), 2);
+        assert!(c.danger.is_none());
+        // `EXECUTE BLOCK` and `EXECUTE PROCEDURE` are not a pure read.
+        assert!(!classify("EXECUTE BLOCK RETURNS (a INT) AS BEGIN a = 1; SUSPEND; END", &firebird).pageable);
+        assert!(classify("DELETE FROM t", &firebird).danger.is_some());
     }
 }
