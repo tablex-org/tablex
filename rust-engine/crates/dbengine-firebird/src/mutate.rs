@@ -54,7 +54,6 @@ use rsfbclient::{Execute, FbError, Row, SimpleConnection};
 use serde_json::{Map, Value as Json};
 use std::fmt::Write;
 
-const SAVEPOINT: &str = "tablex_mutation";
 /// The name of the pseudo column that is a row's place in the database.
 const DB_KEY: &str = "RDB$DB_KEY";
 
@@ -241,6 +240,18 @@ fn to_param(value: &Json, name: &str, column: Option<&ColumnInfo>) -> Result<Par
             format!("column `{name}` ({}) cannot be written through text", column.map_or("", |c| c.data_type.as_str())),
         ));
     }
+    // A `CHARACTER SET NONE` column holds bytes in no charset: they are shown as far as they are text
+    // (anything else as U+FFFD), so a value that holds U+FFFD is a value whose original bytes were not
+    // shown, and writing it would replace them with the three bytes of U+FFFD.
+    if let (Json::String(text), Some(column)) = (value, column) {
+        if text.contains('\u{FFFD}') && column.ddl_type.to_ascii_uppercase().ends_with("CHARACTER SET NONE") {
+            return Err(invalid_value(
+                name,
+                "the value holds U+FFFD, which stands for bytes of the stored text that are not shown (the column is CHARACTER SET NONE); \
+                 writing it would replace those bytes. Change the column with a statement that does not go through the shown text",
+            ));
+        }
+    }
     // Written through `CAST` to what the column is, a domain by its name.
     let data_type = column.map_or(String::new(), |column| column.data_type.clone());
     match (kind_of(column), value) {
@@ -296,19 +307,30 @@ pub(crate) struct Statement {
     pub returning: Vec<String>,
 }
 
-/// The table's column called `name`: exactly, else the only one called so in upper case. `None`
-/// when the table's columns are unknown (empty), an error when it has no such column.
+/// The table's column called `name`: exactly, else the one called so in upper case, else the only
+/// one that differs in case alone (`qty` for `QTY`). `None` when the table's columns are unknown
+/// (empty); an error when it has no such column, or when several differ from `name` in case alone
+/// (`"Qty"` and `"qTy"` are two columns: which one is meant is not for the driver to guess).
 fn find<'a>(columns: &'a [ColumnInfo], name: &str) -> Result<Option<&'a ColumnInfo>, BackendError> {
     if columns.is_empty() {
         return Ok(None);
     }
-    columns
+    if let Some(column) = columns
         .iter()
         .find(|column| column.name == name)
         .or_else(|| columns.iter().find(|column| column.name == name.to_uppercase()))
-        .or_else(|| columns.iter().find(|column| column.name.eq_ignore_ascii_case(name)))
-        .map(Some)
-        .ok_or_else(|| bad_request(format!("the table has no column `{name}`")))
+    {
+        return Ok(Some(column));
+    }
+    let mut alike = columns.iter().filter(|column| column.name.eq_ignore_ascii_case(name));
+    match (alike.next(), alike.next()) {
+        (Some(column), None) => Ok(Some(column)),
+        (None, _) => Err(bad_request(format!("the table has no column `{name}`"))),
+        (Some(first), Some(second)) => Err(bad_request(format!(
+            "`{name}` is ambiguous: the table has the columns `{}` and `{}`; write the name exactly",
+            first.name, second.name
+        ))),
+    }
 }
 
 fn column_name(column: Option<&ColumnInfo>, name: &str) -> String {
@@ -458,6 +480,12 @@ fn refusal(op: SqlRowOp, affected: u64) -> Option<(&'static str, &'static str)> 
     }
 }
 
+/// The name of the savepoint a mutation sets in the user's transaction. It has a number of its own, so
+/// that it never takes the place of a savepoint the user set (a `SAVEPOINT` of the same name moves it).
+fn savepoint_name(id: u64) -> String {
+    format!("tablex_mutation_{id}")
+}
+
 /// Where the mutation's transaction stands, kept outside the failing call so it can still be
 /// undone.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -465,8 +493,8 @@ enum Tx {
     None,
     /// The mutation opened a transaction.
     Own,
-    /// The user's transaction is open; a savepoint was set.
-    Joined,
+    /// The user's transaction is open; a savepoint (its number: `savepoint_name`) was set.
+    Joined(u64),
 }
 
 enum RunError {
@@ -618,7 +646,7 @@ fn undo(conn: &mut SimpleConnection, tx: Tx) -> bool {
     match tx {
         Tx::None => true,
         Tx::Own => conn.rollback().is_ok(),
-        Tx::Joined => conn.execute(&format!("ROLLBACK TO SAVEPOINT {SAVEPOINT}"), ()).is_ok(),
+        Tx::Joined(id) => conn.execute(&format!("ROLLBACK TO SAVEPOINT {}", savepoint_name(id)), ()).is_ok(),
     }
 }
 
@@ -636,8 +664,9 @@ fn run(
 ) -> Result<u64, RunError> {
     // The catalog is read in the transaction the change runs in, so it is the user's when one is open.
     let started = if in_user_txn {
-        conn.execute(&format!("SAVEPOINT {SAVEPOINT}"), ())?;
-        Tx::Joined
+        let id = crate::conn::next_savepoint();
+        conn.execute(&format!("SAVEPOINT {}", savepoint_name(id)), ())?;
+        Tx::Joined(id)
     } else {
         conn.begin_transaction_config(crate::conn::read_write())?;
         Tx::Own
@@ -691,9 +720,10 @@ fn run(
             *tx = Tx::None;
         }
         // The user's transaction goes on; the savepoint's job is done.
-        _ => {
-            let _ = conn.execute(&format!("RELEASE SAVEPOINT {SAVEPOINT}"), ());
+        Tx::Joined(id) => {
+            let _ = conn.execute(&format!("RELEASE SAVEPOINT {}", savepoint_name(id)), ());
         }
+        Tx::None => {}
     }
     Ok(affected_total)
 }
@@ -719,6 +749,34 @@ mod tests {
             comment: None,
             array: false,
         }
+    }
+
+    #[test]
+    fn a_value_holding_the_replacement_character_is_refused_for_a_column_without_charset() {
+        let mut none = column("NOTE", "VARCHAR(30)");
+        none.ddl_type = "VARCHAR(30) CHARACTER SET NONE".into();
+        let error = to_param(&json!("caf\u{FFFD}"), "NOTE", Some(&none)).unwrap_err();
+        assert!(error.message.contains("U+FFFD") && error.message.contains("not shown"), "{}", error.message);
+        assert_eq!(error.code.as_deref(), Some(codes::MUTATION_INVALID_VALUE));
+        // Text is fine, and so is the same character in a column that has a charset.
+        assert!(to_param(&json!("caf\u{e9}"), "NOTE", Some(&none)).is_ok());
+        let mut utf8 = column("NOTE", "VARCHAR(30)");
+        utf8.ddl_type = "VARCHAR(30) CHARACTER SET UTF8".into();
+        assert!(to_param(&json!("caf\u{FFFD}"), "NOTE", Some(&utf8)).is_ok());
+    }
+
+    #[test]
+    fn a_name_that_differs_in_case_from_two_columns_is_ambiguous_and_one_that_differs_from_one_is_found() {
+        let columns = [column("Qty", "INTEGER"), column("qTy", "INTEGER"), column("PRICE", "INTEGER")];
+        // Exact, and exact in upper case, win whatever else is there.
+        assert_eq!(find(&columns, "qTy").unwrap().unwrap().name, "qTy");
+        assert_eq!(find(&columns, "price").unwrap().unwrap().name, "PRICE");
+        // Two columns that differ from the name in case alone: not for the driver to pick.
+        let error = find(&columns, "QTy").unwrap_err();
+        assert!(error.message.contains("ambiguous") && error.message.contains("`Qty`") && error.message.contains("`qTy`"), "{}", error.message);
+        assert!(find(&columns, "nothing").is_err());
+        // One column that differs in case alone is the one meant.
+        assert_eq!(find(&[column("Qty", "INTEGER")], "qTY").unwrap().unwrap().name, "Qty");
     }
 
     fn change(value: serde_json::Value) -> SqlRowChange {
