@@ -248,6 +248,10 @@ pub struct StmtHandleData {
     /// case) fetch decodes rows straight into `Vec<Column>`, skipping the second
     /// buffer and the per-column move loop.
     has_blob: bool,
+    /// How many rows' blobs the next read of blobs may cover: 1 at first, doubling up to the window
+    /// of a pipelined read, so that a caller that wants a row or two (the look-ahead row of a page)
+    /// does not pay the blobs of thirty more.
+    blob_rows: usize,
 }
 
 impl RustFbClient {
@@ -1391,6 +1395,7 @@ impl FirebirdWireConnection {
                 cursor_eof: false,
                 fetch_error: None,
                 has_blob,
+                blob_rows: 1,
             },
         ))
     }
@@ -1433,6 +1438,7 @@ impl FirebirdWireConnection {
         // from the previous execution. Without this, re-executing the same
         // statement would inherit cursor_eof=true and fetch nothing.
         self.blob_budget = self.blob_limits.statement;
+        stmt_handle.blob_rows = 1;
         stmt_handle.prefetched.clear();
         stmt_handle.fetch_error = None;
         stmt_handle.cursor_eof = false;
@@ -1495,6 +1501,7 @@ impl FirebirdWireConnection {
         // Reopen the cursor (same reason as execute): reset the batch-fetch
         // state from the previous execution.
         self.blob_budget = self.blob_limits.statement;
+        stmt_handle.blob_rows = 1;
         stmt_handle.prefetched.clear();
         stmt_handle.fetch_error = None;
         stmt_handle.cursor_eof = false;
@@ -1612,7 +1619,9 @@ impl FirebirdWireConnection {
     ) -> Result<(), FbError> {
         let mut rows = Vec::new();
         let mut blobs = 0;
-        while blobs < BLOB_OPEN_WINDOW {
+        let wanted = stmt_handle.blob_rows;
+        stmt_handle.blob_rows = (wanted * 2).min(BLOB_OPEN_WINDOW);
+        while blobs < BLOB_OPEN_WINDOW && rows.len() < wanted {
             match stmt_handle.prefetched.front() {
                 Some(PrefetchedRow::Parsed(_)) => {}
                 _ => break,
@@ -3531,6 +3540,7 @@ mod pipeline_tests {
             fetch_error: None,
             cursor_eof: false,
             has_blob: true,
+            blob_rows: 1,
         }
     }
 
@@ -3854,6 +3864,10 @@ mod pipeline_tests {
         let mut st = stmt(&[("SRC", 1)]);
         let mut tr = TrHandle(1);
 
+        // The blobs are read as the rows are asked for: the row before the bad one is served.
+        let row = conn.fetch(&mut tr, &mut st).unwrap().expect("a row");
+        assert_eq!(text(&row[0]), "ok");
+        // The next two rows are read together (the window doubles): the bad id fails them.
         let err = conn.fetch(&mut tr, &mut st).unwrap_err().to_string();
         assert!(err.contains("invalid BLOB ID"), "{err}");
 
@@ -4017,6 +4031,7 @@ mod cursor_execution_tests {
                 cursor_eof: true,
                 fetch_error: Some("previous fetch failed".into()),
                 has_blob: false,
+                blob_rows: 1,
             };
             let result = conn.execute_cursor(&mut TrHandle(7), &mut stmt, &[]);
             assert_eq!(result.is_err(), fail);
@@ -4086,6 +4101,7 @@ mod out_of_step_tests {
             cursor_eof: false,
             fetch_error: None,
             has_blob: false,
+            blob_rows: 1,
         }
     }
 

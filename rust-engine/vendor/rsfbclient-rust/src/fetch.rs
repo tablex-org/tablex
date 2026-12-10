@@ -91,6 +91,7 @@ fn check_completed_rows(deferred: bool, raw: bool) {
             fetch_error: None,
             cursor_eof: false,
             has_blob: deferred,
+            blob_rows: 1,
         };
         let mut tr = TrHandle(7);
         if raw {

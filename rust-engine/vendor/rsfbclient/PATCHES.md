@@ -106,8 +106,9 @@ change we take is taken from `master` (patch 3); the other patches have no upstr
     `FirebirdClientSqlOps::skip_rows` and `set_blob_limits`, `FbError::Refused`; `rsfbclient-rust`
     `client.rs`; `rsfbclient` `SimpleConnection::set_blob_limits`, `PagedQuery::skip`). The blobs of a
     fetched batch were all read before its first row was handed out, whatever the caller wanted of
-    it, with no limit. Now a row keeps its blob ids (`PrefetchedRow::Parsed`) until it is asked for, a
-    window of blobs at a time; `skip_rows` / `PagedQuery::skip` pass over rows without opening them.
+    it, with no limit. Now a row keeps its blob ids (`PrefetchedRow::Parsed`) until it is asked for, and
+    its blobs are read a window of rows at a time (1 row at first, doubling up to 32 blobs, so the
+    look-ahead row of a page costs one or two rows' blobs, not thirty); `skip_rows` / `PagedQuery::skip` pass over rows without opening them.
     `set_blob_limits(cell, statement)` bounds one blob and all the blobs read for one executed statement:
     a blob past either is refused with `FbError::Refused` while its segments arrive (the segments already
     asked for are read, so the connection stays in step and is kept). Blobs the server inlines (up to
