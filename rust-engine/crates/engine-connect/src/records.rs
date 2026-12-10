@@ -20,6 +20,7 @@ pub const DB_TYPE_DUCKDB: &str = "duckdb";
 pub const DB_TYPE_MSSQL: &str = "mssql";
 pub const DB_TYPE_ORACLE: &str = "oracle";
 pub const DB_TYPE_DB2: &str = "db2";
+pub const DB_TYPE_FIREBIRD: &str = "firebird";
 
 pub fn missing_password_error() -> String {
     format!(
@@ -59,12 +60,13 @@ pub enum ConnectionKind {
     Mssql,
     Oracle,
     Db2,
+    Firebird,
 }
 
 impl ConnectionKind {
     /// Every kind. The test of the agent tools walks it (a `match` there with no `_` arm fails to
     /// compile when a kind is added and left out).
-    pub const ALL: [Self; 11] = [
+    pub const ALL: [Self; 12] = [
         Self::Postgres,
         Self::Sqlite,
         Self::Mongodb,
@@ -76,6 +78,7 @@ impl ConnectionKind {
         Self::Mssql,
         Self::Oracle,
         Self::Db2,
+        Self::Firebird,
     ];
 
     pub fn from_persisted(db_type: &str) -> Option<Self> {
@@ -91,6 +94,7 @@ impl ConnectionKind {
             DB_TYPE_MSSQL => Some(Self::Mssql),
             DB_TYPE_ORACLE => Some(Self::Oracle),
             DB_TYPE_DB2 => Some(Self::Db2),
+            DB_TYPE_FIREBIRD => Some(Self::Firebird),
             _ => None,
         }
     }
@@ -109,6 +113,7 @@ impl ConnectionKind {
             Self::Mssql => "sqlserver",
             Self::Oracle => "oracle",
             Self::Db2 => "db2",
+            Self::Firebird => "firebird",
         }
     }
 
@@ -128,6 +133,7 @@ impl ConnectionKind {
             Self::Mssql => DB_TYPE_MSSQL,
             Self::Oracle => DB_TYPE_ORACLE,
             Self::Db2 => DB_TYPE_DB2,
+            Self::Firebird => DB_TYPE_FIREBIRD,
         }
     }
 
@@ -145,6 +151,7 @@ impl ConnectionKind {
                 | Self::Mssql
                 | Self::Oracle
                 | Self::Db2
+                | Self::Firebird
         )
     }
 
@@ -482,7 +489,7 @@ pub fn sanitized_uri(uri: &str) -> Result<String, String> {
 
 /// The URI options (lowercase) that [`public_connection_uri`] keeps: routing and TLS choices, never
 /// a secret.
-pub const SHAREABLE_OPTIONS: [&str; 26] = [
+pub const SHAREABLE_OPTIONS: [&str; 27] = [
     "authsource",
     "authmechanism",
     "replicaset",
@@ -507,6 +514,8 @@ pub const SHAREABLE_OPTIONS: [&str; 26] = [
     // Db2: the name the certificate must carry, and how the sign-in travels (encrypted or not), never a credential.
     "server_name",
     "security",
+    // Firebird: what the client asks of wire encryption (`required`, `enabled`, `disabled`), never a credential.
+    "wire_crypt",
     // Redis: the deployment (`mode=sentinel|cluster`), its other nodes, the monitored master and the Sentinels' user name.
     "mode",
     "nodes",
@@ -1027,6 +1036,7 @@ pub fn validate_uri(kind: ConnectionKind, uri: &str) -> Result<(), String> {
         ConnectionKind::Mssql => matches!(scheme, "sqlserver" | "mssql"),
         ConnectionKind::Oracle => scheme == "oracle",
         ConnectionKind::Db2 => scheme == "db2",
+        ConnectionKind::Firebird => scheme == "firebird",
     };
     if !scheme_ok {
         return Err(format!(
@@ -1355,7 +1365,7 @@ pub fn with_default_postgres_database(uri: String) -> String {
 }
 
 /// The URI schemes [`redact_secrets`] treats as the start of a connection string (lowercase).
-const URI_MARKERS: [&str; 17] = [
+const URI_MARKERS: [&str; 18] = [
     "postgres://",
     "postgresql://",
     "sqlite://",
@@ -1371,6 +1381,7 @@ const URI_MARKERS: [&str; 17] = [
     "mssql://",
     "oracle://",
     "db2://",
+    "firebird://",
     "http://",
     "https://",
 ];
@@ -2234,6 +2245,26 @@ mod tests {
         // The whole URI goes from an error text.
         let redacted = redact_secrets("failed db2://u:hunter2@h:50000/SAMPLE now");
         assert!(redacted.starts_with("failed ") && redacted.ends_with(" now") && !redacted.contains("hunter2") && !redacted.contains("SAMPLE"), "{redacted}");
+    }
+
+    #[test]
+    fn a_firebird_uri_keeps_its_database_path_and_wire_crypt_but_not_its_password() {
+        // An absolute Unix path (`//`), a Windows path (`%5C` and `/`) and an alias all survive a copy.
+        for (uri, shared) in [
+            ("firebird://SYSDBA:secret@h:3050//var/lib/firebird/data/app.fdb?charset=UTF8&role=R&wire_crypt=required&connect_timeout=5", "firebird://SYSDBA@h:3050//var/lib/firebird/data/app.fdb?wire_crypt=required"),
+            ("firebird://SYSDBA:secret@h/C:%5Cdata%5Capp.fdb", "firebird://SYSDBA@h/C:%5Cdata%5Capp.fdb"),
+            ("firebird://SYSDBA:secret@h/C:/data/app.fdb", "firebird://SYSDBA@h/C:/data/app.fdb"),
+            ("firebird://SYSDBA:secret@h:3051/employee", "firebird://SYSDBA@h:3051/employee"),
+        ] {
+            assert_eq!(public_connection_uri(uri).unwrap(), shared);
+            assert!(validate_uri(ConnectionKind::Firebird, uri).is_ok(), "{uri}");
+        }
+        assert!(validate_uri(ConnectionKind::Firebird, "db2://u@h/SAMPLE").is_err());
+        assert_eq!(ConnectionKind::from_persisted("firebird"), Some(ConnectionKind::Firebird));
+        assert_eq!((ConnectionKind::Firebird.driver_id(), ConnectionKind::Firebird.expected_scheme()), ("firebird", "firebird"));
+        assert!(ConnectionKind::Firebird.is_supported());
+        let redacted = redact_secrets("failed firebird://u:hunter2@h:3050/employee now");
+        assert!(redacted.starts_with("failed ") && redacted.ends_with(" now") && !redacted.contains("hunter2") && !redacted.contains("employee"), "{redacted}");
     }
 
     #[test]

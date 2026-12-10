@@ -649,7 +649,7 @@ fn assert_connections(version: &str) {
     assert_eq!((by_id[UNKNOWN_TYPE].kind, by_id[UNKNOWN_TYPE].disabled), (ConnectionKind::Oracle, false), "{version}");
     // A type no build drives is still listed disabled, not dropped.
     let mut unknown = loaded.iter().find(|record| record.id == UNKNOWN_TYPE).unwrap().clone();
-    unknown.db_type = "firebird".into();
+    unknown.db_type = "sybase".into();
     assert!(SavedConnection::from_record(&unknown).disabled, "an unknown type is listed disabled, not dropped");
     assert!(!by_id[ANALYTICS].ssh_tunnel);
     assert_eq!(records::try_load_saved_records().unwrap(), loaded);

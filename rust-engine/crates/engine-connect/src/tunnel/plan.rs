@@ -88,6 +88,7 @@ fn kind_name(kind: ConnectionKind) -> &'static str {
         ConnectionKind::Mssql => "SQL Server",
         ConnectionKind::Oracle => "Oracle",
         ConnectionKind::Db2 => "Db2",
+        ConnectionKind::Firebird => "Firebird",
     }
 }
 
@@ -205,6 +206,7 @@ impl TunnelPlan {
             ConnectionKind::Mssql => mssql_target(&parts)?,
             ConnectionKind::Oracle => oracle_target(&parts)?,
             ConnectionKind::Db2 => db2_target(&parts)?,
+            ConnectionKind::Firebird => firebird_target(&parts)?,
             ConnectionKind::Mongodb => mongodb_target(&parts)?,
         };
         Ok(Self {
@@ -235,7 +237,7 @@ impl TunnelPlan {
                 .build(),
             ConnectionKind::Mongodb => rewrite_mongodb(&parts, *address),
             ConnectionKind::Mssql => rewrite_mssql(&parts, *address),
-            ConnectionKind::Oracle | ConnectionKind::Db2 => parts
+            ConnectionKind::Oracle | ConnectionKind::Db2 | ConnectionKind::Firebird => parts
                 .with_endpoint(&address.ip().to_string(), address.port())
                 .build(),
             ConnectionKind::Sqlite | ConnectionKind::Duckdb => {
@@ -735,6 +737,7 @@ fn rewrite_mysql(parts: &Parts<'_>, local: SocketAddr) -> String {
 const MSSQL_PORT: u16 = 1433;
 const ORACLE_PORT: u16 = 1521;
 const DB2_PORT: u16 = 50000;
+const FIREBIRD_PORT: u16 = 3050;
 
 fn mssql_target(parts: &Parts<'_>) -> Result<Endpoint, PlanError> {
     if !matches!(parts.scheme, "sqlserver" | "mssql") {
@@ -786,6 +789,16 @@ fn db2_target(parts: &Parts<'_>) -> Result<Endpoint, PlanError> {
     }
     let entry = network_host(parts.single_host(ConnectionKind::Db2)?)?;
     Ok(Endpoint::new(entry.name, entry.port.unwrap_or(DB2_PORT)))
+}
+
+fn firebird_target(parts: &Parts<'_>) -> Result<Endpoint, PlanError> {
+    if parts.scheme != "firebird" {
+        return Err(PlanError::InvalidUri("the scheme is not firebird://"));
+    }
+    // No TLS in Firebird's protocol (`wire_crypt` encrypts the stream, there is no certificate to check), so
+    // the forwarded address changes nothing the server or the driver verifies.
+    let entry = network_host(parts.single_host(ConnectionKind::Firebird)?)?;
+    Ok(Endpoint::new(entry.name, entry.port.unwrap_or(FIREBIRD_PORT)))
 }
 
 fn rewrite_mssql(parts: &Parts<'_>, local: SocketAddr) -> String {
@@ -1351,6 +1364,19 @@ mod tests {
         }
         // The last switch wins, as in the driver.
         assert_eq!(target(ConnectionKind::Oracle, "oracle://u:p@ora.example.com/svc?tls=true&tls=false").1, 1521);
+    }
+
+    // --- Firebird ---------------------------------------------------------------------------
+
+    #[test]
+    fn firebird_goes_through_a_tunnel_with_its_database_path_untouched() {
+        assert_eq!(target(ConnectionKind::Firebird, "firebird://u:p@db.example.com//var/lib/data/a.fdb"), ("db.example.com".into(), 3050));
+        assert_eq!(target(ConnectionKind::Firebird, "firebird://u:p@db.example.com:3051/employee?wire_crypt=required").1, 3051);
+        assert!(matches!(refusal(ConnectionKind::Firebird, "db2://u@h/SAMPLE"), PlanError::InvalidUri(_)));
+        assert_eq!(
+            rewritten(ConnectionKind::Firebird, "firebird://u:p@db.example.com//data/a.fdb?role=R"),
+            "firebird://u:p@127.0.0.1:40001//data/a.fdb?role=R"
+        );
     }
 
     // --- Db2 --------------------------------------------------------------------------------

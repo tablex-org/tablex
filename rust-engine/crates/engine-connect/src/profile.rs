@@ -554,11 +554,18 @@ pub fn endpoint_of(uri: &str) -> Option<String> {
     if hosts.is_empty() || hosts.chars().any(|ch| ch.is_whitespace() || ch.is_control()) {
         return None;
     }
-    let database = path.split('/').next().unwrap_or_default();
+    // Firebird's database is a path or an alias after the first `/` (an absolute one starts with a second `/`): the navigator calls it by
+    // the last part, so does the endpoint.
+    let database = if scheme.eq_ignore_ascii_case("firebird") {
+        let path = path.replace("%5C", "/").replace("%5c", "/");
+        path.rsplit('/').find(|part| !part.is_empty()).unwrap_or_default().to_owned()
+    } else {
+        path.split('/').next().unwrap_or_default().to_owned()
+    };
     let mut endpoint = hosts.to_owned();
     if !database.is_empty() {
         endpoint.push('/');
-        endpoint.push_str(database);
+        endpoint.push_str(&database);
     }
     Some(endpoint.chars().take(200).collect())
 }
@@ -2258,6 +2265,10 @@ mod tests {
             ("mongodb+srv://u@cluster.example.net/app", Some("cluster.example.net/app")),
             ("redis://:pw@cache.internal:6379/2", Some("cache.internal:6379/2")),
             ("clickhouse://default@ch.internal:8123/analytics?secure=true", Some("ch.internal:8123/analytics")),
+            // Firebird: the last part of the path or the alias (the name the navigator shows), never the folders of the server.
+            ("firebird://SYSDBA:pw@db.internal:3050//var/lib/firebird/data/ledger.fdb", Some("db.internal:3050/ledger.fdb")),
+            ("firebird://SYSDBA@db.internal/C:%5Cdata%5Capp.fdb", Some("db.internal/app.fdb")),
+            ("firebird://SYSDBA@db.internal/employee", Some("db.internal/employee")),
             ("sqlite:///var/data/app.db", None),
             ("SQLITE:///x.db", None),
             ("not a uri", None),
@@ -2929,7 +2940,7 @@ mod tests {
             !shown.contains("hunter2") && !shown.contains("alice"),
             "{shown}"
         );
-        record.db_type = "firebird".into();
+        record.db_type = "sybase".into();
         assert_eq!(settings.agent_info(&record), None, "no driver serves it");
     }
 
@@ -2954,11 +2965,12 @@ mod tests {
                 | ConnectionKind::Duckdb
                 | ConnectionKind::Mssql
                 | ConnectionKind::Oracle
-                | ConnectionKind::Db2 => engine_agent::Language::Sql,
+                | ConnectionKind::Db2
+                | ConnectionKind::Firebird => engine_agent::Language::Sql,
             }
         }
         let settings = ProfileSettings::default();
-        assert_eq!(ConnectionKind::ALL.len(), 11);
+        assert_eq!(ConnectionKind::ALL.len(), 12);
         for kind in ConnectionKind::ALL {
             let unsupported = NOT_SERVED_BY_AGENTS.iter().find(|(listed, _)| *listed == kind);
             let mapped = engine_agent::ConnectionKind::from_driver_id(kind.driver_id());

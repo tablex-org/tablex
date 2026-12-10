@@ -149,6 +149,7 @@ pub fn address_key(uri: &str) -> String {
         "sqlserver" | "mssql" => 1433,
         "oracle" => 1521,
         "db2" => 50000,
+        "firebird" => 3050,
         _ => 0,
     });
     format!("{host}:{port}")
@@ -354,6 +355,11 @@ fn from_fields(new: &NewConnection) -> Result<String, String> {
             (ConnectionKind::Db2, Tls::Require) => {
                 return Err("Db2 `options.tls` is `disable` or `verify_full`: `require` would accept any certificate (a private CA goes in the `ca_cert` URI parameter)".into())
             }
+            // No TLS in the wire protocol: encryption is the `wire_crypt` URI option.
+            (ConnectionKind::Firebird, Tls::Disable) => None,
+            (ConnectionKind::Firebird, _) => {
+                return Err("Firebird has no TLS: leave `options.tls` out (wire encryption is the `wire_crypt` URI option)".into())
+            }
             (ConnectionKind::Sqlite | ConnectionKind::Duckdb, _) => None,
         };
         if let Some((key, value)) = pair {
@@ -490,6 +496,7 @@ mod tests {
             (ConnectionKind::Mssql, "sqlserver"),
             (ConnectionKind::Oracle, "oracle"),
             (ConnectionKind::Db2, "db2"),
+            (ConnectionKind::Firebird, "firebird"),
         ] {
             let record = build_record(&fields(kind), ID, 0.0).unwrap();
             assert!(record.uri.starts_with(&format!("{scheme}://app@db.local:5432/shop")), "{}", record.uri);
