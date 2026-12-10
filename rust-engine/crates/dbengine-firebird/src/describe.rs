@@ -301,6 +301,15 @@ fn trigger_event(trigger_type: i64) -> String {
     format!("{timing} {}", events.join(" OR "))
 }
 
+/// A trigger's source without the `AS` of its header: the source a server keeps may begin with it.
+fn without_leading_as(body: &str) -> &str {
+    let body = body.trim();
+    match body.get(..2) {
+        Some(word) if word.eq_ignore_ascii_case("as") && body[2..].starts_with(char::is_whitespace) => body[2..].trim_start(),
+        _ => body,
+    }
+}
+
 /// `CREATE OR ALTER TRIGGER` of a trigger row: name, relation, type, sequence, inactive, source.
 fn trigger_create(row: &CatalogRow) -> String {
     let mut out = format!("CREATE OR ALTER TRIGGER {}", quote_name(&text(row, 0)));
@@ -316,7 +325,7 @@ fn trigger_create(row: &CatalogRow) -> String {
     );
     match raw_text(row, 5).filter(|body| !body.trim().is_empty()) {
         Some(body) => {
-            let _ = write!(out, "\nAS\n{}", body.trim());
+            let _ = write!(out, "\nAS\n{}", without_leading_as(&body));
         }
         None => out.push_str("\n-- no source: an external trigger"),
     }
@@ -847,6 +856,15 @@ mod tests {
         assert_eq!(trigger_event(6), "AFTER DELETE");
         assert_eq!(trigger_event(17), "BEFORE INSERT OR UPDATE");
         assert_eq!(trigger_event(8192), "ON CONNECT");
+    }
+
+    #[test]
+    fn a_trigger_source_loses_the_as_of_its_header_and_keeps_a_name_that_starts_with_it() {
+        assert_eq!(without_leading_as("AS\nBEGIN\n  x = 1;\nEND"), "BEGIN\n  x = 1;\nEND");
+        assert_eq!(without_leading_as("  as begin end "), "begin end");
+        assert_eq!(without_leading_as("BEGIN\nEND"), "BEGIN\nEND");
+        assert_eq!(without_leading_as("ASSERT_LATER = 1"), "ASSERT_LATER = 1");
+        assert_eq!(without_leading_as("AS"), "AS");
     }
 
     #[test]

@@ -201,7 +201,20 @@ fn temporal_text(kind: Kind, text: &str) -> String {
         Kind::Timestamp if text.len() == 10 => text.push_str(" 00:00:00"),
         _ => {}
     }
+    if matches!(kind, Kind::Time | Kind::Timestamp) {
+        keep_four_fraction_digits(&mut text);
+    }
     text
+}
+
+/// Firebird counts time in 1/10000 of a second and refuses a fraction of more digits (a microsecond value is read 6 digits long):
+/// the digits after the fourth are dropped.
+fn keep_four_fraction_digits(text: &mut String) {
+    let Some(point) = text.find(':').and_then(|colon| text[colon..].find('.').map(|at| colon + at)) else { return };
+    let digits = text[point + 1..].bytes().take_while(u8::is_ascii_digit).count();
+    if digits > 4 {
+        text.replace_range(point + 5..point + 1 + digits, "");
+    }
 }
 
 /// `text` is a number written the way SQL reads it.
@@ -885,6 +898,13 @@ mod tests {
             to_param(&json!("x"), "o", Some(&array)).unwrap_err().code.as_deref(),
             Some(codes::MUTATION_VALUE_NOT_EDITABLE)
         );
+        // A fraction past the fourth digit is dropped (a microsecond value), with or without a zone after it.
+        assert_eq!(temporal_text(Kind::Timestamp, "2024-02-29 13:14:15.123456"), "2024-02-29 13:14:15.1234");
+        assert_eq!(temporal_text(Kind::Timestamp, "2024-02-29T13:14:15.123456Z"), "2024-02-29 13:14:15.1234");
+        assert_eq!(temporal_text(Kind::Timestamp, "2024-02-29 13:14:15.123456 +01:00"), "2024-02-29 13:14:15.1234 +01:00");
+        assert_eq!(temporal_text(Kind::Time, "13:14:15.1234567"), "13:14:15.1234");
+        assert_eq!(temporal_text(Kind::Timestamp, "2024-02-29 13:14:15.12"), "2024-02-29 13:14:15.12");
+        assert_eq!(temporal_text(Kind::Time, "13:14:15"), "13:14:15");
         // A multi-byte character at byte 10 is not a char boundary: no panic.
         assert_eq!(temporal_text(Kind::Timestamp, "2024-02-2\u{e9}1:14"), "2024-02-2\u{e9}1:14");
     }
