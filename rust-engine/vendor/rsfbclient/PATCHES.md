@@ -129,7 +129,7 @@ change we take is taken from `master` (patch 3); the other patches have no upstr
     comments) and panicked on a value out of range; they are written again from the documented
     representation (`ISC_DATE`: days from 17 November 1858, `ISC_TIME`: 1/10000 s from midnight), return
     an error for a value chrono cannot hold, and are tested against known values. `ibase.rs` was the
-    bindgen output of `ibase.h` (2 700 lines, almost all unused); it is now the 150 numeric constants the
+    bindgen output of `ibase.h` (2 700 lines, almost all unused); it is now the 112 numeric constants the
     client uses, each group citing the public document it comes from. The messages of
     `rsfbclient-rust` (`consts.rs`, function `gds_to_msg`, and `firebird_status_map.txt`) come from sources
     under the InterBase Public License 1.0 and carry its notice; see `licenses/README.md`.
