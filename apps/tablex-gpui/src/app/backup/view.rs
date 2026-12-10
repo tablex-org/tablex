@@ -694,7 +694,9 @@ impl BackupView {
 
     /// The suggested name of the file: the database and the moment, with the extension of the format.
     pub(super) fn default_file_name(&self, cx: &gpui::App) -> String {
-        let database: String = self.target.database.chars().map(|ch| if ch.is_ascii_alphanumeric() || matches!(ch, '_' | '-' | '.') { ch } else { '_' }).collect();
+        // A Firebird database is a file name: `ledger.fdb-2026….fbk` would read as two extensions.
+        let named = if self.firebird() { std::path::Path::new(&self.target.database).file_stem().and_then(|stem| stem.to_str()).unwrap_or(&self.target.database) } else { self.target.database.as_str() };
+        let database: String = named.chars().map(|ch| if ch.is_ascii_alphanumeric() || matches!(ch, '_' | '-' | '.') { ch } else { '_' }).collect();
         let stamp = chrono::Local::now().format("%Y%m%d-%H%M%S");
         let extension = if self.postgres() {
             self.format(cx).extension()
