@@ -6,7 +6,7 @@
 //! of their actions are commands (a JSON document, a Redis command line) that the tab's session of that kind sends; what the
 //! session answers is one row per operation or client, whose first cell is the document or the line the parser reads.
 //!
-//! Not here: Db2 (its own change), SQLite and DuckDB (they run inside this app: there is no other session to list or end).
+//! Not here: SQLite and DuckDB (they run inside this app: there is no other session to list or end).
 //!
 //! **Nothing typed or read from the server is spliced into SQL as text.** A session id is parsed as an unsigned integer and printed
 //! as one; the only text a statement carries (ClickHouse's `query_id`) goes through the dialect's string-literal quoting.
@@ -304,8 +304,8 @@ impl ProcessEngine {
             ConnectionKind::Mongodb => Some(&MONGO),
             ConnectionKind::Redis => Some(&REDIS),
             ConnectionKind::Db2 => Some(&DB2),
-            // Firebird's attachments and statements are in the `MON$` tables: no Process List reads them yet.
-            ConnectionKind::Sqlite | ConnectionKind::Duckdb | ConnectionKind::Firebird => None,
+            ConnectionKind::Firebird => Some(&FIREBIRD),
+            ConnectionKind::Sqlite | ConnectionKind::Duckdb => None,
         }
     }
 
@@ -1327,6 +1327,104 @@ static DB2: ProcessEngine = ProcessEngine {
     locks: None,
 };
 
+// ---- Firebird ---------------------------------------------------------------------------------------------------------------------------
+
+/// The attachments of the database (`MON$ATTACHMENTS`, the server's own system ones left out) with the statement each is running now
+/// (the oldest active one of `MON$STATEMENTS`) and the start of its oldest open transaction (`MON$TRANSACTIONS`, an old one holds back
+/// the garbage collection). The monitoring tables are a snapshot taken when a transaction first reads them: every statement of the
+/// Process List's session runs in a transaction of its own (the driver commits after it), so each refresh reads the tables anew.
+/// An account that is not SYSDBA or the owner of the database sees its own attachments only. The app's own session is
+/// `CURRENT_CONNECTION`.
+const FIREBIRD_LIST: &str = "SELECT CAST(a.MON$ATTACHMENT_ID AS VARCHAR(20)), TRIM(COALESCE(a.MON$USER, '')), \
+     CASE WHEN q.MON$ATTACHMENT_ID IS NULL THEN 'idle' ELSE 'active' END, \
+     CAST(COALESCE(DATEDIFF(SECOND, q.MON$TIMESTAMP, CURRENT_TIMESTAMP), 0) AS VARCHAR(20)), \
+     COALESCE(a.MON$REMOTE_ADDRESS, ''), COALESCE(a.MON$REMOTE_PROCESS, ''), \
+     COALESCE(SUBSTRING(CAST(a.MON$TIMESTAMP AS VARCHAR(40)) FROM 1 FOR 19), ''), \
+     COALESCE(SUBSTRING(CAST(t.STARTED AS VARCHAR(40)) FROM 1 FOR 19), ''), \
+     CASE WHEN a.MON$ATTACHMENT_ID = CURRENT_CONNECTION THEN '1' ELSE '0' END, \
+     COALESCE(CAST(SUBSTRING(q.MON$SQL_TEXT FROM 1 FOR 4000) AS VARCHAR(4000)), '') \
+     FROM MON$ATTACHMENTS a \
+     LEFT JOIN (SELECT MON$ATTACHMENT_ID, MON$TIMESTAMP, MON$SQL_TEXT, \
+     ROW_NUMBER() OVER (PARTITION BY MON$ATTACHMENT_ID ORDER BY MON$TIMESTAMP) AS RN FROM MON$STATEMENTS WHERE MON$STATE = 1) q \
+     ON q.MON$ATTACHMENT_ID = a.MON$ATTACHMENT_ID AND q.RN = 1 \
+     LEFT JOIN (SELECT MON$ATTACHMENT_ID, MIN(MON$TIMESTAMP) AS STARTED FROM MON$TRANSACTIONS GROUP BY MON$ATTACHMENT_ID) t \
+     ON t.MON$ATTACHMENT_ID = a.MON$ATTACHMENT_ID \
+     WHERE a.MON$SYSTEM_FLAG = 0 ORDER BY a.MON$ATTACHMENT_ID";
+
+static FIREBIRD_COLUMNS: [Column; 9] = [
+    number("Session", 100.0),
+    column("User", 110.0),
+    column("Status", 90.0),
+    number("Elapsed", 90.0),
+    column("Query", QUERY_WIDTH),
+    column("Address", 150.0),
+    column("Application", 200.0),
+    column("Backend start", 150.0),
+    column("Transaction start", 150.0),
+];
+
+fn firebird_row(row: &Fields) -> Result<ProcessRow, String> {
+    let id = row.id(0)?;
+    let (user, status) = (row.text(1)?, row.text(2)?);
+    let seconds = row.seconds(3)?;
+    let resting = status != "active";
+    let cells = vec![
+        id.to_string(),
+        user.to_owned(),
+        status.to_owned(),
+        if resting { String::new() } else { duration_text(seconds) },
+        String::new(),
+        row.text(4)?.to_owned(),
+        row.text(5)?.to_owned(),
+        row.text(6)?.to_owned(),
+        row.text(7)?.to_owned(),
+    ];
+    Ok(Parts {
+        target: Target::Number(id),
+        cells,
+        summary: t!("process_list.session", p1 = if user.is_empty() { t!("process_list.no_user").into_owned() } else { user.to_owned() }, id = id).into_owned(),
+        user,
+        database: "",
+        query: row.text(9)?,
+        idle: resting,
+        resting,
+        blocked_by: Vec::new(),
+        wait_note: None,
+        own: row.flag(8)?,
+        seconds,
+    }
+    .build(0, 4))
+}
+
+/// `DELETE FROM MON$STATEMENTS` stops the statement an attachment is running (its client gets an "operation cancelled" error and the
+/// attachment stays). The id is a number printed as one, and the app's own attachment is excluded in the statement itself.
+fn firebird_cancel(target: &Target) -> Option<String> {
+    match target {
+        Target::Number(id) => Some(format!("DELETE FROM MON$STATEMENTS WHERE MON$ATTACHMENT_ID = {id} AND MON$STATE = 1 AND MON$ATTACHMENT_ID <> CURRENT_CONNECTION")),
+        Target::Text(_) => None,
+    }
+}
+
+/// `DELETE FROM MON$ATTACHMENTS` ends the attachment (the server rolls its open transactions back). Never the app's own.
+fn firebird_kill(target: &Target) -> Option<String> {
+    match target {
+        Target::Number(id) => Some(format!("DELETE FROM MON$ATTACHMENTS WHERE MON$ATTACHMENT_ID = {id} AND MON$ATTACHMENT_ID <> CURRENT_CONNECTION")),
+        Target::Text(_) => None,
+    }
+}
+
+static FIREBIRD: ProcessEngine = ProcessEngine {
+    label: "Firebird",
+    list: FIREBIRD_LIST,
+    columns: &FIREBIRD_COLUMNS,
+    parse: firebird_row,
+    cancel: Some(Action { label: "Cancel Query", question: "Cancel this query?", statement: firebird_cancel }),
+    kill: Some(Action { label: "Kill Session", question: "Kill this session? Its open transaction is rolled back.", statement: firebird_kill }),
+    blocked_column: None,
+    waits: &[],
+    locks: None,
+};
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1862,5 +1960,36 @@ mod tests {
         assert_eq!(waiting.cells[4].as_ref(), "31");
         assert_eq!(blocker.blocks, 1);
         assert!(blocker.cells[4].contains('1'));
+    }
+
+    #[test]
+    fn firebird_lists_attachments_with_their_running_statement_and_cancels_or_ends_them_by_number() {
+        let engine = ProcessEngine::of(ConnectionKind::Firebird).expect("Firebird has a process list");
+        assert!(engine.list.contains("MON$ATTACHMENTS") && engine.list.contains("MON$STATEMENTS") && engine.list.contains("MON$SYSTEM_FLAG = 0"));
+        assert!(engine.list.contains("CURRENT_CONNECTION"));
+        let rows = engine
+            .rows(&answer(&[
+                &["12", "APP", "idle", "0", "10.0.0.5/50321", "/opt/app/bin/orders", "2026-12-10 09:00:00", "2026-12-10 09:30:00", "0", ""],
+                &["13", "REPORT", "active", "42", "10.0.0.6/50999", "isql", "2026-12-10 09:01:00", "", "0", "SELECT * FROM orders\n  WHERE total > 100"],
+                &["14", "SYSDBA", "active", "0", "127.0.0.1/40000", "tablex", "2026-12-10 09:02:00", "2026-12-10 09:02:00", "1", "SELECT 1 FROM MON$ATTACHMENTS"],
+            ]))
+            .unwrap();
+        // The longest statement first, then the app's own, then the attachment that waits for its next request.
+        assert_eq!(rows.iter().map(ProcessRow::key).collect::<Vec<_>>(), ["13", "14", "12"]);
+        assert!(!rows[0].idle && rows[0].cells[3].as_ref() != "" && rows[2].idle && rows[2].resting && rows[2].cells[3].is_empty());
+        assert_eq!(rows[0].query.as_ref(), "SELECT * FROM orders WHERE total > 100");
+        assert!(rows[1].own && rows[1].cells[0].contains("(this app)"));
+        assert_eq!((rows[2].cells[7].as_ref(), rows[2].cells[8].as_ref()), ("2026-12-10 09:00:00", "2026-12-10 09:30:00"));
+        assert!(!engine.blocking());
+        assert_eq!(engine.columns.len(), rows[0].cells.len());
+        // The attachment number is printed as a number, and the app's own attachment is excluded by the statement itself.
+        let cancel = engine.cancel.as_ref().unwrap().statement(&Target::Number(13)).unwrap();
+        assert_eq!(cancel, "DELETE FROM MON$STATEMENTS WHERE MON$ATTACHMENT_ID = 13 AND MON$STATE = 1 AND MON$ATTACHMENT_ID <> CURRENT_CONNECTION");
+        let kill = engine.kill.as_ref().unwrap().statement(&Target::Number(13)).unwrap();
+        assert_eq!(kill, "DELETE FROM MON$ATTACHMENTS WHERE MON$ATTACHMENT_ID = 13 AND MON$ATTACHMENT_ID <> CURRENT_CONNECTION");
+        assert_eq!(engine.kill.as_ref().unwrap().statement(&Target::Text("13 OR 1=1".into())), None);
+        assert_eq!(engine.cancel.as_ref().unwrap().statement(&Target::Text("13".into())), None);
+        // An id that is not a number is no row.
+        assert!(engine.rows(&answer(&[&["x", "APP", "idle", "0", "", "", "", "", "0", ""]])).is_err());
     }
 }

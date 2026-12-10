@@ -2,7 +2,7 @@
 //! menu and in the command palette opens one tab per connection.
 //!
 //! * `engine`: per kind of server, as data: the query that lists the sessions, the columns, and the statements of the actions
-//!   (PostgreSQL, MySQL, MariaDB, SQL Server, Oracle, ClickHouse; MongoDB's `$currentOp` / `killOp` and Redis' `CLIENT LIST` /
+//!   (PostgreSQL, MySQL, MariaDB, SQL Server, Oracle, Db2, Firebird, ClickHouse; MongoDB's `$currentOp` / `killOp` and Redis' `CLIENT LIST` /
 //!   `CLIENT KILL` are commands the tab's session of those kinds sends);
 //! * `session`: the session of the tab's own it reads and acts through, off the UI thread;
 //! * `view`: the tab.

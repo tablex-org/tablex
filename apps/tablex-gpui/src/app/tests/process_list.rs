@@ -615,6 +615,39 @@ fn mysql_and_mariadb_cancel_with_kill_query_and_end_a_connection_with_kill(cx: &
 }
 
 #[gpui::test]
+fn firebird_cancels_a_statement_and_ends_an_attachment_by_its_number_and_never_its_own(cx: &mut TestAppContext) {
+    let server = std::sync::Arc::new(std::sync::Mutex::new(PlServer {
+        rows: vec![
+            pl_row(&["12", "REPORT", "active", "42", "10.0.0.6/50999", "isql", "2026-12-10 09:01:00", "", "0", "SELECT * FROM orders WHERE total > 100"]),
+            pl_row(&["13", "APP", "idle", "0", "10.0.0.5/50321", "orders-service", "2026-12-10 09:00:00", "2026-12-10 09:30:00", "0", ""]),
+            pl_row(&["14", "SYSDBA", "active", "0", "127.0.0.1/40000", "tablex", "2026-12-10 09:02:00", "2026-12-10 09:02:00", "1", "SELECT 1 FROM MON$ATTACHMENTS"]),
+        ],
+        ..PlServer::default()
+    }));
+    let (mut rig, id) = pl_other_rig(cx, ConnectionKind::Firebird, server);
+    rig.open(&id);
+    let list = rig.server.lock().unwrap().list_sql[0].clone();
+    assert!(list.contains("MON$ATTACHMENTS") && list.contains("MON$STATEMENTS") && list.contains("CURRENT_CONNECTION"), "{list}");
+    // Hide idle: the attachment that waits for its next request is not shown; the app's own is marked.
+    assert_eq!(rig.snapshot().keys, ["12", "14"]);
+    rig.select_key("12");
+    assert!(rig.snapshot().cancel_enabled && rig.snapshot().kill_enabled);
+    rig.click("process-list-cancel");
+    assert_eq!(rig.dialog_sql(), "DELETE FROM MON$STATEMENTS WHERE MON$ATTACHMENT_ID = 12 AND MON$STATE = 1 AND MON$ATTACHMENT_ID <> CURRENT_CONNECTION");
+    rig.click("process-confirm-run");
+    rig.wait_ran(1);
+    rig.select_key("12");
+    rig.click("process-list-kill");
+    assert_eq!(rig.dialog_sql(), "DELETE FROM MON$ATTACHMENTS WHERE MON$ATTACHMENT_ID = 12 AND MON$ATTACHMENT_ID <> CURRENT_CONNECTION");
+    rig.click("process-confirm-run");
+    rig.wait_ran(2);
+    rig.select_key("14");
+    rig.click("process-list-kill");
+    assert!(!rig.dialog_open(), "the app's own attachment is not ended");
+    assert_eq!(rig.ran().len(), 2);
+}
+
+#[gpui::test]
 fn clickhouse_cancels_by_a_quoted_query_id_and_has_no_session_to_kill(cx: &mut TestAppContext) {
     // A query id is text the server (or a client) chose: it is a string literal in the statement and nothing else.
     let hostile = "id' OR 1=1; DROP TABLE t; --";
