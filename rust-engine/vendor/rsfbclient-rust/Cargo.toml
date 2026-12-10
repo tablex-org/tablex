@@ -1,0 +1,35 @@
+# rsfbclient-rust 0.30.0 (MIT), vendored: see ../rsfbclient/PATCHES.md. The manifest is rewritten
+# (no `pwhash`, which only the legacy protocol would use; `getrandom` for `rand`; `socket2` for the
+# keep-alive).
+[package]
+edition = "2021"
+name = "rsfbclient-rust"
+version = "0.30.0"
+authors = [
+    "Luis Fernando Batels <luisfbatels@gmail.com>",
+    "Jairo H Wiethan <jairinhowiethan@gmail.com>",
+]
+description = "A pure Rust implementation of firebird client lib"
+license = "MIT"
+
+[features]
+fuzz_testing = []
+
+[lib]
+name = "rsfbclient_rust"
+path = "src/lib.rs"
+
+[dependencies]
+bytes = "1.0.1"
+chrono = { version = "0.4", default-features = false }
+digest = "0.10.3"
+generic-array = "0.14.4"
+getrandom = "0.3"
+hex = "0.4.3"
+lazy_static = "1.4.0"
+num-bigint = "0.4.0"
+num_enum = "0.5.7"
+rsfbclient-core = { path = "../rsfbclient-core" }
+sha-1 = "0.10.0"
+sha2 = "0.10.2"
+socket2 = { version = "0.6", features = ["all"] }

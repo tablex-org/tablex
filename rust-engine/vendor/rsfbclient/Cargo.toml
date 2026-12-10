@@ -1,0 +1,33 @@
+# rsfbclient 0.30.0 (MIT), vendored: see PATCHES.md. The manifest is rewritten: the pure Rust client
+# only (the `linking`, `dynamic_loading` and `native_client` features are declared empty so the code
+# that names them reads; they stay off, and the native client is not part of this copy), no `url`,
+# no `percent-encoding`, no derive macros.
+[package]
+edition = "2021"
+name = "rsfbclient"
+version = "0.30.0"
+authors = [
+    "Luis Fernando Batels <luisfbatels@gmail.com>",
+    "Jairo H Wiethan <jairinhowiethan@gmail.com>",
+]
+description = "Firebird client, here with its pure Rust protocol only"
+license = "MIT"
+
+[features]
+default = ["pure_rust"]
+pure_rust = ["dep:rsfbclient-rust"]
+linking = []
+dynamic_loading = []
+native_client = []
+embedded_tests = []
+
+[lib]
+name = "rsfbclient"
+path = "src/lib.rs"
+doctest = false
+
+[dependencies]
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+lru-cache = "0.1.2"
+rsfbclient-core = { path = "../rsfbclient-core" }
+rsfbclient-rust = { path = "../rsfbclient-rust", optional = true }

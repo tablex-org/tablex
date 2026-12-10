@@ -1,0 +1,640 @@
+//!
+//! A generic connection API. Intended to work with
+//! multiple connection types/variations.
+//!
+
+use super::{paged::PageConnection, ArrayReadContext};
+use crate::{
+    Connection, Execute, FbError, FromRow, IntoParams, PagedQuery, PausedPagedQuery, Queryable,
+};
+use rsfbclient_core::{StmtType, TransactionConfiguration};
+
+#[cfg(feature = "linking")]
+use rsfbclient_native::DynLink;
+#[cfg(feature = "dynamic_loading")]
+use rsfbclient_native::DynLoad;
+#[cfg(any(feature = "linking", feature = "dynamic_loading"))]
+use rsfbclient_native::NativeFbClient;
+#[cfg(feature = "pure_rust")]
+use rsfbclient_rust::RustFbClient;
+use std::convert::{From, TryFrom};
+
+/// A SELECT cursor with access to the transaction that owns its ARRAY values.
+pub trait QueryCursor {
+    fn fetch(&mut self) -> Result<Option<crate::Row>, FbError>;
+    fn array_reader(&mut self) -> &mut dyn ArrayReadContext;
+}
+
+impl<C: rsfbclient_core::FirebirdClient> QueryCursor
+    for crate::statement::StatementFetch<'_, '_, crate::Row, C>
+{
+    fn fetch(&mut self) -> Result<Option<crate::Row>, FbError> {
+        crate::statement::StatementFetch::fetch(self)
+    }
+
+    fn array_reader(&mut self) -> &mut dyn ArrayReadContext {
+        self.tr
+    }
+}
+
+fn with_query_cursor<C: rsfbclient_core::FirebirdClient, T>(
+    connection: &mut Connection<C>,
+    sql: &str,
+    params: Vec<crate::SqlType>,
+    consume: impl FnOnce(&[String], &mut dyn QueryCursor) -> Result<T, FbError>,
+) -> Result<T, FbError> {
+    connection.with_transaction(|transaction| {
+        let mut statement = crate::Statement::prepare(transaction, sql, false)?;
+        if !matches!(
+            statement.data.stmt_type,
+            StmtType::Select | StmtType::SelectForUpd
+        ) {
+            return Err("This method requires a SELECT statement".into());
+        }
+        let columns = statement
+            .tr
+            .conn
+            .cli
+            .output_column_names(&statement.data.handle);
+        let mut rows = statement.query::<crate::Row, _>(params)?;
+        consume(&columns, &mut rows)
+    })
+}
+
+/// A connection API without client types
+pub struct SimpleConnection {
+    pub(crate) inner: TypeConnectionContainer,
+}
+
+impl SimpleConnection {
+    /// Read prepared column names and stream rows from the same SELECT.
+    pub fn with_query_cursor<T>(
+        &mut self,
+        sql: &str,
+        consume: impl FnOnce(&[String], &mut dyn QueryCursor) -> Result<T, FbError>,
+    ) -> Result<T, FbError> {
+        self.with_query_cursor_params(sql, Vec::new(), consume)
+    }
+
+    pub fn with_query_cursor_params<T>(
+        &mut self,
+        sql: &str,
+        params: Vec<crate::SqlType>,
+        consume: impl FnOnce(&[String], &mut dyn QueryCursor) -> Result<T, FbError>,
+    ) -> Result<T, FbError> {
+        match &mut self.inner {
+            #[cfg(feature = "linking")]
+            TypeConnectionContainer::NativeDynLink(c) => with_query_cursor(c, sql, params, consume),
+            #[cfg(feature = "dynamic_loading")]
+            TypeConnectionContainer::NativeDynLoad(c) => with_query_cursor(c, sql, params, consume),
+            #[cfg(feature = "pure_rust")]
+            TypeConnectionContainer::PureRust(c) => with_query_cursor(c, sql, params, consume),
+        }
+    }
+
+    /// Borrow the underlying native dyn link connection without consuming it.
+    /// Returns `None` for a different client implementation.
+    #[cfg(feature = "linking")]
+    #[allow(unreachable_patterns)]
+    pub fn as_native_dyn_link(&self) -> Option<&Connection<NativeFbClient<DynLink>>> {
+        match &self.inner {
+            TypeConnectionContainer::NativeDynLink(connection) => Some(connection),
+            _ => None,
+        }
+    }
+
+    /// Borrow the underlying native dyn link connection without consuming it.
+    /// Returns `None` for a different client implementation.
+    #[cfg(feature = "linking")]
+    #[allow(unreachable_patterns)]
+    pub fn as_native_dyn_link_mut(&mut self) -> Option<&mut Connection<NativeFbClient<DynLink>>> {
+        match &mut self.inner {
+            TypeConnectionContainer::NativeDynLink(connection) => Some(connection),
+            _ => None,
+        }
+    }
+
+    /// Borrow the underlying native dyn load connection without consuming it.
+    /// Returns `None` for a different client implementation.
+    #[cfg(feature = "dynamic_loading")]
+    #[allow(unreachable_patterns)]
+    pub fn as_native_dyn_load(&self) -> Option<&Connection<NativeFbClient<DynLoad>>> {
+        match &self.inner {
+            TypeConnectionContainer::NativeDynLoad(connection) => Some(connection),
+            _ => None,
+        }
+    }
+
+    /// Borrow the underlying native dyn load connection without consuming it.
+    /// Returns `None` for a different client implementation.
+    #[cfg(feature = "dynamic_loading")]
+    #[allow(unreachable_patterns)]
+    pub fn as_native_dyn_load_mut(&mut self) -> Option<&mut Connection<NativeFbClient<DynLoad>>> {
+        match &mut self.inner {
+            TypeConnectionContainer::NativeDynLoad(connection) => Some(connection),
+            _ => None,
+        }
+    }
+
+    /// Borrow the underlying pure rust connection without consuming it.
+    /// Returns `None` for a different client implementation.
+    #[cfg(feature = "pure_rust")]
+    #[allow(unreachable_patterns)]
+    pub fn as_pure_rust(&self) -> Option<&Connection<RustFbClient>> {
+        match &self.inner {
+            TypeConnectionContainer::PureRust(connection) => Some(connection),
+            _ => None,
+        }
+    }
+
+    /// Borrow the underlying pure rust connection without consuming it.
+    /// Returns `None` for a different client implementation.
+    #[cfg(feature = "pure_rust")]
+    #[allow(unreachable_patterns)]
+    pub fn as_pure_rust_mut(&mut self) -> Option<&mut Connection<RustFbClient>> {
+        match &mut self.inner {
+            TypeConnectionContainer::PureRust(connection) => Some(connection),
+            _ => None,
+        }
+    }
+    /// Check an idle remote attachment without issuing SQL. On timeout the
+    /// attachment is aborted because its unread response cannot be reused.
+    /// Only call on TCP connections, with exclusive ownership for this call.
+    pub fn probe_remote(&mut self, timeout: std::time::Duration) -> Result<(), FbError> {
+        use std::sync::mpsc::{self, RecvTimeoutError};
+
+        // The scope joins the watchdog before the connection can be dropped
+        // or the caller can start a different operation on it.
+        // An older native client may lack the asynchronous abort API.
+        let Ok(interrupt) = (unsafe { self.disposable_interrupt() }) else {
+            return Ok(());
+        };
+        std::thread::scope(|scope| {
+            let (done, pending) = mpsc::channel::<()>();
+            let watchdog = scope.spawn(move || {
+                if pending.recv_timeout(timeout) == Err(RecvTimeoutError::Timeout) {
+                    let _ = interrupt();
+                    return true;
+                }
+                false
+            });
+            let result = match &mut self.inner {
+                #[cfg(feature = "linking")]
+                TypeConnectionContainer::NativeDynLink(connection) => {
+                    connection.cli.probe_attachment(&mut connection.handle)
+                }
+                #[cfg(feature = "dynamic_loading")]
+                TypeConnectionContainer::NativeDynLoad(connection) => {
+                    connection.cli.probe_attachment(&mut connection.handle)
+                }
+                #[cfg(feature = "pure_rust")]
+                TypeConnectionContainer::PureRust(connection) => {
+                    connection.cli.probe_attachment(&mut connection.handle)
+                }
+            };
+            drop(done);
+            if watchdog
+                .join()
+                .map_err(|_| "Connection check watchdog failed")?
+            {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::TimedOut,
+                    "Firebird did not answer the connection check",
+                )
+                .into());
+            }
+            result
+        })
+    }
+}
+
+pub(crate) enum TypeConnectionContainer {
+    #[cfg(feature = "linking")]
+    NativeDynLink(Connection<NativeFbClient<DynLink>>),
+    #[cfg(feature = "dynamic_loading")]
+    NativeDynLoad(Connection<NativeFbClient<DynLoad>>),
+    #[cfg(feature = "pure_rust")]
+    PureRust(Connection<RustFbClient>),
+}
+
+#[cfg(feature = "linking")]
+impl From<Connection<NativeFbClient<DynLink>>> for SimpleConnection {
+    fn from(conn: Connection<NativeFbClient<DynLink>>) -> Self {
+        let inner = TypeConnectionContainer::NativeDynLink(conn);
+        SimpleConnection { inner }
+    }
+}
+
+#[cfg(feature = "linking")]
+impl TryFrom<SimpleConnection> for Connection<NativeFbClient<DynLink>> {
+    type Error = FbError;
+
+    fn try_from(conn: SimpleConnection) -> Result<Self, Self::Error> {
+        #[allow(irrefutable_let_patterns)]
+        if let TypeConnectionContainer::NativeDynLink(c) = conn.inner {
+            Ok(c)
+        } else {
+            Err(FbError::from("This isn't a NativeDynLink connection"))
+        }
+    }
+}
+
+#[cfg(feature = "dynamic_loading")]
+impl From<Connection<NativeFbClient<DynLoad>>> for SimpleConnection {
+    fn from(conn: Connection<NativeFbClient<DynLoad>>) -> Self {
+        let inner = TypeConnectionContainer::NativeDynLoad(conn);
+        SimpleConnection { inner }
+    }
+}
+
+#[cfg(feature = "dynamic_loading")]
+impl TryFrom<SimpleConnection> for Connection<NativeFbClient<DynLoad>> {
+    type Error = FbError;
+
+    fn try_from(conn: SimpleConnection) -> Result<Self, Self::Error> {
+        #[allow(irrefutable_let_patterns)]
+        if let TypeConnectionContainer::NativeDynLoad(c) = conn.inner {
+            Ok(c)
+        } else {
+            Err(FbError::from("This isn't a NativeDynLoad connection"))
+        }
+    }
+}
+
+#[cfg(feature = "pure_rust")]
+impl From<Connection<RustFbClient>> for SimpleConnection {
+    fn from(conn: Connection<RustFbClient>) -> Self {
+        let inner = TypeConnectionContainer::PureRust(conn);
+        SimpleConnection { inner }
+    }
+}
+
+#[cfg(feature = "pure_rust")]
+impl TryFrom<SimpleConnection> for Connection<RustFbClient> {
+    type Error = FbError;
+
+    fn try_from(conn: SimpleConnection) -> Result<Self, Self::Error> {
+        #[allow(irrefutable_let_patterns)]
+        if let TypeConnectionContainer::PureRust(c) = conn.inner {
+            Ok(c)
+        } else {
+            Err(FbError::from("This isn't a PureRust connection"))
+        }
+    }
+}
+
+impl SimpleConnection {
+    /// Drop the current database
+    pub fn drop_database(self) -> Result<(), FbError> {
+        match self.inner {
+            #[cfg(feature = "linking")]
+            TypeConnectionContainer::NativeDynLink(c) => c.drop_database(),
+            #[cfg(feature = "dynamic_loading")]
+            TypeConnectionContainer::NativeDynLoad(c) => c.drop_database(),
+            #[cfg(feature = "pure_rust")]
+            TypeConnectionContainer::PureRust(c) => c.drop_database(),
+        }
+    }
+
+    /// Close the current connection.
+    pub fn close(self) -> Result<(), FbError> {
+        match self.inner {
+            #[cfg(feature = "linking")]
+            TypeConnectionContainer::NativeDynLink(c) => c.close(),
+            #[cfg(feature = "dynamic_loading")]
+            TypeConnectionContainer::NativeDynLoad(c) => c.close(),
+            #[cfg(feature = "pure_rust")]
+            TypeConnectionContainer::PureRust(c) => c.close(),
+        }
+    }
+
+    /// Enable or disable measurement of statement preparation.
+    pub fn set_prepare_timing_enabled(&mut self, enabled: bool) {
+        match &mut self.inner {
+            #[cfg(feature = "linking")]
+            TypeConnectionContainer::NativeDynLink(c) => c.set_prepare_timing_enabled(enabled),
+            #[cfg(feature = "dynamic_loading")]
+            TypeConnectionContainer::NativeDynLoad(c) => c.set_prepare_timing_enabled(enabled),
+            #[cfg(feature = "pure_rust")]
+            TypeConnectionContainer::PureRust(c) => c.set_prepare_timing_enabled(enabled),
+        }
+    }
+
+    /// Most recent preparation duration. Cached statements and disabled timing report zero.
+    pub fn last_prepare_duration(&self) -> std::time::Duration {
+        match &self.inner {
+            #[cfg(feature = "linking")]
+            TypeConnectionContainer::NativeDynLink(c) => c.last_prepare_duration(),
+            #[cfg(feature = "dynamic_loading")]
+            TypeConnectionContainer::NativeDynLoad(c) => c.last_prepare_duration(),
+            #[cfg(feature = "pure_rust")]
+            TypeConnectionContainer::PureRust(c) => c.last_prepare_duration(),
+        }
+    }
+
+    /// Bound every socket read and write of this connection. Returns `false`
+    /// when the client cannot (native connections).
+    /// See [`Connection::set_io_timeout`](crate::Connection::set_io_timeout).
+    pub fn set_io_timeout(
+        &mut self,
+        timeout: Option<std::time::Duration>,
+    ) -> Result<bool, FbError> {
+        match &mut self.inner {
+            #[cfg(feature = "linking")]
+            TypeConnectionContainer::NativeDynLink(c) => c.set_io_timeout(timeout),
+            #[cfg(feature = "dynamic_loading")]
+            TypeConnectionContainer::NativeDynLoad(c) => c.set_io_timeout(timeout),
+            #[cfg(feature = "pure_rust")]
+            TypeConnectionContainer::PureRust(c) => c.set_io_timeout(timeout),
+        }
+    }
+
+    /// The attachment is still there: `false` once a reply that could not be read to the end closed
+    /// it (the stream is out of step), and for a connection that was never attached.
+    pub fn is_attached(&self) -> bool {
+        match &self.inner {
+            #[cfg(feature = "pure_rust")]
+            TypeConnectionContainer::PureRust(c) => c.cli.is_attached(),
+            #[allow(unreachable_patterns)]
+            _ => true,
+        }
+    }
+
+    /// Prepare a statement without executing it and return its server classification.
+    pub fn prepare_statement_type(
+        &mut self,
+        sql: &str,
+    ) -> Result<rsfbclient_core::StmtType, FbError> {
+        match &mut self.inner {
+            #[cfg(feature = "linking")]
+            TypeConnectionContainer::NativeDynLink(c) => c.prepare_statement_type(sql),
+            #[cfg(feature = "dynamic_loading")]
+            TypeConnectionContainer::NativeDynLoad(c) => c.prepare_statement_type(sql),
+            #[cfg(feature = "pure_rust")]
+            TypeConnectionContainer::PureRust(c) => c.prepare_statement_type(sql),
+        }
+    }
+
+    /// Prepare and describe a statement without opening a cursor.
+    ///
+    /// Set `named_params` to parse named parameters as in [`Transaction::prepare`](crate::Transaction::prepare).
+    pub fn describe_statement(
+        &mut self,
+        sql: &str,
+        named_params: bool,
+    ) -> Result<rsfbclient_core::StatementDescription, FbError> {
+        match &mut self.inner {
+            #[cfg(feature = "linking")]
+            TypeConnectionContainer::NativeDynLink(c) => c.describe_statement(sql, named_params),
+            #[cfg(feature = "dynamic_loading")]
+            TypeConnectionContainer::NativeDynLoad(c) => c.describe_statement(sql, named_params),
+            #[cfg(feature = "pure_rust")]
+            TypeConnectionContainer::PureRust(c) => c.describe_statement(sql, named_params),
+        }
+    }
+
+    /// Prepare a statement and read its plan (the legacy plan and, on Firebird 3 and later, the
+    /// explained plan), without executing it.
+    pub fn statement_plan(
+        &mut self,
+        sql: &str,
+        charset: &rsfbclient_core::Charset,
+    ) -> Result<rsfbclient_core::StatementPlan, FbError> {
+        match &mut self.inner {
+            #[cfg(feature = "linking")]
+            TypeConnectionContainer::NativeDynLink(c) => c.statement_plan(sql, charset),
+            #[cfg(feature = "dynamic_loading")]
+            TypeConnectionContainer::NativeDynLoad(c) => c.statement_plan(sql, charset),
+            #[cfg(feature = "pure_rust")]
+            TypeConnectionContainer::PureRust(c) => c.statement_plan(sql, charset),
+        }
+    }
+
+    /// Begins a new transaction, and instructs all the `query` and `execute` methods
+    /// performed in the [`SimpleConnection`] type to not automatically commit and rollback
+    /// until [`commit`][`SimpleConnection::commit`] or [`rollback`][`SimpleConnection::rollback`] are called
+    pub fn begin_transaction(&mut self) -> Result<(), FbError> {
+        match &mut self.inner {
+            #[cfg(feature = "linking")]
+            TypeConnectionContainer::NativeDynLink(c) => c.begin_transaction(),
+            #[cfg(feature = "dynamic_loading")]
+            TypeConnectionContainer::NativeDynLoad(c) => c.begin_transaction(),
+            #[cfg(feature = "pure_rust")]
+            TypeConnectionContainer::PureRust(c) => c.begin_transaction(),
+        }
+    }
+
+    /// Begins a new transaction with a custom transaction configuration, and instructs
+    /// all the `query` and `execute` methods performed in the [`SimpleConnection`] type
+    /// to not automatically commit and rollback until [`commit`][`SimpleConnection::commit`]
+    /// or [`rollback`][`SimpleConnection::rollback`] are called
+    pub fn begin_transaction_config(
+        &mut self,
+        confs: TransactionConfiguration,
+    ) -> Result<(), FbError> {
+        match &mut self.inner {
+            #[cfg(feature = "linking")]
+            TypeConnectionContainer::NativeDynLink(c) => c.begin_transaction_config(confs),
+            #[cfg(feature = "dynamic_loading")]
+            TypeConnectionContainer::NativeDynLoad(c) => c.begin_transaction_config(confs),
+            #[cfg(feature = "pure_rust")]
+            TypeConnectionContainer::PureRust(c) => c.begin_transaction_config(confs),
+        }
+    }
+
+    /// Commit the default transaction
+    pub fn commit(&mut self) -> Result<(), FbError> {
+        match &mut self.inner {
+            #[cfg(feature = "linking")]
+            TypeConnectionContainer::NativeDynLink(c) => c.commit(),
+            #[cfg(feature = "dynamic_loading")]
+            TypeConnectionContainer::NativeDynLoad(c) => c.commit(),
+            #[cfg(feature = "pure_rust")]
+            TypeConnectionContainer::PureRust(c) => c.commit(),
+        }
+    }
+
+    /// Rollback the default transaction
+    pub fn rollback(&mut self) -> Result<(), FbError> {
+        match &mut self.inner {
+            #[cfg(feature = "linking")]
+            TypeConnectionContainer::NativeDynLink(c) => c.rollback(),
+            #[cfg(feature = "dynamic_loading")]
+            TypeConnectionContainer::NativeDynLoad(c) => c.rollback(),
+            #[cfg(feature = "pure_rust")]
+            TypeConnectionContainer::PureRust(c) => c.rollback(),
+        }
+    }
+
+    /// Commit and release the default transaction, if one exists.
+    pub fn commit_transaction(&mut self) -> Result<(), FbError> {
+        self.commit()
+    }
+
+    /// Roll back and release the default transaction, if one exists.
+    pub fn rollback_transaction(&mut self) -> Result<(), FbError> {
+        self.rollback()
+    }
+
+    /// Commit pending changes and keep the active transaction and its settings.
+    pub fn commit_retaining(&mut self) -> Result<(), FbError> {
+        match &mut self.inner {
+            #[cfg(feature = "linking")]
+            TypeConnectionContainer::NativeDynLink(c) => c.commit_retaining(),
+            #[cfg(feature = "dynamic_loading")]
+            TypeConnectionContainer::NativeDynLoad(c) => c.commit_retaining(),
+            #[cfg(feature = "pure_rust")]
+            TypeConnectionContainer::PureRust(c) => c.commit_retaining(),
+        }
+    }
+
+    /// Roll back pending changes and keep the active transaction and its settings.
+    pub fn rollback_retaining(&mut self) -> Result<(), FbError> {
+        match &mut self.inner {
+            #[cfg(feature = "linking")]
+            TypeConnectionContainer::NativeDynLink(c) => c.rollback_retaining(),
+            #[cfg(feature = "dynamic_loading")]
+            TypeConnectionContainer::NativeDynLoad(c) => c.rollback_retaining(),
+            #[cfg(feature = "pure_rust")]
+            TypeConnectionContainer::PureRust(c) => c.rollback_retaining(),
+        }
+    }
+
+    /// Wait for an event to be posted on database
+    pub fn wait_for_event(&mut self, name: String) -> Result<(), FbError> {
+        match &mut self.inner {
+            #[cfg(feature = "linking")]
+            TypeConnectionContainer::NativeDynLink(c) => c.wait_for_event(name),
+            #[cfg(feature = "dynamic_loading")]
+            TypeConnectionContainer::NativeDynLoad(c) => c.wait_for_event(name),
+            #[cfg(feature = "pure_rust")]
+            TypeConnectionContainer::PureRust(c) => c.wait_for_event(name),
+        }
+    }
+}
+
+impl Execute for SimpleConnection {
+    fn execute<P>(&mut self, sql: &str, params: P) -> Result<usize, FbError>
+    where
+        P: IntoParams,
+    {
+        match &mut self.inner {
+            #[cfg(feature = "linking")]
+            TypeConnectionContainer::NativeDynLink(c) => c.execute(sql, params),
+            #[cfg(feature = "dynamic_loading")]
+            TypeConnectionContainer::NativeDynLoad(c) => c.execute(sql, params),
+            #[cfg(feature = "pure_rust")]
+            TypeConnectionContainer::PureRust(c) => c.execute(sql, params),
+        }
+    }
+
+    fn execute_returnable<P, R>(&mut self, sql: &str, params: P) -> Result<R, FbError>
+    where
+        P: IntoParams,
+        R: FromRow + 'static,
+    {
+        match &mut self.inner {
+            #[cfg(feature = "linking")]
+            TypeConnectionContainer::NativeDynLink(c) => c.execute_returnable(sql, params),
+            #[cfg(feature = "dynamic_loading")]
+            TypeConnectionContainer::NativeDynLoad(c) => c.execute_returnable(sql, params),
+            #[cfg(feature = "pure_rust")]
+            TypeConnectionContainer::PureRust(c) => c.execute_returnable(sql, params),
+        }
+    }
+}
+
+impl Queryable for SimpleConnection {
+    fn query_iter<'a, P, R>(
+        &'a mut self,
+        sql: &str,
+        params: P,
+    ) -> Result<Box<dyn Iterator<Item = Result<R, FbError>> + 'a>, FbError>
+    where
+        P: IntoParams,
+        R: FromRow + 'static,
+    {
+        match &mut self.inner {
+            #[cfg(feature = "linking")]
+            TypeConnectionContainer::NativeDynLink(c) => c.query_iter(sql, params),
+            #[cfg(feature = "dynamic_loading")]
+            TypeConnectionContainer::NativeDynLoad(c) => c.query_iter(sql, params),
+            #[cfg(feature = "pure_rust")]
+            TypeConnectionContainer::PureRust(c) => c.query_iter(sql, params),
+        }
+    }
+}
+
+impl SimpleConnection {
+    /// Open a SELECT cursor in the explicitly active default transaction.
+    pub fn query_paged(
+        &mut self,
+        sql: &str,
+        params: Vec<crate::SqlType>,
+    ) -> Result<PagedQuery<'_>, FbError> {
+        let state = self.start_page(sql, params)?;
+        Ok(self.resume_paged_query(state))
+    }
+
+    /// Resume a cursor paused on this connection.
+    ///
+    /// Fetching a cursor from a different connection or an ended transaction
+    /// reports that the cursor is closed.
+    pub fn resume_paged_query(&mut self, cursor: PausedPagedQuery) -> PagedQuery<'_> {
+        PagedQuery::new(self, cursor)
+    }
+}
+
+impl PageConnection for SimpleConnection {
+    fn start_page(
+        &mut self,
+        sql: &str,
+        params: Vec<crate::SqlType>,
+    ) -> Result<PausedPagedQuery, FbError> {
+        match &mut self.inner {
+            #[cfg(feature = "linking")]
+            TypeConnectionContainer::NativeDynLink(c) => c.start_page(sql, params),
+            #[cfg(feature = "dynamic_loading")]
+            TypeConnectionContainer::NativeDynLoad(c) => c.start_page(sql, params),
+            #[cfg(feature = "pure_rust")]
+            TypeConnectionContainer::PureRust(c) => c.start_page(sql, params),
+        }
+    }
+
+    fn fetch_page(
+        &mut self,
+        cursor: &mut PausedPagedQuery,
+        limit: usize,
+    ) -> Result<(Vec<crate::Row>, bool), FbError> {
+        match &mut self.inner {
+            #[cfg(feature = "linking")]
+            TypeConnectionContainer::NativeDynLink(c) => c.fetch_page(cursor, limit),
+            #[cfg(feature = "dynamic_loading")]
+            TypeConnectionContainer::NativeDynLoad(c) => c.fetch_page(cursor, limit),
+            #[cfg(feature = "pure_rust")]
+            TypeConnectionContainer::PureRust(c) => c.fetch_page(cursor, limit),
+        }
+    }
+
+    fn check_page(&mut self, cursor: &mut PausedPagedQuery) -> Result<(), FbError> {
+        match &mut self.inner {
+            #[cfg(feature = "linking")]
+            TypeConnectionContainer::NativeDynLink(c) => c.check_page(cursor),
+            #[cfg(feature = "dynamic_loading")]
+            TypeConnectionContainer::NativeDynLoad(c) => c.check_page(cursor),
+            #[cfg(feature = "pure_rust")]
+            TypeConnectionContainer::PureRust(c) => c.check_page(cursor),
+        }
+    }
+
+    fn close_page(&mut self, cursor: &mut PausedPagedQuery) -> Result<(), FbError> {
+        match &mut self.inner {
+            #[cfg(feature = "linking")]
+            TypeConnectionContainer::NativeDynLink(c) => c.close_page(cursor),
+            #[cfg(feature = "dynamic_loading")]
+            TypeConnectionContainer::NativeDynLoad(c) => c.close_page(cursor),
+            #[cfg(feature = "pure_rust")]
+            TypeConnectionContainer::PureRust(c) => c.close_page(cursor),
+        }
+    }
+}

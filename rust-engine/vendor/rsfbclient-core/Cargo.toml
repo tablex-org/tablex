@@ -1,0 +1,22 @@
+# rsfbclient-core 0.30.0 (MIT), vendored: see ../rsfbclient/PATCHES.md. The manifest is rewritten
+# (no `regex`, which nothing used; the rest as upstream).
+[package]
+edition = "2021"
+name = "rsfbclient-core"
+version = "0.30.0"
+authors = [
+    "Luis Fernando Batels <luisfbatels@gmail.com>",
+    "Jairo H Wiethan <jairinhowiethan@gmail.com>",
+]
+description = "Core of firebird client lib"
+license = "MIT"
+
+[lib]
+name = "rsfbclient_core"
+path = "src/lib.rs"
+
+[dependencies]
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+encoding-next = "0.3"
+num_enum = "0.5.7"
+thiserror = "1.0.24"
