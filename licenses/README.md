@@ -30,3 +30,19 @@ with the client library of its database, which keeps its own licence:
 | `oracledb` 26.0.0-beta.6 | `rust-engine/vendor/oracledb` | UPL-1.0 OR Apache-2.0 | see its `PATCHES.md` |
 | `rsfbclient` 0.30.0, `rsfbclient-core` 0.30.0, `rsfbclient-rust` 0.30.0 | `rust-engine/vendor/rsfbclient`, `rust-engine/vendor/rsfbclient-core`, `rust-engine/vendor/rsfbclient-rust` | MIT | see `rust-engine/vendor/rsfbclient/PATCHES.md` |
 | `gpui-pre-macros` 0.3.15 | `vendor/gpui-pre-macros` | Apache-2.0 | proc macros (build time only); test teardown changed, see its `PATCHES.md` |
+
+## Parts of the Firebird client under the InterBase Public License
+
+Two files of the vendored Firebird client are not MIT: they are derived from the message tables of the Firebird sources
+(`msg/*.h` and `iberror_c.h`), which are subject to the InterBase Public License 1.0 (IPL, a licence based on the Mozilla Public
+License 1.1; the text is at <https://www.firebirdsql.org/en/interbase-public-license/>). They came in through `rsfbclient` (MIT):
+
+| File | What it is |
+| --- | --- |
+| `rust-engine/vendor/rsfbclient-rust/src/consts.rs`, function `gds_to_msg` | the text of the server's error messages, by status code |
+| `rust-engine/vendor/rsfbclient-rust/src/firebird_status_map.txt` | the SQLCODE and SQLSTATE of each status code |
+
+Both carry the IPL notice (its Exhibit A) as a header, and stay under the IPL: the rest of `rsfbclient` is MIT. The files are
+public source in this repository, which is what the IPL asks of a modification; the changes are listed in
+`rust-engine/vendor/rsfbclient/PATCHES.md`. The constants of the client API (`rsfbclient-core/src/ibase.rs`) and the date and time
+conversions (`rsfbclient-core/src/date_time.rs`) are written from the public documentation, not from the Firebird sources.
