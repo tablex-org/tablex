@@ -111,6 +111,9 @@ pub struct SqlLexOptions {
     /// to ASCII ones before it tokenizes: [`normalize_duckdb_spaces`] does the same, and a caller
     /// that lexes DuckDB text applies it first.
     pub duckdb_tokenizer: bool,
+    /// Firebird: a PSQL block (`EXECUTE BLOCK`, `CREATE [OR ALTER] PROCEDURE | FUNCTION | TRIGGER | PACKAGE ... AS ... BEGIN ... END`)
+    /// holds `;` of its own and is one statement. The lexer does not read it (a token is a token); a script splitter does.
+    pub psql_blocks: bool,
 }
 
 impl SqlLexOptions {
@@ -133,6 +136,7 @@ impl SqlLexOptions {
             line_comment_ends_at_cr: true,
             server_version: None,
             duckdb_tokenizer: false,
+            psql_blocks: false,
         }
     }
 
@@ -157,11 +161,13 @@ impl SqlLexOptions {
     }
 
     /// Firebird (3 and later): `'…'` strings (`''` escapes) and `q'[…]'` alternative literals,
-    /// `"…"` identifiers, `--` and `/* */` comments (not nested); the same reading as Oracle's.
-    /// `;` ends a statement unless the script changed the terminator
-    /// (`SET TERM`) or the statement is a `BEGIN … END` block: both are the driver's to read.
+    /// `"…"` identifiers, `--` and `/* */` comments (not nested); the same reading as Oracle's,
+    /// with [`Self::psql_blocks`]. `;` ends a statement unless the script changed the terminator
+    /// (`SET TERM`) or the statement is a PSQL block: a script splitter and the driver read both.
     pub const fn firebird() -> Self {
-        Self::oracle()
+        let mut options = Self::oracle();
+        options.psql_blocks = true;
+        options
     }
 
     /// DuckDB (its PEG parser's tokenizer, `src/parser/peg/tokenizer`): PostgreSQL's strings,
@@ -194,6 +200,7 @@ impl SqlLexOptions {
             line_comment_ends_at_cr: false,
             server_version: None,
             duckdb_tokenizer: false,
+            psql_blocks: false,
         }
     }
 
@@ -237,6 +244,7 @@ impl SqlLexOptions {
             line_comment_ends_at_cr: false,
             server_version: None,
             duckdb_tokenizer: false,
+            psql_blocks: false,
         }
     }
 
@@ -264,6 +272,7 @@ impl SqlLexOptions {
             line_comment_ends_at_cr: true,
             server_version: None,
             duckdb_tokenizer: false,
+            psql_blocks: false,
         }
     }
 
@@ -3634,7 +3643,7 @@ mod tests {
     #[test]
     fn the_firebird_preset_reads_quotes_and_comments_like_standard_sql() {
         let firebird = SqlLexOptions::firebird();
-        assert_eq!(firebird, SqlLexOptions::oracle());
+        assert_eq!(firebird, SqlLexOptions { psql_blocks: true, ..SqlLexOptions::oracle() });
         assert!(firebird.double_quote_is_identifier && !firebird.backslash_escapes && !firebird.dollar_quotes);
         // `''` stays inside the string, a quoted name may hold a `;`, a block comment does not nest.
         let c = classify("SELECT 'it''s;', \"a;b\" FROM t /* a /* b */; DELETE FROM t WHERE a = 1", &firebird);
