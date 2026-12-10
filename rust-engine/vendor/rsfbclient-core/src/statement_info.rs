@@ -180,15 +180,15 @@ fn parse_page(
                     ibase::isc_info_sql_scale => desc.scale = integer(value)? as i16,
                     ibase::isc_info_sql_length => desc.length = integer(value)? as i16,
                     ibase::isc_info_sql_null_ind => desc.nullable |= integer(value)? != 0,
-                    ibase::isc_info_sql_alias => desc.name = charset.decode(value)?,
+                    ibase::isc_info_sql_alias => desc.name = charset.decode_lossy(value),
                     ibase::isc_info_sql_field if !value.is_empty() => {
-                        desc.field = Some(charset.decode(value)?);
+                        desc.field = Some(charset.decode_lossy(value));
                     }
                     ibase::isc_info_sql_relation if !value.is_empty() => {
-                        desc.relation = Some(charset.decode(value)?);
+                        desc.relation = Some(charset.decode_lossy(value));
                     }
                     ibase::isc_info_sql_owner if !value.is_empty() => {
-                        desc.owner = Some(charset.decode(value)?);
+                        desc.owner = Some(charset.decode_lossy(value));
                     }
                     _ => {}
                 }
@@ -232,6 +232,10 @@ pub struct StatementPlan {
     /// The explained plan (Firebird 3 and later): one line per step of the access path, with its
     /// cursors and cardinalities. `None` when the server does not give it.
     pub explained: Option<String>,
+    /// A plan did not fit in the reply (a reply holds at most 64 KB, and an item of it 64 KB less
+    /// a few bytes) and was cut off: `legacy` or `explained` is `None` for it, which is not "no
+    /// plan".
+    pub truncated: bool,
 }
 
 /// Reads the plan of a prepared statement through `info`, the statement's `isc_dsql_sql_info`.
@@ -241,13 +245,19 @@ pub fn read_statement_plan(
     charset: &Charset,
     mut info: impl FnMut(&[u8]) -> Result<Vec<u8>, FbError>,
 ) -> Result<StatementPlan, FbError> {
+    let mut truncated = false;
     let mut one = |item: u32| -> Result<Option<String>, FbError> {
         let item = item as u8;
         let reply = info(&[item])?;
         let mut data = reply.as_slice();
         while let Some((&kind, rest)) = data.split_first() {
             data = rest;
-            if kind == ibase::isc_info_end as u8 || kind == ibase::isc_info_truncated as u8 {
+            if kind == ibase::isc_info_end as u8 {
+                break;
+            }
+            if kind == ibase::isc_info_truncated as u8 {
+                // The item did not fit: it is not in the reply, which is not a statement with no plan.
+                truncated = true;
                 break;
             }
             let (value, rest) = take_item(data)?;
@@ -262,7 +272,11 @@ pub fn read_statement_plan(
     };
     let legacy = one(ibase::isc_info_sql_get_plan)?;
     let explained = one(ibase::isc_info_sql_explain_plan).unwrap_or(None);
-    Ok(StatementPlan { legacy, explained })
+    Ok(StatementPlan {
+        legacy,
+        explained,
+        truncated,
+    })
 }
 
 #[cfg(test)]
@@ -302,5 +316,35 @@ mod plan_tests {
 
         let none = read_statement_plan(&UTF_8, |_| Ok(vec![ibase::isc_info_end as u8])).unwrap();
         assert_eq!(none, StatementPlan::default());
+    }
+
+    /// A plan that did not fit in the reply is marked, never reported as no plan.
+    #[test]
+    fn a_plan_that_did_not_fit_is_marked_truncated() {
+        let cut = read_statement_plan(&UTF_8, |items| {
+            Ok(if items[0] as u32 == ibase::isc_info_sql_get_plan {
+                vec![ibase::isc_info_truncated as u8]
+            } else {
+                reply(ibase::isc_info_sql_explain_plan, "Select Expression")
+            })
+        })
+        .unwrap();
+        assert_eq!(cut.legacy, None);
+        assert_eq!(cut.explained.as_deref(), Some("Select Expression"));
+        assert!(cut.truncated);
+        assert!(!read_statement_plan(&UTF_8, |_| Ok(vec![ibase::isc_info_end as u8])).unwrap().truncated);
+    }
+
+    /// A column name that is no text in the connection's charset is read as far as it goes.
+    #[test]
+    fn a_column_name_that_is_no_text_is_read_lossily() {
+        let mut data = vec![ibase::isc_info_sql_sqlda_seq as u8, 4, 0, 1, 0, 0, 0];
+        data.extend([ibase::isc_info_sql_type as u8, 4, 0, 0xC4, 0x01, 0, 0]);
+        data.extend([ibase::isc_info_sql_alias as u8, 3, 0, b'A', 0xFF, b'B']);
+        data.push(ibase::isc_info_sql_describe_end as u8);
+        data.push(ibase::isc_info_end as u8);
+        let mut out = Vec::new();
+        parse_page(&data, &UTF_8, &mut out).unwrap();
+        assert_eq!(out[0].name, "A\u{FFFD}B");
     }
 }
