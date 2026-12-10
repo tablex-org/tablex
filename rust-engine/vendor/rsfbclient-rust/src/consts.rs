@@ -249,6 +249,25 @@ impl AuthPluginType {
     }
 }
 
+// The message templates of `gds_to_msg` below are derived from the message tables of the Firebird
+// sources (`msg/*.h`), which are subject to the InterBase Public License Version 1.0. The notice
+// that licence requires (its Exhibit A), for this code and `firebird_status_map.txt`, which is
+// derived from the same tables:
+//
+//   The contents of this file are subject to the InterBase Public License Version 1.0 (the
+//   "License"); you may not use this file except in compliance with the License. You may obtain a
+//   copy of the License at http://www.interbase.com/IPL.html (reproduced at
+//   https://www.firebirdsql.org/en/interbase-public-license/).
+//
+//   Software distributed under the License is distributed on an "AS IS" basis, WITHOUT WARRANTY OF
+//   ANY KIND, either express or implied. See the License for the specific language governing rights
+//   and limitations under the License.
+//
+//   The Original Code was created by InterBase Software Corp and its successors.
+//   Portions created by Borland/Inprise are Copyright (C) Borland/Inprise. All Rights Reserved.
+//
+// Modifications: the messages were put into this function and the rest of the file is rsfbclient's
+// (MIT); see `rust-engine/vendor/rsfbclient/PATCHES.md`.
 #[cfg(not(tarpaulin_include))]
 /// Converts a gds_code to a error message
 pub fn gds_to_msg(gds_code: u32) -> &'static str {
