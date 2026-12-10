@@ -1,4 +1,4 @@
-//! Ready-made fixtures for PostgreSQL, MySQL/MariaDB, SQLite, DuckDB, ClickHouse, SQL Server, Oracle and IBM Db2.
+//! Ready-made fixtures for PostgreSQL, MySQL/MariaDB, SQLite, DuckDB, ClickHouse, SQL Server, Oracle, IBM Db2 and Firebird.
 
 use crate::fixture::{MutationTarget, Scratch, SqlFixture};
 use engine_driver_api::sql::SqlObjectRef;
@@ -1329,6 +1329,186 @@ impl SqlFixture for Db2Fixture {
             database: None,
             object: table.to_uppercase(),
             identity: json!({"schema": scratch.name}),
+        }
+    }
+    fn drop_database(&self, _name: &str) -> Vec<String> {
+        Vec::new()
+    }
+}
+
+
+/// Firebird (3.0 and later): a database has no schemas before Firebird 6, so the scratch is the
+/// database itself and the four fixed tables have their plain names. The scenarios run one after
+/// the other, and `drop_scratch` removes every user object of the (dedicated) database, so each
+/// starts empty (but for the procedure `cf_seq` that makes a number series: Firebird has no recursion
+/// deeper than 1024 and no `generate_series`); a slow query is a join of system tables. A running statement is stopped from another attachment by deleting its row
+/// of `MON$STATEMENTS`; a table has no `INSTEAD OF` trigger, so the zero-row insert is not expressed.
+/// Firebird has no multi-row `INSERT .. VALUES`: [`insert_rows`](SqlFixture::insert_rows) writes one per row.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct FirebirdFixture;
+
+impl SqlFixture for FirebirdFixture {
+    fn label(&self) -> &str {
+        "firebird"
+    }
+    fn driver_id(&self) -> &str {
+        "firebird"
+    }
+    fn identifier_quote(&self) -> &str {
+        "\""
+    }
+    fn supports_schemas(&self) -> bool {
+        false
+    }
+    fn supports_create_database(&self) -> bool {
+        false
+    }
+    fn norm(&self, name: &str) -> String {
+        name.to_lowercase()
+    }
+    fn begin(&self) -> &str {
+        "SET TRANSACTION"
+    }
+    fn select_row(&self, columns: &str) -> String {
+        format!("SELECT {columns} FROM RDB$DATABASE")
+    }
+    /// The last part of the database's path, as the navigator names the database.
+    fn current_database_query(&self) -> String {
+        "SELECT REVERSE(SUBSTRING(REVERSE(RDB$GET_CONTEXT('SYSTEM', 'DB_NAME')) FROM 1 FOR \
+         COALESCE(NULLIF(POSITION('/' IN REVERSE(RDB$GET_CONTEXT('SYSTEM', 'DB_NAME'))), 0) - 1, 1000))) FROM RDB$DATABASE"
+            .into()
+    }
+    fn scratch_name(&self, unique: &str) -> String {
+        format!("CF_{}", unique.to_uppercase())
+    }
+    fn create_scratch(&self, _scratch: &Scratch) -> Vec<String> {
+        Vec::new()
+    }
+    fn drop_scratch(&self, _scratch: &Scratch) -> Vec<String> {
+        // Idempotent, and everything that is in the database: triggers, views, tables (`refs` points at `items`),
+        // then procedures.
+        vec![
+            "EXECUTE BLOCK AS DECLARE VARIABLE n VARCHAR(63); BEGIN \
+               FOR SELECT TRIM(RDB$TRIGGER_NAME) FROM RDB$TRIGGERS WHERE COALESCE(RDB$SYSTEM_FLAG, 0) = 0 INTO :n DO \
+                 EXECUTE STATEMENT 'DROP TRIGGER \"' || :n || '\"'; \
+               FOR SELECT TRIM(RDB$RELATION_NAME) FROM RDB$RELATIONS WHERE COALESCE(RDB$SYSTEM_FLAG, 0) = 0 AND RDB$VIEW_BLR IS NOT NULL INTO :n DO \
+                 EXECUTE STATEMENT 'DROP VIEW \"' || :n || '\"'; \
+               IF (EXISTS (SELECT 1 FROM RDB$RELATIONS WHERE RDB$RELATION_NAME = 'REFS')) THEN EXECUTE STATEMENT 'DROP TABLE REFS'; \
+               FOR SELECT TRIM(RDB$RELATION_NAME) FROM RDB$RELATIONS WHERE COALESCE(RDB$SYSTEM_FLAG, 0) = 0 AND RDB$VIEW_BLR IS NULL INTO :n DO \
+                 EXECUTE STATEMENT 'DROP TABLE \"' || :n || '\"'; \
+               FOR SELECT TRIM(RDB$PROCEDURE_NAME) FROM RDB$PROCEDURES WHERE COALESCE(RDB$SYSTEM_FLAG, 0) = 0 AND RDB$PROCEDURE_NAME NOT STARTING WITH 'CF_' INTO :n DO \
+                 EXECUTE STATEMENT 'DROP PROCEDURE \"' || :n || '\"'; \
+             END"
+                .into(),
+        ]
+    }
+    fn create_tables(&self, _scratch: &Scratch) -> Vec<String> {
+        vec![
+            "CREATE TABLE items (tenant INTEGER NOT NULL, id INTEGER NOT NULL, name VARCHAR(100), qty INTEGER, PRIMARY KEY (tenant, id))".into(),
+            "CREATE TABLE refs (id INTEGER NOT NULL PRIMARY KEY, tenant INTEGER NOT NULL, item_id INTEGER NOT NULL, FOREIGN KEY (tenant, item_id) REFERENCES items (tenant, id))".into(),
+            "CREATE TABLE notes (owner VARCHAR(20), body VARCHAR(50))".into(),
+            "CREATE TABLE dups (k INTEGER, v INTEGER)".into(),
+        ]
+    }
+    fn table(&self, _scratch: &Scratch, table: &str) -> String {
+        table.to_owned()
+    }
+    fn insert_rows(&self, target: &str, rows: &[&str]) -> String {
+        rows.iter().map(|row| format!("INSERT INTO {target} VALUES {row}")).collect::<Vec<_>>().join("; ")
+    }
+    /// The same user, once: it creates `cf_seq`, a selectable procedure that returns `1..=n` (Firebird has no
+    /// recursion deeper than 1024, and a statement cannot nest a `WITH`).
+    fn admin_uri(&self, uri: &str) -> Option<String> {
+        Some(uri.to_owned())
+    }
+    fn admin_setup(&self, _uri: &str) -> Vec<String> {
+        vec![
+            "CREATE OR ALTER PROCEDURE cf_seq (n INTEGER) RETURNS (v INTEGER) AS BEGIN v = 1; WHILE (v <= n) DO BEGIN SUSPEND; v = v + 1; END END"
+                .into(),
+        ]
+    }
+    fn numbers(&self, n: u64) -> String {
+        format!("SELECT v AS n FROM cf_seq({n})")
+    }
+    fn slow_query(&self, seconds: u32) -> String {
+        // A three-way join of system tables with a condition no row meets: CPU work of tens of seconds on the
+        // test server, finite, and broken by a cancel or by deleting the statement from MON$STATEMENTS.
+        let _ = seconds;
+        "SELECT COUNT(*) AS r FROM RDB$RELATION_FIELDS a, RDB$RELATION_FIELDS b, RDB$FIELDS c WHERE a.RDB$FIELD_POSITION + b.RDB$FIELD_POSITION + c.RDB$FIELD_TYPE < 0".into()
+    }
+    fn backend_id_query(&self) -> String {
+        "SELECT CURRENT_CONNECTION FROM RDB$DATABASE".into()
+    }
+    fn interrupt_backend_statement(&self, id: &str) -> String {
+        format!("DELETE FROM MON$STATEMENTS WHERE MON$ATTACHMENT_ID = {id} AND MON$STATE = 1")
+    }
+    fn write_statements(&self, scratch: &Scratch) -> Vec<String> {
+        let t = self.table(scratch, "items");
+        (1..=3)
+            .map(|id| format!("INSERT INTO {t} (tenant, id, name, qty) VALUES (9, {id}, 'w{id}', {id})"))
+            .collect()
+    }
+    fn write_returning_statements(&self, scratch: &Scratch) -> Vec<String> {
+        let t = self.table(scratch, "items");
+        vec![format!("INSERT INTO {t} (tenant, id, name, qty) VALUES (9, 101, 'r1', 1) RETURNING tenant, id")]
+    }
+    fn grant_statement(&self, scratch: &Scratch) -> String {
+        format!("GRANT SELECT ON {} TO PUBLIC", self.table(scratch, "items"))
+    }
+    fn returning_write(&self, scratch: &Scratch, tenant: u32) -> Option<String> {
+        let t = self.table(scratch, "items");
+        Some(format!(
+            "INSERT INTO {t} (tenant, id, name, qty) VALUES ({tenant}, 1, 'n1', 1); \
+             INSERT INTO {t} (tenant, id, name, qty) VALUES ({tenant}, 2, 'n2', 2); \
+             INSERT INTO {t} (tenant, id, name, qty) VALUES ({tenant}, 3, 'n3', 3); \
+             SELECT tenant, id FROM {t} WHERE tenant = {tenant} ORDER BY id"
+        ))
+    }
+    fn bulk_object_statements(&self, _scratch: &Scratch, count: u32) -> Option<Vec<String>> {
+        // Views, not tables: the navigator lists both, and a view costs no pages of the database file.
+        Some(
+            (1..=count)
+                .step_by(500)
+                .map(|from| {
+                    let to = (from + 499).min(count);
+                    format!(
+                        "EXECUTE BLOCK AS DECLARE VARIABLE i INTEGER = {from}; BEGIN \
+                           WHILE (i <= {to}) DO BEGIN EXECUTE STATEMENT 'CREATE VIEW b' || :i || ' AS SELECT 1 AS c FROM RDB$DATABASE'; i = i + 1; END END"
+                    )
+                })
+                .collect(),
+        )
+    }
+    fn slow_mutation_setup(&self, _scratch: &Scratch, _uri: &str) -> Option<Vec<String>> {
+        Some(vec![
+            "CREATE TABLE slow (id INTEGER)".into(),
+            // A loop of about 20 seconds in an insert's trigger; the server's cancel reaches it.
+            "CREATE TRIGGER slow_insert FOR slow AFTER INSERT AS DECLARE VARIABLE i BIGINT = 0; BEGIN \
+               WHILE (i < 800000000) DO i = i + 1; END"
+                .into(),
+        ])
+    }
+    fn navigator_tables_request(&self, scratch: &Scratch) -> Value {
+        json!({
+            "parent": null,
+            "database": scratch.database,
+            "payload": {"database": scratch.database},
+            "cursor": null,
+            "limit": 0
+        })
+    }
+    fn object_ref(&self, scratch: &Scratch, table: &str) -> SqlObjectRef {
+        SqlObjectRef {
+            database: Some(scratch.database.clone()),
+            schema: None,
+            object: table.to_uppercase(),
+        }
+    }
+    fn mutation_target(&self, _scratch: &Scratch, table: &str) -> MutationTarget {
+        MutationTarget {
+            database: None,
+            object: table.to_uppercase(),
+            identity: Value::Null,
         }
     }
     fn drop_database(&self, _name: &str) -> Vec<String> {

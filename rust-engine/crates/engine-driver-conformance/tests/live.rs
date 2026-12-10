@@ -8,6 +8,7 @@
 //! TABLEX_TEST_MSSQL_URI='sqlserver://sa:<password>@127.0.0.1:1433/master?trustServerCertificate=true' \
 //! TABLEX_TEST_ORACLE_URI='oracle://system:<password>@127.0.0.1:1521/FREEPDB1' \
 //! TABLEX_TEST_DB2_URI='db2://db2inst1:<password>@127.0.0.1:50000/TESTDB' \
+//! TABLEX_TEST_FIREBIRD_URI='firebird://SYSDBA:<password>@127.0.0.1:3050//var/lib/firebird/data/test.fdb' \
 //!   cargo test -p engine-driver-conformance --test live -- --ignored --nocapture --test-threads=1
 //! ```
 //!
@@ -16,7 +17,8 @@
 //! fail the test. `TABLEX_CONFORMANCE_ONLY=a,b` limits the scenarios.
 
 use engine_driver_conformance::fixtures::{
-    ClickHouseFixture, Db2Fixture, MssqlFixture, MysqlFixture, OracleFixture, PostgresFixture, SqliteFixture,
+    ClickHouseFixture, Db2Fixture, FirebirdFixture, MssqlFixture, MysqlFixture, OracleFixture, PostgresFixture,
+    SqliteFixture,
 };
 use engine_driver_conformance::{build_release_dylib, run_sql_conformance_report, SqlFixture};
 use std::path::Path;
@@ -134,5 +136,17 @@ fn db2() {
         "dbengine_db2",
         &[],
         &Db2Fixture,
+    );
+}
+
+#[test]
+#[ignore = "needs TABLEX_TEST_FIREBIRD_URI (dedicated Firebird database: every user object in it is dropped)"]
+fn firebird() {
+    run(
+        "TABLEX_TEST_FIREBIRD_URI",
+        "dbengine-firebird",
+        "dbengine_firebird",
+        &[],
+        &FirebirdFixture,
     );
 }

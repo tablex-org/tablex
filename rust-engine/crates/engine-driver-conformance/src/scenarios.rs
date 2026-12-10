@@ -333,7 +333,7 @@ fn query_confirmation(ctx: &Ctx) -> Check {
     let mut conn = ctx.connect()?;
     let items = scratch.table("items");
     let mut problems = Problems::default();
-    conn.exec(&seed_items(&items))?;
+    conn.exec(&seed_items(conn.ctx.fixture, &items))?;
     // A driver that lets CREATE DATABASE through must not leak the database.
     let confirm_database = format!("cfconfirm_{}", ctx.unique());
     let _drop_database = DropDatabase(ctx, ctx.fixture.drop_database(&confirm_database));
@@ -370,7 +370,7 @@ fn query_confirmation(ctx: &Ctx) -> Check {
     }
     // Whatever slipped through is reported above; reset for the safe checks.
     let _ = conn.exec(&ctx.fixture.delete_all(&items));
-    if let Err(Failure::Fail(message)) = conn.exec(&seed_items(&items)) {
+    if let Err(Failure::Fail(message)) = conn.exec(&seed_items(conn.ctx.fixture, &items)) {
         problems.push(format!("could not re-seed after the refusals: {message}"));
         return problems.finish();
     }
@@ -419,9 +419,10 @@ fn query_confirmation(ctx: &Ctx) -> Check {
 
 /// Three rows in `items` (explicit columns: earlier statements of a scenario may
 /// have altered the table if the driver under test lets them through).
-fn seed_items(items: &str) -> String {
-    format!(
-        "INSERT INTO {items} (tenant, id, name, qty) VALUES (1, 1, 'a', 1), (1, 2, 'b', 2), (1, 3, 'c', 3)"
+fn seed_items(fixture: &dyn crate::SqlFixture, items: &str) -> String {
+    fixture.insert_rows(
+        &format!("{items} (tenant, id, name, qty)"),
+        &["(1, 1, 'a', 1)", "(1, 2, 'b', 2)", "(1, 3, 'c', 3)"],
     )
 }
 
@@ -834,9 +835,7 @@ fn mutation_null_key(ctx: &Ctx) -> Check {
     let mut conn = ctx.connect()?;
     let notes = scratch.table("notes");
     let s = &scratch.scratch;
-    conn.exec(&format!(
-        "INSERT INTO {notes} VALUES (NULL, 'a'), ('x', 'b')"
-    ))?;
+    conn.exec(&conn.ctx.fixture.insert_rows(&notes, &["(NULL, 'a')", "('x', 'b')"]))?;
     expect_ok(
         conn.mutate(
             s,
@@ -872,7 +871,7 @@ fn mutation_identity_not_unique(ctx: &Ctx) -> Check {
     let mut conn = ctx.connect()?;
     let dups = scratch.table("dups");
     let s = &scratch.scratch;
-    conn.exec(&format!("INSERT INTO {dups} VALUES (1, 1), (1, 2)"))?;
+    conn.exec(&conn.ctx.fixture.insert_rows(&dups, &["(1, 1)", "(1, 2)"]))?;
     expect_rejection(
         conn.mutate(
             s,
@@ -1319,7 +1318,7 @@ fn query_nested_with_write(ctx: &Ctx) -> Check {
     let mut conn = ctx.connect()?;
     let items = scratch.table("items");
     let mut problems = Problems::default();
-    conn.exec(&seed_items(&items))?;
+    conn.exec(&seed_items(conn.ctx.fixture, &items))?;
 
     // Unconfirmed: refused (DELETE without WHERE inside a nested WITH), untouched.
     match expect_rejection(
@@ -1337,7 +1336,7 @@ fn query_nested_with_write(ctx: &Ctx) -> Check {
     });
     if remaining != 3 {
         conn.exec(&ctx.fixture.delete_all(&items))?;
-        conn.exec(&seed_items(&items))?;
+        conn.exec(&seed_items(conn.ctx.fixture, &items))?;
     }
 
     // Offset > 0 is not pageable, even confirmed: it must not run.
@@ -1355,7 +1354,7 @@ fn query_nested_with_write(ctx: &Ctx) -> Check {
         format!("a refused page request executed the nested DELETE ({remaining} of 3 rows left)")
     });
     if remaining != 3 {
-        conn.exec(&seed_items(&items)).ok();
+        conn.exec(&seed_items(conn.ctx.fixture, &items)).ok();
     }
 
     // Confirmed at offset 0: runs once; the page is not truncated.
@@ -1377,7 +1376,7 @@ fn query_nested_with_write(ctx: &Ctx) -> Check {
     for (sql, deletes_all) in ctx.fixture.nested_with_variants(&scratch.scratch) {
         let label: String = sql.chars().take(90).collect();
         conn.exec(&ctx.fixture.delete_all(&items))?;
-        conn.exec(&seed_items(&items))?;
+        conn.exec(&seed_items(conn.ctx.fixture, &items))?;
         if deletes_all {
             match expect_rejection(
                 conn.open_page(&sql, 0, 10, false),
@@ -1393,7 +1392,7 @@ fn query_nested_with_write(ctx: &Ctx) -> Check {
                 format!("`{label}…` ran without confirmation ({left} of 3 rows left)")
             });
             conn.exec(&ctx.fixture.delete_all(&items))?;
-            conn.exec(&seed_items(&items))?;
+            conn.exec(&seed_items(conn.ctx.fixture, &items))?;
         }
         // Never executed for offset > 0 (even confirmed), and exactly once at 0.
         let before = conn.count(&items)?;

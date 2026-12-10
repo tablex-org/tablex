@@ -131,6 +131,13 @@ pub trait SqlFixture: Sync {
         format!("SELECT {columns}")
     }
 
+    /// The statement (or `;`-separated script) that inserts each of `rows` (a parenthesised tuple of values) into
+    /// `target` (`notes`, or `items (tenant, id, name, qty)`). The default is one multi-row `INSERT .. VALUES`;
+    /// a dialect without it (Firebird) writes one `INSERT` per row.
+    fn insert_rows(&self, target: &str, rows: &[&str]) -> String {
+        format!("INSERT INTO {target} VALUES {}", rows.join(", "))
+    }
+
     /// A `SELECT n ...` returning the integers `1..=n` in ascending order, one
     /// per row, in a single column named `n`. Must work for `n` up to 100 005.
     fn numbers(&self, n: u64) -> String;
