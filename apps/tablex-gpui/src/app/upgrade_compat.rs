@@ -193,6 +193,8 @@ fn populated_settings() -> Settings {
     // above, is written beside `error_log_place`, which an older release reads).
     settings.ai.approve_in_app_only = true;
     settings.appearance.history_detail_place = Some(crate::settings::HistoryDetailPlace::Window);
+    // Since the release after v0.1.20: Explain plans open as a Diagram (a key of its own, written only while on, with no row on the page).
+    settings.results.plan_diagram = true;
     // Since v0.1.15: ask before every agent change (`results.map_osm_tiles` is on the page, set above).
     // Since the release after v0.1.18 that is the level `every` of "Ask before agent changes", and the
     // approvals go to the client only; `ask_every_change` and `approve_in_app_only` stay in the file for an
@@ -1556,6 +1558,31 @@ fn the_settings_of_v0_1_13_keep_the_approval_switch_the_history_place_and_the_er
         let written = read_json(&path);
         assert!(written["appearance"].get("history_detail_place").is_none() && written["appearance"].get("error_log_float").is_none(), "{version}");
         assert!(!engine_connect::profile::read_approve_in_app_only(Some(&path)), "{version}: an older file asks the MCP client as before");
+    }
+}
+
+/// The Explain plan viewer's Tree | Diagram choice (`results.plan_diagram`, after v0.1.20) is written only while it is on: the
+/// settings of every release before read as the Tree and a save writes no key for it, so an older release that reads the file
+/// again meets nothing new; a file that has it reads it, and an older release ignores the key.
+#[test]
+fn the_settings_of_every_release_open_plans_as_a_tree_and_a_saved_diagram_choice_reads_back() {
+    for version in VERSIONS {
+        let dir = copy_of(version);
+        let tablex = dir.path().join("tablex");
+        let path = tablex.join("settings.json");
+        let legacy = store::Legacy::read(Some(&tablex.join("sidebar-preferences.json")));
+        let loaded = store::load(&path, &legacy);
+        assert!(!loaded.settings.results.plan_diagram, "{version}");
+        let written: Value = serde_json::from_slice(&store::encode(&loaded.settings).unwrap()).unwrap();
+        assert!(written["results"].get("plan_diagram").is_none(), "{version}");
+
+        let mut file = read_json(&path);
+        file["results"]["plan_diagram"] = json!(true);
+        std::fs::write(&path, file.to_string()).unwrap();
+        let loaded = store::load(&path, &legacy);
+        assert_eq!((loaded.notice.as_deref(), loaded.settings.results.plan_diagram), (None, true), "{version}");
+        let written: Value = serde_json::from_slice(&store::encode(&loaded.settings).unwrap()).unwrap();
+        assert_eq!(written["results"]["plan_diagram"], true, "{version}");
     }
 }
 

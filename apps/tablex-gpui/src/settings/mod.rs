@@ -735,6 +735,10 @@ pub struct Results {
     pub export: ExportDefaults,
     /// Draw OpenStreetMap tiles under a map of geometry in SRID 4326 / 3857. Off: the map never touches the network.
     pub map_osm_tiles: bool,
+    /// An Explain plan opens as a Diagram instead of the Tree (the switch of the plan viewer remembers it). Written only
+    /// when on, so an earlier release never meets the key; it has no row on the Settings page.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub plan_diagram: bool,
 }
 
 impl Results {
@@ -779,6 +783,7 @@ impl Default for Results {
             default_copy_format: CopyDefault::Smart,
             export: ExportDefaults::default(),
             map_osm_tiles: false,
+            plan_diagram: false,
         }
     }
 }
