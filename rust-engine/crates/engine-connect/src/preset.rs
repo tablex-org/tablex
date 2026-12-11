@@ -58,7 +58,7 @@ pub enum Quirk {
     /// No native dump tool reads the server (PGlite: `pg_dump` needs a connection of its own, and the server takes one at a time; Databend:
     /// `mysqldump` needs catalog tables it lacks): Backup and Restore are not offered.
     NoBackup,
-    /// The server has TLS only when its operator set it up (self-hosted OceanBase and Databend), or not at all (PGlite): a new connection
+    /// The server has TLS only when its operator set it up (self-hosted OceanBase and Databend, a PolarDB cluster with SSL turned on), or not at all (PGlite): a new connection
     /// to a remote host starts with the TLS tab on Default, not on Require.
     NoDefaultTls,
 }
@@ -116,8 +116,8 @@ impl Preset {
 /// The key of `network_settings_json` that holds the preset id.
 pub const KEY: &str = "preset";
 
-/// Every preset that has been checked against a live server, in the order the New Connection
-/// dialog lists them.
+/// Every preset that has been checked against a live server (PolarDB is cloud-only: its two are checked against the vendor's
+/// product page, which says it is fully compatible with MySQL and with PostgreSQL), in the order the New Connection dialog lists them.
 pub const PRESETS: &[Preset] = &[
     Preset {
         id: "tidb",
@@ -359,6 +359,26 @@ pub const PRESETS: &[Preset] = &[
         tls: false,
         quirks: &[Quirk::NoProcessList, Quirk::NoBackup, Quirk::NoDefaultTls],
     },
+    Preset {
+        id: "polardbmysql",
+        label: "PolarDB for MySQL",
+        kind: ConnectionKind::Mysql,
+        port: 3306,
+        user: "",
+        database: "",
+        tls: false,
+        quirks: &[Quirk::NoDefaultTls],
+    },
+    Preset {
+        id: "polardbpostgres",
+        label: "PolarDB for PostgreSQL",
+        kind: ConnectionKind::Postgres,
+        port: 5432,
+        user: "",
+        database: "",
+        tls: false,
+        quirks: &[Quirk::NoDefaultTls],
+    },
 ];
 
 /// The connect request a driver gets: the URI, and the preset's quirks the driver works around (`quirks`). A
@@ -453,6 +473,8 @@ mod tests {
             ("oceanbase", Mysql, 2881, "root@test", "", false),
             ("databend", Mysql, 3307, "root", "", false),
             ("pglite", Postgres, 5432, "postgres", "postgres", false),
+            ("polardbmysql", Mysql, 3306, "", "", false),
+            ("polardbpostgres", Postgres, 5432, "", "", false),
             ("planetscale", Mysql, 3306, "", "", true),
             ("azuresql", Mssql, 1433, "", "", true),
             ("elasticache", Redis, 6379, "", "", true),
@@ -470,7 +492,8 @@ mod tests {
     /// and a SQL that prepares and updates less. OceanBase prints its own plan, Databend a text tree: neither is read as the kind's
     /// plan. Databend also has no `PROCESSLIST` table or status counters, takes no prepared statement and no `LIMIT` on a change, and
     /// `mysqldump` stops on it; PGlite is a single backend that has no sessions to list and no statistics, and `pg_dump` needs a
-    /// connection of its own and a server version it knows.
+    /// connection of its own and a server version it knows. PolarDB is the vendor's MySQL and PostgreSQL service: nothing is off but
+    /// TLS by default, which the cluster has only once its SSL is turned on.
     #[test]
     fn the_service_presets_turn_off_what_their_server_lacks() {
         use Quirk::*;
@@ -484,6 +507,8 @@ mod tests {
             ("oceanbase", &[NoExplain, NoDefaultTls]),
             ("databend", &[NoProcessList, NoPreparedStatements, NoDmlLimit, NoReadOnlyScope, NoExplain, NoBackup, NoDefaultTls]),
             ("pglite", &[NoProcessList, NoBackup, NoDefaultTls]),
+            ("polardbmysql", &[NoDefaultTls]),
+            ("polardbpostgres", &[NoDefaultTls]),
             ("neon", &[]),
             ("supabase", &[]),
             ("singlestore", &[]),
@@ -501,7 +526,7 @@ mod tests {
         assert_eq!(told("doris"), ["unique-key-is-primary", "no-prepared-statements", "no-dml-limit", "no-read-only-scope"]);
         // OceanBase and PGlite are told nothing: the MySQL and the PostgreSQL driver read them as the plain kind. Databend's catalog reads
         // and keyed changes go as text; the rest of what is off is the app's (Explain, Backup, TLS, Process List).
-        assert_eq!(told("oceanbase").len() + told("pglite").len(), 0);
+        assert_eq!(told("oceanbase").len() + told("pglite").len() + told("polardbmysql").len() + told("polardbpostgres").len(), 0);
         assert_eq!(told("databend"), ["no-prepared-statements", "no-dml-limit", "no-read-only-scope"]);
         // The drivers that take a quirk are the PostgreSQL and the MySQL one; the others are told nothing.
         for preset in PRESETS.iter().filter(|preset| !matches!(preset.kind, ConnectionKind::Postgres | ConnectionKind::Mysql)) {

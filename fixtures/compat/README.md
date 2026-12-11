@@ -389,6 +389,9 @@ exist already (`no-prepared-statements`, `no-dml-limit`, `no-read-only-scope`). 
 connection as a plain MySQL or PostgreSQL one. `assert_presets_change_nothing_for_old_connections` loops over every preset of the
 build, so the new ids are in it; the v0.1.21 set holds one of each (`PRESETS_V0_1_21`).
 
+The PolarDB presets (`polardbmysql` on the MySQL driver, `polardbpostgres` on the PostgreSQL one) are saved the same way; their one quirk
+(no TLS by default) is the app's and goes to no driver. The loop above covers them; the set holds none.
+
 ### 0.1.16 adds the optional master password
 
 Turning it on adds one file, `master.vault`, to the app data directory (format and version in `engine_connect::vault`), moves the

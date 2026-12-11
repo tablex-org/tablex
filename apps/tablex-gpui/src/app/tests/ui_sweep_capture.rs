@@ -1315,7 +1315,13 @@ fn sweep_connection_presets(c: &mut SweepCapture) -> Result<(), String> {
     c.settle();
     c.shot_all(&format!("{name}-time-series"))?;
     // The presets over existing drivers that turn features off: their tile in its own category, then the form with the note that says why.
-    for (id, tag) in [("oceanbase", "oceanbase"), ("databend", "databend"), ("pglite", "pglite")] {
+    for (id, tag) in [
+        ("oceanbase", "oceanbase"),
+        ("databend", "databend"),
+        ("pglite", "pglite"),
+        ("polardbmysql", "polardbmysql"),
+        ("polardbpostgres", "polardbpostgres"),
+    ] {
         c.with_app(|_, window, cx| {
             inputs.set_step(crate::connection_dialog::ConnectionDialogStep::Picker, window, cx);
             inputs.pick_tile(id, window, cx);

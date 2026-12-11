@@ -179,7 +179,7 @@ impl PickerEntry {
     }
 }
 
-const CATALOG: [PickerEntry; 43] = [
+const CATALOG: [PickerEntry; 45] = [
     PickerEntry {
         id: "mysql",
         label: "MySQL",
@@ -242,6 +242,20 @@ const CATALOG: [PickerEntry; 43] = [
         category: PickerCategory::Relational,
         kind: Some(ConnectionKind::Mysql),
         monogram: "OB",
+    },
+    PickerEntry {
+        id: "polardbmysql",
+        label: "PolarDB for MySQL",
+        category: PickerCategory::Relational,
+        kind: Some(ConnectionKind::Mysql),
+        monogram: "PD",
+    },
+    PickerEntry {
+        id: "polardbpostgres",
+        label: "PolarDB for PostgreSQL",
+        category: PickerCategory::Relational,
+        kind: Some(ConnectionKind::Postgres),
+        monogram: "PD",
     },
     PickerEntry {
         id: "yugabytedb",
@@ -572,7 +586,7 @@ mod tests {
         let labels = entries(PickerCategory::Relational)
             .map(|entry| entry.label)
             .collect::<Vec<_>>();
-        assert_eq!(labels.len(), 24);
+        assert_eq!(labels.len(), 26);
         assert_eq!(
             labels,
             vec![
@@ -585,6 +599,8 @@ mod tests {
                 "CockroachDB",
                 "TiDB",
                 "OceanBase",
+                "PolarDB for MySQL",
+                "PolarDB for PostgreSQL",
                 "YugabyteDB",
                 "IBM Db2",
                 "Informix",
@@ -623,6 +639,8 @@ mod tests {
             ("doris", PickerCategory::Analytics),
             ("databend", PickerCategory::Analytics),
             ("oceanbase", PickerCategory::Relational),
+            ("polardbmysql", PickerCategory::Relational),
+            ("polardbpostgres", PickerCategory::Relational),
             ("pglite", PickerCategory::Lightweight),
             ("materialize", PickerCategory::Analytics),
             ("questdb", PickerCategory::TimeSeries),

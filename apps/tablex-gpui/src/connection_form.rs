@@ -2330,12 +2330,12 @@ mod tests {
         }
     }
 
-    /// OceanBase, Databend and PGlite have TLS only when the operator set it up, or not at all: a new connection to a remote host does
+    /// OceanBase, Databend, PGlite and PolarDB have TLS only when the operator set it up, or not at all: a new connection to a remote host does
     /// not ask for it (a form that chose a mode keeps it). OceanBase's user is `user@tenant`, or `user@tenant#cluster` through OBProxy:
     /// the URL spells the `@` and `#` out, and the fields read them back.
     #[test]
     fn a_preset_whose_server_has_no_tls_by_default_connects_to_a_remote_host_without_it() {
-        for id in ["oceanbase", "databend", "pglite"] {
+        for id in ["oceanbase", "databend", "pglite", "polardbmysql", "polardbpostgres"] {
             let preset = engine_connect::preset::by_id(id).unwrap();
             let mut form = remote(preset.kind, "db.example.com");
             form.preset = Some(preset);
