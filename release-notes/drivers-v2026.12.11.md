@@ -1,0 +1,11 @@
+    Changes since drivers-v2026.12.09:
+    - New drivers:
+        - Firebird 0.1.0: Added the Firebird driver for Firebird 3, 4 and 5 (for tablex 0.1.21)
+    - AI Assistant / MCP (tablex-mcp 0.1.16):
+        - Added Firebird connections to every tool, with sessions and server stats
+        - Made the approval check flag CREATE OR ALTER USER, ALTER CURRENT USER and mapping changes
+        - Fixed a semicolon inside an Oracle q'[...]' string splitting the statement
+    - Databases:
+        - MySQL 0.1.7, MariaDB 0.1.7: Fixed reading tables and columns on Databend
+        - Oracle 0.1.1: Fixed a semicolon inside a q'[...]' string splitting the statement
+        - Other drivers: Unchanged; install and update them in Driver Manager
