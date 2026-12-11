@@ -198,6 +198,48 @@ fn the_statements_run_in_order_with_a_result_each() {
 }
 
 #[test]
+fn a_firebird_block_or_routine_is_one_statement_and_the_question_lists_it_whole() {
+    let rig = rig(
+        Options {
+            kind: ConnectionKind::Firebird,
+            ..Options::default()
+        },
+        approving(),
+    );
+    rig.open();
+    let block = "EXECUTE BLOCK AS\nDECLARE A INT = 1;\nDECLARE PROCEDURE SP AS BEGIN INSERT INTO t VALUES (1); END\nDECLARE B INT = 2;\nBEGIN\n  EXECUTE PROCEDURE SP;\n  INSERT INTO t VALUES (:B);\nEND";
+    let procedure = "CREATE PROCEDURE p AS\nBEGIN\n  INSERT INTO t VALUES (3);\n  INSERT INTO t VALUES (4);\nEND";
+    let trigger = "CREATE TRIGGER g FOR t BEFORE INSERT AS\nBEGIN\n  NEW.a = 1;\n  NEW.b = 2;\nEND";
+    let text = format!("SELECT 1 FROM rdb$database; {block}; {procedure};\nSET TERM ^ ;\n{trigger}^\nSET TERM ; ^\nSELECT 2 FROM rdb$database");
+    let result = rig.ok(script(&text));
+    assert_eq!(rig.shared_ran(), ["SELECT 1 FROM rdb$database", block, procedure, trigger, "SELECT 2 FROM rdb$database"]);
+    assert_eq!(result["statement_count"], 5);
+    assert_eq!(result["ok"], true);
+    let asked = rig.approver.asked();
+    assert_eq!(asked.len(), 1, "one question for the whole script");
+    assert_eq!(asked[0].script, Some(3));
+    assert_eq!(asked[0].statement, format!("{block};\n\n{procedure};\n\n{trigger};"), "the question shows each block whole");
+}
+
+#[test]
+fn a_firebird_block_with_a_dangerous_statement_in_its_body_is_refused_in_a_script() {
+    let rig = rig(
+        Options {
+            kind: ConnectionKind::Firebird,
+            ..Options::default()
+        },
+        approving(),
+    );
+    rig.open();
+    let outcome = rig.call(script("SELECT 1 FROM rdb$database; EXECUTE BLOCK AS DECLARE A INT; BEGIN INSERT INTO t VALUES (1); DELETE FROM t; END"));
+    assert_eq!(code(&outcome), "agent.dangerous_refused", "{outcome:?}");
+    let ToolOutcome::Failure(error) = outcome else { unreachable!() };
+    assert!(error.message.contains("statement 2 of the script is dangerous"), "{error:?}");
+    assert!(rig.shared_ran().is_empty(), "nothing of it ran");
+    assert!(rig.approver.asked().is_empty());
+}
+
+#[test]
 fn a_script_that_only_reads_needs_read_access_and_asks_nobody() {
     let rig = rig(
         Options {

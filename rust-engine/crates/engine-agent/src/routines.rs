@@ -13,6 +13,7 @@
 
 use std::ops::Range;
 
+use engine_driver_kit::psql;
 use engine_driver_kit::sql::{classify, tokens, SqlLexOptions, SqlToken, SqlTokenKind};
 
 use crate::classify::classify_sql;
@@ -418,6 +419,11 @@ pub struct Split {
 /// start with ([`BODY_STARTS`]). A text that does not close cleanly, or holds anything else, is
 /// split as the driver does.
 pub fn split(sql: &str, kind: ConnectionKind, options: &SqlLexOptions) -> Split {
+    if kind == ConnectionKind::Firebird {
+        // The one reader the driver and the app use: a PSQL block holds its `;`, `SET TERM` is a command of the script.
+        let ranges = psql::units(sql, options).into_iter().map(|unit| unit.range).collect();
+        return Split { ranges, refused: None };
+    }
     let classification = classify(sql, options);
     let ranges: Vec<Range<usize>> = classification.statements.iter().map(|statement| statement.range.clone()).collect();
     if !matches!(kind, ConnectionKind::MySql | ConnectionKind::MariaDb)
@@ -699,8 +705,37 @@ pub fn danger(sql: &str, kind: ConnectionKind, options: &SqlLexOptions) -> Optio
             }
             crate::functions::routine_danger(sql, options)
         }
+        ConnectionKind::Firebird => firebird_danger(sql, options),
         _ => None,
     }
+}
+
+/// Firebird: an `EXECUTE BLOCK` runs its body now, and a procedure, function, trigger or package with a body runs it later, when
+/// it is called or fires. Either way the whole body is judged, every statement of it, as the top-level statement it is
+/// ([`text_danger`]); the header (up to the `AS` that opens the body) is not a statement.
+fn firebird_danger(sql: &str, options: &SqlLexOptions) -> Option<String> {
+    for unit in psql::units(sql, options) {
+        if !unit.compound {
+            continue;
+        }
+        let text = &sql[unit.range];
+        let scan = tokens(text, options);
+        let mut parentheses = 0usize;
+        let body = scan.tokens.iter().position(|token| {
+            match token.kind {
+                SqlTokenKind::Open => parentheses += 1,
+                SqlTokenKind::Close => parentheses = parentheses.saturating_sub(1),
+                _ => {}
+            }
+            parentheses == 0 && token.kind == SqlTokenKind::Word && text[token.range.clone()].eq_ignore_ascii_case("AS")
+        });
+        let Some(body) = body else { continue };
+        if let Some(reason) = text_danger(text, ConnectionKind::Firebird, options, body + 1, None) {
+            let what = if word(text, &scan.tokens, 0).as_deref() == Some("EXECUTE") { "block" } else { "routine" };
+            return Some(in_body(what, reason));
+        }
+    }
+    None
 }
 
 /// Verbs of MySQL / MariaDB that are plain writes, or that something else judges (the session and

@@ -169,8 +169,9 @@ fn firebird_reads_read_only_asks_for_a_change_and_refuses_what_reaches_beyond_th
         ("SELECT GEN_ID(g, 1) FROM RDB$DATABASE", "agent.blocked_function"),
         ("SELECT NEXT VALUE FOR g FROM RDB$DATABASE", "agent.blocked_function"),
         ("SELECT RDB$SET_CONTEXT('USER_SESSION', 'x', 1) FROM RDB$DATABASE", "agent.blocked_function"),
-        ("EXECUTE BLOCK AS BEGIN EXECUTE STATEMENT 'drop table t' END", "agent.unsupported"),
-        ("EXECUTE BLOCK AS BEGIN EXECUTE STATEMENT 'drop table t'; END", "agent.multi_statement"),
+        ("EXECUTE BLOCK AS BEGIN EXECUTE STATEMENT 'drop table t' END", "agent.dangerous_refused"),
+        // The `;` of a block's body does not make it two statements: the block is judged whole.
+        ("EXECUTE BLOCK AS BEGIN EXECUTE STATEMENT 'drop table t'; END", "agent.dangerous_refused"),
         ("EXECUTE PROCEDURE p", "agent.unsupported"),
         ("SET TRANSACTION READ WRITE", "agent.unsupported"),
         ("CREATE USER bob PASSWORD 'x'", "agent.dangerous_refused"),

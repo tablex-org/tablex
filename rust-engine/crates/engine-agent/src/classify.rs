@@ -168,9 +168,11 @@ pub fn classify_sql(sql: &str, kind: ConnectionKind, options: &SqlLexOptions) ->
         .or_else(|| routines::verb_danger(sql, kind, options))
         .or_else(|| crate::server_sql::danger(sql, kind, options));
     let first_word = functions::first_word(sql, options);
-    // T-SQL's `EXECUTE` calls a stored procedure (the same as `EXEC`), not a prepared statement.
+    // T-SQL's `EXECUTE` calls a stored procedure (the same as `EXEC`), not a prepared statement, and Firebird's `EXECUTE BLOCK` is
+    // an anonymous block of statements that runs now: it is judged by what it holds ([`routines::danger`]), like any other write.
     let session_state = (SQL_SESSION_WORDS.contains(&first_word.as_str())
-        && !(kind == ConnectionKind::Mssql && first_word == "EXECUTE"))
+        && !(kind == ConnectionKind::Mssql && first_word == "EXECUTE")
+        && !(first_word == "EXECUTE" && is_execute_block(sql, kind, options)))
         || (matches!(kind, ConnectionKind::MySql | ConnectionKind::MariaDb)
             && assigns_user_variable(sql, options))
         || crate::server_sql::changes_session(sql, kind, options);
@@ -200,6 +202,13 @@ pub fn classify_sql(sql: &str, kind: ConnectionKind, options: &SqlLexOptions) ->
         blocked_function: functions::blocked_function(sql, kind, options),
         verb,
     }
+}
+
+/// Firebird: the text starts with `EXECUTE BLOCK`.
+fn is_execute_block(sql: &str, kind: ConnectionKind, options: &SqlLexOptions) -> bool {
+    let word = |token: SqlToken, name: &str| token.kind == SqlTokenKind::Word && sql[token.range].eq_ignore_ascii_case(name);
+    let mut tokens = engine_driver_kit::sql::token_iter(sql, options);
+    kind == ConnectionKind::Firebird && tokens.next().is_some_and(|token| word(token, "EXECUTE")) && tokens.next().is_some_and(|token| word(token, "BLOCK"))
 }
 
 /// The statement is a plain data change: `INSERT`, `UPDATE`, `DELETE`, `REPLACE`, `MERGE`, a `WITH`
@@ -2527,6 +2536,59 @@ CREATE TRIGGER items_set_updated_at BEFORE UPDATE ON items FOR EACH ROW EXECUTE 
             let class = classified(kind, sql);
             assert_eq!(class.class, StatementClass::Write, "{sql}");
             assert!(class.danger.is_some(), "{sql}");
+        }
+    }
+
+    /// Firebird PSQL: a block with sub-routines and later declarations, an ordinary body, and bodies with a change that needs a look.
+    const FB_BLOCK: &str = "EXECUTE BLOCK AS\nDECLARE A INT = 1;\nDECLARE FUNCTION F (X INT) RETURNS INT AS BEGIN RETURN X; END\nDECLARE B INT = 2;\nBEGIN\n  INSERT INTO t VALUES (:A);\n  INSERT INTO t VALUES (F(:B));\nEND";
+
+    #[test]
+    fn a_firebird_block_or_routine_is_one_statement_with_the_semicolons_of_its_body() {
+        let fb = |sql: &str| classified(ConnectionKind::Firebird, sql);
+        for sql in [
+            FB_BLOCK,
+            "CREATE OR ALTER PROCEDURE p (a INT) RETURNS (b INT) AS DECLARE VARIABLE x INT; BEGIN x = a; b = x; SUSPEND; END",
+            "CREATE TRIGGER g FOR t BEFORE INSERT AS BEGIN NEW.a = 1; NEW.b = 2; END",
+            "CREATE PACKAGE BODY pk AS BEGIN FUNCTION f RETURNS INT AS BEGIN RETURN 1; END END",
+            "SET TERM ^ ;\nCREATE PROCEDURE p AS BEGIN EXIT; END^\nSET TERM ; ^",
+        ] {
+            let class = fb(sql);
+            assert_eq!((class.statements, class.class, class.danger.clone()), (1, StatementClass::Write, None), "{sql}");
+        }
+        // Two statements stay two, a block is one of them.
+        assert_eq!(fb(&format!("{FB_BLOCK}; SELECT 1 FROM rdb$database")).statements, 2);
+        assert_eq!(fb("SELECT 1 FROM t; SELECT 2 FROM t").statements, 2);
+    }
+
+    #[test]
+    fn a_firebird_block_is_judged_on_every_statement_of_its_whole_body() {
+        let fb = |sql: &str| classified(ConnectionKind::Firebird, sql);
+        for sql in [
+            // The first statement of the body, after the `BEGIN`, with no `;` before it, and a later one.
+            "EXECUTE BLOCK AS BEGIN DELETE FROM t END",
+            "EXECUTE BLOCK AS BEGIN INSERT INTO t VALUES (1); DELETE FROM t; END",
+            "EXECUTE BLOCK AS DECLARE F INT; BEGIN IF (F = 1) THEN DELETE FROM t; END",
+            "EXECUTE BLOCK AS BEGIN UPDATE t SET a = 1; END",
+            // In a sub-routine, and in a routine that runs later.
+            "EXECUTE BLOCK AS DECLARE PROCEDURE SP AS BEGIN DELETE FROM t; END BEGIN EXECUTE PROCEDURE SP; END",
+            "CREATE PROCEDURE p AS BEGIN DELETE FROM t; END",
+            "CREATE TRIGGER g FOR t BEFORE INSERT AS BEGIN DELETE FROM u; END",
+        ] {
+            // (A statement of the body that starts after a `;` is already a dangerous statement of its own.)
+            assert!(fb(sql).danger.is_some(), "{sql}");
+        }
+        // A statement that does not start a piece is found in the body, and the verdict says whose body.
+        let danger = fb("EXECUTE BLOCK AS BEGIN DELETE FROM t END").danger.unwrap();
+        assert!(danger.starts_with("the block body holds a dangerous statement"), "{danger}");
+        let danger = fb("CREATE PROCEDURE p AS BEGIN DELETE FROM t; END").danger.unwrap();
+        assert!(danger.starts_with("the routine body holds a dangerous statement"), "{danger}");
+        for sql in [
+            "EXECUTE BLOCK AS BEGIN DELETE FROM t WHERE a = 1; END",
+            "EXECUTE BLOCK AS BEGIN UPDATE t SET a = 1 WHERE b = 2; INSERT INTO u VALUES (1); END",
+            "EXECUTE BLOCK AS BEGIN FOR SELECT a FROM t INTO :x DO INSERT INTO u VALUES (:x); END",
+            "CREATE TRIGGER g FOR t BEFORE UPDATE OR DELETE AS BEGIN NEW.a = 1; END",
+        ] {
+            assert_eq!(fb(sql).danger, None, "{sql}");
         }
     }
 }
