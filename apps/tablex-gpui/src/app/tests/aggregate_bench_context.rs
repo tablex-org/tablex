@@ -349,6 +349,25 @@ struct AgSummary {
     pane_ms: f64,
 }
 
+/// `AGG_BENCH_KEYS=1`: what each typed character cost (mean and worst of the warm sessions), to see which keys are slow.
+fn ag_print_keys(label: &str, sessions: &[Vec<AgStamp>]) {
+    let warm = if sessions.len() > 1 { &sessions[1..] } else { sessions };
+    eprintln!("per key, {label}: char mean-ms worst-ms");
+    for (at, ch) in AG_TYPED.chars().enumerate() {
+        // Frame `at + 1` types the character; its cost is up to the next stamp.
+        let times: Vec<f64> = warm
+            .iter()
+            .filter_map(|stamps| Some(stamps.get(at + 2)?.at.duration_since(stamps.get(at + 1)?.at).as_secs_f64() * 1000.0))
+            .collect();
+        if times.is_empty() {
+            continue;
+        }
+        let mean = times.iter().sum::<f64>() / times.len() as f64;
+        let worst = times.iter().copied().fold(0.0, f64::max);
+        eprintln!("  {:>3} {ch:?} {mean:>7.3} {worst:>7.3}", at + 1);
+    }
+}
+
 /// Warm sessions (every one after the first); the first frame of a typing session (focus) is left out.
 fn ag_summarise(sessions: &[Vec<AgStamp>], skip: usize) -> AgSummary {
     let warm = if sessions.len() > 1 { &sessions[1..] } else { sessions };
@@ -442,6 +461,9 @@ fn aggregate_bench_context() {
             report.print(case.label);
         }
         let skip = usize::from(case.action == AgAction::Typing);
+        if case.action == AgAction::Typing && std::env::var("AGG_BENCH_KEYS").is_ok() {
+            ag_print_keys(case.label, &sessions);
+        }
         rows.push((case.label, ag_summarise(&sessions, skip), sessions.len()));
     }
     eprintln!("aggregate builder frame times, warm sessions only ({AG_FRAMES} frames per scroll/idle session)");
