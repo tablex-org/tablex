@@ -878,7 +878,13 @@ impl FirebirdWireConnection {
             parse_accept(resp)
         })?;
 
-        if let Some(auth_plugin) = &mut auth_plugin {
+        // An `op_accept_data` without the salt and key of the server (Firebird 3 without wire
+        // encryption) has no login to continue here: it is run in the reply to the attach, see
+        // `read_attach_response` (an `op_cont_auth` now would be refused as unavailable).
+        if let Some(auth_plugin) = auth_plugin
+            .as_mut()
+            .filter(|plugin| continue_auth || plugin.data.is_some())
+        {
             loop {
                 match auth_plugin.kind {
                     plugin @ AuthPluginType::Srp => {
@@ -1037,7 +1043,7 @@ impl FirebirdWireConnection {
         )?)?;
         self.socket.flush()?;
 
-        let resp = self.read_response()?;
+        let resp = self.read_attach_response(user, pass)?;
 
         Ok(DbHandle(resp.handle))
     }
@@ -1067,7 +1073,7 @@ impl FirebirdWireConnection {
         )?)?;
         self.socket.flush()?;
 
-        let resp = self.read_response()?;
+        let resp = self.read_attach_response(user, pass)?;
 
         Ok(DbHandle(resp.handle))
     }
@@ -2223,6 +2229,101 @@ impl FirebirdWireConnection {
             &mut self.lazy_count,
             &mut self.desynced,
         )
+    }
+
+    /// The reply to an attach or a create. A server that answered the connect without the salt and
+    /// key of the login (`op_accept_data`, Firebird 3 without wire encryption) runs the SRP
+    /// exchange here, in the reply to the request that carried an empty item of login data: it
+    /// asks for the client's public key and then for the proof (`op_cont_auth`), and only then
+    /// answers the request.
+    fn read_attach_response(&mut self, user: &str, pass: &str) -> Result<Response, FbError> {
+        match &self.auth_plugin {
+            Some(AuthPlugin {
+                kind: kind @ AuthPluginType::Srp,
+                data: None,
+                ..
+            }) => {
+                let kind = *kind;
+                self.read_srp_attach_response::<sha1::Sha1>(kind, user, pass)
+            }
+            Some(AuthPlugin {
+                kind: kind @ AuthPluginType::Srp256,
+                data: None,
+                ..
+            }) => {
+                let kind = *kind;
+                self.read_srp_attach_response::<sha2::Sha256>(kind, user, pass)
+            }
+            _ => self.read_response(),
+        }
+    }
+
+    fn read_srp_attach_response<D: digest::Digest>(
+        &mut self,
+        kind: AuthPluginType,
+        user: &str,
+        pass: &str,
+    ) -> Result<Response, FbError> {
+        enum Reply {
+            Done(Response),
+            Login(AuthPlugin),
+        }
+        // Each answer goes out once: a server cannot keep the exchange going.
+        let (mut sent_public, mut sent_proof) = (false, false);
+        loop {
+            let reply = read_with(
+                &mut self.socket,
+                &mut self.buff,
+                &mut self.pending,
+                &mut self.lazy_count,
+                &mut self.desynced,
+                |resp, lazy_count| {
+                    let op_code = skip_lazy_responses(resp, lazy_count)?;
+                    if op_code == WireOp::ContAuth as u32 {
+                        parse_cont_auth_body(resp).map(Reply::Login)
+                    } else if op_code == WireOp::Response as u32 {
+                        parse_response(resp).map(Reply::Done)
+                    } else {
+                        err_conn_rejected(op_code)
+                    }
+                },
+            )?;
+            let step = match reply {
+                Reply::Done(response) => return Ok(response),
+                Reply::Login(step) => step,
+            };
+            // Another plugin is not followed (it could ask for a weaker login).
+            if step.kind.name() != kind.name() {
+                return Err(FbError::Other(format!(
+                    "the server asked for the {} login, not {}",
+                    step.kind.name(),
+                    kind.name()
+                )));
+            }
+            let srp = SrpClient::<D>::new(&self.srp_key, &SRP_GROUP);
+            let answer = match step.data {
+                Some(data) if !sent_proof => {
+                    sent_proof = true;
+                    hex::encode(srp_verifier(srp, user, pass, &data)?.get_proof())
+                }
+                None if !sent_public => {
+                    sent_public = true;
+                    hex::encode(srp.get_a_pub())
+                }
+                _ => {
+                    return Err(FbError::Other(
+                        "the server asked for the login again after it was answered".into(),
+                    ))
+                }
+            };
+            self.socket.write_all(&cont_auth(
+                answer.as_bytes(),
+                kind,
+                AuthPluginType::plugin_list(),
+                &[],
+            ))?;
+            self.socket.flush()?;
+        }
     }
 }
 
@@ -4239,6 +4340,66 @@ mod connect_tests {
             );
             assert!(connection.is_ok(), "{:?}", connection.err());
         }
+    }
+
+    /// An `op_accept_data` without the salt and key (Firebird 3 without encryption) leaves the login
+    /// to the attach: nothing is sent before it, the server's `op_cont_auth` in the reply gets the
+    /// public key, and one that asks again is refused rather than answered for ever.
+    #[test]
+    fn an_accept_without_login_data_leaves_the_login_to_the_attach() {
+        fn cont_auth_reply() -> Vec<u8> {
+            let mut reply = BytesMut::new();
+            reply.put_u32(WireOp::ContAuth as u32);
+            reply.put_wire_bytes(&[]);
+            reply.put_wire_bytes(b"Srp");
+            reply.put_wire_bytes(b"Srp");
+            reply.put_wire_bytes(&[]);
+            reply.to_vec()
+        }
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let peer = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut packet = [0u8; 4096];
+            let _ = stream.read(&mut packet);
+            let mut accept = BytesMut::new();
+            accept.put_u32(WireOp::AcceptData as u32);
+            accept.put_u32(ProtocolVersion::V13 as u32);
+            accept.put_u32(1);
+            accept.put_u32(5);
+            accept.put_wire_bytes(&[]);
+            accept.put_wire_bytes(b"Srp");
+            accept.put_u32(0);
+            accept.put_wire_bytes(&[]);
+            stream.write_all(&accept).unwrap();
+            // The attach request comes first (with an empty item of login data), then its answer.
+            let attach = stream.read(&mut packet).unwrap();
+            assert_eq!(&packet[..4], &(WireOp::Attach as u32).to_be_bytes());
+            assert!(attach > 0);
+            stream.write_all(&cont_auth_reply()).unwrap();
+            let answer = stream.read(&mut packet).unwrap();
+            assert_eq!(&packet[..4], &(WireOp::ContAuth as u32).to_be_bytes());
+            stream.write_all(&cont_auth_reply()).unwrap();
+            answer
+        });
+        let mut connection = FirebirdWireConnection::connect(
+            "127.0.0.1",
+            port,
+            "db",
+            "USER",
+            "pass",
+            rsfbclient_core::charset::UTF_8,
+            Duration::from_secs(5),
+            WireCrypt::Disabled,
+        )
+        .unwrap()
+        .0;
+        let error = connection
+            .attach_database("db", "USER", "pass", None, Dialect::D3, false)
+            .expect_err("a server that asks again is refused");
+        assert!(error.to_string().contains("asked for the login again"), "{error}");
+        // What went out is the public key, in hex.
+        assert!(peer.join().unwrap() > 64);
     }
 
     /// The login has one deadline, not one per read: a peer that sends its answer a byte at a

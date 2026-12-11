@@ -84,9 +84,8 @@ change we take is taken from `master` (patch 3); the other patches have no upstr
 9. **The client's wire encryption level is a setting** (`rsfbclient-rust` `WireCrypt`,
    `RustFbClientAttachmentConfig::wire_crypt`, `builder.wire_crypt(..)`). The connect packet always said
    "enabled"; it says `Disabled`, `Enabled` (the default) or `Required` now, and the server refuses a
-   pair that cannot agree. Not working: `Disabled` against a Firebird 3
-   server, and a Firebird 3 server with `WireCrypt = Disabled`, whatever the client says: the proof of the
-   login that goes in the attach request is refused there ("unavailable database"); Firebird 4 and 5 take it.
+   pair that cannot agree. Firebird 3 with no encryption (a client with `Disabled`, or a server
+   with `WireCrypt = Disabled`) works since patch 21.
 10. **A `BLOB` of any subtype can be read** (`rsfbclient-rust` `xsqlda.rs`, `wire.rs`). Only subtypes 0
     and 1 were, and a statement with another (`SELECT * FROM RDB$PROCEDURES` has `RDB$PROCEDURE_BLR`,
     subtype 2) failed to prepare with "Unsupported column type". Subtype 1 reads as text, every other
@@ -151,5 +150,14 @@ change we take is taken from `master` (patch 3); the other patches have no upstr
     `EXECUTE PROCEDURE`). `run_statement` prepares it once and runs it the way its type says: a `SELECT`
     is only prepared (the caller opens it with `query_paged`), a procedure that returns values is run for
     its row and its columns, anything else for the rows it affected.
+
+21. **Firebird 3 logs in without wire encryption** (`rsfbclient-rust` `client.rs`
+    `read_attach_response`, `wire.rs` `build_dpb`). With no encryption Firebird 3 answers the connect
+    with `op_accept_data`, `Srp` and no salt or key, and refuses an `op_cont_auth` (and a proof in the
+    attach, which it has no salt for) as "unavailable database". The attach (or create) now carries
+    an empty `isc_dpb_specific_auth_data`; the server answers it with `op_cont_auth` (asks for the
+    public key, then the proof) and the client answers each once before it reads the `op_response`.
+    A continuation that names another plugin is not followed. Firebird 4 and 5 send the salt and
+    key in the accept and are unchanged. Test: `a_login_without_wire_encryption_connects`.
 
 All of this is small and could go upstream; drop these directories when upstream has it.

@@ -13,7 +13,7 @@
 //! |---|---|
 //! | `charset` | the connection's character set (default `UTF8`): `UTF8`, `NONE`, `ASCII`, `WIN1250` to `WIN1258`, `ISO8859_1` to `ISO8859_7` and `ISO8859_13`, `KOI8R`, `KOI8U`, `EUCJ_0208`, `BIG_5` |
 //! | `role` | `SQL ROLE` of the attachment |
-//! | `wire_crypt` | what the client asks of wire encryption: `required`, `enabled` (the default) or `disabled`; the server refuses a pair that cannot agree. Encryption is Arc4 (no ChaCha). `disabled`, like a server with `WireCrypt = Disabled`, needs Firebird 4 or later: Firebird 3 refuses that login |
+//! | `wire_crypt` | what the client asks of wire encryption: `required`, `enabled` (the default) or `disabled`; the server refuses a pair that cannot agree. The encryption is the one the server lists first of ChaCha64, ChaCha and Arc4 |
 //! | `connect_timeout` | seconds for the connect and the login (default 15) |
 //!
 //! Anything else is refused with `connect.bad_request` instead of being ignored. There is no

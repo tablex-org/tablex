@@ -306,41 +306,41 @@ fn build_dpb(
         // 14-19 attach exactly like 13.
         _ => {
             if let Some(auth) = auth_plugin {
-                if let Some(auth_data) = &auth.data {
-                    params.push(DpbData {
-                        tag: ibase::isc_dpb_auth_plugin_name as u8,
-                        data: auth.kind.name().as_bytes().into(),
-                    });
+                params.push(DpbData {
+                    tag: ibase::isc_dpb_auth_plugin_name as u8,
+                    data: auth.kind.name().as_bytes().into(),
+                });
 
-                    params.push(DpbData {
-                        tag: ibase::isc_dpb_auth_plugin_list as u8,
-                        data: AuthPluginType::plugin_list().into_bytes().into(),
-                    });
+                params.push(DpbData {
+                    tag: ibase::isc_dpb_auth_plugin_list as u8,
+                    data: AuthPluginType::plugin_list().into_bytes().into(),
+                });
 
-                    let proof = {
-                        match auth.kind {
-                            AuthPluginType::Srp => {
-                                let srp = SrpClient::<sha1::Sha1>::new(srp_key, &SRP_GROUP);
-                                let verifier =
-                                    crate::client::srp_verifier(srp, user, pass, auth_data)?;
+                let proof = match &auth.data {
+                    Some(auth_data) => match auth.kind {
+                        AuthPluginType::Srp => {
+                            let srp = SrpClient::<sha1::Sha1>::new(srp_key, &SRP_GROUP);
+                            let verifier = crate::client::srp_verifier(srp, user, pass, auth_data)?;
 
-                                hex::encode(verifier.get_proof())
-                            }
-                            AuthPluginType::Srp256 => {
-                                let srp = SrpClient::<sha2::Sha256>::new(srp_key, &SRP_GROUP);
-                                let verifier =
-                                    crate::client::srp_verifier(srp, user, pass, auth_data)?;
-
-                                hex::encode(verifier.get_proof())
-                            }
+                            hex::encode(verifier.get_proof())
                         }
-                    };
+                        AuthPluginType::Srp256 => {
+                            let srp = SrpClient::<sha2::Sha256>::new(srp_key, &SRP_GROUP);
+                            let verifier = crate::client::srp_verifier(srp, user, pass, auth_data)?;
 
-                    params.push(DpbData {
-                        tag: ibase::isc_dpb_specific_auth_data as u8,
-                        data: proof.into_bytes().into(),
-                    });
-                }
+                            hex::encode(verifier.get_proof())
+                        }
+                    },
+                    // The server (Firebird 3 without wire encryption) has no salt or key for us
+                    // yet: an empty item tells it to ask for the login in its reply to the attach
+                    // (see `FirebirdWireConnection::read_attach_response`).
+                    None => String::new(),
+                };
+
+                params.push(DpbData {
+                    tag: ibase::isc_dpb_specific_auth_data as u8,
+                    data: proof.into_bytes().into(),
+                });
             }
         }
     }
@@ -1791,6 +1791,11 @@ pub fn parse_cont_auth(resp: &mut Bytes) -> Result<AuthPlugin, FbError> {
         return err_conn_rejected(op_code);
     }
 
+    parse_cont_auth_body(resp)
+}
+
+/// What follows the op code of an `op_cont_auth`
+pub fn parse_cont_auth_body(resp: &mut Bytes) -> Result<AuthPlugin, FbError> {
     let auth_data = parse_srp_auth_data(&mut resp.get_wire_bytes()?)?;
     let plugin = AuthPluginType::parse(&resp.get_wire_bytes()?)?;
     let _plugin_list = resp.get_wire_bytes()?;
