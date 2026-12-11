@@ -66,6 +66,43 @@ fn live_verify_firebird_explains_a_statement_as_a_tree_and_a_diagram_and_says_wh
     assert!(block.is_some_and(|reason| reason.contains("no EXPLAIN ANALYZE")));
 }
 
+#[gpui::test]
+#[ignore = "needs TABLEX_TEST_FIREBIRD_URI (a Firebird server of its own, SYSDBA)"]
+fn live_verify_firebird_an_explain_that_lost_its_session_reconnects_and_asks_for_the_plan_again_once(cx: &mut TestAppContext) {
+    let Some(uri) = vc_uri("TABLEX_TEST_FIREBIRD_URI") else { return };
+    // The rig has a driver store of its own, so that the reconnect finds the driver.
+    let mut rig = recovery_rig_of(cx, ConnectionKind::Firebird, FIREBIRD_DRIVER, &uri, &["firebird"]);
+    let (app, tab) = (rig.app.clone(), rig.tab);
+    app.update(rig.visual, |this, cx| {
+        this.workspace.activate_tab(tab);
+        cx.notify();
+    });
+    settle(rig.visual);
+    // The reconnect takes the password typed for this run (there is no keyring in a test): the connection does not save one.
+    let (key, password) = (rig.key.clone(), url::Url::parse(&uri).expect("a URI").password().unwrap_or_default().to_owned());
+    app.update(rig.visual, |this, _| {
+        this.saved_connections.iter_mut().find(|saved| saved.matches_id(&key)).expect("the saved connection").save_password = false;
+        this.connection_ui.session_passwords.set(&key, &password);
+    });
+    // A first plan, which opens the driver's metadata attachment; then the server ends every attachment but the one that does it (a
+    // restart of the server does as much): the plan is asked for on an attachment that is gone, after the run began.
+    rig.set_sql("SELECT RDB$RELATION_NAME FROM RDB$RELATIONS WHERE RDB$RELATION_ID = 1");
+    rig.click("explain-query");
+    rig.wait_not_running("the first explain run");
+    assert!(rig.plan_nodes().is_some_and(|nodes| nodes >= 2), "{:?}", rig.status());
+    let old = rig.live_session().expect("a live session");
+    let mut killer = fb_second(&rig, &uri);
+    killer.run("DELETE FROM MON$ATTACHMENTS WHERE MON$ATTACHMENT_ID <> CURRENT_CONNECTION").expect("end the other attachments");
+    rig.click("explain-query");
+    rig.wait_not_running("the explain run after the loss");
+    let nodes = rig.plan_nodes().unwrap_or_else(|| panic!("the plan came after the reconnect; status {:?}, log {:?}", rig.status(), rig.log_text()));
+    assert!(nodes >= 2, "{nodes}");
+    let new = rig.live_session().expect("a live session");
+    assert!(!std::sync::Arc::ptr_eq(&old, &new), "a new session asked for the plan");
+    assert_eq!(rig.retried_runs(), 1, "it was the one retry");
+    assert!(rig.log().is_empty(), "no error was shown or logged: {:?}", rig.log());
+}
+
 /// A second connection to the server (the driver's own, as the test's other connections are).
 fn fb_second(rig: &SqlRig<'_>, uri: &str) -> crate::app::accounts::DriverCatalog {
     rig.handle.connect(&serde_json::json!({ "uri": uri }).to_string()).map(crate::app::accounts::DriverCatalog::of_session).unwrap_or_else(|error| panic!("a second connection: {error}"))

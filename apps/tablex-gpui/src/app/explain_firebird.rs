@@ -49,6 +49,14 @@ impl AppRoot {
         let task = cx.spawn(async move |this, cx| {
             let outcome = work.await;
             let _ = this.update(cx, |this, cx| {
+                // Asking for a plan only reads (an Estimate: nothing runs), so a session that was lost under it reconnects and the
+                // plan is asked for again, once, as a read run does. (Smart commit has nothing to undo here: it never switches a
+                // tab for an Explain, and nothing is sent in the tab's transaction.)
+                if let Err(ExplainRunError::Query(error)) = &outcome {
+                    if this.retry_run_after_loss(run, &request, error, reporting.route, cx) {
+                        return;
+                    }
+                }
                 this.transactions_report(reporting, |this| this.finish_explain_run(run, request, explain, outcome, cx));
                 this.release_own_session_if_unwanted(tab_id, cx);
                 cx.notify();
