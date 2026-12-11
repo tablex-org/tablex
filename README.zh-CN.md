@@ -10,7 +10,7 @@
 - 各数据库通过驱动插件支持：应用在运行时按需下载、校验并加载驱动。
 - 查询结果以 Apache Arrow 格式从驱动直接传到支持虚拟滚动的数据表格。
 
-![tablex 的深色和浅色主题](.github/screenshots/hero.png)
+![tablex 的深色和浅色主题](.github/screenshots/hero-zh-CN.png)
 
 ## 支持的数据库
 
@@ -80,6 +80,12 @@
   <tr>
     <td align="center">MongoDB 文档使用同一个数据表格</td>
     <td align="center">数据库关系图</td>
+  </tr>
+  <tr>
+    <td colspan="2" align="center"><img src=".github/screenshots/firebird.png" alt="Firebird 数据库的服务器监控面板" width="50%" /></td>
+  </tr>
+  <tr>
+    <td colspan="2" align="center">Firebird 数据库的服务器监控面板</td>
   </tr>
 </table>
 

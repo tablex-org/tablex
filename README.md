@@ -83,7 +83,7 @@ Each database has its own driver, installed from **Driver Manager** inside the a
     <td colspan="2" align="center"><img src=".github/screenshots/firebird.png" alt="The Server Dashboard of a Firebird database" width="50%" /></td>
   </tr>
   <tr>
-    <td colspan="2" align="center">Firebird: Server Dashboard, Process List, Explain plans and Backup</td>
+    <td colspan="2" align="center">The Server Dashboard of a Firebird database</td>
   </tr>
 </table>
 
