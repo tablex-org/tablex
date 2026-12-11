@@ -3,21 +3,13 @@
 //! Nothing here touches the network.
 //!
 //! Firebird runs one statement per call, and a trailing `;` is not part of an SQL statement. A text
-//! is split the way a Firebird script is read:
-//!
-//! * `;` ends a statement outside strings, comments and quoted names;
-//! * `SET TERM <new> <old>` (an isql command, not SQL: it is not sent) changes the terminator, as in
-//!   `SET TERM ^ ; ... ^ SET TERM ; ^`; with another terminator only that ends a statement, whatever
-//!   the statement holds;
-//! * a PSQL statement (`EXECUTE BLOCK`, `CREATE|ALTER|RECREATE|CREATE OR ALTER` `PROCEDURE|FUNCTION|
-//!   TRIGGER|PACKAGE [BODY]`) is one unit with its inner `;` kept even without `SET TERM`, which isql
-//!   would need: after its `AS`, `;` (the `DECLARE` section, the statements) does not end it until the
-//!   `END` that closes its `BEGIN`; `BEGIN` and `CASE` count against `END`. A routine with no `AS`
-//!   (an external one) ends at its `;`.
+//! is split the way a Firebird script is read, by `engine_driver_kit::psql::units` (the one reader the app and the
+//! agent use too): `;` ends a statement outside strings, comments, quoted names and PSQL blocks; `SET TERM` changes the
+//! terminator; an `EXECUTE BLOCK` or a routine, trigger or package with a body is one unit with its inner `;`.
 
-use engine_driver_kit::sql::{classify, token_iter, tokens, SqlLexOptions, SqlTokenKind};
+pub(crate) use engine_driver_kit::psql::{units, Unit};
+use engine_driver_kit::sql::{classify, token_iter, SqlLexOptions, SqlTokenKind};
 use rsfbclient_core::{TrDataAccessMode, TrIsolationLevel, TrLockResolution, TrRecordVersion, TransactionConfiguration};
-use std::ops::Range;
 
 pub(crate) const fn lex_options() -> SqlLexOptions {
     SqlLexOptions::firebird()
@@ -42,14 +34,6 @@ pub(crate) fn quoted(name: &str) -> String {
     out
 }
 
-/// One statement to send: its text, a range of the input without the terminator that ended it.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct Unit {
-    pub range: Range<usize>,
-    /// A PSQL block: it has a `BEGIN ... END`.
-    pub compound: bool,
-}
-
 /// What a text is, for every rule of the SQL contract.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Analysis {
@@ -60,119 +44,6 @@ pub(crate) struct Analysis {
     pub danger: Option<&'static str>,
     /// Why a read-only run refuses the text, if it does.
     pub read_only_refusal: Option<String>,
-}
-
-fn word_text<'a>(sql: &'a str, tokens: &[engine_driver_kit::sql::SqlToken], index: usize) -> Option<&'a str> {
-    tokens
-        .get(index)
-        .filter(|token| token.kind == SqlTokenKind::Word)
-        .map(|token| &sql[token.range.clone()])
-}
-
-fn is(word: Option<&str>, expected: &str) -> bool {
-    word.is_some_and(|word| word.eq_ignore_ascii_case(expected))
-}
-
-/// The statement that starts at token `index` is a PSQL one.
-fn starts_psql(sql: &str, tokens: &[engine_driver_kit::sql::SqlToken], index: usize) -> bool {
-    let word = |offset: usize| word_text(sql, tokens, index + offset);
-    if is(word(0), "execute") {
-        return is(word(1), "block");
-    }
-    let mut at = 0;
-    if is(word(0), "create") && is(word(1), "or") && is(word(2), "alter") {
-        at = 3;
-    } else if is(word(0), "create") || is(word(0), "alter") || is(word(0), "recreate") {
-        at = 1;
-    }
-    at > 0 && ["procedure", "function", "trigger", "package"].iter().any(|kind| is(word(at), kind))
-}
-
-/// Does the terminator `term` start at the token `start` of the text?
-fn terminator_at(sql: &str, start: usize, term: &str) -> bool {
-    sql[start..].starts_with(term)
-}
-
-/// Splits `sql` into the statements to send.
-pub(crate) fn units(sql: &str, lex: &SqlLexOptions) -> Vec<Unit> {
-    let scan = tokens(sql, lex);
-    let toks = &scan.tokens;
-    let mut found = Vec::new();
-    let mut terminator = String::from(";");
-    let mut first: Option<usize> = None;
-    let mut last_end = 0;
-    let (mut depth, mut parens) = (0_usize, 0_i32);
-    let (mut psql, mut seen_as, mut seen_begin) = (false, false, false);
-    let mut index = 0;
-    // A token that starts before this byte belongs to a terminator already taken.
-    let mut skip_until = 0;
-    let finish = |found: &mut Vec<Unit>, first: &mut Option<usize>, last_end: usize, compound: bool| {
-        if let Some(from) = first.take() {
-            found.push(Unit { range: from..last_end, compound });
-        }
-    };
-    while index < toks.len() {
-        let token = &toks[index];
-        index += 1;
-        if token.range.start < skip_until {
-            continue;
-        }
-        let word = (token.kind == SqlTokenKind::Word).then(|| sql[token.range.clone()].to_ascii_lowercase());
-        // `SET TERM <new> <old>`: a command of the script, not a statement.
-        if first.is_none() && word.as_deref() == Some("set") && is(word_text(sql, toks, index), "term") {
-            let after = toks[index].range.end;
-            let rest = sql[after..].trim_start();
-            let new: String = rest.chars().take_while(|ch| !ch.is_whitespace()).collect();
-            if !new.is_empty() {
-                let new_end = after + (sql[after..].len() - rest.len()) + new.len();
-                let old = std::mem::replace(&mut terminator, new);
-                // The old terminator ends the command (and with it a `;` glued to the new one).
-                let mut at = index;
-                while at < toks.len() && !(toks[at].range.start >= new_end && terminator_at(sql, toks[at].range.start, &old)) {
-                    at += 1;
-                }
-                skip_until = toks.get(at).map_or(sql.len(), |token| token.range.start + old.len());
-                index = at.min(toks.len());
-                continue;
-            }
-        }
-        let ends = if terminator == ";" {
-            token.kind == SqlTokenKind::Semicolon && parens == 0 && !(psql && seen_as && !(seen_begin && depth == 0))
-        } else {
-            terminator_at(sql, token.range.start, &terminator)
-        };
-        if ends {
-            skip_until = token.range.start + terminator.len();
-            finish(&mut found, &mut first, last_end, seen_begin);
-            (depth, parens, psql, seen_as, seen_begin) = (0, 0, false, false, false);
-            continue;
-        }
-        if first.is_none() {
-            // The unit starts here (this token is its first word).
-            psql = terminator == ";" && starts_psql(sql, toks, index - 1);
-        }
-        if psql {
-            match token.kind {
-                SqlTokenKind::Open => parens += 1,
-                SqlTokenKind::Close => parens -= 1,
-                _ => {}
-            }
-            match word.as_deref() {
-                Some("as") if parens == 0 && depth == 0 => seen_as = true,
-                Some("begin") if seen_as => {
-                    depth += 1;
-                    seen_begin = true;
-                }
-                Some("case") if seen_begin => depth += 1,
-                Some("end") if seen_begin => depth = depth.saturating_sub(1),
-                _ => {}
-            }
-        }
-        first.get_or_insert(token.range.start);
-        last_end = token.range.end;
-    }
-    finish(&mut found, &mut first, last_end, seen_begin);
-    found
 }
 
 pub(crate) fn analyze(sql: &str, lex: &SqlLexOptions) -> Analysis {
@@ -405,6 +276,9 @@ mod tests {
         // A block with a sub-routine in its DECLARE section.
         let nested = "execute block as declare function f returns int as begin return 1; end begin if (f() = 1) then insert into t values (1); end";
         assert_eq!(plain(nested), [nested]);
+        // ... followed by another DECLARE before the main BEGIN.
+        let later = "execute block as declare function f returns int as begin return 1; end declare v int = 2; begin v = f(); end";
+        assert_eq!(texts(&format!("{later}; select 1 from t")), [(later.to_owned(), true), ("select 1 from t".to_owned(), false)]);
         assert!(!analyze(block, &LEX).pageable);
         assert!(analyze(block, &LEX).read_only_refusal.is_some());
     }
@@ -435,6 +309,8 @@ mod tests {
             "INSERT INTO t VALUES (1); INSERT INTO t VALUES (2)",
             "SELECT 1 FROM t"
         ]);
+        // The terminator glued to the command: `SET TERM ^;` and `SET TERM ;^`.
+        assert_eq!(plain("SET TERM ^;\nCREATE PROCEDURE p AS BEGIN EXIT; END^\nSET TERM ;^\nSELECT 2 FROM t;"), ["CREATE PROCEDURE p AS BEGIN EXIT; END", "SELECT 2 FROM t"]);
         // A lower-case command and a terminator of several characters, on the lines of a script.
         assert_eq!(plain("set term ^ ;\nselect 1 from t^\nset term ; ^\nselect 2 from t;"), ["select 1 from t", "select 2 from t"]);
         // `SET` of anything else is a statement.

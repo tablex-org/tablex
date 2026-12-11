@@ -19,6 +19,7 @@ mod driver;
 mod ffi;
 mod macros;
 mod operation;
+pub mod psql;
 mod session;
 pub mod sql;
 pub mod sql_guard;
