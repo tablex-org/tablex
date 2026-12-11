@@ -167,8 +167,12 @@ fn send_seekable<C: StreamCipher + StreamCipherSeek>(
         }
         Ok(len)
     });
-    // Back to where the accepted bytes end (the start, when none were).
-    cipher.try_seek(start + *sent.as_ref().unwrap_or(&0) as u64).map_err(exhausted)?;
+    // Back to where the accepted bytes end (the start, when none were). A write that took it all
+    // is where the cipher already is, even at the very end of the keystream.
+    let accepted = *sent.as_ref().unwrap_or(&0);
+    if accepted != plaintext.len() {
+        cipher.try_seek(start + accepted as u64).map_err(exhausted)?;
+    }
     sent
 }
 
@@ -489,6 +493,16 @@ fn a_chacha_direction_that_used_up_its_counter_stops() {
     assert!(cipher.process(&[0; 129], &mut out).is_err());
     let blocks = (0..4).filter(|_| cipher.process(&[0; 64], &mut out[..64]).is_ok()).count();
     assert!((1..=2).contains(&blocks), "{blocks}");
+}
+
+#[test]
+fn a_write_that_takes_the_last_bytes_of_the_keystream_is_not_an_error() {
+    let mut ciphers = CipherPair::chacha(b"k", &[1; 12], false).unwrap();
+    let WireCipher::ChaCha(inner) = &mut ciphers.write else { unreachable!() };
+    StreamCipherSeek::try_seek(inner, (u64::from(u32::MAX) - 1) * 64).unwrap();
+    let mut stream = CryptStream::new(Vec::new(), ciphers, 64);
+    stream.write_all(&[0; 64]).unwrap();
+    assert!(stream.write_all(&[0; 1]).is_err());
 }
 
 #[test]
