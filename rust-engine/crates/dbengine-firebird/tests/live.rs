@@ -9,7 +9,12 @@
 //!   cargo test -p dbengine-firebird --test live -- --ignored --nocapture --test-threads=1
 //! ```
 //!
-//! `TABLEX_TEST_FIREBIRD_REQUIRED_URI` (optional) names a server with `WireCrypt = Required`.
+//! Optional servers for the wire encryption tests (the same database, other settings of the server):
+//! `TABLEX_TEST_FIREBIRD_REQUIRED_URI` has `WireCrypt = Required`, `TABLEX_TEST_FIREBIRD_DISABLED_URI`
+//! has `WireCrypt = Disabled`, and `TABLEX_TEST_FIREBIRD_ARC4_URI`, `TABLEX_TEST_FIREBIRD_CHACHA_URI` and
+//! `TABLEX_TEST_FIREBIRD_CHACHA64_URI` have `WireCrypt = Required` and that one plugin as their
+//! `WireCryptPlugin`. The server of `TABLEX_TEST_FIREBIRD_URI` itself must have `WireCrypt = Enabled`
+//! (or `Disabled`), or the connections that ask for no encryption are refused.
 //!
 //! The SQL contract itself is covered by `engine-driver-conformance`'s `firebird` test; these cover what
 //! is specific to Firebird: the type mapping, paging in both modes and the speed of a big fetch, scripts
@@ -632,26 +637,15 @@ fn a_server_that_goes_away_in_the_middle_of_a_fetch_is_a_lost_connection_in_boun
 fn a_user_name_in_any_case_and_the_options_of_the_uri_connect() {
     let uri = uri();
     let ctx = load(&uri);
-    // Firebird 3 does not take the proof of the login in the attach request, which a client that wants no
-    // encryption (or a server with `WireCrypt = Disabled`) needs: `wire_crypt=disabled` is for Firebird 4 and later.
-    let v4 = major(&mut ok(ctx.connect())) >= 4;
-    if let (true, Ok(disabled)) = (v4, std::env::var("TABLEX_TEST_FIREBIRD_DISABLED_URI")) {
-        // A server with WireCrypt = Disabled: the login's proof travels in the attach request.
-        let mut conn = ok(ctx.connect_to(&disabled));
-        assert_eq!(ok(conn.scalar("SELECT 1 FROM RDB$DATABASE")), "1");
-    }
     let (scheme, rest) = uri.split_once("://").unwrap();
     let lower = format!("{scheme}://{}", rest.replacen("SYSDBA", "sysdba", 1));
-    let mut variants = vec![
+    let variants = vec![
         ("lower-case user", lower.clone()),
         ("wire_crypt=enabled", with_option(&uri, "wire_crypt=enabled")),
         ("charset=WIN1252", with_option(&uri, "charset=WIN1252")),
         ("charset=NONE", with_option(&uri, "charset=none")),
         ("role", with_option(&uri, "role=RDB$ADMIN")),
     ];
-    if v4 {
-        variants.push(("wire_crypt=disabled", with_option(&uri, "wire_crypt=disabled")));
-    }
     for (label, uri) in variants {
         let mut conn = ctx.connect_to(&uri).unwrap_or_else(|failure| panic!("{label}: {failure:?}"));
         assert_eq!(ok(conn.scalar("SELECT 1 FROM RDB$DATABASE")), "1", "{label}");
@@ -662,20 +656,84 @@ fn a_user_name_in_any_case_and_the_options_of_the_uri_connect() {
     // A charset that is not WIN1252 shows its text as the server converts it.
     let mut conn = ok(ctx.connect_to(&with_option(&uri, "charset=WIN1252")));
     assert_eq!(ok(conn.scalar("SELECT CAST(x'E9' AS CHAR(1) CHARACTER SET WIN1252) FROM RDB$DATABASE")), "\u{e9}");
-    if let Ok(chacha_only) = std::env::var("TABLEX_TEST_FIREBIRD_CHACHA_URI") {
-        // A server that offers wire encryption with ChaCha64 only: this client has no ChaCha, and says so.
-        let failure = ctx.connect_to(&chacha_only).map(|_| ()).unwrap_err();
-        let Failure::Fail(message) = failure else { panic!("{failure:?}") };
-        eprintln!("ChaCha-only server: {message}");
-        assert!(message.contains("Arc4") && message.contains("ChaCha"), "{message}");
-    }
     if let Ok(required) = std::env::var("TABLEX_TEST_FIREBIRD_REQUIRED_URI") {
-        // A server that requires encryption: Arc4 is used, and a client that refuses it is refused.
+        // A server that requires encryption, with its default plugins: a client that refuses it is refused.
         let mut conn = ok(ctx.connect_to(&required));
         assert_eq!(ok(conn.scalar("SELECT 1 FROM RDB$DATABASE")), "1");
+        if major(&mut conn) >= 4 {
+            // The server's own first plugin (the default list is ChaCha64, ChaCha, Arc4).
+            assert_eq!(wire_plugin(&mut conn), "ChaCha64");
+        }
         let mut conn = ok(ctx.connect_to(&with_option(&required, "wire_crypt=required")));
         assert_eq!(ok(conn.scalar("SELECT 1 FROM RDB$DATABASE")), "1");
         assert!(ctx.connect_to(&with_option(&required, "wire_crypt=disabled")).is_err());
+    }
+}
+
+/// A scalar of the session, to know how the wire of the connection is encrypted (Firebird 4 and later
+/// tell it in the monitoring tables).
+fn wire_plugin(conn: &mut Conn<'_>) -> String {
+    ok(conn.scalar(
+        "SELECT COALESCE(MON$WIRE_CRYPT_PLUGIN, '-') FROM MON$ATTACHMENTS WHERE MON$ATTACHMENT_ID = CURRENT_CONNECTION",
+    ))
+}
+
+/// A connection works: a scalar, and a fetch of many packets (the cipher goes on through them).
+fn works(conn: &mut Conn<'_>, label: &str) {
+    assert_eq!(ok(conn.scalar("SELECT 1 FROM RDB$DATABASE")), "1", "{label}");
+    let page = conn.open_page(&numbers(30_000, false), 0, 30_000, false).unwrap_or_else(|e| panic!("{label}: {e:?}"));
+    assert_eq!(page.row_count, 30_000, "{label}");
+}
+
+#[test]
+#[ignore = "needs TABLEX_TEST_FIREBIRD_URI and a server with one wire encryption plugin"]
+fn a_server_with_one_wire_encryption_plugin_connects_with_it() {
+    let ctx = load(&uri());
+    let mut ran = Vec::new();
+    for (env, plugin) in [
+        ("TABLEX_TEST_FIREBIRD_ARC4_URI", "Arc4"),
+        ("TABLEX_TEST_FIREBIRD_CHACHA_URI", "ChaCha"),
+        ("TABLEX_TEST_FIREBIRD_CHACHA64_URI", "ChaCha64"),
+    ] {
+        let Ok(uri) = std::env::var(env) else { continue };
+        // WireCrypt = Required on the server: the default client and one that insists both connect,
+        // with the plugin the server lists, and one that wants no encryption is refused.
+        for (label, uri) in [("default", uri.clone()), ("required", with_option(&uri, "wire_crypt=required"))] {
+            let mut conn = ctx.connect_to(&uri).unwrap_or_else(|failure| panic!("{plugin} {label}: {failure:?}"));
+            works(&mut conn, &format!("{plugin} {label}"));
+            if major(&mut conn) >= 4 {
+                assert_eq!(wire_plugin(&mut conn), plugin, "{label}");
+            }
+        }
+        assert!(ctx.connect_to(&with_option(&uri, "wire_crypt=disabled")).is_err(), "{plugin} disabled");
+        ran.push(plugin);
+    }
+    assert!(!ran.is_empty(), "set TABLEX_TEST_FIREBIRD_ARC4_URI, ..._CHACHA_URI or ..._CHACHA64_URI");
+    eprintln!("connected with: {ran:?}");
+}
+
+#[test]
+#[ignore = "needs TABLEX_TEST_FIREBIRD_URI"]
+fn a_login_without_wire_encryption_connects() {
+    let uri = uri();
+    let ctx = load(&uri);
+    // The client asks for no encryption (the server of the URI has WireCrypt = Enabled).
+    let mut conn = ok(ctx.connect_to(&with_option(&uri, "wire_crypt=disabled")));
+    works(&mut conn, "wire_crypt=disabled");
+    if major(&mut conn) >= 4 {
+        assert_eq!(wire_plugin(&mut conn), "-");
+    }
+    drop(conn);
+    // A server with WireCrypt = Disabled, asked with every setting that allows it.
+    if let Ok(disabled) = std::env::var("TABLEX_TEST_FIREBIRD_DISABLED_URI") {
+        for (label, uri) in [("default", disabled.clone()), ("wire_crypt=disabled", with_option(&disabled, "wire_crypt=disabled"))] {
+            let mut conn = ctx.connect_to(&uri).unwrap_or_else(|failure| panic!("WireCrypt = Disabled, {label}: {failure:?}"));
+            works(&mut conn, label);
+        }
+        // A client that insists on encryption is refused, and says so.
+        assert!(ctx.connect_to(&with_option(&disabled, "wire_crypt=required")).is_err());
+    } else {
+        eprintln!("no TABLEX_TEST_FIREBIRD_DISABLED_URI: the server with WireCrypt = Disabled was not tried");
     }
 }
 
@@ -1119,13 +1177,13 @@ fn the_session_reports_the_wire_encryption_it_was_given() {
         assert_eq!(ok(conn.scalar("SELECT 1 FROM RDB$DATABASE")), "1");
         return;
     }
-    let plugin = "SELECT MON$WIRE_CRYPT_PLUGIN FROM MON$ATTACHMENTS WHERE MON$ATTACHMENT_ID = CURRENT_CONNECTION";
-    // A server that offers encryption (`WireCrypt = Enabled`, the default): `required` is met with Arc4.
+    // A server that offers encryption (`WireCrypt = Enabled`, the default plugins `ChaCha64, ChaCha, Arc4`):
+    // `required` and `enabled` are met with its first plugin.
     for option in ["wire_crypt=required", "wire_crypt=enabled"] {
         let mut conn = ok(ctx.connect_to(&with_option(&uri, option)));
-        assert_eq!(ok(conn.scalar(plugin)), "Arc4", "{option}");
+        assert_eq!(wire_plugin(&mut conn), "ChaCha64", "{option}");
     }
     // A client that asks for none gets none from a server that lets it.
     let mut conn = ok(ctx.connect_to(&with_option(&uri, "wire_crypt=disabled")));
-    assert_ne!(ok(conn.scalar(plugin)), "Arc4");
+    assert_eq!(wire_plugin(&mut conn), "-");
 }
