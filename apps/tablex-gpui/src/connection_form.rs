@@ -54,7 +54,7 @@ pub enum FirebirdWireCrypt {
     Enabled,
     /// Refuse a server that does not encrypt.
     Required,
-    /// Ask for no encryption (needs Firebird 4 or later: Firebird 3 refuses that login).
+    /// Ask for no encryption.
     Disabled,
 }
 

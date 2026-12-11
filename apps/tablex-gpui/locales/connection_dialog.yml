@@ -397,9 +397,9 @@ connection_dialog:
     vi: Mã hoá đường truyền
     zh-CN: 传输加密
   firebird_wire_crypt_note:
-    en: "Disabled needs Firebird 4 or later: Firebird 3 refuses that login. The encryption is the protocol's own (Arc4), not TLS"
-    vi: "Tắt cần Firebird 4 trở lên: Firebird 3 từ chối đăng nhập đó. Mã hoá là của giao thức (Arc4), không phải TLS"
-    zh-CN: 禁用需要 Firebird 4 或更高版本：Firebird 3 会拒绝该登录。加密由协议自身提供（Arc4），不是 TLS
+    en: "The encryption is the protocol's own (ChaCha64, ChaCha or Arc4, as the server offers), not TLS"
+    vi: "Mã hoá là của giao thức (ChaCha64, ChaCha hoặc Arc4, tuỳ máy chủ cung cấp), không phải TLS"
+    zh-CN: 加密由协议自身提供（ChaCha64、ChaCha 或 Arc4，取决于服务器），不是 TLS
   use_tls_rediss:
     en: "Use TLS (rediss://)"
     vi: "Dùng TLS (rediss://)"
