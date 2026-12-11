@@ -8,6 +8,10 @@ debug = "line-tables-only"
 
 [profile.dev.package."*"]
 debug = false
+# GPUI lays out and paints the whole window on every frame, and a `cargo run` build used to run it unoptimised:
+# a keystroke in the aggregate builder took 17 ms (3 ms with the dependencies optimised), a wheel tick over its
+# stage list 7.6 ms (1.5 ms). Our own crates stay at opt-level 0, so their rebuilds stay fast.
+opt-level = 2
 
 # Distribution build (`cargo build --profile dist -p tablex-gpui`, output in
 # target/dist/): what ships to users. Whole-program LTO and one codegen unit
