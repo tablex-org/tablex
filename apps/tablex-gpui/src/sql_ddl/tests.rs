@@ -1007,6 +1007,37 @@ fn three_drops() -> Vec<Change> {
     ["a", "b", "c"].map(|n| Change::DropIndex { table: table("t"), name: n.into() }).to_vec()
 }
 
+/// A table and the copy of its rows: what Duplicate Table with rows makes.
+fn a_table_and_its_rows_copied() -> Vec<Change> {
+    let columns = vec![ColumnSpec { name: "ID".into(), data_type: "INTEGER".into(), nullable: false, ..ColumnSpec::default() }];
+    vec![
+        Change::CreateTable { table: table("COPY"), columns, primary_key: vec!["ID".into()], comment: None },
+        Change::CopyRows { table: table("COPY"), from: table("T"), columns: vec!["ID".into()], identity: Vec::new() },
+    ]
+}
+
+#[test]
+fn firebird_commits_the_structure_before_the_rows_that_go_into_it_and_the_others_do_not() {
+    let changes = a_table_and_its_rows_copied();
+    // The rows of a table made in a transaction still open are refused there ("Table unknown"): the structure is committed first.
+    let planned = plan(dialect(ConnectionKind::Firebird), &changes);
+    assert_eq!(planned.commit_before_step, Some(1));
+    let mut runner = Recorder { ran: Vec::new(), fail_containing: None, fail_commit: false };
+    assert!(apply(&planned, &mut runner).succeeded());
+    let ran = runner.ran;
+    assert_eq!((ran[0].as_str(), ran[2].as_str(), ran[3].as_str(), ran[5].as_str()), ("SET TRANSACTION", "COMMIT", "SET TRANSACTION", "COMMIT"), "{ran:?}");
+    assert!(ran[1].starts_with("CREATE TABLE") && ran[4].starts_with("INSERT INTO"), "{ran:?}");
+    // The rows failing take back the rows only: the structure was committed and says so.
+    let mut runner = Recorder { ran: Vec::new(), fail_containing: Some("INSERT INTO"), fail_commit: false };
+    let outcome = apply(&planned, &mut runner);
+    assert_eq!((outcome.succeeded(), outcome.applied.clone(), outcome.committed, outcome.rolled_back), (false, vec![0], 1, true));
+    assert!(outcome.report(&planned.steps()).contains("The first 1 statement(s) were committed before them and stay applied"), "{}", outcome.report(&planned.steps()));
+    // A table that has no rows to copy, a data compare (only rows), and the other servers run as one transaction.
+    assert_eq!(plan(dialect(ConnectionKind::Firebird), &changes[..1]).commit_before_step, None);
+    assert_eq!(plan(dialect(ConnectionKind::Firebird), &changes[1..]).commit_before_step, None);
+    assert_eq!(plan(dialect(ConnectionKind::Postgres), &changes).commit_before_step, None);
+}
+
 #[test]
 fn a_transactional_dialect_rolls_everything_back_on_the_first_error() {
     let planned = plan(dialect(ConnectionKind::Postgres), &three_drops());
@@ -1992,7 +2023,7 @@ fn the_changes_folded_into_a_list_statement_stay_in_the_review_with_their_warnin
     assert_eq!(planned.steps()[0].change, 0);
     assert_eq!(warnings(pg, &changes).iter().filter(|warning| warning.severity == Severity::Destructive).count(), 3, "a warning for each table");
     // The one statement ran: the three changes are done.
-    let outcome = apply::Outcome { applied: vec![0], failed: None, transactional: true, rolled_back: false, rollback_error: None, cancelled: false, short: Vec::new() };
+    let outcome = apply::Outcome { applied: vec![0], failed: None, transactional: true, rolled_back: false, rollback_error: None, cancelled: false, short: Vec::new(), committed: 0 };
     assert_eq!(outcome.completed_changes(&planned), [0, 1, 2]);
 }
 

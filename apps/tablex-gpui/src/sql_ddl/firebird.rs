@@ -187,6 +187,10 @@ impl DdlDialect for Firebird {
         ]
     }
 
+    fn commits_structure_before_rows(&self) -> bool {
+        true
+    }
+
     /// Firebird has no `BEGIN`: the driver reads this as "the user manages the transaction from here" and opens one.
     fn begin_sql(&self) -> &'static str {
         "SET TRANSACTION"

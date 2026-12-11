@@ -52,6 +52,9 @@ pub struct Outcome {
     /// Statements that changed another number of rows than they must (an update guarded by the old values that found its row
     /// changed, a delete of a row that went). Any makes the whole run fail and roll back: the target ends up as the source or as it was.
     pub short: Vec<Short>,
+    /// The first this many statements were committed before the rest ran (see [`Planned::commit_before_step`]): a failure takes
+    /// back what ran after them only.
+    pub committed: usize,
 }
 
 /// Statements of a row sync that are listed in a report, and after which a run stops looking for more.
@@ -175,6 +178,10 @@ impl Outcome {
         if self.transactional {
             let tail = match (&self.rollback_error, self.rolled_back) {
                 (Some(error), _) => format!("The rollback failed too ({error}); check the connection for an open transaction."),
+                (None, true) if self.committed > 0 => format!(
+                    "The rows were rolled back. The first {} statement(s) were committed before them and stay applied.",
+                    self.committed
+                ),
                 (None, true) => "The transaction was rolled back: nothing was applied.".to_owned(),
                 (None, false) => "Nothing was applied.".to_owned(),
             };
@@ -222,7 +229,7 @@ pub fn apply_checked<R: StatementRunner + ?Sized, E>(
     let expected: Vec<u64> = planned.entries.iter().flat_map(|entry| (0..entry.statements.iter().flatten().count()).map(|at| entry.expected.get(at).copied().unwrap_or(0))).collect();
     let transactional = planned.transactional;
     let mut outcome =
-        Outcome { applied: Vec::new(), failed: None, transactional, rolled_back: false, rollback_error: None, cancelled: false, short: Vec::new() };
+        Outcome { applied: Vec::new(), failed: None, transactional, rolled_back: false, rollback_error: None, cancelled: false, short: Vec::new(), committed: 0 };
     if !planned.executable() {
         outcome.failed = Some(Failure { step: 0, message: "The change-set has changes that cannot be turned into SQL.".into() });
         return Ok(outcome);
@@ -262,6 +269,18 @@ pub fn apply_checked<R: StatementRunner + ?Sized, E>(
         return Err(error);
     }
     for (index, sql) in steps.iter().enumerate() {
+        // The structure the rows go to is committed first: the server does not take rows for a table of a transaction still open.
+        if transactional && planned.commit_before_step == Some(index) {
+            let committed = runner.finish("COMMIT");
+            if committed.is_ok() {
+                outcome.committed = index;
+            }
+            let restarted = committed.and_then(|()| runner.run(planned.begin)).and_then(|()| planned.setup.in_transaction.iter().try_for_each(|sql| runner.run(sql)));
+            if let Err(message) = restarted {
+                outcome.failed = Some(Failure { step: index, message: format!("could not commit the structure before the rows: {message}") });
+                break;
+            }
+        }
         match runner.run_counted(sql) {
             Ok(changed) => {
                 outcome.applied.push(index);
@@ -292,20 +311,20 @@ pub fn apply_checked<R: StatementRunner + ?Sized, E>(
         let finish = if outcome.failed.is_none() { "COMMIT" } else { planned.rollback };
         match runner.finish(finish) {
             Ok(()) if outcome.failed.is_some() => {
-                outcome.applied.clear();
+                outcome.applied.truncate(outcome.committed);
                 outcome.rolled_back = true;
             }
             Ok(()) => {}
             Err(message) if outcome.failed.is_some() => {
                 // Whatever the connection still holds is unknown.
-                outcome.applied.clear();
+                outcome.applied.truncate(outcome.committed);
                 outcome.rollback_error = Some(message);
             }
             Err(message) => {
                 // The commit failed: the database rolls the transaction back, but try anyway.
                 let _ = runner.finish(planned.rollback);
                 outcome.failed = Some(Failure { step: steps.len().saturating_sub(1), message: format!("COMMIT failed: {message}") });
-                outcome.applied.clear();
+                outcome.applied.truncate(outcome.committed);
                 outcome.rolled_back = true;
             }
         }

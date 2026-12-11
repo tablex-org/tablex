@@ -21,7 +21,7 @@ use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
 use engine_driver_api::sql::{ConstraintKind, TableProperties};
-use engine_driver_conformance::fixtures::{ClickHouseFixture, Db2Fixture, MysqlFixture, OracleFixture, PostgresFixture, SqliteFixture};
+use engine_driver_conformance::fixtures::{ClickHouseFixture, Db2Fixture, FirebirdFixture, MysqlFixture, OracleFixture, PostgresFixture, SqliteFixture};
 use engine_driver_conformance::harness::{Conn, Ctx, Failure};
 use engine_driver_conformance::{build_release_dylib, SqlFixture};
 use serde_json::json;
@@ -509,4 +509,51 @@ fn sqlite_applies_what_it_can_and_rolls_back_a_failing_change_set() {
         Types { id: "INTEGER", text: "TEXT", short: "TEXT" },
         false,
     );
+}
+
+#[test]
+#[ignore = "needs TABLEX_TEST_FIREBIRD_URI (a Firebird server of its own, SYSDBA)"]
+fn firebird_duplicates_a_table_with_its_rows_after_change_sets_made_and_altered_it() {
+    let Some(uri) = uri("TABLEX_TEST_FIREBIRD_URI") else { return };
+    let dylib = dylib("dbengine-firebird", "dbengine_firebird", &[]);
+    let ctx = Ctx::load(&dylib, &uri, &FirebirdFixture).expect("load the driver");
+    let env = Env { kind: ConnectionKind::Firebird, namespace: None, database: None, types: Types { id: "BIGINT", text: "VARCHAR(255)", short: "VARCHAR(50)" } };
+    let unique = ctx.unique().to_uppercase();
+    let (orders, copy) = (format!("DUP_ORDERS_{unique}"), format!("DUP_COPY_{unique}"));
+    let mut conn = ctx.connect().expect("connect");
+
+    // 1. a table with a comment on it and on a column, in a change set of its own
+    let mut draft = Draft::default();
+    draft.push(Change::CreateTable {
+        table: env.table(&orders),
+        columns: vec![env.column("ID", env.types.id, false), ColumnSpec { comment: Some("what was ordered".into()), ..env.column("NOTE", env.types.short, true) }],
+        primary_key: vec!["ID".into()],
+        comment: Some("the orders".into()),
+    });
+    env.apply(&mut conn, &draft);
+    // 2. a column added in the next one
+    let mut draft = Draft::default();
+    draft.push(Change::AddColumn { table: env.table(&orders), column: ColumnSpec { default: Some("new".into()), comment: Some("order state".into()), ..env.column("STATUS", env.types.short, false) } });
+    env.apply(&mut conn, &draft);
+    for id in 1..=3 {
+        conn.exec(&format!("INSERT INTO \"{orders}\" (\"ID\", \"NOTE\") VALUES ({id}, 'note {id}')")).expect("insert a row");
+    }
+
+    // 3. Duplicate Table with the rows: the `CREATE TABLE` and the `INSERT ... SELECT` of one change set
+    let properties = env.describe(&mut conn, &orders).expect("the table exists");
+    assert_eq!(columns_of(&properties), ["ID", "NOTE", "STATUS"], "{properties:?}");
+    let duplicate = super::duplicate::duplicate_table(env.dialect(), &properties, None, &env.table(&orders), &env.table(&copy), true);
+    let mut draft = Draft::default();
+    for change in duplicate.changes {
+        draft.push(change);
+    }
+    env.apply(&mut conn, &draft);
+
+    let rows = conn.rows(&format!("SELECT COUNT(*), MIN(\"STATUS\") FROM \"{copy}\"")).expect("count the copy");
+    assert_eq!(rows, [["3".to_owned(), "new".to_owned()]]);
+    let found = env.describe(&mut conn, &copy).expect("the copy exists");
+    assert_eq!(column(&found, "NOTE").comment.as_deref(), Some("what was ordered"), "{found:?}");
+    assert_eq!(column(&found, "STATUS").comment.as_deref(), Some("order state"), "{found:?}");
+    conn.exec(&format!("DROP TABLE \"{copy}\"")).expect("drop the copy");
+    conn.exec(&format!("DROP TABLE \"{orders}\"")).expect("drop the table");
 }

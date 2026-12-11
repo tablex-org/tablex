@@ -607,6 +607,12 @@ pub trait DdlDialect: Send + Sync {
     fn session_setup(&self, _lock_timeout_secs: u32) -> SessionSetup {
         SessionSetup::default()
     }
+    /// The rows a change-set copies or writes (`CopyRows`, `SyncRows`) cannot be sent in the transaction that made the tables
+    /// they go to: Firebird answers "Table unknown" for DML on a table created in a transaction that is not committed. The apply
+    /// commits the structure first, then writes the rows in a transaction of their own.
+    fn commits_structure_before_rows(&self) -> bool {
+        false
+    }
     /// The statement that opens the transaction of an apply (`COMMIT` and `ROLLBACK` are the same everywhere). T-SQL's bare `BEGIN`
     /// starts a `BEGIN … END` block, not a transaction.
     fn begin_sql(&self) -> &'static str {
@@ -750,6 +756,9 @@ impl DdlDialect for Delegate {
     }
     fn begin_sql(&self) -> &'static str {
         self.inner().begin_sql()
+    }
+    fn commits_structure_before_rows(&self) -> bool {
+        self.inner().commits_structure_before_rows()
     }
     fn rollback_sql(&self) -> &'static str {
         self.inner().rollback_sql()
@@ -961,6 +970,9 @@ pub struct Planned {
     pub rollback: &'static str,
     /// Run on the apply session around the batch.
     pub setup: SessionSetup,
+    /// The index (into [`Self::steps`]) of the first statement that writes rows, when the dialect wants the statements before it
+    /// committed first (see [`DdlDialect::commits_structure_before_rows`]) and there are some.
+    pub commit_before_step: Option<usize>,
 }
 
 impl Planned {
@@ -1112,7 +1124,28 @@ fn plan_clashing(dialect: &dyn DdlDialect, changes: &[Change], clashes: &[(usize
     let unprotected = changes.iter().any(|change| matches!(change, Change::SyncRows { no_rollback: Some(_), .. }));
     // `DETACH PARTITION ... CONCURRENTLY` is refused inside a transaction block.
     let leaves_transaction = changes.iter().any(|change| matches!(change, Change::Partition(partition) if partition.needs_autocommit()));
-    Planned { entries, transactional: (dialect.transactional() || writes_rows) && !creates_database && !unprotected && !leaves_transaction, begin: dialect.begin_sql(), rollback: dialect.rollback_sql(), setup: dialect.session_setup(lock_timeout_secs) }
+    let commit_before_step = dialect.commits_structure_before_rows().then(|| first_rows_step(changes, &entries)).flatten();
+    Planned {
+        entries,
+        transactional: (dialect.transactional() || writes_rows) && !creates_database && !unprotected && !leaves_transaction,
+        begin: dialect.begin_sql(),
+        rollback: dialect.rollback_sql(),
+        setup: dialect.session_setup(lock_timeout_secs),
+        commit_before_step,
+    }
+}
+
+/// The index of the first statement of a change that writes rows, when statements of other changes come before it.
+fn first_rows_step(changes: &[Change], entries: &[Entry]) -> Option<usize> {
+    let mut before = 0;
+    for entry in entries {
+        let count = entry.statements.as_ref().map_or(0, Vec::len);
+        if count > 0 && matches!(changes[entry.change], Change::CopyRows { .. } | Change::SyncRows { .. }) {
+            return (before > 0).then_some(before);
+        }
+        before += count;
+    }
+    None
 }
 
 /// What makes two drops or truncates one statement: the same kind of object and the same options.
