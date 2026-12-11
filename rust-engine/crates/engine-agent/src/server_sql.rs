@@ -146,21 +146,24 @@ const DB2: &[&[&str]] = &[
 /// database itself and its security classes, character sets and external connection pool. Code that runs native
 /// libraries or reaches another database or a file (`EXTERNAL NAME`, `EXTERNAL FILE`, `EXECUTE STATEMENT`, the legacy
 /// `DECLARE EXTERNAL FUNCTION`) is found by the words anywhere in the text, see [`firebird_words`].
+///
+/// [`lead_words`] skips `OR` and `GLOBAL` (see [`MODIFIERS`]) but not `ALTER`: `CREATE OR ALTER USER` reads `CREATE ALTER USER`, and
+/// `CREATE [OR ALTER] GLOBAL MAPPING` reads as the entries without `GLOBAL`.
 const FIREBIRD: &[&[&str]] = &[
     &["GRANT"],
     &["REVOKE"],
     &["CREATE", "USER"],
     &["ALTER", "USER"],
     &["DROP", "USER"],
+    &["CREATE", "ALTER", "USER"],
+    &["ALTER", "CURRENT", "USER"],
     &["CREATE", "ROLE"],
     &["ALTER", "ROLE"],
     &["DROP", "ROLE"],
     &["CREATE", "MAPPING"],
     &["ALTER", "MAPPING"],
     &["DROP", "MAPPING"],
-    &["CREATE", "GLOBAL", "MAPPING"],
-    &["ALTER", "GLOBAL", "MAPPING"],
-    &["DROP", "GLOBAL", "MAPPING"],
+    &["CREATE", "ALTER", "MAPPING"],
     &["CREATE", "DATABASE"],
     &["ALTER", "DATABASE"],
     &["DROP", "DATABASE"],
@@ -426,6 +429,33 @@ mod tests {
             (Db2, "CREATE ROLE r"),
         ] {
             assert!(danger_of(kind, sql).is_some(), "{kind:?}: {sql}");
+        }
+    }
+
+    #[test]
+    fn firebird_accounts_roles_and_mappings_are_dangerous_in_every_spelling() {
+        for sql in [
+            "CREATE USER u PASSWORD 'x'",
+            "ALTER USER u SET PASSWORD 'x'",
+            "CREATE OR ALTER USER u PASSWORD 'x'",
+            "create or alter user u password 'x'",
+            "ALTER CURRENT USER SET PASSWORD 'x'",
+            "DROP USER u",
+            "CREATE MAPPING m USING PLUGIN WIN_SSPI FROM ANY USER TO USER",
+            "CREATE GLOBAL MAPPING m USING PLUGIN WIN_SSPI FROM ANY USER TO USER",
+            "CREATE OR ALTER MAPPING m USING PLUGIN WIN_SSPI FROM ANY USER TO USER",
+            "CREATE OR ALTER GLOBAL MAPPING m USING PLUGIN WIN_SSPI FROM ANY USER TO USER",
+            "ALTER MAPPING m USING PLUGIN WIN_SSPI FROM ANY USER TO USER",
+            "ALTER GLOBAL MAPPING m USING PLUGIN WIN_SSPI FROM ANY USER TO USER",
+            "DROP GLOBAL MAPPING m",
+            "DROP MAPPING m",
+            "SELECT 1 FROM rdb$database; CREATE OR ALTER USER u PASSWORD 'x'",
+        ] {
+            assert!(danger_of(ConnectionKind::Firebird, sql).is_some(), "{sql}");
+        }
+        // Ordinary routines and tables named like them are not.
+        for sql in ["CREATE OR ALTER PROCEDURE p AS BEGIN END", "CREATE TABLE users (a INT)", "ALTER TABLE users ADD b INT", "SELECT CURRENT_USER FROM rdb$database"] {
+            assert_eq!(danger_of(ConnectionKind::Firebird, sql), None, "{sql}");
         }
     }
 
