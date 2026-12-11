@@ -421,12 +421,12 @@ impl BackupView {
         } else if let Some(report) = &self.report {
             self.render_summary(report, cx).into_any_element()
         } else {
-            self.render_ready().into_any_element()
+            self.render_ready(cx).into_any_element()
         };
         div().debug_selector(|| "backup-run-panel".into()).flex_1().min_h_0().flex().flex_col().child(body)
     }
 
-    fn render_ready(&self) -> impl IntoElement {
+    fn render_ready(&self, cx: &gpui::App) -> impl IntoElement {
         let (tool, color) = match &self.tool {
             ToolState::Unknown | ToolState::Checking => (t!("backup.looking_for_the_tool").into_owned(), theme::text_muted()),
             ToolState::Found(found) => (t!("backup.runs", p1 = found.describe()).into_owned(), theme::text_muted()),
@@ -444,6 +444,7 @@ impl BackupView {
             .child(div().debug_selector(|| "backup-ready".into()).text_size(px(12.5)).child(line))
             .child(note("backup-tool", tool, color))
             .child(note("backup-secret-note", if self.firebird() { t!("backup.firebird_the_password_is_given_to_gbak") } else { t!("backup.the_password_is_given_to_the_tool") }, theme::text_muted()))
+            .when(self.firebird() && self.requires_wire_crypt(cx), |this| this.child(note("backup-wire-crypt-note", t!("backup.firebird_gbak_does_not_apply_wire_crypt"), theme::warning())))
             .when(self.mode == Mode::Restore, |this| {
                 this.child(note(
                     "backup-restore-note",

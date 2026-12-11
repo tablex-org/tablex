@@ -51,14 +51,15 @@ impl BrTools {
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
     }
 
-    /// A fake `gbak`: `-z` prints its version (it has no `--version`); otherwise it records its arguments and the account it was given
-    /// in its environment, then runs `body` with `$out` the last argument (the backup file a backup writes).
+    /// A fake `gbak`: `-z` prints its version (it has no `--version`); otherwise it records its arguments, the account it was given
+    /// in its environment and the password file `-fetch_password` names (its content), then runs `body` with `$out` the last argument
+    /// (the backup file a backup writes).
     fn install_gbak(&self, body: &str) {
         use std::os::unix::fs::PermissionsExt as _;
         let script = format!(
             "#!/bin/sh\ncase \"$1\" in -z) echo 'gbak:gbak version LI-V5.0.4.1812 Firebird 5.0'; exit 1;; esac\n\
-             root=\"$(dirname \"$0\")/..\"\nout=''; for a in \"$@\"; do out=\"$a\"; done\n\
-             {{ echo \"ARGS=$*\"; echo \"ISC_USER=$ISC_USER\"; echo \"ISC_PASSWORD=$ISC_PASSWORD\"; }} > \"$root/record\"\n\
+             root=\"$(dirname \"$0\")/..\"\nout=''; pw=''; prev=''; for a in \"$@\"; do out=\"$a\"; [ \"$prev\" = -fetch_password ] && pw=\"$a\"; prev=\"$a\"; done\n\
+             {{ echo \"ARGS=$*\"; echo \"ISC_USER=$ISC_USER\"; echo \"ISC_PASSWORD=$ISC_PASSWORD\"; echo \"PWFILE=$pw\"; [ -n \"$pw\" ] && echo \"PW_CONTENT=$(cat \"$pw\")\"; }} > \"$root/record\"\n\
              echo $$ > \"$root/pid\"\n\
              wait_for_go() {{ n=0; while [ ! -f \"$root/go\" ]; do [ -d \"$root\" ] || exit 1; n=$((n+1)); [ $n -gt 1200 ] && exit 1; sleep 0.05; done; }}\n\
              {body}\n"
@@ -567,12 +568,17 @@ fn a_mysql_backup_runs_mysqldump_with_the_option_file_first_and_the_password_onl
 
 /// A Firebird connection (its password only in the open session's address) with a fake `gbak` set in the settings.
 fn br_add_firebird(app: &gpui::Entity<AppRoot>, visual: &mut gpui::VisualTestContext, tools: &BrTools) -> String {
+    br_add_firebird_with(app, visual, tools, "role=AUDIT")
+}
+
+/// The same with `query` as the options of the saved address.
+fn br_add_firebird_with(app: &gpui::Entity<AppRoot>, visual: &mut gpui::VisualTestContext, tools: &BrTools, query: &str) -> String {
     let id = uuid::Uuid::new_v4();
     let key = id.to_string();
     let key_for_app = key.clone();
     app.update(visual, |this, cx| {
-        this.saved_connections.push(SavedConnection { id, name: "Firebird fixture".into(), uri: "firebird://SYSDBA@127.0.0.1:3050//data/ledger.fdb?role=AUDIT".into(), kind: ConnectionKind::Firebird, save_password: false, is_pinned: false, disabled: false, ssh_tunnel: false, preset: None });
-        this.driver_runtime.session_uris.insert(key_for_app, engine_connect::records::RuntimeUri::new(format!("firebird://SYSDBA:{BR_PASSWORD}@127.0.0.1:3050//data/ledger.fdb?role=AUDIT")));
+        this.saved_connections.push(SavedConnection { id, name: "Firebird fixture".into(), uri: format!("firebird://SYSDBA@127.0.0.1:3050//data/ledger.fdb?{query}"), kind: ConnectionKind::Firebird, save_password: false, is_pinned: false, disabled: false, ssh_tunnel: false, preset: None });
+        this.driver_runtime.session_uris.insert(key_for_app, engine_connect::records::RuntimeUri::new(format!("firebird://SYSDBA:{BR_PASSWORD}@127.0.0.1:3050//data/ledger.fdb?{query}")));
         let mut settings = (**this.settings).clone();
         settings.query.gbak_path = tools.path("gbak").display().to_string();
         *this.settings = std::sync::Arc::new(settings);
@@ -583,7 +589,7 @@ fn br_add_firebird(app: &gpui::Entity<AppRoot>, visual: &mut gpui::VisualTestCon
 }
 
 #[gpui::test]
-fn a_firebird_backup_runs_gbak_with_the_password_in_its_environment_and_never_in_its_arguments(cx: &mut TestAppContext) {
+fn a_firebird_backup_runs_gbak_with_the_password_in_a_private_file_and_never_in_its_arguments(cx: &mut TestAppContext) {
     let (app, visual, tools) = br_pg(cx);
     tools.install_gbak("echo 'gbak:writing domains'\nwait_for_go\nprintf 'fbk' > \"$out\"\nexit 0");
     let key = br_add_firebird(&app, visual, &tools);
@@ -607,6 +613,7 @@ fn a_firebird_backup_runs_gbak_with_the_password_in_its_environment_and_never_in
     settle(visual);
     br_wait(&app, visual, "the output to be chosen", |snapshot| snapshot.output.is_some());
     br_next(visual);
+    assert!(visual.debug_bounds("backup-secret-note").is_some() && visual.debug_bounds("backup-wire-crypt-note").is_none(), "no note about encryption: the connection does not require it");
     let report = br_finish(&app, visual, &tools);
     assert_eq!(report.outcome, BrOutcome::Completed, "{report:?}");
     assert_eq!(std::fs::read_to_string(&output).unwrap(), "fbk");
@@ -614,10 +621,32 @@ fn a_firebird_backup_runs_gbak_with_the_password_in_its_environment_and_never_in
     let record = tools.record();
     let args = record.lines().next().unwrap();
     // The path of the connection, not the label of the database in the navigator.
-    assert!(args.starts_with("ARGS=-b -v -m -role AUDIT 127.0.0.1/3050:/data/ledger.fdb "), "{args}");
+    assert!(args.starts_with("ARGS=-b -v -m -fetch_password ") && args.contains(" -role AUDIT 127.0.0.1/3050:/data/ledger.fdb "), "{args}");
     assert!(!args.contains(BR_PASSWORD) && !report.command.as_deref().unwrap_or_default().contains(BR_PASSWORD), "{args}");
-    assert!(record.contains("ISC_USER=SYSDBA") && record.contains(&format!("ISC_PASSWORD={BR_PASSWORD}")), "{record}");
+    // The password reached gbak in its file, not in a variable, and the file is gone with the run.
+    let passfile = record.lines().find_map(|line| line.strip_prefix("PWFILE=")).unwrap_or_default();
+    assert!(record.contains("ISC_USER=SYSDBA\nISC_PASSWORD=\n") && record.contains(&format!("PW_CONTENT={BR_PASSWORD}")), "{record}");
+    assert!(!passfile.is_empty() && !std::path::Path::new(passfile).exists(), "{passfile}");
     assert_eq!(std::fs::read_dir(out.path()).unwrap().count(), 1, "no half file beside the backup");
+}
+
+#[gpui::test]
+fn a_firebird_backup_of_a_connection_that_requires_wire_encryption_says_gbak_does_not_apply_it(cx: &mut TestAppContext) {
+    let (app, visual, tools) = br_pg(cx);
+    tools.install_gbak("wait_for_go\nprintf 'fbk' > \"$out\"\nexit 0");
+    let key = br_add_firebird_with(&app, visual, &tools, "role=AUDIT&wire_crypt=required");
+    let out = tempfile::tempdir().unwrap();
+    let output = out.path().join("ledger.fbk");
+    br_open_namespace(&app, visual, BrMode::Backup, &key, "ledger.fdb");
+    br_next(visual);
+    br_click(visual, "backup-choose-output");
+    visual.simulate_new_path_selection(move |_| Some(output.clone()));
+    settle(visual);
+    br_wait(&app, visual, "the output to be chosen", |snapshot| snapshot.output.is_some());
+    br_next(visual);
+    assert!(visual.debug_bounds("backup-wire-crypt-note").is_some(), "the panel says gbak does not apply wire_crypt=required");
+    let report = br_finish(&app, visual, &tools);
+    assert_eq!(report.outcome, BrOutcome::Completed, "{report:?}");
 }
 
 #[gpui::test]
@@ -651,8 +680,9 @@ fn a_firebird_restore_asks_where_to_make_the_database_and_runs_gbak_create_or_re
     let report = br_finish(&app, visual, &tools);
     assert_eq!((report.operation, report.outcome.clone()), (BrOperation::Restore, BrOutcome::Completed), "{report:?}");
     let record = tools.record();
-    assert_eq!(record.lines().next().unwrap(), format!("ARGS=-c -v -role AUDIT {} 127.0.0.1/3050:/data/ledger_copy.fdb", archive.display()), "{record}");
-    assert!(record.contains(&format!("ISC_PASSWORD={BR_PASSWORD}")));
+    let passfile = record.lines().find_map(|line| line.strip_prefix("PWFILE=")).unwrap_or_default();
+    assert_eq!(record.lines().next().unwrap(), format!("ARGS=-c -v -fetch_password {passfile} -role AUDIT {} 127.0.0.1/3050:/data/ledger_copy.fdb", archive.display()), "{record}");
+    assert!(record.contains(&format!("PW_CONTENT={BR_PASSWORD}")) && record.contains("ISC_PASSWORD=\n"), "{record}");
 }
 
 #[gpui::test]
@@ -674,7 +704,8 @@ fn a_firebird_restore_replaces_the_connections_own_database_only_when_asked(cx: 
     let report = br_finish(&app, visual, &tools);
     assert_eq!(report.outcome, BrOutcome::Completed, "{report:?}");
     let record = tools.record();
-    assert_eq!(record.lines().next().unwrap(), format!("ARGS=-rep -v -role AUDIT {} 127.0.0.1/3050:/data/ledger.fdb", archive.display()), "{record}");
+    let passfile = record.lines().find_map(|line| line.strip_prefix("PWFILE=")).unwrap_or_default();
+    assert_eq!(record.lines().next().unwrap(), format!("ARGS=-rep -v -fetch_password {passfile} -role AUDIT {} 127.0.0.1/3050:/data/ledger.fdb", archive.display()), "{record}");
 }
 
 #[gpui::test]

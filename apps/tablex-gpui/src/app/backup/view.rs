@@ -337,6 +337,11 @@ impl BackupView {
         self.kind == ConnectionKind::Firebird
     }
 
+    /// Firebird: the connection asks for `wire_crypt=required`, which `gbak` does not apply.
+    pub(super) fn requires_wire_crypt(&self, cx: &gpui::App) -> bool {
+        self.root.read_with(cx, |root, _| root.backup_requires_wire_crypt(&self.target.connection)).unwrap_or(false)
+    }
+
     /// What `flag` says on this kind of server: `gbak`'s own words for the two options it has.
     pub(super) fn flag_label(&self, flag: Flag) -> std::borrow::Cow<'static, str> {
         match (self.firebird(), flag) {

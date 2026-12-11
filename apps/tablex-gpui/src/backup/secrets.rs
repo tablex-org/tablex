@@ -140,7 +140,7 @@ pub enum PassfileError {
 impl std::fmt::Display for PassfileError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::LineBreak(field) => write!(f, "The {field} of this connection holds a line break, which PostgreSQL's password file cannot carry. Native tools cannot be used with it."),
+            Self::LineBreak(field) => write!(f, "The {field} of this connection holds a line break, which the tool's password file cannot carry. Native tools cannot be used with it."),
         }
     }
 }
@@ -168,6 +168,16 @@ pub fn pgpass(endpoint: &Endpoint) -> Result<Option<Secret>, PassfileError> {
     let port = endpoint.port.map_or_else(|| "*".to_owned(), |port| port.to_string());
     let user = endpoint.user.as_deref().map_or_else(|| "*".to_owned(), pgpass_field);
     Ok(Some(Secret::new(format!("{host}:{port}:*:{user}:{}\n", pgpass_field(password)))))
+}
+
+/// The content of the file `gbak -fetch_password` reads the password from: the password alone, on one line (gbak reads the first line
+/// of the file, so a line break would cut it short and the login would fail with the wrong password). `None` when there is none.
+pub fn gbak_password(endpoint: &Endpoint) -> Result<Option<Secret>, PassfileError> {
+    let Some(password) = endpoint.password_text() else { return Ok(None) };
+    if password.contains(['\n', '\r']) {
+        return Err(PassfileError::LineBreak("password"));
+    }
+    Ok(Some(Secret::new(password.to_owned())))
 }
 
 /// A value of an option file, quoted: inside double quotes `\` and `"` are escaped, and a line break

@@ -173,6 +173,15 @@ impl AppRoot {
         self.driver_runtime.server_versions.get(connection).map(|version| version / 10_000)
     }
 
+    /// The Firebird connection asks for `wire_crypt=required`: `gbak` does not apply it, and the backup panel says so.
+    pub(in crate::app) fn backup_requires_wire_crypt(&self, connection: &str) -> bool {
+        self.saved_connections
+            .iter()
+            .find(|saved| saved.matches_id(connection) && saved.kind == ConnectionKind::Firebird)
+            .and_then(|saved| crate::backup::endpoint::Endpoint::parse(saved.kind, &saved.uri).ok())
+            .is_some_and(|endpoint| crate::backup::command::gbak_wire_crypt_required(&endpoint))
+    }
+
     /// The database nodes the navigator lists under a MongoDB connection, with their names.
     fn mongo_database_nodes(&self, connection: &str) -> Vec<(NavigatorNodeId, String)> {
         let root = NavigatorNodeId::Connection { connection: connection.to_owned() };

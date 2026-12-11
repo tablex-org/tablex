@@ -601,9 +601,13 @@ backup:
     vi: "Hãy chọn bản sao lưu cần khôi phục: một tệp sao lưu của gbak (.fbk)."
     zh-CN: 请选择要恢复的备份：gbak 备份文件 (.fbk)。
   firebird_the_password_is_given_to_gbak:
-    en: "The password is given to gbak in its environment (ISC_PASSWORD) for this run only, never on the command line or in the log."
-    vi: "Mật khẩu được đưa cho gbak qua biến môi trường (ISC_PASSWORD) chỉ trong lần chạy này, không bao giờ qua dòng lệnh hay nhật ký."
-    zh-CN: 密码仅在本次运行中通过环境变量 (ISC_PASSWORD) 交给 gbak，绝不会出现在命令行或日志中。
+    en: "The password is given to gbak in a private file for this run only (removed when the run ends), never on the command line, in the environment or in the log."
+    vi: "Mật khẩu được đưa cho gbak qua một tệp riêng chỉ trong lần chạy này (xoá khi chạy xong), không bao giờ qua dòng lệnh, biến môi trường hay nhật ký."
+    zh-CN: 密码仅在本次运行中通过私有文件交给 gbak（运行结束后删除），绝不会出现在命令行、环境变量或日志中。
+  firebird_gbak_does_not_apply_wire_crypt:
+    en: "This connection requires wire encryption (wire_crypt=required), but gbak does not apply that setting: it encrypts as its own Firebird client configuration (WireCrypt) says, so it may talk to the server unencrypted. Use it on a network you trust."
+    vi: "Kết nối này yêu cầu mã hoá đường truyền (wire_crypt=required), nhưng gbak không áp dụng thiết lập đó: nó mã hoá theo cấu hình ứng dụng khách Firebird của riêng nó (WireCrypt) nên có thể trao đổi với máy chủ mà không mã hoá. Hãy dùng trên mạng bạn tin cậy."
+    zh-CN: 此连接要求线路加密 (wire_crypt=required)，但 gbak 不会应用该设置：它按自己的 Firebird 客户端配置 (WireCrypt) 决定是否加密，因此可能以未加密方式与服务器通信。请在可信网络中使用。
   firebird_restore_creates_the_database:
     en: "The database is created from the backup. With the replace option a database that already exists at that place is overwritten. A restore is not undone by cancelling it."
     vi: "Cơ sở dữ liệu được tạo từ bản sao lưu. Với tuỳ chọn thay thế, cơ sở dữ liệu đã có ở chỗ đó sẽ bị ghi đè. Huỷ việc khôi phục không hoàn tác được nó."

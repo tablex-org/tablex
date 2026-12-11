@@ -5,7 +5,7 @@
 //! * A backup is written to `<name>.<id>.tablex-part` (the id is this run's own: two runs for one name never meet) and renamed
 //!   when the tool succeeded: a failed or cancelled run never leaves a half file where a backup should be, and never replaces
 //!   an older good one.
-//! * The password is in a private file for the length of the run ([`PrivateDir`]) and nowhere else.
+//! * The password is in a private file for the length of the run ([`PrivateDir`]) and nowhere else (`gbak` reads it with `-fetch_password`).
 //! * The tunnel is held until the tool has ended.
 
 use std::collections::HashSet;
@@ -479,8 +479,10 @@ pub fn run_backup(job: BackupJob, locator: &Locator, state: &Arc<RunState>, canc
             return Err(JobError::Cancelled);
         }
         if let DumpOptions::Firebird(options) = &options {
-            let invocation = command::gbak_backup(&tool, &connected.endpoint, options, plan.partial())?;
-            return Ok(Prepared { tool, invocation, via: connected.via, _tunnel: connected._tunnel, _private: None });
+            let private = dirs.create().map_err(JobError::Private)?;
+            let passfile = secrets::gbak_password(&connected.endpoint)?.map(|content| private.write_file("gbak.pw", &content)).transpose().map_err(JobError::Private)?;
+            let invocation = command::gbak_backup(&tool, &connected.endpoint, passfile.as_deref(), options, plan.partial())?;
+            return Ok(Prepared { tool, invocation, via: connected.via, _tunnel: connected._tunnel, _private: Some(private) });
         }
         let private = dirs.create().map_err(JobError::Private)?;
         let invocation = match &options {
@@ -601,8 +603,10 @@ pub fn run_restore(job: RestoreJob, locator: &Locator, state: &Arc<RunState>, ca
                 if cancel.is_cancelled() {
                     return Err(JobError::Cancelled);
                 }
-                let invocation = command::gbak_restore(&tool, &connected.endpoint, &options, &archive)?;
-                return Ok(Prepared { tool, invocation, via: connected.via, _tunnel: connected._tunnel, _private: None });
+                let private = dirs.create().map_err(JobError::Private)?;
+                let passfile = secrets::gbak_password(&connected.endpoint)?.map(|content| private.write_file("gbak.pw", &content)).transpose().map_err(JobError::Private)?;
+                let invocation = command::gbak_restore(&tool, &connected.endpoint, passfile.as_deref(), &options, &archive)?;
+                return Ok(Prepared { tool, invocation, via: connected.via, _tunnel: connected._tunnel, _private: Some(private) });
             }
         };
         let mut connected = connection.connect()?;
@@ -1299,25 +1303,34 @@ fn state_and_cancel() -> (Arc<RunState>, Arc<CancelToken>) {
         ToolPaths { gbak: tools.dir.path().join("bin/gbak").display().to_string(), ..ToolPaths::default() }
     }
 
-    /// A fake `gbak`: it answers `-z` with its version, and otherwise records its arguments and the environment it was given and
-    /// runs `run` with `out` set to its last argument (the backup file of a backup).
+    /// A fake `gbak`: it answers `-z` with its version, and otherwise records its arguments, the account and password it was given
+    /// (the environment, and the file `-fetch_password` names: its content and modes) and runs `run` with `out` set to its last
+    /// argument (the backup file of a backup).
     fn install_gbak(tools: &FakeTools, run: &str) {
         let bin = tools.dir.path().join("bin");
         std::fs::create_dir_all(&bin).unwrap();
         let record = tools.dir.path().join("record");
+        let mode = "$(stat -c %a \"$1\" 2>/dev/null || stat -f %Lp \"$1\")";
         write_script(
             &bin.join("gbak"),
             &format!(
                 "case \"$1\" in -z) echo 'gbak:gbak version LI-V5.0.4.1812 Firebird 5.0'; exit 1;; esac\n\
-                 out=''; for a in \"$@\"; do out=\"$a\"; done\n\
-                 {{ echo \"ARGS=$*\"; echo \"ISC_USER=$ISC_USER\"; echo \"ISC_PASSWORD=$ISC_PASSWORD\"; }} > '{record}'\n{run}",
+                 out=''; pw=''; prev=''; for a in \"$@\"; do out=\"$a\"; [ \"$prev\" = -fetch_password ] && pw=\"$a\"; prev=\"$a\"; done\n\
+                 mode() {{ set -- \"$1\"; echo \"{mode}\"; }}\n\
+                 {{ echo \"ARGS=$*\"; echo \"ISC_USER=$ISC_USER\"; echo \"ISC_PASSWORD=$ISC_PASSWORD\"; echo \"PWFILE=$pw\"; \
+                    if [ -n \"$pw\" ]; then echo \"PW_CONTENT=$(cat \"$pw\")\"; echo \"PW_MODE=$(mode \"$pw\")\"; echo \"PW_DIR_MODE=$(mode \"$(dirname \"$pw\")\")\"; fi; }} > '{record}'\n{run}",
                 record = record.display()
             ),
         );
     }
 
+    /// The line `name=` of what the fake `gbak` recorded.
+    fn recorded(tools: &FakeTools, name: &str) -> String {
+        tools.record().lines().find_map(|line| line.strip_prefix(&format!("{name}="))).unwrap_or_default().to_owned()
+    }
+
     #[test]
-    fn a_firebird_backup_gives_gbak_the_password_in_its_environment_only_and_leaves_no_trace() {
+    fn a_firebird_backup_gives_gbak_the_password_in_a_private_file_only_and_leaves_no_trace() {
         let tools = FakeTools::new();
         install_gbak(&tools, &format!("echo 'gbak:writing tables'\necho \"gbak:connected as ISC_PASSWORD {PASSWORD}\"\nprintf 'fbk' > \"$out\"\nexit 0"));
         let out = tempfile::tempdir().unwrap();
@@ -1331,13 +1344,18 @@ fn state_and_cancel() -> (Arc<RunState>, Arc<CancelToken>) {
         assert_eq!((std::fs::read_to_string(&output).unwrap(), report.bytes, report.output.as_deref()), ("fbk".to_owned(), 3, Some(output.as_path())));
         assert!(report.tool.as_deref().is_some_and(|tool| tool.starts_with("gbak 5.0.4")));
         assert_eq!(std::fs::read_dir(out.path()).unwrap().count(), 1, "no .tablex-part left beside the backup");
-        assert_eq!(dirs.len(), 0, "a private folder is never made: there is no password file");
+        assert_eq!(dirs.len(), 0, "the private folder of the password file is gone with the run");
 
         let record = tools.record();
         let args = record.lines().next().unwrap();
-        assert!(args.starts_with("ARGS=-b -v -m -role AUDIT 127.0.0.1/3050:/data/app.fdb ") && args.contains(".tablex-part"), "{record}");
+        let passfile = recorded(&tools, "PWFILE");
+        assert!(args.starts_with(&format!("ARGS=-b -v -m -fetch_password {passfile} -role AUDIT 127.0.0.1/3050:/data/app.fdb ")) && args.contains(".tablex-part"), "{record}");
         assert!(!args.contains(PASSWORD), "no password in argv: {record}");
-        assert!(record.contains("ISC_USER=SYSDBA") && record.contains(&format!("ISC_PASSWORD={PASSWORD}")), "{record}");
+        // The password is in a file only this user reads, in a folder only this user enters, and in no variable.
+        assert_eq!((recorded(&tools, "PW_CONTENT"), recorded(&tools, "PW_MODE"), recorded(&tools, "PW_DIR_MODE")), (PASSWORD.to_owned(), "600".to_owned(), "700".to_owned()), "{record}");
+        assert_eq!((recorded(&tools, "ISC_USER"), recorded(&tools, "ISC_PASSWORD")), ("SYSDBA".to_owned(), String::new()), "{record}");
+        // ... and gone when the run is over, with its folder.
+        assert!(!Path::new(&passfile).exists() && !Path::new(&passfile).parent().unwrap().exists(), "{passfile}");
         let log: Vec<String> = state.range(0..20).into_iter().map(|line| line.text).collect();
         assert!(log[0].starts_with("$ gbak -b -v -m") && !log.join("\n").contains(PASSWORD), "{log:?}");
         assert!(log.iter().any(|line| line.contains("writing tables")) && log.iter().any(|line| line.contains("ISC_PASSWORD ***")), "{log:?}");
@@ -1357,11 +1375,69 @@ fn state_and_cancel() -> (Arc<RunState>, Arc<CancelToken>) {
         assert!(message.contains("exit code 1") && message.contains("user name and password are not defined"), "{message}");
         assert_eq!(std::fs::read_to_string(&output).unwrap(), "older");
         assert_eq!(std::fs::read_dir(out.path()).unwrap().count(), 1, "the half file is gone");
+        let passfile = recorded(&tools, "PWFILE");
+        assert!(!passfile.is_empty() && !Path::new(&passfile).exists() && !Path::new(&passfile).parent().unwrap().exists(), "the password file does not outlive a failed run");
         // A server named by an IPv6 address is refused before anything runs.
         let ipv6 = ToolConnection { saved: saved(ConnectionKind::Firebird, false), live_uri: Some(RuntimeUri::new("firebird://u:pw@[::1]:3050//data/app.fdb")), tunnel: None };
         let job = BackupJob { connection: ipv6, database: String::new(), options: DumpOptions::Firebird(FirebirdBackupOptions::default()), output: out.path().join("b.fbk"), paths: firebird_paths(&tools), server_major: None, dirs: PrivateDirs::default() };
         let report = run_backup(job, &tools.locator(), &state, &cancel, &|| {});
         assert!(matches!(&report.outcome, Outcome::Failed(message) if message.contains("IPv6")), "{report:?}");
+    }
+
+    #[test]
+    fn a_cancelled_firebird_run_takes_its_password_file_away() {
+        let tools = FakeTools::new();
+        install_gbak(&tools, "echo started >&2\nsleep 60");
+        let out = tempfile::tempdir().unwrap();
+        let (state, cancel) = state_and_cancel();
+        let job = BackupJob { connection: firebird_connection(), database: String::new(), options: DumpOptions::Firebird(FirebirdBackupOptions::default()), output: out.path().join("app.fbk"), paths: firebird_paths(&tools), server_major: None, dirs: PrivateDirs::default() };
+        let dirs = job.dirs.clone();
+        let worker = {
+            let (locator, state, cancel) = (tools.locator(), state.clone(), cancel.clone());
+            std::thread::spawn(move || run_backup(job, &locator, &state, &cancel, &|| {}))
+        };
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !(tools.record().contains("PW_CONTENT=") && state.snapshot().lines_seen >= 2) {
+            assert!(Instant::now() < deadline, "gbak started");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let passfile = recorded(&tools, "PWFILE");
+        assert!(Path::new(&passfile).is_file() && dirs.len() == 1, "the file is there while gbak runs");
+        cancel.cancel();
+        let report = worker.join().unwrap();
+        assert_eq!(report.outcome, Outcome::Cancelled, "{report:?}");
+        assert!(!Path::new(&passfile).exists() && !Path::new(&passfile).parent().unwrap().exists() && dirs.len() == 0, "nothing of the password is left");
+    }
+
+    #[test]
+    fn a_firebird_password_with_a_line_break_is_refused_before_gbak_runs() {
+        let tools = FakeTools::new();
+        install_gbak(&tools, "exit 0");
+        let out = tempfile::tempdir().unwrap();
+        let (state, cancel) = state_and_cancel();
+        let connection = connection(ConnectionKind::Firebird, "firebird://SYSDBA:pw%0Aevil@127.0.0.1:3050//data/app.fdb");
+        let job = BackupJob { connection, database: String::new(), options: DumpOptions::Firebird(FirebirdBackupOptions::default()), output: out.path().join("app.fbk"), paths: firebird_paths(&tools), server_major: None, dirs: PrivateDirs::default() };
+        let dirs = job.dirs.clone();
+        let report = run_backup(job, &tools.locator(), &state, &cancel, &|| {});
+        assert!(matches!(&report.outcome, Outcome::Failed(message) if message.contains("line break")), "{report:?}");
+        assert!(!tools.record().contains("ARGS="), "gbak never ran");
+        assert_eq!(dirs.len(), 0);
+    }
+
+    #[test]
+    fn a_firebird_restore_target_with_a_server_prefix_is_refused_before_gbak_runs() {
+        let tools = FakeTools::new();
+        install_gbak(&tools, "exit 0");
+        let archive = tools.dir.path().join("app.fbk");
+        std::fs::write(&archive, "fbk").unwrap();
+        let (state, cancel) = state_and_cancel();
+        let job = |into: &str| RestoreJob { connection: firebird_connection(), database: "app.fdb".into(), archive: archive.clone(), options: RestoreOptions::Firebird(FirebirdRestoreOptions { replace: false, into: Some(into.into()) }), selection: None, paths: firebird_paths(&tools), server_major: None, dirs: PrivateDirs::default() };
+        let report = run_restore(job("other:/data/copy.fdb"), &tools.locator(), &state, &cancel, &|| {});
+        assert!(matches!(&report.outcome, Outcome::Failed(message) if message.contains("server name")), "{report:?}");
+        assert!(!tools.record().contains("ARGS="), "gbak never ran");
+        let report = run_restore(job("C:/data/copy.fdb"), &tools.locator(), &state, &cancel, &|| {});
+        assert_eq!(report.outcome, Outcome::Completed, "{report:?}");
+        assert!(tools.record().contains("127.0.0.1/3050:C:/data/copy.fdb"), "{}", tools.record());
     }
 
     #[test]
@@ -1375,11 +1451,14 @@ fn state_and_cancel() -> (Arc<RunState>, Arc<CancelToken>) {
         let report = run_restore(job(FirebirdRestoreOptions { replace: false, into: Some("/data/copy.fdb".into()) }, firebird_paths(&tools)), &tools.locator(), &state, &cancel, &|| {});
         assert_eq!(report.outcome, Outcome::Completed, "{report:?}");
         let record = tools.record();
-        assert_eq!(record.lines().next().unwrap(), format!("ARGS=-c -v -role AUDIT {} 127.0.0.1/3050:/data/copy.fdb", archive.display()), "{record}");
-        assert!(record.contains(&format!("ISC_PASSWORD={PASSWORD}")) && !state.range(0..20).iter().any(|line| line.text.contains(PASSWORD)));
+        assert_eq!(record.lines().next().unwrap(), format!("ARGS=-c -v -fetch_password {} -role AUDIT {} 127.0.0.1/3050:/data/copy.fdb", recorded(&tools, "PWFILE"), archive.display()), "{record}");
+        let passfile = recorded(&tools, "PWFILE");
+        assert!(record.contains(&format!("-fetch_password {passfile} ")) && recorded(&tools, "PW_CONTENT") == PASSWORD && recorded(&tools, "ISC_PASSWORD").is_empty(), "{record}");
+        assert!(!record.lines().next().unwrap().contains(PASSWORD) && !state.range(0..20).iter().any(|line| line.text.contains(PASSWORD)));
+        assert!(!Path::new(&passfile).exists(), "the password file is removed when the restore ends");
         let report = run_restore(job(FirebirdRestoreOptions { replace: true, into: None }, firebird_paths(&tools)), &tools.locator(), &state, &cancel, &|| {});
         assert_eq!(report.outcome, Outcome::Completed, "{report:?}");
-        assert!(tools.record().lines().next().unwrap().starts_with("ARGS=-rep -v -role AUDIT ") && tools.record().contains("127.0.0.1/3050:/data/app.fdb"), "{}", tools.record());
+        assert!(tools.record().lines().next().unwrap().starts_with("ARGS=-rep -v -fetch_password ") && tools.record().contains(" -role AUDIT ") && tools.record().contains("127.0.0.1/3050:/data/app.fdb"), "{}", tools.record());
         // No gbak: the way to get one is said, and nothing ran.
         let nowhere = FakeTools::new();
         let report = run_restore(job(FirebirdRestoreOptions::default(), ToolPaths::default()), &nowhere.locator(), &state, &cancel, &|| {});
