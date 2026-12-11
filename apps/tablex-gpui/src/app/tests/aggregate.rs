@@ -1558,6 +1558,27 @@ fn a_sample_table_has_a_column_per_field_an_empty_cell_for_a_missing_one_and_cut
 }
 
 #[gpui::test]
+fn focus_mode_shows_the_input_and_the_output_in_the_chosen_view_without_a_place_menu(cx: &mut TestAppContext) {
+    let (app, visual) = agg_stages_app(cx);
+    agg_resize_tall(visual, 2000.0);
+    let tab = active_tab(&app, visual);
+    let ids = agg_stage_ids(&app, visual);
+    agg_click(visual, &format!("agg-stage-view-table-{}", ids[0]));
+    app.update(visual, |this, cx| this.aggregate_focus_stage(tab, Some(ids[1]), cx));
+    agg_flush(visual);
+    assert!(visual.debug_bounds("agg-focus").is_some());
+    // The output of the focused stage and its input (the output of the stage before it) are tables.
+    assert!(agg_bounds(visual, format!("agg-stage-table-{}", ids[1])).is_some(), "the output");
+    assert!(agg_bounds(visual, format!("agg-focus-input-table-{}", ids[1])).is_some(), "the input");
+    assert!(agg_bounds(visual, format!("agg-stage-view-{}", ids[1])).is_some(), "the output has the view switch");
+    assert!(agg_bounds(visual, format!("agg-stage-view-{}", ids[0])).is_none(), "the input has none");
+    assert!(agg_bounds(visual, format!("agg-stage-place-btn-{}", ids[1])).is_none(), "the focus view lays its panes out itself");
+    // Its switch is the tab's: JSON here is JSON in the cards.
+    agg_click(visual, &format!("agg-stage-view-json-{}", ids[1]));
+    assert!(agg_bounds(visual, format!("agg-stage-json-{}", ids[1])).is_some() && agg_bounds(visual, format!("agg-focus-input-json-{}", ids[1])).is_some());
+}
+
+#[gpui::test]
 fn a_table_is_filled_again_with_the_sample_that_an_edit_brings(cx: &mut TestAppContext) {
     let (app, visual) = agg_stages_app(cx);
     agg_resize_tall(visual, 2000.0);

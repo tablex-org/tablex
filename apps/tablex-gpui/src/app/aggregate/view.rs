@@ -1677,8 +1677,8 @@ impl AppRoot {
                             let rows = rows.unwrap_or_default();
                             self.render_aggregate_tree(tab_id, key, rows, "agg-stage-tree", true, cx)
                         }
-                        AggregateResultView::Json => self.render_stage_json(tab_id, key, stage_id, window, cx),
-                        AggregateResultView::Table => self.render_stage_table(tab_id, key, stage_id, window, cx),
+                        AggregateResultView::Json => self.render_stage_json(tab_id, key, prefix, stage_id, window, cx),
+                        AggregateResultView::Table => self.render_stage_table(tab_id, key, prefix, stage_id, window, cx),
                     };
                     div()
                         .debug_selector(move || format!("{prefix}-docs-{stage_id}"))

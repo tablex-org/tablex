@@ -369,6 +369,7 @@ impl AppRoot {
         &mut self,
         tab_id: u64,
         key: SlotKey,
+        prefix: &'static str,
         stage_id: u64,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -387,7 +388,7 @@ impl AppRoot {
             return div().into_any_element();
         };
         div()
-            .debug_selector(move || format!("agg-stage-json-{stage_id}"))
+            .debug_selector(move || format!("{prefix}-json-{stage_id}"))
             .size_full()
             .font_family("Menlo")
             .text_size(px(12.0))
@@ -401,6 +402,7 @@ impl AppRoot {
         &mut self,
         tab_id: u64,
         key: SlotKey,
+        prefix: &'static str,
         stage_id: u64,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -432,7 +434,7 @@ impl AppRoot {
             }
         };
         div()
-            .debug_selector(move || format!("agg-stage-table-{stage_id}"))
+            .debug_selector(move || format!("{prefix}-table-{stage_id}"))
             .size_full()
             .child(DataTable::new(&state).with_size(Size::XSmall).bordered(false).stripe(true))
             .into_any_element()
