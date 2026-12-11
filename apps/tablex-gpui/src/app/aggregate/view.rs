@@ -6,6 +6,7 @@
 //! `DropdownButton`, `Popover` and `Dialog`. Output previews are virtualized
 //! `uniform_list`s over pre-flattened rows; nothing here parses, formats or
 //! flattens per frame.
+use super::stage_output::{StageControls, StagePlace};
 use super::*;
 use crate::mongo_result::MongoTreeRow;
 use gpui_component::button::ButtonGroup;
@@ -71,15 +72,16 @@ const CARD_BODY_HEIGHT: f32 = 240.0;
 
 /// Which documents a sample shows: what a stage gives, or what it receives (the previous enabled stage's output, as
 /// `(id, operator)`, or the collection's own when it is the first).
-enum SampleOf {
+pub(super) enum SampleOf {
     Output { operator: String },
     Input { previous: Option<(u64, String)> },
 }
 
 /// How the result of a Run is shown (the Mongo result's own view modes, see `set_aggregate_result_view`).
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub(in crate::app) enum AggregateResultView {
     /// The list of documents with the selected one as a tree.
+    #[default]
     List,
     /// The selected document as JSON.
     Json,
@@ -210,7 +212,7 @@ pub(in crate::app) fn stage_menu(
     ))
 }
 
-fn muted(text: impl Into<gpui::SharedString>) -> gpui::Div {
+pub(super) fn muted(text: impl Into<gpui::SharedString>) -> gpui::Div {
     div()
         .text_size(px(11.0))
         .text_color(theme::text_muted())
@@ -1111,10 +1113,7 @@ impl AppRoot {
                 line_numbers: true,
                 folding: true,
             },
-            || {
-                serde_json::to_string_pretty(&crate::cell_value::relaxed_ejson(&docs.as_array()))
-                    .unwrap_or_default()
-            },
+            || sample_json_text(&docs),
             window,
             cx,
         );
@@ -1576,12 +1575,15 @@ impl AppRoot {
 
     /// The documents a stage receives or gives, as cards, under a one-line heading that says which and how many (or
     /// why there are none: the error, "stage disabled").
-    fn render_stage_sample(
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn render_stage_sample(
         &mut self,
         tab_id: u64,
         stage_id: u64,
         sample: SampleOf,
         enabled: bool,
+        controls: StageControls,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let key = match &sample {
@@ -1648,11 +1650,19 @@ impl AppRoot {
             .debug_selector(move || format!("{prefix}-title-{stage_id}"))
             .px(px(8.0))
             .py(px(4.0))
-            .flex_shrink_0()
+            .flex_1()
+            .min_w_0()
             .text_size(px(11.0))
             .text_color(if failed { theme::danger() } else { theme::text_muted() })
             .truncate()
             .child(title);
+        let heading = div()
+            .flex()
+            .items_center()
+            .flex_shrink_0()
+            .pr(px(4.0))
+            .child(heading)
+            .children(self.render_stage_output_controls(tab_id, stage_id, controls, cx));
         let body: AnyElement = if disabled {
             div().into_any_element()
         } else {
@@ -1662,12 +1672,19 @@ impl AppRoot {
                     .debug_selector(move || format!("{prefix}-empty-{stage_id}"))
                     .into_any_element(),
                 PreviewStatus::Ready => {
-                    let rows = rows.unwrap_or_default();
+                    let documents = match self.stage_view(tab_id) {
+                        AggregateResultView::List => {
+                            let rows = rows.unwrap_or_default();
+                            self.render_aggregate_tree(tab_id, key, rows, "agg-stage-tree", true, cx)
+                        }
+                        AggregateResultView::Json => self.render_stage_json(tab_id, key, stage_id, window, cx),
+                        AggregateResultView::Table => self.render_stage_table(tab_id, key, stage_id, window, cx),
+                    };
                     div()
                         .debug_selector(move || format!("{prefix}-docs-{stage_id}"))
                         .flex_1()
                         .min_h_0()
-                        .child(self.render_aggregate_tree(tab_id, key, rows, "agg-stage-tree", true, cx))
+                        .child(documents)
                         .into_any_element()
                 }
                 _ => div().into_any_element(),
@@ -1747,10 +1764,30 @@ impl AppRoot {
             .map(str::to_string);
         let enabled = stage.enabled;
         let collapsed = self.aggregate_ui.tab(tab_id).is_some_and(|ui| ui.collapsed.contains(&stage_id));
+        let place = self.stage_place(tab_id);
+        let in_window = place == StagePlace::Window;
+        let selected = in_window && self.stage_output_target(tab_id) == Some(stage_id);
         let body_row = (!collapsed).then(|| {
             let editor = self.render_stage_editor(stage_id, &body, error);
-            let output = self.render_stage_sample(tab_id, stage_id, SampleOf::Output { operator: stage.operator.clone() }, enabled, cx);
-            if wide {
+            if in_window {
+                // The output is in the window: the card keeps its editor and says where the output went.
+                return div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(6.0))
+                    .child(div().h(px(CARD_BODY_HEIGHT * 0.5)).child(editor))
+                    .child(self.render_stage_window_note(tab_id, stage_id, selected, cx));
+            }
+            let output = self.render_stage_sample(
+                tab_id,
+                stage_id,
+                SampleOf::Output { operator: stage.operator.clone() },
+                enabled,
+                StageControls::ViewAndPlace,
+                window,
+                cx,
+            );
+            if place.beside(wide) {
                 div()
                     .flex()
                     .h(px(CARD_BODY_HEIGHT))
@@ -1793,9 +1830,11 @@ impl AppRoot {
             .p(px(8.0))
             .rounded(px(6.0))
             .border_1()
-            .border_color(theme::border())
+            .border_color(if selected { theme::accent() } else { theme::border() })
             .bg(theme::surface())
             .when(!enabled, |this| this.opacity(0.6))
+            // The stage the user works in is the one the window of the outputs follows.
+            .capture_any_mouse_down(cx.listener(move |this, _, _, cx| this.select_stage_output(tab_id, stage_id, cx)))
             .drag_over::<StageDrag>(target_drag_over)
             .on_drop(cx.listener(move |this, drag: &StageDrag, window, cx| {
                 if drag.tab_id == tab_id && drag.stage_id != stage_id {
@@ -1882,8 +1921,16 @@ impl AppRoot {
                     .ghost()
                     .on_click(cx.listener(move |this, _, _, cx| this.aggregate_focus_stage(tab_id, None, cx))),
             );
-        let input = self.render_stage_sample(tab_id, stage_id, SampleOf::Input { previous }, true, cx);
-        let output = self.render_stage_sample(tab_id, stage_id, SampleOf::Output { operator: stage.operator.clone() }, stage.enabled, cx);
+        let input = self.render_stage_sample(tab_id, stage_id, SampleOf::Input { previous }, true, StageControls::None, window, cx);
+        let output = self.render_stage_sample(
+            tab_id,
+            stage_id,
+            SampleOf::Output { operator: stage.operator.clone() },
+            stage.enabled,
+            StageControls::View,
+            window,
+            cx,
+        );
         let editor = self.render_stage_editor(stage_id, &body, error);
         let focus_handle = self.aggregate_ui.tab(tab_id).and_then(|ui| ui.focus_handle.clone());
         if let Some(handle) = &focus_handle {
@@ -2029,6 +2076,11 @@ impl AppRoot {
             .child(self.render_result_footer(tab_id, window, cx))
             .into_any_element()
     }
+}
+
+/// A sample as the JSON views show it: the documents as one array, pretty-printed.
+pub(super) fn sample_json_text(docs: &PreviewDocs) -> String {
+    serde_json::to_string_pretty(&crate::cell_value::relaxed_ejson(&docs.as_array())).unwrap_or_default()
 }
 
 /// What the heading of a stage that cannot run says: its own error, else which (enabled, 0-based) stage to fix first.

@@ -47,6 +47,7 @@
 //! selection, record view and chart settings stay.
 
 use super::super::*;
+use crate::app::aggregate::stage_output::StagePlace;
 
 /// Where one query tab shows its results.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -116,6 +117,8 @@ pub(in crate::app) struct ResultsPlacement {
     error_log_opening: bool,
     /// The window that shows the Query History's detail pane (set once the window is open).
     history_window: Option<HistoryWindow>,
+    /// An Aggregate tab -> the window that shows the output of its selected stage (set once the window is open).
+    stage_windows: HashMap<u64, StageWindow>,
     /// The History pane's window is being opened.
     history_opening: bool,
 }
@@ -124,6 +127,12 @@ pub(in crate::app) struct ResultsPlacement {
 struct HistoryWindow {
     handle: gpui::AnyWindowHandle,
     surface: gpui::Entity<HistorySurface>,
+}
+
+/// The window of the stage outputs of an Aggregate tab and the cached view that renders the output in it.
+struct StageWindow {
+    handle: gpui::AnyWindowHandle,
+    surface: gpui::Entity<StageOutputSurface>,
 }
 
 /// The window of the Error Log and the cached view that renders the pane in it.
@@ -165,6 +174,8 @@ enum WindowContent {
     ErrorLog,
     /// The Query History's detail pane (not a tab's: `tab_id` is 0).
     History,
+    /// The output of the selected stage of an Aggregate tab.
+    StageOutput,
 }
 
 impl AppRoot {
@@ -379,6 +390,7 @@ impl AppRoot {
         // The panel's window goes with the tab too.
         self.close_cell_detail_window(tab_id, cx);
         self.cell_detail_tab_closing(tab_id, cx);
+        self.close_stage_output_window(tab_id, cx);
     }
 
     /// The user closed the results window of `tab_id`: they go back beside the editor.
@@ -426,6 +438,12 @@ impl AppRoot {
                 (860.0, 480.0),
                 (480.0, 240.0),
             ),
+            WindowContent::StageOutput => (
+                cx.new(|_| StageOutputSurface { root: weak_root, tab_id }).into(),
+                self.stage_output_window_title(tab_id).into(),
+                (760.0, 520.0),
+                (420.0, 280.0),
+            ),
             WindowContent::History => {
                 let Some(history) = self.history.view.clone() else {
                     self.results_placement.history_opening = false;
@@ -459,6 +477,7 @@ impl AppRoot {
                     WindowContent::CellDetail => this.cell_detail_in_window(tab_id),
                     WindowContent::ErrorLog => this.error_log_wants_window(),
                     WindowContent::History => this.history_wants_window(cx),
+                    WindowContent::StageOutput => this.stage_place(tab_id) == StagePlace::Window,
                 };
                 if content == WindowContent::ErrorLog {
                     this.results_placement.error_log_opening = false;
@@ -491,6 +510,13 @@ impl AppRoot {
                                         Some(HistoryWindow { handle: handle.into(), surface });
                                 }
                             }
+                            WindowContent::StageOutput => {
+                                if let Ok(surface) = view.downcast::<StageOutputSurface>() {
+                                    this.results_placement
+                                        .stage_windows
+                                        .insert(tab_id, StageWindow { handle: handle.into(), surface });
+                                }
+                            }
                         }
                         cx.notify();
                     }
@@ -509,6 +535,7 @@ impl AppRoot {
                             }
                             WindowContent::ErrorLog if wanted => this.leave_error_log_window(cx),
                             WindowContent::History if wanted => this.leave_history_window(cx),
+                            WindowContent::StageOutput if wanted => this.stage_output_window_closed(tab_id, cx),
                             _ => {}
                         }
                         let message = match content {
@@ -523,6 +550,9 @@ impl AppRoot {
                             }
                             WindowContent::History => {
                                 t!("history.could_not_open_window", error = error.to_string())
+                            }
+                            WindowContent::StageOutput => {
+                                t!("grid.could_not_open_results_window", error = error.to_string())
                             }
                         };
                         this.report_error(crate::error_log::Area::App, None, message);
@@ -758,6 +788,87 @@ impl AppRoot {
 }
 
 impl AppRoot {
+    /// "Stage output · tab": the title of the window of the stage outputs.
+    fn stage_output_window_title(&self, tab_id: u64) -> String {
+        let tab = self.workspace.tab(tab_id).map(|tab| tab.title.as_str()).unwrap_or_default();
+        t!("aggregate.stage_output_window_title", tab = tab).into_owned()
+    }
+
+    /// The window that shows the stage outputs of `tab_id`.
+    pub(in crate::app) fn stage_output_window(&self, tab_id: u64) -> Option<gpui::AnyWindowHandle> {
+        self.results_placement.stage_windows.get(&tab_id).map(|window| window.handle)
+    }
+
+    /// Opens the window of the stage outputs of `tab_id` (after this update, like the other windows).
+    pub(in crate::app) fn open_stage_output_window(&mut self, tab_id: u64, cx: &mut Context<Self>) {
+        self.open_tab_window(tab_id, WindowContent::StageOutput, cx);
+    }
+
+    /// Brings the window of the stage outputs to the front (picking Window again).
+    pub(in crate::app) fn show_stage_output_window(&mut self, tab_id: u64, cx: &mut Context<Self>) {
+        if let Some(handle) = self.stage_output_window(tab_id) {
+            let _ = handle.update(cx, |_, window, _| window.activate_window());
+        }
+    }
+
+    /// Takes the window of the stage outputs away (after this update: it may run from a menu inside it).
+    pub(in crate::app) fn drop_stage_output_window(&mut self, tab_id: u64, cx: &mut Context<Self>) {
+        if let Some(window) = self.results_placement.stage_windows.remove(&tab_id) {
+            let handle = window.handle;
+            cx.defer(move |cx| {
+                let _ = handle.update(cx, |_, window, _| window.remove_window());
+            });
+        }
+    }
+
+    /// Closes the window of the stage outputs of `tab_id` and puts the outputs back where they were before it.
+    pub(in crate::app) fn close_stage_output_window(&mut self, tab_id: u64, cx: &mut Context<Self>) {
+        let in_window = self.stage_place(tab_id) == StagePlace::Window;
+        if !in_window && !self.results_placement.stage_windows.contains_key(&tab_id) {
+            return;
+        }
+        if in_window {
+            let ui = self.aggregate_ui.tab_mut(tab_id);
+            ui.stage_place = ui.stage_return;
+        }
+        self.forget_stage_window_inputs(tab_id);
+        self.drop_stage_output_window(tab_id, cx);
+        cx.notify();
+    }
+
+    /// The user closed the window of the stage outputs: they go back where they were.
+    fn stage_output_window_closed(&mut self, tab_id: u64, cx: &mut Context<Self>) {
+        self.results_placement.stage_windows.remove(&tab_id);
+        if self.stage_place(tab_id) == StagePlace::Window {
+            let ui = self.aggregate_ui.tab_mut(tab_id);
+            ui.stage_place = ui.stage_return;
+        }
+        self.forget_stage_window_inputs(tab_id);
+        cx.notify();
+    }
+
+    /// The window of every Aggregate tab that has one follows the app (`AppRoot` itself was notified): the output
+    /// of the selected stage, its title, and the window closes once the outputs are no longer in a window.
+    pub(in crate::app) fn sync_stage_output_windows(&mut self, cx: &mut Context<Self>) {
+        if self.results_placement.stage_windows.is_empty() {
+            return;
+        }
+        let tabs: Vec<u64> = self.results_placement.stage_windows.keys().copied().collect();
+        for tab_id in tabs {
+            if self.stage_place(tab_id) != StagePlace::Window || self.aggregate_draft(tab_id).is_none() {
+                self.close_stage_output_window(tab_id, cx);
+                continue;
+            }
+            let title = self.stage_output_window_title(tab_id);
+            if let Some(window) = self.results_placement.stage_windows.get(&tab_id) {
+                let id = window.surface.entity_id();
+                let _ = window.handle.update(cx, |_, window, _| window.set_window_title(&title));
+                let app: &mut gpui::App = cx;
+                app.notify(id);
+            }
+        }
+    }
+
     /// `tab_id`'s cell detail panel is open and set to be in a tab of its own.
     pub(in crate::app) fn cell_detail_in_tab(&self, tab_id: u64) -> bool {
         self.workspace
@@ -925,6 +1036,7 @@ impl ResultsWindow {
                     WindowContent::CellDetail => this.cell_detail_window_closed(tab_id, cx),
                     WindowContent::ErrorLog => this.error_log_window_closed(cx),
                     WindowContent::History => this.history_window_closed(cx),
+                    WindowContent::StageOutput => this.stage_output_window_closed(tab_id, cx),
                 });
                 true
             }
@@ -970,6 +1082,7 @@ impl Render for ResultsWindow {
                 WindowContent::CellDetail => "cell-detail-window",
                 WindowContent::ErrorLog => "error-log-window",
                 WindowContent::History => "history-window",
+                WindowContent::StageOutput => "stage-output-window",
             }.into())
             .track_focus(&self.focus)
             .when(results, |this| {
@@ -997,6 +1110,7 @@ impl Render for ResultsWindow {
                     WindowContent::CellDetail => root.close_cell_detail_window(tab_id, cx),
                     WindowContent::ErrorLog => root.leave_error_log_window(cx),
                     WindowContent::History => root.leave_history_window(cx),
+                    WindowContent::StageOutput => root.close_stage_output_window(tab_id, cx),
                 });
             }))
             // The Error Log's key closes the log (and with it this window), as it does in the app's window.
@@ -1025,7 +1139,9 @@ impl Render for ResultsWindow {
             .text_color(theme::text())
             // Linux: the results have no header to move their window by, so the window draws a
             // title bar; the panels' own headers move theirs (see `move_window_on_linux`).
-            .when(cfg!(target_os = "linux") && results, |this| this.child(self.render_title_bar(window, cx)))
+            .when(cfg!(target_os = "linux") && (results || content == WindowContent::StageOutput), |this| {
+                this.child(self.render_title_bar(window, cx))
+            })
             .child(div().flex_1().min_h_0().min_w_0().flex().flex_col().child(body))
     }
 }
@@ -1036,12 +1152,16 @@ impl ResultsWindow {
     fn render_title_bar(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
         let tab_id = self.tab_id;
         let root = self.root.clone();
+        let content = self.content;
         gpui_component::TitleBar::new()
             .bg(theme::chrome())
             .border_b_1()
             .border_color(theme::border())
             .on_close_window(move |_, _, cx| {
-                let _ = root.update(cx, |root, cx| root.bring_results_back(tab_id, cx));
+                let _ = root.update(cx, |root, cx| match content {
+                    WindowContent::StageOutput => root.close_stage_output_window(tab_id, cx),
+                    _ => root.bring_results_back(tab_id, cx),
+                });
             })
             .child(
                 div()
@@ -1108,6 +1228,26 @@ impl Render for CellDetailSurface {
                 }
                 root.render_cell_detail_window(tab_id, window, root_cx)
             })
+            .unwrap_or_else(|_| div().into_any_element())
+    }
+}
+
+/// The cached view of the stage outputs in their window: it owns nothing, `render` forwards to
+/// [`AppRoot::render_stage_output_window`].
+pub(in crate::app) struct StageOutputSurface {
+    root: gpui::WeakEntity<AppRoot>,
+    tab_id: u64,
+}
+
+impl Render for StageOutputSurface {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let tab_id = self.tab_id;
+        let root_id = self.root.entity_id();
+        // The output renders through `AppRoot`, which makes this window its current one; the app's window takes
+        // that back (see `give_app_window_its_root`).
+        cx.defer(move |cx| give_app_window_its_root(root_id, cx));
+        self.root
+            .update(cx, |root, root_cx| root.render_stage_output_window(tab_id, window, root_cx))
             .unwrap_or_else(|_| div().into_any_element())
     }
 }
@@ -1338,6 +1478,10 @@ pub(in crate::app) fn place_menu_item(
             .text_size(px(12.0))
             .child(Icon::empty().path(icon).size(px(13.0)))
             .child(label.clone())
+            // Marks the picked place for the tests (a checked item's check mark is the menu's own).
+            .when(checked, |this| {
+                this.relative().child(div().debug_selector(move || format!("{selector}-{slug}-checked")).absolute().size(px(1.0)))
+            })
     })
     .checked(checked)
     .on_click(move |_, _, app| on_pick(app))

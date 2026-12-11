@@ -205,6 +205,7 @@ impl AppRoot {
         self.assistant_push_context(cx);
         self.notify_pane_views(cx);
         self.sync_cell_detail_windows(cx);
+        self.sync_stage_output_windows(cx);
         self.notify_error_log_window(cx);
         self.sync_sidebar(cx);
         let app: &mut gpui::App = cx;

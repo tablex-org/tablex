@@ -29,6 +29,7 @@ use std::collections::VecDeque;
 
 pub(super) mod run;
 pub(super) mod saved;
+pub(super) mod stage_output;
 pub(super) mod view;
 
 /// Concurrent preview requests per tab.
@@ -61,6 +62,10 @@ pub(super) struct PreviewSlot {
     /// Bumped whenever `docs` changes (cache key of the JSON viewer).
     pub(super) revision: u64,
     pub(super) elapsed_ms: Option<u64>,
+    /// The JSON view of the sample (made when that view is shown, see `stage_output`).
+    pub(super) json: Option<results::json_view::JsonViewer>,
+    /// The Table view of the sample (made when that view is shown).
+    pub(super) table: Option<stage_output::SampleTableView>,
 }
 
 impl PreviewSlot {
@@ -73,6 +78,8 @@ impl PreviewSlot {
             fields: Arc::new(Vec::new()),
             revision: 0,
             elapsed_ms: None,
+            json: None,
+            table: None,
         }
     }
 
@@ -228,6 +235,13 @@ pub(super) struct TabUi {
     pub(super) collection_fields: Option<Arc<Vec<String>>>,
     pub(super) json_viewer: Option<results::json_view::JsonViewer>,
     pub(super) preview_view: PreviewView,
+    /// How the stage cards show their outputs (all cards of the tab): the view, the place, and the place to go back
+    /// to when the window of the outputs closes (see `stage_output`).
+    pub(super) stage_view: view::AggregateResultView,
+    pub(super) stage_place: stage_output::StagePlace,
+    pub(super) stage_return: stage_output::StagePlace,
+    /// The stage last clicked or edited: the one the window of the outputs shows.
+    pub(super) selected_stage: Option<u64>,
     pub(super) generation: u64,
     debounce: Option<Task<()>>,
     queue: VecDeque<PreviewJob>,
@@ -705,6 +719,7 @@ impl AppRoot {
             return;
         };
         if draft.set_stage_body(stage_id, &text) {
+            self.aggregate_ui.tab_mut(tab_id).selected_stage = Some(stage_id);
             self.aggregate_edited(tab_id, cx);
         }
     }
@@ -736,6 +751,7 @@ impl AppRoot {
             draft.choose_stage_operator(stage_id, choice)
         };
         if changed {
+            self.aggregate_ui.tab_mut(tab_id).selected_stage = Some(stage_id);
             self.push_aggregate_draft_to_editors(tab_id, window, cx);
             self.aggregate_edited(tab_id, cx);
         }

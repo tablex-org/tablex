@@ -596,6 +596,26 @@ aggregate:
     en: "Table"
     vi: "Bảng"
     zh-CN: 表格
+  stage_place_auto:
+    en: "Automatic (by width)"
+    vi: "Tự động (theo độ rộng)"
+    zh-CN: 自动（按宽度）
+  stage_place_tooltip:
+    en: "Where the stage outputs show"
+    vi: "Nơi hiện kết quả của các giai đoạn"
+    zh-CN: 各阶段输出的显示位置
+  stage_output_in_window:
+    en: "The output of the selected stage is in a window"
+    vi: "Kết quả của giai đoạn được chọn nằm ở cửa sổ riêng"
+    zh-CN: 所选阶段的输出显示在独立窗口中
+  stage_output_show:
+    en: "Show this stage's output"
+    vi: "Xem kết quả giai đoạn này"
+    zh-CN: 显示此阶段的输出
+  stage_output_window_title:
+    en: "Stage output · %{tab}"
+    vi: "Kết quả giai đoạn · %{tab}"
+    zh-CN: 阶段输出 · %{tab}
   open_in_builder:
     en: "Open in Aggregation Builder"
     vi: "Mở trong trình dựng Aggregation"

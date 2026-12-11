@@ -1448,6 +1448,300 @@ fn a_stage_card_puts_its_editor_beside_its_output_when_wide_and_stacks_them_when
     assert!(output.left() >= editor.right() - gpui::px(1.0));
 }
 
+// ---- the view and the place of the stage outputs (`aggregate::stage_output`) -----------------------------
+
+/// A window of `width` that is tall enough for every card to be on screen.
+fn agg_resize_tall(visual: &mut gpui::VisualTestContext, width: f32) {
+    visual.simulate_resize(gpui::size(gpui::px(width), gpui::px(2400.0)));
+    settle(visual);
+    settle(visual);
+}
+
+fn agg_stage_slot_texts(
+    app: &gpui::Entity<AppRoot>,
+    visual: &gpui::VisualTestContext,
+    id: u64,
+) -> (Vec<String>, Vec<Vec<Option<String>>>) {
+    app.read_with(visual, |this, cx| {
+        let tab = this.workspace.active_tab().unwrap().id;
+        let slot = this.aggregate_ui.tab(tab).and_then(|ui| ui.slot(super::aggregate::SlotKey::Stage(id))).expect("the stage's sample");
+        slot.table.as_ref().expect("the table of the sample").texts(cx)
+    })
+}
+
+/// Whether the output of card `id` sits beside its editor (else it is under it).
+fn agg_output_beside(visual: &mut gpui::VisualTestContext, id: u64) -> bool {
+    let editor = agg_bounds(visual, format!("agg-stage-editor-pane-{id}")).expect("editor pane");
+    let output = agg_bounds(visual, format!("agg-stage-pane-{id}")).expect("output pane");
+    if output.left() >= editor.right() - gpui::px(1.0) {
+        return true;
+    }
+    assert!(output.top() >= editor.bottom() - gpui::px(1.0), "under the editor: {editor:?} {output:?}");
+    false
+}
+
+#[gpui::test]
+fn the_stage_outputs_switch_between_list_json_and_table_in_every_card(cx: &mut TestAppContext) {
+    use crate::app::aggregate::view::AggregateResultView as Shown;
+    let (app, visual) = agg_stages_app(cx);
+    agg_resize_tall(visual, 2000.0);
+    let tab = active_tab(&app, visual);
+    let ids = agg_stage_ids(&app, visual);
+    let shown = |app: &gpui::Entity<AppRoot>, visual: &gpui::VisualTestContext| app.read_with(visual, |this, _| this.stage_view(tab));
+
+    // List is the first view: the documents as cards of a tree, no table, no JSON.
+    assert_eq!(shown(&app, visual), Shown::List);
+    for id in &ids {
+        assert!(agg_bounds(visual, format!("agg-stage-view-{id}")).is_some(), "card {id} has the view switch");
+        assert!(agg_bounds(visual, format!("agg-stage-table-{id}")).is_none() && agg_bounds(visual, format!("agg-stage-json-{id}")).is_none());
+    }
+    assert!(visual.debug_bounds("agg-tree-row").is_some());
+
+    // Table, picked in the second card, is the view of all of them.
+    agg_click(visual, &format!("agg-stage-view-table-{}", ids[1]));
+    assert_eq!(shown(&app, visual), Shown::Table);
+    for id in &ids {
+        assert!(agg_bounds(visual, format!("agg-stage-table-{id}")).is_some(), "card {id} shows a table");
+        assert!(agg_bounds(visual, format!("agg-stage-docs-{id}")).is_some());
+    }
+    assert!(visual.debug_bounds("agg-tree-row").is_none(), "the tree is gone");
+    assert!(visual.debug_bounds("agg-stage-cell").is_some(), "the cells are drawn");
+    // The cells are the sample's top-level fields: scalars as the tree shows them, a document on one line, and a
+    // field a document lacks is an empty cell.
+    let (columns, rows) = agg_stage_slot_texts(&app, visual, ids[0]);
+    assert_eq!(rows.len(), 20);
+    let column = |name: &str| columns.iter().position(|column| column == name).unwrap_or_else(|| panic!("{name} in {columns:?}"));
+    assert_eq!(rows[0][column("name")].as_deref(), Some("mongo-customer-000"));
+    assert_eq!(rows[0][column("_id")].as_deref(), Some("000000000000000000000001"));
+    assert_eq!(rows[0][column("active")].as_deref(), Some("true"));
+    assert!(rows[0][column("nested")].as_deref().is_some_and(|text| text.starts_with('{') && text.contains("owner")), "{:?}", rows[0][column("nested")]);
+    assert_eq!(rows[0][column("nullable")].as_deref(), Some("null"), "a null is the word null");
+    assert_eq!(rows[1][column("nullable")].as_deref(), Some("present"));
+
+    // JSON: the sample as one read-only document in each card.
+    agg_click(visual, &format!("agg-stage-view-json-{}", ids[0]));
+    assert_eq!(shown(&app, visual), Shown::Json);
+    for id in &ids {
+        assert!(agg_bounds(visual, format!("agg-stage-json-{id}")).is_some(), "card {id} shows JSON");
+        assert!(agg_bounds(visual, format!("agg-stage-table-{id}")).is_none());
+    }
+    app.read_with(visual, |this, cx| {
+        let slot = this.aggregate_ui.tab(tab).and_then(|ui| ui.slot(super::aggregate::SlotKey::Stage(ids[0]))).unwrap();
+        let text = slot.json.as_ref().expect("the JSON viewer").state.read(cx).value().to_string();
+        assert!(text.contains("mongo-customer-000") && text.trim_start().starts_with('['), "{text}");
+    });
+
+    // And back to List.
+    agg_click(visual, &format!("agg-stage-view-list-{}", ids[2]));
+    assert_eq!(shown(&app, visual), Shown::List);
+    assert!(visual.debug_bounds("agg-tree-row").is_some() && agg_bounds(visual, format!("agg-stage-json-{}", ids[0])).is_none());
+}
+
+#[test]
+fn a_sample_table_has_a_column_per_field_an_empty_cell_for_a_missing_one_and_cuts_long_text() {
+    use crate::app::aggregate::stage_output::SampleTable;
+    let docs = crate::aggregate::PreviewDocs::from_documents(&[
+        bson::doc! { "a": 1_i32, "b": "x", "long": "y".repeat(500) },
+        bson::doc! { "a": 2_i64, "c": { "d": [1_i32, 2_i32] } },
+    ]);
+    let fields: Vec<String> = ["a", "b", "c", "long", "gone"].iter().map(|field| field.to_string()).collect();
+    let (columns, rows) = SampleTable::build(&docs, &fields).texts();
+    assert_eq!(columns, fields);
+    assert_eq!(rows[0][0].as_deref(), Some("1"));
+    assert_eq!(rows[1][0].as_deref(), Some("2"));
+    assert_eq!((rows[0][1].as_deref(), rows[1][1].as_deref()), (Some("x"), None), "a missing field is an empty cell");
+    assert_eq!(rows[0][2], None);
+    assert!(rows[1][2].as_deref().is_some_and(|text| text.starts_with('{') && text.contains('d') && !text.contains('\n')), "{:?}", rows[1][2]);
+    let long = rows[0][3].as_deref().unwrap();
+    assert!(long.ends_with('…') && long.chars().count() == 161, "{}", long.chars().count());
+    assert!(rows.iter().all(|row| row[4].is_none()), "no document has the field");
+}
+
+#[gpui::test]
+fn a_table_is_filled_again_with_the_sample_that_an_edit_brings(cx: &mut TestAppContext) {
+    let (app, visual) = agg_stages_app(cx);
+    agg_resize_tall(visual, 2000.0);
+    let tab = active_tab(&app, visual);
+    let ids = agg_stage_ids(&app, visual);
+    agg_click(visual, &format!("agg-stage-view-table-{}", ids[0]));
+    let (_, before) = agg_stage_slot_texts(&app, visual, ids[2]);
+    assert_eq!(before.len(), 5, "$limit: 5");
+    // An edit sends new previews; the table shows the sample that arrives.
+    app.update(visual, |this, cx| {
+        this.aggregate_draft_mut(tab).unwrap().set_stage_body(ids[2], "2");
+        this.aggregate_edited(tab, cx);
+    });
+    agg_flush(visual);
+    let (_, after) = agg_stage_slot_texts(&app, visual, ids[2]);
+    assert_eq!(after.len(), 2, "$limit: 2");
+    assert!(agg_bounds(visual, format!("agg-stage-table-{}", ids[2])).is_some());
+}
+
+#[gpui::test]
+fn the_stage_place_menu_opens_picks_dismisses_and_reopens_on_the_choice(cx: &mut TestAppContext) {
+    use crate::app::aggregate::stage_output::StagePlace as Place;
+    let (app, visual) = agg_stages_app(cx);
+    agg_resize_tall(visual, 2000.0);
+    let tab = active_tab(&app, visual);
+    let ids = agg_stage_ids(&app, visual);
+    let place = |app: &gpui::Entity<AppRoot>, visual: &gpui::VisualTestContext| app.read_with(visual, |this, _| this.stage_place(tab));
+    let open = |visual: &mut gpui::VisualTestContext| agg_click(visual, &format!("agg-stage-place-btn-{}", ids[1]));
+    let item_shown = |visual: &mut gpui::VisualTestContext, slug: &str| agg_bounds(visual, format!("agg-stage-place-{slug}")).is_some();
+    let checked = |visual: &mut gpui::VisualTestContext, slug: &str| agg_bounds(visual, format!("agg-stage-place-{slug}-checked")).is_some();
+
+    // Auto at this width: every card has its output beside its editor.
+    assert_eq!(place(&app, visual), Place::Auto);
+    assert!(ids.iter().all(|id| agg_output_beside(visual, *id)));
+
+    // The menu lists the four places and marks the current one.
+    open(visual);
+    for slug in ["auto", "below", "right", "window"] {
+        assert!(item_shown(visual, slug), "{slug} is offered");
+    }
+    assert!(checked(visual, "auto") && !checked(visual, "below") && !checked(visual, "right") && !checked(visual, "window"));
+    // Escape dismisses it and changes nothing.
+    visual.simulate_keystrokes("escape");
+    settle(visual);
+    assert!(!item_shown(visual, "below"), "Escape closes the menu");
+    assert_eq!(place(&app, visual), Place::Auto);
+    // So does a click outside it.
+    open(visual);
+    assert!(item_shown(visual, "below"));
+    let list = visual.debug_bounds("agg-stages").expect("the stage list");
+    visual.simulate_click(gpui::point(list.left() + gpui::px(3.0), list.top() + gpui::px(3.0)), Default::default());
+    settle(visual);
+    assert!(!item_shown(visual, "below"), "a click outside closes the menu");
+    assert_eq!(place(&app, visual), Place::Auto);
+
+    // Below overrides the width rule for every card, and the menu reopens on it.
+    open(visual);
+    agg_click(visual, "agg-stage-place-below");
+    assert_eq!(place(&app, visual), Place::Below);
+    assert!(!item_shown(visual, "below"), "a pick closes the menu");
+    assert!(ids.iter().all(|id| !agg_output_beside(visual, *id)), "below at 2000 wide");
+    open(visual);
+    assert!(checked(visual, "below") && !checked(visual, "auto"));
+    visual.simulate_keystrokes("escape");
+    settle(visual);
+
+    // Right overrides it the other way: beside the editor in a narrow list.
+    agg_resize_tall(visual, 1150.0);
+    open(visual);
+    agg_click(visual, "agg-stage-place-right");
+    assert_eq!(place(&app, visual), Place::Right);
+    assert!(ids.iter().all(|id| agg_output_beside(visual, *id)), "right at 1150 wide");
+    let editor = agg_bounds(visual, format!("agg-stage-editor-pane-{}", ids[0])).unwrap();
+    let output = agg_bounds(visual, format!("agg-stage-pane-{}", ids[0])).unwrap();
+    let card = agg_bounds(visual, format!("agg-stage-{}", ids[0])).unwrap();
+    assert!(editor.size.width > gpui::px(150.0) && output.size.width > gpui::px(150.0) && output.right() <= card.right() + gpui::px(0.5), "{editor:?} {output:?}");
+    open(visual);
+    assert!(checked(visual, "right"));
+    visual.simulate_keystrokes("escape");
+    settle(visual);
+
+    // Auto is the width rule again: stacked here, beside when wide.
+    open(visual);
+    agg_click(visual, "agg-stage-place-auto");
+    assert_eq!(place(&app, visual), Place::Auto);
+    assert!(ids.iter().all(|id| !agg_output_beside(visual, *id)));
+    agg_resize_tall(visual, 2000.0);
+    assert!(ids.iter().all(|id| agg_output_beside(visual, *id)));
+}
+
+#[gpui::test]
+fn the_stage_outputs_open_in_a_window_that_follows_the_selected_stage_and_closes_back_inline(cx: &mut TestAppContext) {
+    use crate::app::aggregate::stage_output::StagePlace as Place;
+    let (app, visual) = agg_stages_app(cx);
+    agg_resize_tall(visual, 2000.0);
+    let tab = active_tab(&app, visual);
+    let ids = agg_stage_ids(&app, visual);
+    let windows = |visual: &mut gpui::VisualTestContext| visual.cx.update(|cx| cx.windows().len());
+    let place = |app: &gpui::Entity<AppRoot>, visual: &gpui::VisualTestContext| app.read_with(visual, |this, _| this.stage_place(tab));
+
+    // The stage the user clicks is the selected one.
+    agg_click(visual, &format!("agg-stage-body-{}", ids[1]));
+    app.read_with(visual, |this, _| assert_eq!(this.stage_output_target(tab), Some(ids[1])));
+
+    agg_click(visual, &format!("agg-stage-place-btn-{}", ids[1]));
+    agg_click(visual, "agg-stage-place-window");
+    assert_eq!(place(&app, visual), Place::Window);
+    assert_eq!(windows(visual), 2, "a window opened");
+    // The cards keep their editors, say where the outputs went and mark the stage the window shows.
+    for id in &ids {
+        assert!(agg_bounds(visual, format!("agg-stage-pane-{id}")).is_none(), "the output left card {id}");
+        assert!(agg_bounds(visual, format!("agg-stage-window-note-{id}")).is_some());
+        assert!(agg_bounds(visual, format!("agg-stage-editor-pane-{id}")).is_some());
+    }
+    let handle = app.read_with(visual, |this, _| this.stage_output_window(tab)).expect("the window");
+    let mut other = gpui::VisualTestContext::from_window(handle, &visual.cx);
+    settle(&mut other);
+    assert!(other.debug_bounds("agg-stage-window").is_some());
+    assert!(agg_bounds(&mut other, format!("agg-stage-pane-{}", ids[1])).is_some(), "the selected stage's output");
+    assert!(agg_bounds(&mut other, format!("agg-stage-pane-{}", ids[0])).is_none());
+    assert!(agg_bounds(&mut other, format!("agg-stage-title-{}", ids[1])).is_some());
+    assert!(other.debug_bounds("agg-tree-row").is_some(), "the documents, as a list");
+
+    // The view switch of the window is the tab's view.
+    agg_click(&mut other, &format!("agg-stage-view-table-{}", ids[1]));
+    assert!(agg_bounds(&mut other, format!("agg-stage-table-{}", ids[1])).is_some(), "a table in the window");
+    assert!(other.debug_bounds("agg-stage-cell").is_some());
+
+    // Clicking another card's editor makes it the selected stage: the window follows.
+    agg_click(visual, &format!("agg-stage-body-{}", ids[0]));
+    settle(&mut other);
+    assert!(agg_bounds(&mut other, format!("agg-stage-pane-{}", ids[0])).is_some(), "now the first stage");
+    assert!(agg_bounds(&mut other, format!("agg-stage-pane-{}", ids[1])).is_none());
+    assert!(agg_bounds(&mut other, format!("agg-stage-table-{}", ids[0])).is_some());
+    // The button of a card does the same.
+    agg_click(visual, &format!("agg-stage-window-show-{}", ids[2]));
+    settle(&mut other);
+    assert!(agg_bounds(&mut other, format!("agg-stage-pane-{}", ids[2])).is_some());
+    // An edit selects the stage it is in.
+    let body = app.read_with(visual, |this, _| this.aggregate_ui.tab(tab).unwrap().stages[&ids[1]].body.clone());
+    visual.update(|window, cx| {
+        use gpui::Focusable as _;
+        let handle = body.read(cx).focus_handle(cx);
+        window.focus(&handle, cx);
+    });
+    visual.simulate_input(" ");
+    settle(visual);
+    settle(&mut other);
+    assert!(agg_bounds(&mut other, format!("agg-stage-pane-{}", ids[1])).is_some(), "the edited stage");
+
+    // Picking Below in the window's own menu brings the outputs back into the cards and closes the window.
+    agg_click(&mut other, &format!("agg-stage-place-btn-{}", ids[1]));
+    // (Not `agg_click`: it settles the window afterwards, which is gone by then.)
+    let item = agg_bounds(&mut other, "agg-stage-place-below").expect("the Below entry");
+    other.simulate_click(item.center(), Default::default());
+    settle(visual);
+    assert_eq!(place(&app, visual), Place::Below);
+    assert_eq!(windows(visual), 1, "the window closed");
+    assert!(ids.iter().all(|id| agg_bounds(visual, format!("agg-stage-pane-{id}")).is_some()));
+
+    // Closing the window with its close box puts the outputs back to the place they were in before it.
+    agg_click(visual, &format!("agg-stage-place-btn-{}", ids[0]));
+    agg_click(visual, "agg-stage-place-window");
+    assert_eq!(windows(visual), 2);
+    let handle = app.read_with(visual, |this, _| this.stage_output_window(tab)).expect("the window");
+    let mut other = gpui::VisualTestContext::from_window(handle, &visual.cx);
+    settle(&mut other);
+    assert!(other.simulate_close());
+    other.update(|window, _| window.remove_window());
+    settle(visual);
+    assert_eq!(windows(visual), 1);
+    assert_eq!(place(&app, visual), Place::Below, "back where it was before the window");
+    assert!(ids.iter().all(|id| agg_bounds(visual, format!("agg-stage-pane-{id}")).is_some()));
+    app.read_with(visual, |this, _| assert!(this.stage_output_window(tab).is_none()));
+
+    // Closing the tab closes the window.
+    agg_click(visual, &format!("agg-stage-place-btn-{}", ids[0]));
+    agg_click(visual, "agg-stage-place-window");
+    assert_eq!(windows(visual), 2);
+    app.update(visual, |this, cx| this.close_tab(tab, cx));
+    settle(visual);
+    assert_eq!(windows(visual), 1, "the window went with its tab");
+}
+
 #[gpui::test]
 fn the_switch_disables_a_stage_which_dims_and_is_skipped_by_the_preview_and_by_run(cx: &mut TestAppContext) {
     let (app, visual) = agg_stages_app(cx);
