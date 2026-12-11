@@ -1384,9 +1384,12 @@ mod assistant_panel_tests {
          panel_notifies={streamed_panel_notifies} textview_state_notifies={streamed_parse_notifies} \
          | whole 20000-char text at once: tasks={cold_tasks:?} draw={cold_draw:?} textview_state_notifies={cold_parse_notifies}"
     );
+        // The deltas come at a pace in real time, so a faster build draws more frames during the stream
+        // and the panel is notified more often in all: what is bounded is the notifies per frame (a few
+        // batches of deltas land between two frames), not their total.
         assert!(
-            streamed_panel_notifies < 400,
-            "the panel was notified {streamed_panel_notifies} times for 1000 deltas"
+            streamed_panel_notifies <= 3 * n.max(1),
+            "the panel was notified {streamed_panel_notifies} times in {n} frames for 1000 deltas"
         );
         // What keeps a frame's cost flat is the structure, so that is what is asserted: the long
         // answer is many rows (finished blocks are not touched again), not one. The timings above
