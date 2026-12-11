@@ -5143,6 +5143,7 @@ name = "rsfbclient-rust"
 version = "0.30.0"
 dependencies = [
  "bytes",
+ "chacha20",
  "chrono",
  "digest 0.10.7",
  "generic-array",
