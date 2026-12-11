@@ -79,6 +79,12 @@ Each database has its own driver, installed from **Driver Manager** inside the a
     <td align="center">MongoDB documents in the same grid</td>
     <td align="center">Database diagram</td>
   </tr>
+  <tr>
+    <td colspan="2" align="center"><img src=".github/screenshots/firebird.png" alt="The Server Dashboard of a Firebird database" width="50%" /></td>
+  </tr>
+  <tr>
+    <td colspan="2" align="center">Firebird: Server Dashboard, Process List, Explain plans and Backup</td>
+  </tr>
 </table>
 
 The screenshots use the app's built-in sample data.
