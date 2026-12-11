@@ -4851,6 +4851,8 @@ fn sweep_v021_firebird_dashboard(c: &mut SweepCapture) -> Result<(), String> {
     let name = c.name.clone();
     SWEEP_DASH_NOW.store(0, std::sync::atomic::Ordering::Relaxed);
     c.with_app(|this, window, cx| {
+        // The debug fps counter is not part of a README shot.
+        Arc::make_mut(&mut this.settings).appearance.show_fps = false;
         this.dashboard_injected = Some(Arc::new(crate::app::dashboard::Injected {
             make: Box::new(|| Box::new(SweepDash) as Box<dyn crate::app::dashboard::DashSession>),
             clock: Arc::new(|| f64::from(SWEEP_DASH_NOW.fetch_add(5, std::sync::atomic::Ordering::Relaxed))),
