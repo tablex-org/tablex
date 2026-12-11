@@ -23,17 +23,31 @@ pub(in crate::app) mod passes {
     /// Nanoseconds spent building the editor's elements, and in the edit tail (`aggregate_edited`).
     pub static EDITOR_NS: AtomicU64 = AtomicU64::new(0);
     pub static EDIT_NS: AtomicU64 = AtomicU64::new(0);
+    /// Nanoseconds spent building the elements of the window root and of the pane views.
+    pub static ROOT_NS: AtomicU64 = AtomicU64::new(0);
+    pub static PANE_NS: AtomicU64 = AtomicU64::new(0);
 
-    /// Adds the time between its creation and its drop to a counter.
-    pub struct Timed(&'static AtomicU64, std::time::Instant);
+    /// Bytes handed out while the editor's elements were built.
+    pub static EDITOR_BYTES: AtomicU64 = AtomicU64::new(0);
+
+    /// Adds the time (and the bytes allocated) between its creation and its drop to a counter.
+    pub struct Timed(&'static AtomicU64, Option<&'static AtomicU64>, std::time::Instant, u64);
 
     pub fn time(counter: &'static AtomicU64) -> Timed {
-        Timed(counter, std::time::Instant::now())
+        Timed(counter, None, std::time::Instant::now(), 0)
+    }
+
+    pub fn time_alloc(counter: &'static AtomicU64, bytes: &'static AtomicU64) -> Timed {
+        Timed(counter, Some(bytes), std::time::Instant::now(), crate::grid_bench::allocation_bytes())
     }
 
     impl Drop for Timed {
         fn drop(&mut self) {
-            self.0.fetch_add(self.1.elapsed().as_nanos() as u64, std::sync::atomic::Ordering::Relaxed);
+            use std::sync::atomic::Ordering::Relaxed;
+            self.0.fetch_add(self.2.elapsed().as_nanos() as u64, Relaxed);
+            if let Some(bytes) = self.1 {
+                bytes.fetch_add(crate::grid_bench::allocation_bytes() - self.3, Relaxed);
+            }
         }
     }
 }
@@ -218,7 +232,7 @@ impl AppRoot {
         #[cfg(test)]
         count_pass(&passes::EDITOR, 1);
         #[cfg(test)]
-        let _timed = passes::time(&passes::EDITOR_NS);
+        let _timed = passes::time_alloc(&passes::EDITOR_NS, &passes::EDITOR_BYTES);
         self.ensure_aggregate_derived(tab_id);
         self.start_aggregate_tab(tab_id, cx);
         let header = self.render_aggregate_header(tab_id, window, cx);

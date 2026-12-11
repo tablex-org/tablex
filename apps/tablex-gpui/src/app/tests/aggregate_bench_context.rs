@@ -5,7 +5,8 @@
 //   RUST_MIN_STACK=16777216 cargo test --release -j 4 -p tablex-gpui --features bench aggregate_bench_context -- --ignored --nocapture --test-threads=1
 //
 // `AGG_BENCH_ONLY=<text>[,<text>]` runs only the cases whose label contains one of them; `AGG_BENCH_REPORT=1` also
-// prints GPUI's own report (window draw time, foreground work) of each case.
+// prints GPUI's own report (window draw time, foreground work) of each case; `AGG_BENCH_SECONDS=<n>` measures
+// each case for n seconds instead of 2 (long enough to attach a profiler).
 //
 // A case is a pipeline of N stages (small sample, the fixture answers 20 documents) in a window of a width, and what
 // happens in it, one thing per frame:
@@ -19,8 +20,12 @@
 // asserts: the numbers are informational.
 
 const AG_FRAMES: u64 = 120;
+static AG_SETTLES: AtomicU64 = AtomicU64::new(0);
 const AG_TYPED: &str = "{ active: true, score: { $gt: 10 }, name: \"abc\" }";
 const AG_PIPELINE: &str = "[{ $match: { active: true } }, { $group: { _id: \"$status\", total: { $sum: \"$amount\" } } }, { $sort: { total: -1 } }, { $project: { total: 1 } }, { $limit: 5 }]";
+
+/// Five stages of the size a real pipeline has: bodies of 8 to 14 lines once formatted.
+const AG_RICH: &str = "[{ $match: { status: { $in: [\"active\", \"pending\", \"review\"] }, createdAt: { $gte: ISODate(\"2024-01-01\"), $lt: ISODate(\"2025-01-01\") }, $or: [{ amount: { $gt: 100 } }, { priority: \"high\" }, { tags: { $all: [\"a\", \"b\"] } }], \"customer.region\": { $nin: [\"x\", \"y\"] } } }, { $group: { _id: { region: \"$customer.region\", status: \"$status\" }, total: { $sum: \"$amount\" }, avg: { $avg: \"$amount\" }, max: { $max: \"$amount\" }, min: { $min: \"$amount\" }, count: { $sum: 1 }, first: { $first: \"$createdAt\" }, last: { $last: \"$createdAt\" }, items: { $push: \"$sku\" } } }, { $project: { region: \"$_id.region\", status: \"$_id.status\", total: 1, avg: { $round: [\"$avg\", 2] }, spread: { $subtract: [\"$max\", \"$min\"] }, count: 1, first: 1, last: 1, itemCount: { $size: \"$items\" } } }, { $sort: { total: -1, count: -1 } }, { $limit: 20 }]";
 
 #[derive(Clone, Copy, PartialEq)]
 enum AgAction {
@@ -30,6 +35,12 @@ enum AgAction {
     Scroll,
     /// `cx.notify()` on AppRoot every frame.
     Idle,
+    /// The first stage's body edited once, then 700 ms of turns (sleeping 1 ms between): the turn with the
+    /// previews arriving (after the 400 ms debounce) shows as the longest.
+    Settle,
+    /// A stage added at the end (the previous session's one removed first): the turn that draws its new
+    /// card, with the editors it creates, is the longest.
+    AddStage,
 }
 
 #[derive(Clone, Copy)]
@@ -37,6 +48,10 @@ struct AgCase {
     label: &'static str,
     stages: usize,
     text_mode: bool,
+    /// Stages of the size of a real pipeline (`AG_RICH`), typed into at the end of the first body.
+    rich: bool,
+    /// "Suggestions while typing" switched off (what a keystroke costs without the completion request).
+    no_completion: bool,
     /// The pipeline was run: its output (the Mongo result of 20 documents) shows beside the editor.
     ran: bool,
     width: f32,
@@ -55,6 +70,9 @@ struct AgStamp {
     derives: u64,
     editor_ns: u64,
     edit_ns: u64,
+    editor_bytes: u64,
+    root_ns: u64,
+    pane_ns: u64,
 }
 
 fn ag_stamp() -> AgStamp {
@@ -71,6 +89,9 @@ fn ag_stamp() -> AgStamp {
         derives: crate::aggregate::derive_runs() as u64,
         editor_ns: count(&passes::EDITOR_NS),
         edit_ns: count(&passes::EDIT_NS),
+        editor_bytes: count(&passes::EDITOR_BYTES),
+        root_ns: count(&passes::ROOT_NS),
+        pane_ns: count(&passes::PANE_NS),
     }
 }
 
@@ -119,6 +140,10 @@ fn open_aggregate_window(cx: &mut gpui::BenchAppContext<'_, '_>, case: AgCase) -
     let root = handle.entity(&*cx).expect("window root should be alive");
     let app = cx.read(|cx| root.read(cx).view().clone().downcast::<AppRoot>().expect("root should contain AppRoot"));
     cx.settle();
+    if case.no_completion {
+        // After the app's own settings were applied (they set the global).
+        cx.update(|app| app.set_global(crate::app::completion::CompletionPrefs { auto_trigger: false }));
+    }
 
     let tab_id = app.update(cx, |this, cx| {
         this.seed_connection_tree_scenario();
@@ -126,7 +151,7 @@ fn open_aggregate_window(cx: &mut gpui::BenchAppContext<'_, '_>, case: AgCase) -
         let epoch = this.sessions.begin_connect(id).expect("connect starts");
         this.sessions.finish_connect(id, epoch, Ok(()));
         let mut draft = crate::aggregate::AggregateDraft::new();
-        draft.apply_text(AG_PIPELINE).expect("the pipeline applies");
+        draft.apply_text(if case.rich { AG_RICH } else { AG_PIPELINE }).expect("the pipeline applies");
         // The first `stages` stages of it.
         draft.stages.truncate(case.stages);
         draft.sync_text_from_stages();
@@ -169,13 +194,20 @@ fn open_aggregate_window(cx: &mut gpui::BenchAppContext<'_, '_>, case: AgCase) -
     (handle, app, tab_id)
 }
 
+/// The body of the first stage of `AG_RICH`, as the Stages editor shows it.
+fn rich_first_body() -> String {
+    let mut draft = crate::aggregate::AggregateDraft::new();
+    draft.apply_text(AG_RICH).expect("the pipeline applies");
+    draft.stages[0].body.clone()
+}
+
 fn run_aggregate_case(case: AgCase, report: &gpui::BenchReport) -> Vec<Vec<AgStamp>> {
     let log: AgLog = Rc::new(RefCell::new(Vec::new()));
     let mut criterion = criterion::Criterion::default()
         .with_measurement(gpui::BenchMeasurement::new(criterion::measurement::WallTime))
         .sample_size(10)
         .warm_up_time(Duration::from_millis(300))
-        .measurement_time(Duration::from_secs(2))
+        .measurement_time(Duration::from_secs(std::env::var("AGG_BENCH_SECONDS").ok().and_then(|seconds| seconds.parse().ok()).unwrap_or(2)))
         .without_plots();
     let name: &'static str = case.label;
     criterion.bench_function(name, |bencher| {
@@ -205,6 +237,8 @@ fn run_aggregate_case(case: AgCase, report: &gpui::BenchReport) -> Vec<Vec<AgSta
                 session.stamps.push(ag_stamp());
                 let done = match session.case.action {
                     AgAction::Typing => frame > AG_TYPED.len() as u64,
+                    AgAction::Settle => session.stamps[0].at.elapsed() >= Duration::from_millis(700),
+                    AgAction::AddStage => frame >= 12,
                     _ => frame >= AG_FRAMES,
                 };
                 if done {
@@ -215,6 +249,33 @@ fn run_aggregate_case(case: AgCase, report: &gpui::BenchReport) -> Vec<Vec<AgSta
                 let tab_id = session.tab_id;
                 match session.case.action {
                     AgAction::Idle => app.update(cx, |_, cx| cx.notify()),
+                    AgAction::AddStage => {
+                        if frame == 0 {
+                            app.update(cx, |this, cx| {
+                                let draft = this.aggregate_draft(tab_id).expect("draft");
+                                if draft.stages.len() > session.case.stages {
+                                    let last = draft.stages[draft.stages.len() - 1].id;
+                                    this.aggregate_delete_stage(tab_id, last, window, cx);
+                                }
+                                this.aggregate_add_stage(tab_id, None, window, cx);
+                            });
+                        } else {
+                            std::thread::sleep(Duration::from_millis(1));
+                        }
+                    }
+                    AgAction::Settle => {
+                        if frame == 0 {
+                            // A different body each session, so the preview request is not the same.
+                            let body = if AG_SETTLES.fetch_add(1, Ordering::Relaxed) % 2 == 1 { "{ active: false }" } else { "{ active: true }" };
+                            app.update(cx, |this, cx| {
+                                let first = this.aggregate_draft(tab_id).expect("draft").stages[0].id;
+                                this.aggregate_draft_mut(tab_id).expect("draft").set_stage_body(first, body);
+                                this.aggregate_edited(tab_id, cx);
+                            });
+                        } else {
+                            std::thread::sleep(Duration::from_millis(1));
+                        }
+                    }
                     AgAction::Typing => {
                         if frame == 0 {
                             // Focus the (emptied) editor; this frame is not counted.
@@ -227,7 +288,8 @@ fn run_aggregate_case(case: AgCase, report: &gpui::BenchReport) -> Vec<Vec<AgSta
                                     ui.stages[&first].body.clone()
                                 }
                             });
-                            editor.update(cx, |state, cx| state.set_value("", window, cx));
+                            let start = match (session.case.rich, session.case.text_mode) { (false, _) => String::new(), (true, true) => format!("{AG_RICH}\n// "), (true, false) => format!("{}\n// ", rich_first_body()) };
+                            editor.update(cx, |state, cx| state.set_value(start, window, cx));
                             let handle = editor.read(cx).focus_handle(cx);
                             window.focus(&handle, cx);
                         } else {
@@ -280,6 +342,11 @@ struct AgSummary {
     /// Milliseconds per frame building the editor's elements, and in the edit tail.
     editor_ms: f64,
     edit_ms: f64,
+    /// KiB per frame allocated while the editor's elements were built (the rest is layout, paint, other views).
+    editor_kib: f64,
+    /// Milliseconds per frame building the window root's and the pane views' elements.
+    root_ms: f64,
+    pane_ms: f64,
 }
 
 /// Warm sessions (every one after the first); the first frame of a typing session (focus) is left out.
@@ -287,7 +354,8 @@ fn ag_summarise(sessions: &[Vec<AgStamp>], skip: usize) -> AgSummary {
     let warm = if sessions.len() > 1 { &sessions[1..] } else { sessions };
     let (mut times, mut allocs) = (Vec::new(), Vec::new());
     let (mut bytes, mut renders, mut editors, mut cards, mut rows, mut derives) = (0u64, 0u64, 0u64, 0u64, 0u64, 0u64);
-    let (mut editor_ns, mut edit_ns) = (0u64, 0u64);
+    let (mut editor_ns, mut edit_ns, mut editor_bytes) = (0u64, 0u64, 0u64);
+    let (mut root_ns, mut pane_ns) = (0u64, 0u64);
     for stamps in warm {
         for pair in stamps.windows(2).skip(skip) {
             times.push(pair[1].at.duration_since(pair[0].at).as_secs_f64() * 1000.0);
@@ -300,6 +368,9 @@ fn ag_summarise(sessions: &[Vec<AgStamp>], skip: usize) -> AgSummary {
             derives += pair[1].derives - pair[0].derives;
             editor_ns += pair[1].editor_ns - pair[0].editor_ns;
             edit_ns += pair[1].edit_ns - pair[0].edit_ns;
+            editor_bytes += pair[1].editor_bytes - pair[0].editor_bytes;
+            root_ns += pair[1].root_ns - pair[0].root_ns;
+            pane_ns += pair[1].pane_ns - pair[0].pane_ns;
         }
     }
     assert!(!times.is_empty(), "the benchmark recorded no frames");
@@ -319,13 +390,18 @@ fn ag_summarise(sessions: &[Vec<AgStamp>], skip: usize) -> AgSummary {
         derives: derives as f64 / n,
         editor_ms: editor_ns as f64 / n / 1e6,
         edit_ms: edit_ns as f64 / n / 1e6,
+        editor_kib: editor_bytes as f64 / n / 1024.0,
+        root_ms: root_ns as f64 / n / 1e6,
+        pane_ms: pane_ns as f64 / n / 1e6,
     }
 }
 
 #[test]
 #[ignore = "on-demand render benchmark; run with --features bench --release --ignored --nocapture"]
 fn aggregate_bench_context() {
-    let case = |label, stages, text_mode, width, action| AgCase { label, stages, text_mode, ran: false, width, action };
+    let case = |label, stages, text_mode, width, action| AgCase { label, stages, text_mode, rich: false, no_completion: false, ran: false, width, action };
+    let quiet = |case: AgCase| AgCase { label: Box::leak(format!("{}-nocompl", case.label).into_boxed_str()), no_completion: true, ..case };
+    let rich = |case: AgCase| AgCase { label: Box::leak(format!("{}-rich", case.label).into_boxed_str()), rich: true, ..case };
     let ran = |case: AgCase| AgCase { label: Box::leak(format!("{}-ran", case.label).into_boxed_str()), ran: true, ..case };
     let cases = [
         case("typing-stages-3-wide", 3, false, 1400.0, AgAction::Typing),
@@ -341,6 +417,17 @@ fn aggregate_bench_context() {
         ran(case("typing-text-3-wide", 3, true, 1400.0, AgAction::Typing)),
         ran(case("scroll-stages-3-wide", 3, false, 1400.0, AgAction::Scroll)),
         ran(case("idle-stages-3-wide", 3, false, 1400.0, AgAction::Idle)),
+        rich(case("typing-stages-5-wide", 5, false, 1400.0, AgAction::Typing)),
+        rich(case("scroll-stages-5-wide", 5, false, 1400.0, AgAction::Scroll)),
+        rich(case("idle-stages-5-wide", 5, false, 1400.0, AgAction::Idle)),
+        rich(case("typing-text-5-wide", 5, true, 1400.0, AgAction::Typing)),
+        quiet(case("typing-stages-3-wide", 3, false, 1400.0, AgAction::Typing)),
+        quiet(case("typing-text-3-wide", 3, true, 1400.0, AgAction::Typing)),
+        case("typing-stages-3-xl", 3, false, 2400.0, AgAction::Typing),
+        case("addstage-stages-3-wide", 3, false, 1400.0, AgAction::AddStage),
+        case("settle-stages-3-wide", 3, false, 1400.0, AgAction::Settle),
+        rich(case("settle-stages-5-wide", 5, false, 1400.0, AgAction::Settle)),
+        ran(case("settle-stages-3-wide", 3, false, 1400.0, AgAction::Settle)),
     ];
     let only = std::env::var("AGG_BENCH_ONLY").ok();
     let show_report = std::env::var("AGG_BENCH_REPORT").is_ok();
@@ -359,13 +446,13 @@ fn aggregate_bench_context() {
     }
     eprintln!("aggregate builder frame times, warm sessions only ({AG_FRAMES} frames per scroll/idle session)");
     eprintln!(
-        "{:>28} {:>6} {:>7} {:>7} {:>7} {:>9} {:>8} {:>7} {:>7} {:>7} {:>9} {:>9} {:>9} {:>8}",
-        "case", "frames", "p50 ms", "p95 ms", "max ms", "allocs/fr", "KiB/fr", "root/fr", "edit/fr", "card/fr", "treerow", "derive/fr", "build ms", "tail ms"
+        "{:>28} {:>6} {:>7} {:>7} {:>7} {:>9} {:>8} {:>7} {:>7} {:>7} {:>9} {:>9} {:>9} {:>8} {:>9} {:>8} {:>8}",
+        "case", "frames", "p50 ms", "p95 ms", "max ms", "allocs/fr", "KiB/fr", "root/fr", "edit/fr", "card/fr", "treerow", "derive/fr", "build ms", "tail ms", "build KiB", "root ms", "pane ms"
     );
     for (label, s, sessions) in &rows {
         eprintln!(
-            "{:>28} {:>6} {:>7.3} {:>7.3} {:>7.3} {:>9.0} {:>8.1} {:>7.2} {:>7.2} {:>7.2} {:>9.1} {:>9.2} {:>9.3} {:>8.3}   ({sessions} sessions)",
-            label, s.frames, s.p50_ms, s.p95_ms, s.max_ms, s.allocs, s.kib, s.renders, s.editors, s.cards, s.tree_rows, s.derives, s.editor_ms, s.edit_ms,
+            "{:>28} {:>6} {:>7.3} {:>7.3} {:>7.3} {:>9.0} {:>8.1} {:>7.2} {:>7.2} {:>7.2} {:>9.1} {:>9.2} {:>9.3} {:>8.3} {:>9.1} {:>8.3} {:>8.3}   ({sessions} sessions)",
+            label, s.frames, s.p50_ms, s.p95_ms, s.max_ms, s.allocs, s.kib, s.renders, s.editors, s.cards, s.tree_rows, s.derives, s.editor_ms, s.edit_ms, s.editor_kib, s.root_ms, s.pane_ms,
         );
     }
 }

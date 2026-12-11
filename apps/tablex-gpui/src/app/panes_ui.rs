@@ -43,6 +43,8 @@ impl Render for PaneView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         #[cfg(test)]
         PANE_RENDERS.with(|renders| *renders.borrow_mut().entry(self.pane.get()).or_default() += 1);
+        #[cfg(test)]
+        let _timed = super::aggregate::view::passes::time(&super::aggregate::view::passes::PANE_NS);
         match self.root.upgrade() {
             Some(root) => root.update(cx, |root, cx| root.render_pane(self.pane, window, cx)),
             None => div().into_any_element(),

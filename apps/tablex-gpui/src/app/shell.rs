@@ -235,6 +235,8 @@ pub(super) fn theme_menu_items(
 impl Render for AppRoot {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         FRAME_COUNT.fetch_add(1, Ordering::Relaxed);
+        #[cfg(test)]
+        let _timed = super::aggregate::view::passes::time(&super::aggregate::view::passes::ROOT_NS);
         self.driver_runtime
             .window
             .get_or_insert_with(|| window.window_handle());
