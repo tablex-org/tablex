@@ -13,8 +13,9 @@
 //! `TABLEX_TEST_FIREBIRD_REQUIRED_URI` has `WireCrypt = Required`, `TABLEX_TEST_FIREBIRD_DISABLED_URI`
 //! has `WireCrypt = Disabled`, and `TABLEX_TEST_FIREBIRD_ARC4_URI`, `TABLEX_TEST_FIREBIRD_CHACHA_URI` and
 //! `TABLEX_TEST_FIREBIRD_CHACHA64_URI` have `WireCrypt = Required` and that one plugin as their
-//! `WireCryptPlugin`. The server of `TABLEX_TEST_FIREBIRD_URI` itself must have `WireCrypt = Enabled`
-//! (or `Disabled`), or the connections that ask for no encryption are refused.
+//! `WireCryptPlugin`. The server of `TABLEX_TEST_FIREBIRD_URI` itself may have any `WireCrypt` (a stock
+//! Firebird 4 or 5 image is `Required`, Firebird 3's `Enabled`): the checks that ask it for no
+//! encryption run only when it accepts that.
 //!
 //! The SQL contract itself is covered by `engine-driver-conformance`'s `firebird` test; these cover what
 //! is specific to Firebird: the type mapping, paging in both modes and the speed of a big fetch, scripts
@@ -678,6 +679,16 @@ fn wire_plugin(conn: &mut Conn<'_>) -> String {
     ))
 }
 
+/// The server of `uri` lets a client that wants no encryption in (`WireCrypt = Enabled` or `Disabled`; a
+/// `Required` server, the default of the stock Firebird 4 and 5 images, refuses it).
+fn takes_no_encryption(ctx: &Ctx<'_>, uri: &str) -> bool {
+    match ctx.connect_to(&with_option(uri, "wire_crypt=disabled")) {
+        Ok(_) => true,
+        Err(Failure::Fail(message)) if message.contains("ncompatible wire encryption") => false,
+        Err(failure) => panic!("{failure:?}"),
+    }
+}
+
 /// A connection works: a scalar, and a fetch of many packets (the cipher goes on through them).
 fn works(conn: &mut Conn<'_>, label: &str) {
     assert_eq!(ok(conn.scalar("SELECT 1 FROM RDB$DATABASE")), "1", "{label}");
@@ -717,13 +728,16 @@ fn a_server_with_one_wire_encryption_plugin_connects_with_it() {
 fn a_login_without_wire_encryption_connects() {
     let uri = uri();
     let ctx = load(&uri);
-    // The client asks for no encryption (the server of the URI has WireCrypt = Enabled).
-    let mut conn = ok(ctx.connect_to(&with_option(&uri, "wire_crypt=disabled")));
-    works(&mut conn, "wire_crypt=disabled");
-    if major(&mut conn) >= 4 {
-        assert_eq!(wire_plugin(&mut conn), "-");
+    // The client asks for no encryption of a server that lets it (`Enabled`; not a `Required` one).
+    if takes_no_encryption(&ctx, &uri) {
+        let mut conn = ok(ctx.connect_to(&with_option(&uri, "wire_crypt=disabled")));
+        works(&mut conn, "wire_crypt=disabled");
+        if major(&mut conn) >= 4 {
+            assert_eq!(wire_plugin(&mut conn), "-");
+        }
+    } else {
+        eprintln!("the server of TABLEX_TEST_FIREBIRD_URI has WireCrypt = Required: asking it for no encryption was not tried");
     }
-    drop(conn);
     // A server with WireCrypt = Disabled, asked with every setting that allows it.
     if let Ok(disabled) = std::env::var("TABLEX_TEST_FIREBIRD_DISABLED_URI") {
         for (label, uri) in [("default", disabled.clone()), ("wire_crypt=disabled", with_option(&disabled, "wire_crypt=disabled"))] {
@@ -1177,13 +1191,15 @@ fn the_session_reports_the_wire_encryption_it_was_given() {
         assert_eq!(ok(conn.scalar("SELECT 1 FROM RDB$DATABASE")), "1");
         return;
     }
-    // A server that offers encryption (`WireCrypt = Enabled`, the default plugins `ChaCha64, ChaCha, Arc4`):
+    // A server that encrypts (`WireCrypt = Enabled` or `Required`, the default plugins `ChaCha64, ChaCha, Arc4`):
     // `required` and `enabled` are met with its first plugin.
     for option in ["wire_crypt=required", "wire_crypt=enabled"] {
         let mut conn = ok(ctx.connect_to(&with_option(&uri, option)));
         assert_eq!(wire_plugin(&mut conn), "ChaCha64", "{option}");
     }
-    // A client that asks for none gets none from a server that lets it.
-    let mut conn = ok(ctx.connect_to(&with_option(&uri, "wire_crypt=disabled")));
-    assert_eq!(wire_plugin(&mut conn), "-");
+    // A client that asks for none gets none from a server that lets it (a `Required` one refuses it).
+    if takes_no_encryption(&ctx, &uri) {
+        let mut conn = ok(ctx.connect_to(&with_option(&uri, "wire_crypt=disabled")));
+        assert_eq!(wire_plugin(&mut conn), "-");
+    }
 }
