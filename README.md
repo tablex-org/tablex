@@ -1,3 +1,5 @@
+English | [简体中文](README.zh-CN.md)
+
 <img src=".github/logo.png" align="right" width="80" height="80" alt="tablex" />
 
 # tablex
