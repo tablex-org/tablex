@@ -1,8 +1,8 @@
 //! Firebird (3.0, 4.0 and 5.0) on the shared driver kit (ABI v2), over Firebird's own wire protocol.
 //!
 //! * Transport: `rsfbclient`, the pure-Rust Firebird client (no `fbclient` library), vendored with fixes
-//!   (`vendor/rsfbclient/PATCHES.md`): protocol 13 and later, Srp and Srp256 login, Arc4 wire
-//!   encryption (or none). Results are read row by row into Arrow builders (`convert`) and handed to
+//!   (`vendor/rsfbclient/PATCHES.md`): protocol 13 and later, Srp and Srp256 login, ChaCha64, ChaCha and
+//!   Arc4 wire encryption (or none). Results are read row by row into Arrow builders (`convert`) and handed to
 //!   the kit, which exports them through the Arrow C Data Interface; `convert` documents the
 //!   Firebird-to-Arrow type mapping.
 //! * Connection: `firebird://user[:password]@host[:port]/<alias-or-path>[?charset=..&role=..&wire_crypt=..&connect_timeout=..]`
@@ -22,9 +22,8 @@
 //!   `RDB$` tables; a row is keyed by the columns the caller names, or by its `RDB$DB_KEY`). The plan of
 //!   a statement is `describe_object` with `{"kind": "plan", "sql": ..}`.
 //!
-//! Not supported: embedded mode (a host is always needed), `Legacy_Auth` and Firebird 2.x, ChaCha wire
-//! encryption (a server that offers only it must also offer Arc4), `CREATE DATABASE` through a
-//! connection, Firebird 6 schemas.
+//! Not supported: embedded mode (a host is always needed), `Legacy_Auth` and Firebird 2.x, `CREATE DATABASE`
+//! through a connection, Firebird 6 schemas.
 
 mod catalog;
 mod config;

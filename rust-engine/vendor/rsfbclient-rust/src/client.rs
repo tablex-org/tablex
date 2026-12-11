@@ -14,7 +14,7 @@ use std::{
 };
 
 use crate::{
-    arc4::*,
+    wirecrypt::*,
     blr,
     consts::{AuthPluginType, ProtocolVersion, WireOp},
     events::*,
@@ -319,7 +319,7 @@ impl RustFbClient {
         };
         let socket = match &connection.socket {
             FbStream::Plain(socket, _) => socket.try_clone()?,
-            FbStream::Arc4(socket) => socket.clone_socket()?,
+            FbStream::Crypt(socket) => socket.clone_socket()?,
         };
         // A cloned handle shares the socket, so the limits apply to both.
         socket.set_read_timeout(timeout)?;
@@ -338,7 +338,7 @@ impl RustFbClient {
         let connection = self.conn.as_ref().ok_or("Firebird is not attached")?;
         Ok(match &connection.socket {
             FbStream::Plain(socket, _) => socket.try_clone()?,
-            FbStream::Arc4(socket) => socket.clone_socket()?,
+            FbStream::Crypt(socket) => socket.clone_socket()?,
         })
     }
 
@@ -384,7 +384,7 @@ impl RustFbClient {
                     Ok(())
                 })
             }
-            FbStream::Arc4(socket) => {
+            FbStream::Crypt(socket) => {
                 let send = socket.cancellation_sender(packet)?;
                 Box::new(move || Ok(send()?))
             }
@@ -971,8 +971,8 @@ impl FirebirdWireConnection {
 
         // `Required` is the client's own demand, not only a hint to the server: a peer that answers
         // `op_accept` or `op_accept_data` (authenticated, or login deferred to the attach) never
-        // reaches the Arc4 switch above, and would otherwise carry the whole session in clear text.
-        if wire_crypt == WireCrypt::Required && !matches!(socket, FbStream::Arc4(_)) {
+        // reaches the encryption switch above, and would otherwise carry the whole session in clear text.
+        if wire_crypt == WireCrypt::Required && !matches!(socket, FbStream::Crypt(_)) {
             return Err(FbError::Other(
                 "wire encryption is required (wire_crypt=required) but the server did not set it up; \
                  the connection was refused rather than used unencrypted"
@@ -2612,7 +2612,8 @@ where
     Ok(verifier)
 }
 
-/// Performs the srp authentication with the server, returning the encrypted stream
+/// Performs the srp authentication with the server, returning the encrypted stream (with the first
+/// cipher of the server's list that `pick_cipher` speaks)
 fn srp_auth<D>(
     mut socket: FbStream,
     buff: &mut [u8],
@@ -2640,28 +2641,24 @@ where
     ))?;
     socket.flush()?;
 
-    read_response(&mut socket, buff, pending, &mut 0, &mut false)?;
+    // The reply to the proof lists the server's wire encryption plugins (and their IVs).
+    let offer = read_response(&mut socket, buff, pending, &mut 0, &mut false)?.data;
+    let (name, cipher) = pick_cipher(&offer, &verifier.get_key())?;
 
     // Enable wire encryption
-    socket.write_all(&crypt("Arc4", "Symmetric"))?;
+    socket.write_all(&crypt(name, "Symmetric"))?;
     socket.flush()?;
 
-    socket = FbStream::Arc4(Arc4Stream::new(
+    socket = FbStream::Crypt(CryptStream::new(
         match socket {
             FbStream::Plain(s, _) => s,
             _ => unreachable!("Stream was already encrypted!"),
         },
-        &verifier.get_key(),
+        cipher,
         buff.len(),
     ));
 
-    // A server that offers wire encryption but not Arc4 (`WireCryptPlugin = ChaCha` or `ChaCha64`
-    // only) refuses here. This copy has no ChaCha, so say what the way out is.
-    read_response(&mut socket, buff, pending, &mut 0, &mut false).map_err(|error| {
-        FbError::Other(format!(
-            "{error}; the wire encryption could not be set up: this client speaks Arc4 only (not ChaCha or ChaCha64), so the server must list Arc4 in WireCryptPlugin or set WireCrypt = Enabled or Disabled"
-        ))
-    })?;
+    read_response(&mut socket, buff, pending, &mut 0, &mut false)?;
 
     Ok(socket)
 }
@@ -2707,8 +2704,8 @@ enum FbStream {
     /// Plaintext stream
     Plain(TcpStream, Arc<Mutex<()>>),
 
-    /// Arc4 ecrypted stream
-    Arc4(Arc4Stream<TcpStream>),
+    /// Encrypted stream (Arc4, ChaCha or ChaCha64)
+    Crypt(CryptStream<TcpStream>),
 }
 
 impl FbStream {
@@ -2720,7 +2717,7 @@ impl FbStream {
     fn peer_addr(&self) -> std::io::Result<SocketAddr> {
         match self {
             FbStream::Plain(s, _) => s.peer_addr(),
-            FbStream::Arc4(s) => s.peer_addr(),
+            FbStream::Crypt(s) => s.peer_addr(),
         }
     }
 }
@@ -2883,7 +2880,7 @@ impl Read for FbStream {
     fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
         match self {
             FbStream::Plain(s, _) => s.read(buf),
-            FbStream::Arc4(s) => s.read(buf),
+            FbStream::Crypt(s) => s.read(buf),
         }
     }
 }
@@ -2892,7 +2889,7 @@ impl Write for FbStream {
     fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
         match self {
             FbStream::Plain(s, _) => s.write(buf),
-            FbStream::Arc4(s) => s.write(buf),
+            FbStream::Crypt(s) => s.write(buf),
         }
     }
 
@@ -2904,14 +2901,14 @@ impl Write for FbStream {
                     .map_err(|_| std::io::Error::other("Wire writer lock is unavailable"))?;
                 socket.write_all(buf)
             }
-            FbStream::Arc4(socket) => socket.write_all(buf),
+            FbStream::Crypt(socket) => socket.write_all(buf),
         }
     }
 
     fn flush(&mut self) -> std::io::Result<()> {
         match self {
             FbStream::Plain(s, _) => s.flush(),
-            FbStream::Arc4(s) => s.flush(),
+            FbStream::Crypt(s) => s.flush(),
         }
     }
 }

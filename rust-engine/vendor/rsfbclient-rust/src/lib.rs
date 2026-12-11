@@ -25,7 +25,6 @@
     clippy::large_enum_variant
 )]
 
-mod arc4;
 mod blr;
 mod client;
 mod consts;
@@ -35,6 +34,7 @@ mod srp;
 mod status_map;
 mod util;
 mod wire;
+mod wirecrypt;
 mod xsqlda;
 
 pub use client::{

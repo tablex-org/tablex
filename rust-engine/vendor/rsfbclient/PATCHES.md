@@ -9,7 +9,7 @@ Firebird driver (`dbengine-firebird`) depends on `rsfbclient` by path, with the 
 | copy | what it is |
 |---|---|
 | `vendor/rsfbclient-core` | types, traits, charsets, constants |
-| `vendor/rsfbclient-rust` | the wire protocol (Srp / Srp256 login, Arc4 wire encryption, statements, blobs, arrays, cancel) |
+| `vendor/rsfbclient-rust` | the wire protocol (Srp / Srp256 login, ChaCha64 / ChaCha / Arc4 wire encryption, statements, blobs, arrays, cancel) |
 | `vendor/rsfbclient` | the high-level API (connections, transactions, statement cache, paged cursors) |
 
 Upstream has no release after 0.30.0 (2026-11-30), so the copy is the tag, and the one upstream
@@ -66,10 +66,16 @@ change we take is taken from `master` (patch 3); the other patches have no upstr
    the features `linking`, `dynamic_loading` and `native_client` are declared empty so the code that
    names them still reads, and stay off. Tests that need a live server (`mk_tests_default!`) are
    removed; the self-contained ones are kept.
-7. **ChaCha and ChaCha64 wire encryption are not implemented.** The client speaks Arc4 only. A server
-   that offers wire encryption without Arc4 (`WireCryptPlugin = ChaCha` or `ChaCha64` only) refuses
-   the connection; the error now says what to change on the server (`client.rs`, `srp_auth`). A
-   server with `WireCrypt = Disabled`, `Enabled` or `Required` with Arc4 in the list works.
+7. **ChaCha and ChaCha64 wire encryption** (`rsfbclient-rust` `wirecrypt.rs`, `client.rs` `srp_auth`;
+   was `arc4.rs`: the client spoke Arc4 only). The server's reply to the login proof lists its
+   `WireCryptPlugin` and the IV of each ChaCha plugin; the client takes the first plugin of that list
+   it speaks (ChaCha64, ChaCha or Arc4; a reply without a list, Firebird 3, is Arc4), sends it in
+   `op_crypt` and switches both directions to it. The key of ChaCha is the SHA-256 of the login's
+   session key (Arc4 uses the session key itself); ChaCha is IETF ChaCha20 (12-byte IV, 32-bit
+   counter) and ChaCha64 the original (8-byte IV, 64-bit counter), both from the `chacha20` crate,
+   counters from 0. A server that lists nothing the client speaks is refused with the list in the
+   message. Tests: `wirecrypt::*`, and the live tests `a_server_with_one_wire_encryption_plugin_connects_with_it`
+   (Firebird 4 and 5, each plugin alone with `WireCrypt = Required`).
 8. **Paged cursors are public on `SimpleConnection` and carry the column descriptors**
    (`rsfbclient`, `connection/simple.rs`, `connection/paged.rs`). `query_paged` and `resume_paged_query`
    were compiled for tests only; `PagedQuery::column_descriptors()` returns what the server says about
@@ -91,10 +97,10 @@ change we take is taken from `master` (patch 3); the other patches have no upstr
    before (crate-level `#![allow(..)]` in each `lib.rs`), so `cargo clippy -D warnings` passes without
    rewriting upstream code.
 13. **`wire_crypt = required` is enforced by the client** (`rsfbclient-rust` `client.rs`,
-    `FirebirdWireConnection::connect`). Arc4 is switched on only after the Srp login of an
+    `FirebirdWireConnection::connect`). Encryption is switched on only after the Srp login of an
     `op_cond_accept`; a peer that answered `op_accept` or `op_accept_data` carried the whole session in
     clear text even at `Required`. Now the connect fails when the level is `Required` and the stream is
-    not Arc4. Test: `connect_tests::required_wire_encryption_refuses_a_peer_that_never_sets_it_up`.
+    not encrypted. Test: `connect_tests::required_wire_encryption_refuses_a_peer_that_never_sets_it_up`.
 14. **Any read that goes out of step closes the client** (`rsfbclient-rust` `client.rs`). Only `fetch`,
     `execute2` and `stream_raw` did (patch 2); `execute`, `prepare_statement`, `info_sql`, the
     transaction operations, the array and blob reads did not, and the next call read the rest of the

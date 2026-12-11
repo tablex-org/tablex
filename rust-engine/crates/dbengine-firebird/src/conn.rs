@@ -201,7 +201,6 @@ impl Failure {
 
 fn open_error(area_failed: &'static str, error: &FbError) -> BackendError {
     let text = message(error);
-    // A server that only offers ChaCha wire encryption is the one failure with a known way out.
     BackendError::with_code(area_failed, format!("Firebird connect failed: {text}"))
 }
 
