@@ -12,6 +12,37 @@ use gpui_component::button::ButtonGroup;
 use gpui_component::menu::PopupMenu;
 use gpui_component::select::Select;
 
+/// Passes of the editor, of its stage cards and of the tree rows they built (test builds only; the aggregate
+/// benchmark reads them).
+#[cfg(test)]
+pub(in crate::app) mod passes {
+    use std::sync::atomic::AtomicU64;
+    pub static EDITOR: AtomicU64 = AtomicU64::new(0);
+    pub static CARDS: AtomicU64 = AtomicU64::new(0);
+    pub static TREE_ROWS: AtomicU64 = AtomicU64::new(0);
+    /// Nanoseconds spent building the editor's elements, and in the edit tail (`aggregate_edited`).
+    pub static EDITOR_NS: AtomicU64 = AtomicU64::new(0);
+    pub static EDIT_NS: AtomicU64 = AtomicU64::new(0);
+
+    /// Adds the time between its creation and its drop to a counter.
+    pub struct Timed(&'static AtomicU64, std::time::Instant);
+
+    pub fn time(counter: &'static AtomicU64) -> Timed {
+        Timed(counter, std::time::Instant::now())
+    }
+
+    impl Drop for Timed {
+        fn drop(&mut self) {
+            self.0.fetch_add(self.1.elapsed().as_nanos() as u64, std::sync::atomic::Ordering::Relaxed);
+        }
+    }
+}
+
+#[cfg(test)]
+fn count_pass(counter: &std::sync::atomic::AtomicU64, by: u64) {
+    counter.fetch_add(by, std::sync::atomic::Ordering::Relaxed);
+}
+
 /// What one stage card needs of its stage.
 struct StageView {
     id: u64,
@@ -184,6 +215,10 @@ impl AppRoot {
         if self.aggregate_draft(tab_id).is_none() {
             return div().into_any_element();
         }
+        #[cfg(test)]
+        count_pass(&passes::EDITOR, 1);
+        #[cfg(test)]
+        let _timed = passes::time(&passes::EDITOR_NS);
         self.ensure_aggregate_derived(tab_id);
         self.start_aggregate_tab(tab_id, cx);
         let header = self.render_aggregate_header(tab_id, window, cx);
@@ -1119,6 +1154,8 @@ impl AppRoot {
             gpui::ElementId::Name(gpui::SharedString::from(id)),
             count,
             cx.processor(move |_this, range: Range<usize>, _window, cx| {
+                #[cfg(test)]
+                count_pass(&passes::TREE_ROWS, range.len() as u64);
                 range
                     .map(|index| {
                         let row = rows[index].clone();
@@ -1682,6 +1719,8 @@ impl AppRoot {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let stage_id = stage.id;
+        #[cfg(test)]
+        count_pass(&passes::CARDS, 1);
         let Some((body, _, _)) = self.aggregate_stage_editors(tab_id, stage_id, window, cx) else {
             return div().into_any_element();
         };

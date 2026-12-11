@@ -759,6 +759,8 @@ impl AppRoot {
     /// Common tail of every edit: refreshes diagnostics, retitles, clears the
     /// notice and re-arms the preview timer.
     pub(super) fn aggregate_edited(&mut self, tab_id: u64, cx: &mut Context<Self>) {
+        #[cfg(test)]
+        let _timed = view::passes::time(&view::passes::EDIT_NS);
         self.ensure_aggregate_derived(tab_id);
         self.apply_aggregate_diagnostics(tab_id, cx);
         self.aggregate_ui.tab_mut(tab_id).notice = None;
