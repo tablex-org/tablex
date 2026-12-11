@@ -399,6 +399,15 @@ const SWEEP_SCRIPTS: &[(&str, &str, &str, SweepScript)] = &[
     ("v019-aggregate-focus", "mongo-grid", "sample", sweep_v019_focus),
     ("v019-aggregate-completion", "mongo-grid", "sample", sweep_v019_completion),
     ("v019-aggregate-stage-menu", "mongo-grid", "sample", sweep_v019_stage_menu),
+    ("v021-aggregate-stage-list-narrow", "mongo-grid", "sample", |c| sweep_v021_stage_output(c, 1000.0, "list", "auto")),
+    ("v021-aggregate-stage-json-wide", "mongo-grid", "sample", |c| sweep_v021_stage_output(c, 1900.0, "json", "auto")),
+    ("v021-aggregate-stage-json-narrow", "mongo-grid", "sample", |c| sweep_v021_stage_output(c, 1000.0, "json", "auto")),
+    ("v021-aggregate-stage-table-wide", "mongo-grid", "sample", |c| sweep_v021_stage_output(c, 1900.0, "table", "auto")),
+    ("v021-aggregate-stage-table-narrow", "mongo-grid", "sample", |c| sweep_v021_stage_output(c, 1000.0, "table", "auto")),
+    ("v021-aggregate-stage-place-below", "mongo-grid", "sample", |c| sweep_v021_stage_output(c, 1900.0, "table", "below")),
+    ("v021-aggregate-stage-place-right", "mongo-grid", "sample", |c| sweep_v021_stage_output(c, 1000.0, "table", "right")),
+    ("v021-aggregate-stage-window", "mongo-grid", "sample", |c| sweep_v021_stage_output(c, 1500.0, "table", "window")),
+    ("v021-aggregate-stage-window-json", "mongo-grid", "sample", |c| sweep_v021_stage_output(c, 1500.0, "json", "window")),
     ("v019-script-open-in-aggregate", "mongo-grid", "sample", sweep_v019_script_open_in_aggregate),
     ("v018-editor-menu", "connection-tree", "sample", |c| sweep_v018_editor_menu(c, false)),
     ("v018-editor-menu-text", "connection-tree", "sample", |c| sweep_v018_editor_menu(c, true)),
@@ -3842,6 +3851,42 @@ fn sweep_v019_stages_wide(c: &mut SweepCapture) -> Result<(), String> {
     sweep_v019_aggregate(c, 1900.0);
     let name = c.name.clone();
     c.shot(&name, c.handle)
+}
+
+/// The three-stage pipeline with the stage outputs shown as `view` (list, json, table) in `place` (auto, below, right,
+/// window) in a window `width` wide, tall enough for every card. The window of the outputs is captured too.
+fn sweep_v021_stage_output(c: &mut SweepCapture, width: f32, view: &str, place: &str) -> Result<(), String> {
+    use crate::app::aggregate::stage_output::StagePlace;
+    use crate::app::aggregate::view::AggregateResultView;
+    let tab = sweep_v019_aggregate(c, width);
+    c.cx
+        .update_window(c.handle, |_, window, app| {
+            window.resize(gpui::size(gpui::px(width), gpui::px(1500.0)));
+            window.bounds_changed(app);
+        })
+        .expect("the window is open");
+    let second = sweep_v019_stage_id(c, tab, 1);
+    let view = match view {
+        "json" => AggregateResultView::Json,
+        "table" => AggregateResultView::Table,
+        _ => AggregateResultView::List,
+    };
+    let place = match place {
+        "below" => StagePlace::Below,
+        "right" => StagePlace::Right,
+        "window" => StagePlace::Window,
+        _ => StagePlace::Auto,
+    };
+    c.with_app(|this, _, cx| {
+        this.set_stage_view(tab, view, cx);
+        this.select_stage_output(tab, second, cx);
+        this.set_stage_place(tab, place, cx);
+    });
+    c.settle();
+    c.settle();
+    c.settle();
+    let name = c.name.clone();
+    c.shot_all(&name)
 }
 
 /// One stage full size: its input, its editor and its output.
