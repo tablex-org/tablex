@@ -15,6 +15,8 @@
 // * scroll:  one wheel tick over the stage list.
 // * idle:    `AppRoot` notified, nothing else changes (the cost of an unrelated notify).
 //
+// A `-table` case shows the stage outputs as tables instead of the list (the default).
+//
 // Per frame the table reports time, allocations, bytes, and how many times the `AppRoot`, the aggregate editor, its
 // stage cards and the tree rows they list were rendered, and how often the pipeline was re-analysed. No perf
 // asserts: the numbers are informational.
@@ -54,6 +56,8 @@ struct AgCase {
     no_completion: bool,
     /// The pipeline was run: its output (the Mongo result of 20 documents) shows beside the editor.
     ran: bool,
+    /// The stage outputs show as a table (the default view is the list).
+    table: bool,
     width: f32,
     action: AgAction,
 }
@@ -181,6 +185,10 @@ fn open_aggregate_window(cx: &mut gpui::BenchAppContext<'_, '_>, case: AgCase) -
     }
     cx.settle();
     let handle: gpui::AnyWindowHandle = handle.into();
+    if case.table {
+        app.update(cx, |this, cx| this.set_stage_view(tab_id, crate::app::aggregate::view::AggregateResultView::Table, cx));
+        cx.settle();
+    }
     if case.ran {
         with_window(cx, handle, |window, cx| app.update(cx, |this, cx| this.run_aggregate(tab_id, window, cx)));
         let deadline = Instant::now() + Duration::from_secs(10);
@@ -418,9 +426,10 @@ fn ag_summarise(sessions: &[Vec<AgStamp>], skip: usize) -> AgSummary {
 #[test]
 #[ignore = "on-demand render benchmark; run with --features bench --release --ignored --nocapture"]
 fn aggregate_bench_context() {
-    let case = |label, stages, text_mode, width, action| AgCase { label, stages, text_mode, rich: false, no_completion: false, ran: false, width, action };
+    let case = |label, stages, text_mode, width, action| AgCase { label, stages, text_mode, rich: false, no_completion: false, ran: false, table: false, width, action };
     let quiet = |case: AgCase| AgCase { label: Box::leak(format!("{}-nocompl", case.label).into_boxed_str()), no_completion: true, ..case };
     let rich = |case: AgCase| AgCase { label: Box::leak(format!("{}-rich", case.label).into_boxed_str()), rich: true, ..case };
+    let table = |case: AgCase| AgCase { label: Box::leak(format!("{}-table", case.label).into_boxed_str()), table: true, ..case };
     let ran = |case: AgCase| AgCase { label: Box::leak(format!("{}-ran", case.label).into_boxed_str()), ran: true, ..case };
     let cases = [
         case("typing-stages-3-wide", 3, false, 1400.0, AgAction::Typing),
@@ -442,6 +451,9 @@ fn aggregate_bench_context() {
         rich(case("typing-text-5-wide", 5, true, 1400.0, AgAction::Typing)),
         quiet(case("typing-stages-3-wide", 3, false, 1400.0, AgAction::Typing)),
         quiet(case("typing-text-3-wide", 3, true, 1400.0, AgAction::Typing)),
+        table(case("typing-stages-3-wide", 3, false, 1400.0, AgAction::Typing)),
+        table(case("scroll-stages-3-wide", 3, false, 1400.0, AgAction::Scroll)),
+        table(case("idle-stages-3-wide", 3, false, 1400.0, AgAction::Idle)),
         case("typing-stages-3-xl", 3, false, 2400.0, AgAction::Typing),
         case("addstage-stages-3-wide", 3, false, 1400.0, AgAction::AddStage),
         case("settle-stages-3-wide", 3, false, 1400.0, AgAction::Settle),
