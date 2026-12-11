@@ -1666,6 +1666,28 @@ fn live_firebird_a_long_statement_is_found_cancelled_and_its_attachment_ended(cx
 }
 
 #[gpui::test]
+#[ignore = "needs TABLEX_TEST_FIREBIRD_TZ_URI (a Firebird 4 or 5 server of its own whose time zone has a long name, SYSDBA)"]
+fn live_firebird_the_list_loads_on_a_server_in_a_long_named_time_zone(cx: &mut TestAppContext) {
+    // Firebird 4 and 5 give the start times a time zone, and their text ends in its name: `America/Sao_Paulo` made a `VARCHAR(40)` overflow.
+    let Ok(uri) = std::env::var("TABLEX_TEST_FIREBIRD_TZ_URI") else {
+        eprintln!("skipped: set TABLEX_TEST_FIREBIRD_TZ_URI to a Firebird server run with TZ=America/Sao_Paulo");
+        return;
+    };
+    let rig = nav_rig(cx, ConnectionKind::Firebird, FIREBIRD_DRIVER, &uri);
+    let SqlRig { app, visual, key, .. } = rig;
+    let mut rig = PlRig { app, visual, server: Default::default() };
+    // `open` waits for rows: a list that fails to load would only time out there, so this waits for the read to end and reads the error.
+    rig.visual.update(|window, cx| rig.app.update(cx, |this, cx| this.open_process_list(&key, window, cx)));
+    settle(rig.visual);
+    rig.wait_idle();
+    let snapshot = rig.snapshot();
+    assert!(snapshot.error.is_none(), "{snapshot:?}");
+    let own = snapshot.cells.iter().find(|cells| cells[0].contains("(this app)")).unwrap_or_else(|| panic!("the app's own attachment: {snapshot:?}"));
+    let is_time = |text: &str| text.len() == 19 && text.as_bytes()[4] == b'-' && text.as_bytes()[10] == b' ' && text.as_bytes()[13] == b':';
+    assert!(is_time(&own[7]) && is_time(&own[8]), "the start times are plain timestamps: {own:?}");
+}
+
+#[gpui::test]
 #[ignore = "needs TABLEX_TEST_DB2_URI (a Db2 server of its own, a user who may FORCE APPLICATION)"]
 fn live_db2_a_long_statement_is_found_and_its_session_killed(cx: &mut TestAppContext) {
     // Db2 has no cancel of another session's statement that keeps the session: the dialog offers Kill only. The statement is a cross

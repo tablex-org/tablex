@@ -1334,13 +1334,15 @@ static DB2: ProcessEngine = ProcessEngine {
 /// the garbage collection). The monitoring tables are a snapshot taken when a transaction first reads them: every statement of the
 /// Process List's session runs in a transaction of its own (the driver commits after it), so each refresh reads the tables anew.
 /// An account that is not SYSDBA or the owner of the database sees its own attachments only. The app's own session is
-/// `CURRENT_CONNECTION`.
+/// `CURRENT_CONNECTION`. Firebird 4 and 5 type those two times `TIMESTAMP WITH TIME ZONE`, whose text ends in the zone's name
+/// (`2026-12-10 21:33:24.0000 America/Sao_Paulo` is 42 characters: a `VARCHAR(40)` overflows), so they are cast to a plain `TIMESTAMP`
+/// (the session's zone) first.
 const FIREBIRD_LIST: &str = "SELECT CAST(a.MON$ATTACHMENT_ID AS VARCHAR(20)), TRIM(COALESCE(a.MON$USER, '')), \
      CASE WHEN q.MON$ATTACHMENT_ID IS NULL THEN 'idle' ELSE 'active' END, \
      CAST(COALESCE(DATEDIFF(SECOND, q.MON$TIMESTAMP, CURRENT_TIMESTAMP), 0) AS VARCHAR(20)), \
      COALESCE(a.MON$REMOTE_ADDRESS, ''), COALESCE(a.MON$REMOTE_PROCESS, ''), \
-     COALESCE(SUBSTRING(CAST(a.MON$TIMESTAMP AS VARCHAR(40)) FROM 1 FOR 19), ''), \
-     COALESCE(SUBSTRING(CAST(t.STARTED AS VARCHAR(40)) FROM 1 FOR 19), ''), \
+     COALESCE(SUBSTRING(CAST(CAST(a.MON$TIMESTAMP AS TIMESTAMP) AS VARCHAR(24)) FROM 1 FOR 19), ''), \
+     COALESCE(SUBSTRING(CAST(CAST(t.STARTED AS TIMESTAMP) AS VARCHAR(24)) FROM 1 FOR 19), ''), \
      CASE WHEN a.MON$ATTACHMENT_ID = CURRENT_CONNECTION THEN '1' ELSE '0' END, \
      COALESCE(CAST(SUBSTRING(q.MON$SQL_TEXT FROM 1 FOR 4000) AS VARCHAR(4000)), '') \
      FROM MON$ATTACHMENTS a \
@@ -1967,6 +1969,9 @@ mod tests {
         let engine = ProcessEngine::of(ConnectionKind::Firebird).expect("Firebird has a process list");
         assert!(engine.list.contains("MON$ATTACHMENTS") && engine.list.contains("MON$STATEMENTS") && engine.list.contains("MON$SYSTEM_FLAG = 0"));
         assert!(engine.list.contains("CURRENT_CONNECTION"));
+        // The start times are cast to a plain TIMESTAMP first: Firebird 4 and 5 give them a time zone, and the text of a long zone name overflows.
+        assert!(engine.list.contains("CAST(CAST(a.MON$TIMESTAMP AS TIMESTAMP) AS VARCHAR(24))") && engine.list.contains("CAST(CAST(t.STARTED AS TIMESTAMP) AS VARCHAR(24))"));
+        assert!(!engine.list.contains("VARCHAR(40)"));
         let rows = engine
             .rows(&answer(&[
                 &["12", "APP", "idle", "0", "10.0.0.5/50321", "/opt/app/bin/orders", "2026-12-10 09:00:00", "2026-12-10 09:30:00", "0", ""],
