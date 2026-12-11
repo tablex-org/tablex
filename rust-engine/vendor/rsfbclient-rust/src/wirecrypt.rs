@@ -281,6 +281,11 @@ impl CryptStream<TcpStream> {
     pub fn peer_addr(&self) -> std::io::Result<SocketAddr> {
         self.stream.peer_addr()
     }
+    /// The socket itself, for the options that belong to it (timeouts): a clone does not carry them
+    /// everywhere (on Windows a timeout set on a duplicated handle does not reach the original).
+    pub(crate) fn socket(&self) -> &TcpStream {
+        &self.stream
+    }
     pub(crate) fn clone_socket(&self) -> std::io::Result<TcpStream> {
         self.stream.try_clone()
     }

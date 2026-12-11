@@ -317,11 +317,12 @@ impl RustFbClient {
         let Some(connection) = self.conn.as_ref() else {
             return Ok(false);
         };
+        // On the stream that reads and writes, not on a clone: Windows does not carry a timeout over
+        // from a duplicated handle.
         let socket = match &connection.socket {
-            FbStream::Plain(socket, _) => socket.try_clone()?,
-            FbStream::Crypt(socket) => socket.clone_socket()?,
+            FbStream::Plain(socket, _) => socket,
+            FbStream::Crypt(socket) => socket.socket(),
         };
-        // A cloned handle shares the socket, so the limits apply to both.
         socket.set_read_timeout(timeout)?;
         socket.set_write_timeout(timeout)?;
         Ok(true)
@@ -4443,11 +4444,7 @@ mod connect_tests {
         let addr = listener.local_addr().unwrap();
         let socket = connect_tcp(&addr.ip().to_string(), addr.port(), CONNECT_TIMEOUT).unwrap();
         let (_peer, _) = listener.accept().unwrap();
-        socket
-            .try_clone()
-            .unwrap()
-            .set_read_timeout(Some(Duration::from_millis(100)))
-            .unwrap();
+        socket.set_read_timeout(Some(Duration::from_millis(100))).unwrap();
         let started = std::time::Instant::now();
         let mut buf = [0u8; 1];
         assert!((&socket).read(&mut buf).is_err());

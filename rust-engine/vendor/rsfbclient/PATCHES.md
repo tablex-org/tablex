@@ -160,4 +160,10 @@ change we take is taken from `master` (patch 3); the other patches have no upstr
     A continuation that names another plugin is not followed. Firebird 4 and 5 send the salt and
     key in the accept and are unchanged. Test: `a_login_without_wire_encryption_connects`.
 
+22. **I/O timeouts are set on the stream itself** (`rsfbclient-rust` `client.rs` `bound_io`,
+    `wirecrypt.rs` `CryptStream::socket`). The limits of a statement, a probe and a disconnect were set
+    on a clone of the socket, on the assumption that a clone shares them; on Windows a timeout set on a
+    duplicated handle does not reach the original, so a silent server was waited for for ever. Test:
+    `connect_tests::a_bounded_read_on_a_silent_peer_fails_in_time` (it hung on Windows).
+
 All of this is small and could go upstream; drop these directories when upstream has it.
