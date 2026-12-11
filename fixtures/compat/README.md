@@ -102,6 +102,11 @@ From v0.1.20 on: nothing new. 0.1.20 is a Windows fix release (a file database o
 diff touches no setting, no sidebar field, no migration and no stored row, so the set is the v0.1.19 data written by the 0.1.20 build
 (the schema is still 11, `min_reader_version` 5), with `Drivers/v2/last-update-check-app` saying `0.1.20`.
 
+From v0.1.21 on: a Firebird connection and its password, one connection of each of the presets OceanBase, Databend and PGlite (see
+"0.1.21 adds three more presets" below), `results.plan_diagram` in `settings.json` (the plan viewer's Diagram choice, written only while on),
+and `Drivers/v2/last-update-check-app` saying `0.1.21`. The schema did not change (still 11, `min_reader_version` 5): the set is the v0.1.20
+one with more rows.
+
 Named (free-form) diagrams, one document each of the kind `named-diagram` in the `documents` table
 of `tablex.db` (name: the diagram's id; no schema change, so `min_reader_version` is what it was). Its JSON is a
 diagram document (`key.named` holds the id, `database` and `schema` of the key are empty) with `name`, `members`
@@ -286,6 +291,24 @@ changed: `tablex-mcp` stays 0.1.13), the two markers moved on and `last-update-c
 marker test, which reads the `0.1.20` marker as the time of the check while the app is 0.1.20 (`the_update_check_of_a_release_is_due_again_...`);
 everything else runs over the new set through `VERSIONS` and treats it like the v0.1.19 one.
 
+### v0.1.21 was generated from the 0.1.21 tree, before its tag
+
+0.1.21 added no migration (the schema is still 11, `min_reader_version` 5) and no table: the new data is rows, the two generators held more
+of it (the data only grows, every value of the earlier sets is still in them) and were run on the Linux box on the tree that became 0.1.21,
+so `tablex.db`, the settings, the sidebar preferences, the session, the audit log, `master.vault` and the documents are what that build
+writes. The vault has a random salt and nonce: do not generate the set a second time, edit the files that need it. What is new in the data:
+a Firebird connection (`db_type` `firebird`, the database a path after the first `/` of the URI, `wire_crypt=required`, its password one more
+sealed secret and not in the URI), one connection of each preset 0.1.21 added (OceanBase and Databend on the MySQL driver, PGlite on the
+PostgreSQL one, each as the one key `preset` of `network_settings_json`), and in `settings.json` the plan viewer's Tree or Diagram choice
+(`results.plan_diagram`, written only while it is on, with no row on the Settings page; the sets before read it as the Tree). By hand:
+`Drivers/v2/` and `tools/tablex-mcp/` are the v0.1.20 ones (the driver store format and the tool record did not change: `tablex-mcp` stays
+0.1.13), the two markers moved on and `last-update-check-app` says `0.1.21`. What the set checks:
+`the_v0_1_21_set_is_at_the_schema_of_v0_1_20_and_only_holds_more_rows` (`engine-storage`), `assert_connections` and
+`assert_firebird_password_of_0_1_21` (`engine-connect`),
+`the_drivers_and_the_mcp_tool_of_v0_1_21_are_the_v0_1_20_ones_and_the_marker_names_0_1_21` (`engine-driver-host`), and in `tablex-gpui` the
+plan choice (`the_settings_of_every_release_open_plans_as_a_tree_and_a_saved_diagram_choice_reads_back`) and the marker test, which reads the
+`0.1.21` marker as the time of the check while the app is 0.1.21; everything else runs over the new set through `VERSIONS`.
+
 ### 0.1.17 adds the wallet password of an Oracle connection
 
 `SecretKind::WalletPassword` (service `tablex.connection.wallet.password`, account: the connection's id) is a secret of its own in the
@@ -364,7 +387,7 @@ OceanBase and Databend (MySQL driver) and PGlite (PostgreSQL driver) use the sam
 three new ones (no Explain, no Backup, no TLS by default) are the app's and go to no driver; Databend also sends three quirks that
 exist already (`no-prepared-statements`, `no-dml-limit`, `no-read-only-scope`). An older tablex that finds one of the ids reads the
 connection as a plain MySQL or PostgreSQL one. `assert_presets_change_nothing_for_old_connections` loops over every preset of the
-build, so the new ids are in it; the v0.1.21 set, made at release time, may hold one.
+build, so the new ids are in it; the v0.1.21 set holds one of each (`PRESETS_V0_1_21`).
 
 ### 0.1.16 adds the optional master password
 

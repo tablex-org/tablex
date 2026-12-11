@@ -10,15 +10,15 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 /// The releases whose fixture sets are checked. Append the version when its fixtures are added.
-const VERSIONS: &[&str] = &["v0.1.10", "v0.1.11", "v0.1.12", "v0.1.13", "v0.1.14", "v0.1.15", "v0.1.16", "v0.1.17", "v0.1.18", "v0.1.19", "v0.1.20"];
+const VERSIONS: &[&str] = &["v0.1.10", "v0.1.11", "v0.1.12", "v0.1.13", "v0.1.14", "v0.1.15", "v0.1.16", "v0.1.17", "v0.1.18", "v0.1.19", "v0.1.20", "v0.1.21"];
 
 /// The releases whose records say how the install was accepted (`source`, `previousSource`).
-const WRITES_SOURCE: &[&str] = &["v0.1.12", "v0.1.13", "v0.1.14", "v0.1.15", "v0.1.16", "v0.1.17", "v0.1.18", "v0.1.19", "v0.1.20"];
+const WRITES_SOURCE: &[&str] = &["v0.1.12", "v0.1.13", "v0.1.14", "v0.1.15", "v0.1.16", "v0.1.17", "v0.1.18", "v0.1.19", "v0.1.20", "v0.1.21"];
 
-/// The MongoDB record of a set: `(version, previous version, previous source)`. The v0.1.18 to v0.1.20 sets hold 0.2.8, a catalog install over
+/// The MongoDB record of a set: `(version, previous version, previous source)`. The v0.1.18 to v0.1.21 sets hold 0.2.8, a catalog install over
 /// 0.2.0 (a catalog install too); the sets before hold 0.2.0 over a developer-installed 0.1.0.
 fn mongodb_of(version: &str) -> (&'static str, &'static str, InstallSource) {
-    if matches!(version, "v0.1.18" | "v0.1.19" | "v0.1.20") {
+    if matches!(version, "v0.1.18" | "v0.1.19" | "v0.1.20" | "v0.1.21") {
         ("0.2.8", "0.2.0", InstallSource::Catalog)
     } else {
         ("0.2.0", "0.1.0", InstallSource::Developer)
@@ -536,6 +536,31 @@ fn the_drivers_and_the_mcp_tool_of_v0_1_20_are_the_v0_1_19_ones_and_the_marker_n
     assert_eq!(describe(store.load_all().unwrap()), describe(InstalledDriverStore::new(&old_base).load_all().unwrap()));
     let marker = |dir: &Path| fs::read_to_string(dir.join("Drivers/v2/last-update-check-app")).unwrap();
     assert_eq!((marker(&base).as_str(), marker(&old_base).as_str()), ("0.1.20\n", "0.1.19\n"));
+    let seconds = |dir: &Path, file: &str| fs::read_to_string(dir.join("Drivers/v2").join(file)).unwrap().trim().parse::<i64>().unwrap();
+    for file in ["last-update-check", "manifest-generated-at"] {
+        assert!(seconds(&base, file) > seconds(&old_base, file), "{file}: moved on");
+    }
+}
+
+/// 0.1.21 changed no driver store format and no tool record: the v0.1.21 set holds the driver records and the installed tool of the v0.1.20
+/// one byte for byte, and only the two markers moved on, `last-update-check-app` (the version that made the check) now saying `0.1.21`.
+#[test]
+fn the_drivers_and_the_mcp_tool_of_v0_1_21_are_the_v0_1_20_ones_and_the_marker_names_0_1_21() {
+    let name = "installed-drivers.json";
+    assert_eq!(fs::read(fixture_v2("v0.1.20").join(name)).unwrap(), fs::read(fixture_v2("v0.1.21").join(name)).unwrap(), "{name}");
+    let tool = |version: &str| Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../fixtures/compat").join(version).join("tablex/tools/tablex-mcp");
+    for name in ["installed.json", "tablex-mcp"] {
+        assert_eq!(fs::read(tool("v0.1.20").join(name)).unwrap(), fs::read(tool("v0.1.21").join(name)).unwrap(), "{name}");
+    }
+    let (_temp, base, _old) = rig("v0.1.21", |temp| temp.join("tablex"));
+    let store = InstalledDriverStore::new(&base);
+    let (_old_temp, old_base, _) = rig("v0.1.20", |temp| temp.join("tablex"));
+    let describe = |records: std::collections::BTreeMap<String, engine_driver_host::InstalledDriverRecord>| {
+        records.into_iter().map(|(id, record)| (id, record.version, record.previous_version, record.source, record.previous_source, record.disabled, record.uri_schemes)).collect::<Vec<_>>()
+    };
+    assert_eq!(describe(store.load_all().unwrap()), describe(InstalledDriverStore::new(&old_base).load_all().unwrap()));
+    let marker = |dir: &Path| fs::read_to_string(dir.join("Drivers/v2/last-update-check-app")).unwrap();
+    assert_eq!((marker(&base).as_str(), marker(&old_base).as_str()), ("0.1.21\n", "0.1.20\n"));
     let seconds = |dir: &Path, file: &str| fs::read_to_string(dir.join("Drivers/v2").join(file)).unwrap().trim().parse::<i64>().unwrap();
     for file in ["last-update-check", "manifest-generated-at"] {
         assert!(seconds(&base, file) > seconds(&old_base, file), "{file}: moved on");

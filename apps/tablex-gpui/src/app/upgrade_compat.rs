@@ -31,7 +31,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 
 /// The releases whose fixture sets are checked. Append the version when its fixtures are added.
-const VERSIONS: &[&str] = &["v0.1.10", "v0.1.11", "v0.1.12", "v0.1.13", "v0.1.14", "v0.1.15", "v0.1.16", "v0.1.17", "v0.1.18", "v0.1.19", "v0.1.20"];
+const VERSIONS: &[&str] = &["v0.1.10", "v0.1.11", "v0.1.12", "v0.1.13", "v0.1.14", "v0.1.15", "v0.1.16", "v0.1.17", "v0.1.18", "v0.1.19", "v0.1.20", "v0.1.21"];
 
 /// `(version, json path)` of values a later migration rewrites on purpose (a settings migration, say):
 /// the survival checks skip them. Settings migration 7 moves `schema_version` of every release that wrote
@@ -193,7 +193,7 @@ fn populated_settings() -> Settings {
     // above, is written beside `error_log_place`, which an older release reads).
     settings.ai.approve_in_app_only = true;
     settings.appearance.history_detail_place = Some(crate::settings::HistoryDetailPlace::Window);
-    // Since the release after v0.1.20: Explain plans open as a Diagram (a key of its own, written only while on, with no row on the page).
+    // Since v0.1.21: Explain plans open as a Diagram (a key of its own, written only while on, with no row on the page).
     settings.results.plan_diagram = true;
     // Since v0.1.15: ask before every agent change (`results.map_osm_tiles` is on the page, set above).
     // Since the release after v0.1.18 that is the level `every` of "Ask before agent changes", and the
@@ -953,7 +953,7 @@ fn named_diagrams_are_added_to_the_database_of_every_release_without_touching_it
         let tablex = dir.path().join("tablex");
         let store = LayoutStore::new(tablex.clone());
         let before = store.list_named().unwrap();
-        assert_eq!(before.is_empty(), !["v0.1.16", "v0.1.17", "v0.1.18", "v0.1.19", "v0.1.20"].contains(version), "{version}: only a release from 0.1.16 on wrote a named diagram");
+        assert_eq!(before.is_empty(), !["v0.1.16", "v0.1.17", "v0.1.18", "v0.1.19", "v0.1.20", "v0.1.21"].contains(version), "{version}: only a release from 0.1.16 on wrote a named diagram");
         let layouts = super::results::diagram::store::stored_diagrams(&tablex);
         assert!(layouts > 0, "{version}");
         let mut diagram = NamedDiagram::new(SHOP, "Orders and customers", Some(Home { database: "shop".into(), schema: Some("public".into()) }));
@@ -1286,10 +1286,10 @@ fn the_folder_level_of_v0_1_19_is_read_kept_and_inherited_and_the_sets_before_ha
 
 /// The drivers app keeps the version that made its last catalog check in `Drivers/v2/last-update-check-app`, next to the time (which
 /// an older build still reads): the sets before 0.1.19 have no such file, and the check they hold counts as none (the catalog is read
-/// at once after an update); the sets from v0.1.19 on hold the version they were made by (`0.1.19`, `0.1.20`), read as the time of the
+/// at once after an update); the sets from v0.1.19 on hold the version they were made by (`0.1.19`, `0.1.20`, `0.1.21`), read as the time of the
 /// check only while the app is that version.
 #[test]
-fn the_update_check_of_a_release_is_due_again_after_an_update_and_the_marker_of_v0_1_19_and_v0_1_20_is_read() {
+fn the_update_check_of_a_release_is_due_again_after_an_update_and_the_marker_of_v0_1_19_to_v0_1_21_is_read() {
     use engine_driver_host::InstalledDriverStore;
     for version in VERSIONS {
         let dir = copy_of(version);
@@ -1561,9 +1561,9 @@ fn the_settings_of_v0_1_13_keep_the_approval_switch_the_history_place_and_the_er
     }
 }
 
-/// The Explain plan viewer's Tree | Diagram choice (`results.plan_diagram`, after v0.1.20) is written only while it is on: the
+/// The Explain plan viewer's Tree | Diagram choice (`results.plan_diagram`, since v0.1.21) is written only while it is on: the
 /// settings of every release before read as the Tree and a save writes no key for it, so an older release that reads the file
-/// again meets nothing new; a file that has it reads it, and an older release ignores the key.
+/// again meets nothing new; the v0.1.21 set holds it on and reads it back, and an older release ignores the key.
 #[test]
 fn the_settings_of_every_release_open_plans_as_a_tree_and_a_saved_diagram_choice_reads_back() {
     for version in VERSIONS {
@@ -1571,10 +1571,12 @@ fn the_settings_of_every_release_open_plans_as_a_tree_and_a_saved_diagram_choice
         let tablex = dir.path().join("tablex");
         let path = tablex.join("settings.json");
         let legacy = store::Legacy::read(Some(&tablex.join("sidebar-preferences.json")));
+        let has = since(version, "v0.1.21");
+        assert_eq!(read_json(&path)["results"].get("plan_diagram").is_some(), has, "{version}");
         let loaded = store::load(&path, &legacy);
-        assert!(!loaded.settings.results.plan_diagram, "{version}");
+        assert_eq!((loaded.notice.as_deref(), loaded.settings.results.plan_diagram), (None, has), "{version}");
         let written: Value = serde_json::from_slice(&store::encode(&loaded.settings).unwrap()).unwrap();
-        assert!(written["results"].get("plan_diagram").is_none(), "{version}");
+        assert_eq!(written["results"].get("plan_diagram").is_some(), has, "{version}");
 
         let mut file = read_json(&path);
         file["results"]["plan_diagram"] = json!(true);
@@ -1818,7 +1820,7 @@ fn the_column_time_documents_of_v0_1_16_read_back_and_an_earlier_set_gains_one_w
         let dir = copy_of(version);
         let tablex = dir.path().join("tablex");
         let db = tablex.join(engine_storage::app_db::FILE_NAME);
-        let has = ["v0.1.16", "v0.1.17", "v0.1.18", "v0.1.19", "v0.1.20"].contains(version);
+        let has = ["v0.1.16", "v0.1.17", "v0.1.18", "v0.1.19", "v0.1.20", "v0.1.21"].contains(version);
         assert_eq!(documents::count(&db, COLUMN_TIME).unwrap(), if has { 2 } else { 0 }, "{version}");
         let layouts = super::results::diagram::store::stored_diagrams(&tablex);
         if has {
@@ -1867,7 +1869,7 @@ fn the_task_of_v0_1_16_reads_with_its_schedule_and_body_and_keeps_the_keys_it_do
         let dir = copy_of(version);
         let db = dir.path().join("tablex").join(engine_storage::app_db::FILE_NAME);
         let tasks = engine_storage::tasks::list(&db).unwrap();
-        if !["v0.1.16", "v0.1.17", "v0.1.18", "v0.1.19", "v0.1.20"].contains(version) {
+        if !["v0.1.16", "v0.1.17", "v0.1.18", "v0.1.19", "v0.1.20", "v0.1.21"].contains(version) {
             assert!(tasks.is_empty(), "{version}");
             continue;
         }

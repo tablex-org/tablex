@@ -22,7 +22,7 @@ use std::sync::{Mutex, MutexGuard};
 /// The releases whose fixture sets are checked. Append the version when its fixtures are added.
 /// The data of a release only grows: change no value below once a fixture set holds it, add new
 /// rows (the checks look each expected row up, so a later set may hold more).
-const VERSIONS: &[&str] = &["v0.1.10", "v0.1.11", "v0.1.12", "v0.1.13", "v0.1.14", "v0.1.15", "v0.1.16", "v0.1.17", "v0.1.18", "v0.1.19", "v0.1.20"];
+const VERSIONS: &[&str] = &["v0.1.10", "v0.1.11", "v0.1.12", "v0.1.13", "v0.1.14", "v0.1.15", "v0.1.16", "v0.1.17", "v0.1.18", "v0.1.19", "v0.1.20", "v0.1.21"];
 
 /// The master key of the fixtures' secrets: made up, used only here (base64 of 32 bytes `0x24`).
 const FIXTURE_KEY: &str = "JCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQ=";
@@ -326,6 +326,38 @@ fn secrets_v0_1_19() -> Vec<(SecretKind, String, &'static str)> {
     ]
 }
 
+/// What v0.1.21 saves that the releases before did not. Expected in the sets from v0.1.21 on.
+const FIREBIRD: &str = "AAAAAAAA-0000-4000-8000-000000000020";
+const OCEANBASE: &str = "AAAAAAAA-0000-4000-8000-000000000021";
+const DATABEND: &str = "AAAAAAAA-0000-4000-8000-000000000022";
+const PGLITE: &str = "AAAAAAAA-0000-4000-8000-000000000023";
+
+/// The presets 0.1.21 added: `(connection, preset id, driver kind)`.
+const PRESETS_V0_1_21: [(&str, &str, ConnectionKind); 3] = [
+    (OCEANBASE, "oceanbase", ConnectionKind::Mysql),
+    (DATABEND, "databend", ConnectionKind::Mysql),
+    (PGLITE, "pglite", ConnectionKind::Postgres),
+];
+
+/// Connections of v0.1.21: a Firebird one (the database is a path after the first `/`, an absolute one starts with a second `/`;
+/// wire encryption is the `wire_crypt` option, the password is not in the URI) and the three presets 0.1.21 added (the driver
+/// kind stays in `db_type`, the preset id is the one key `preset` of the network settings).
+fn connections_v0_1_21() -> Vec<SavedConnectionRecord> {
+    use engine_connect::preset;
+    let with = |id: &str| preset::write_into("{}", preset::by_id(id));
+    vec![
+        record(FIREBIRD, "Ledger Firebird", "firebird://SYSDBA@firebird.example.com:3050//var/lib/firebird/data/ledger.fdb?wire_crypt=required", "firebird", "#EA580C", false, "test", "", "{}"),
+        record(OCEANBASE, "Billing OceanBase", "mysql://root@oceanbase.example.com:2881/billing", "mysql", "", false, "development", "", &with("oceanbase")),
+        record(DATABEND, "Metrics Databend", "mysql://root@databend.example.com:3307/metrics", "mysql", "#84CC16", false, "development", "", &with("databend")),
+        record(PGLITE, "Scratch PGlite", "postgresql://postgres@localhost:5432/postgres", "postgresql", "", false, "development", "", &with("pglite")),
+    ]
+}
+
+/// The password of `FIREBIRD`, under the connection's own account.
+fn secrets_v0_1_21() -> Vec<(SecretKind, String, &'static str)> {
+    vec![(SecretKind::Database, FIREBIRD.into(), "example-firebird-password")]
+}
+
 /// The secrets a set of `version` holds.
 fn secrets_of(version: &str) -> Vec<(SecretKind, String, &'static str)> {
     let mut all = secrets();
@@ -340,6 +372,9 @@ fn secrets_of(version: &str) -> Vec<(SecretKind, String, &'static str)> {
     }
     if since(version, "v0.1.19") {
         all.extend(secrets_v0_1_19());
+    }
+    if since(version, "v0.1.21") {
+        all.extend(secrets_v0_1_21());
     }
     all
 }
@@ -596,6 +631,8 @@ fn generate_fixture_set() {
     connection::upsert_connections_batch(&connections_v0_1_18()).unwrap();
     // Since v0.1.19: Redis behind Sentinels, a Redis cluster, and a connection with the agent's overrides.
     connection::upsert_connections_batch(&connections_v0_1_19()).unwrap();
+    // Since v0.1.21: a Firebird connection and the three presets OceanBase, Databend and PGlite.
+    connection::upsert_connections_batch(&connections_v0_1_21()).unwrap();
     for (conn, state) in VIEW_STATE {
         view_state::save_state(conn, state).unwrap();
     }
@@ -607,7 +644,7 @@ fn generate_fixture_set() {
         pinned_nodes::pin(&db, conn, node).unwrap();
     }
     let store = secret_store(&db);
-    for (kind, account, value) in secrets_of("v0.1.20") {
+    for (kind, account, value) in secrets_of("v0.1.21") {
         store.write(kind, &account, value).unwrap();
     }
     // Since v0.1.11 (Linux without a keyring): the key in a file of the data dir, chosen once.
@@ -759,6 +796,25 @@ fn assert_connections(version: &str) {
         assert_eq!((overrides.agent_changes(), overrides.production_databases()), (Some(ApprovalLevel::SchemaAndDangerous), vec!["shop".to_owned(), "reporting".to_owned()]), "{version}");
         assert_eq!(overrides.to_json(), guarded.overrides_json, "{version}: written back as it was");
         assert_eq!(ConnectionProfile::from_record(guarded).overrides.agent_changes(), Some(ApprovalLevel::SchemaAndDangerous), "{version}");
+    }
+    if since(version, "v0.1.21") {
+        for expected in connections_v0_1_21() {
+            assert_eq!(loaded.iter().find(|record| record.id == expected.id), Some(&expected), "{version}: saved connection {}", expected.name);
+            assert!(records::validate_uri(by_id[expected.id.as_str()].kind, &expected.uri).is_ok(), "{version}: {}", expected.uri);
+            assert_eq!(records::sanitized_uri(&expected.uri).unwrap(), expected.uri, "{version}: {}", expected.uri);
+        }
+        // The Firebird connection is driven, has no preset, keeps its password apart from the URI, and names its database by the file.
+        let firebird = &by_id[FIREBIRD];
+        assert_eq!((firebird.kind, firebird.disabled, firebird.preset.is_none()), (ConnectionKind::Firebird, false, true), "{version}");
+        assert!(!firebird.uri.contains("example-firebird-password"), "{version}");
+        assert_eq!(engine_connect::profile::endpoint_of(&firebird.uri).as_deref(), Some("firebird.example.com:3050/ledger.fdb"), "{version}");
+        assert_eq!(records::public_connection_uri(&firebird.uri).unwrap(), firebird.uri, "{version}: a shared URL keeps the path and `wire_crypt`");
+        // The new presets are the one key `preset`, beside which the driver kind stays what an older build drives.
+        for (id, preset, kind) in PRESETS_V0_1_21 {
+            assert_eq!((by_id[id].preset.map(|found| found.id), by_id[id].kind), (Some(preset), kind), "{version}: {id}");
+            let record = loaded.iter().find(|record| record.id == id).unwrap();
+            assert_eq!(serde_json::from_str::<serde_json::Value>(&record.network_settings_json).unwrap(), serde_json::json!({ "preset": preset }), "{version}");
+        }
     }
     // A connection of an earlier release states neither a level nor a production database: Default, and none.
     for older in loaded.iter().filter(|record| record.id != GUARDED) {
@@ -1005,13 +1061,16 @@ fn assert_presets_change_nothing_for_old_connections(version: &str) {
     use engine_connect::preset;
     use engine_connect::tunnel::ssh::SshSettings;
 
-    // The sets before 0.1.16 name no preset; the v0.1.16 one has two connections that do, the v0.1.17 one five more.
+    // The sets before 0.1.16 name no preset; the v0.1.16 one has two connections that do, the v0.1.17 one five more, the v0.1.21 one three.
     let mut named: Vec<(&str, &str)> = Vec::new();
     if since(version, "v0.1.16") {
         named.extend([(TIDB, "tidb"), (COCKROACH, "cockroachdb")]);
     }
     if since(version, "v0.1.17") {
         named.extend(PRESETS_V0_1_17.iter().map(|(id, preset, _)| (*id, *preset)));
+    }
+    if since(version, "v0.1.21") {
+        named.extend(PRESETS_V0_1_21.iter().map(|(id, preset, _)| (*id, *preset)));
     }
     let before = connection::list_connections().unwrap();
     for record in &before {
@@ -1198,6 +1257,22 @@ fn assert_sentinel_password_of_0_1_19(version: &str, db: &Path) {
     assert_eq!((store.load(SecretKind::SentinelPassword, SENTINEL).unwrap(), store.load(SecretKind::Database, SENTINEL).unwrap()), (None, None), "{version}");
 }
 
+/// 0.1.21 (Firebird): a connection of an earlier release is none; the v0.1.21 set holds one under the id of `FIREBIRD`, whose password
+/// is a row of `secrets` of the usual kind, never in the URI, and goes with the connection's other secrets when they are deleted.
+fn assert_firebird_password_of_0_1_21(version: &str, db: &Path) {
+    let store = secret_store(db);
+    if !since(version, "v0.1.21") {
+        assert!(connection::get_connection(FIREBIRD).unwrap().is_none(), "{version}: no Firebird connection");
+        assert_eq!(store.load(SecretKind::Database, FIREBIRD).unwrap(), None, "{version}");
+        return;
+    }
+    let firebird = SavedConnection::from_record(&connection::get_connection(FIREBIRD).unwrap().unwrap());
+    assert!(records::password_option_of_uri(&firebird.uri).is_none(), "{version}: {}", firebird.uri);
+    assert_eq!(store.load(SecretKind::Database, FIREBIRD).unwrap().as_deref(), Some("example-firebird-password"), "{version}");
+    store.delete_all(FIREBIRD).unwrap();
+    assert_eq!(store.load(SecretKind::Database, FIREBIRD).unwrap(), None, "{version}");
+}
+
 fn check_version(version: &str) {
     let _turn = serial();
     let (_dir, db) = use_fixture(version);
@@ -1243,4 +1318,5 @@ fn check_version(version: &str) {
     assert_wallet_password_of_0_1_17(version, &db);
     assert_redis_deployments_of_0_1_19(version, &db);
     assert_sentinel_password_of_0_1_19(version, &db);
+    assert_firebird_password_of_0_1_21(version, &db);
 }
