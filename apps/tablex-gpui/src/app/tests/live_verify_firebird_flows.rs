@@ -81,6 +81,8 @@ fn live_verify_firebird_exports_a_table_to_csv(cx: &mut TestAppContext) {
     let shown = rig.app.read_with(rig.visual, |this, cx| this.transfers.values().next().unwrap().read(cx).file_name_for_test(cx));
     assert_eq!(shown, name, "the file is named after the table");
     dt_next(&mut rig);
+    // Mapping leaves only when its columns are read: a click before that changes nothing.
+    dt_wait(&mut rig, "the columns", |s| s.step == "mapping" && s.jobs.len() == 1 && s.jobs[0].columns.is_some());
     dt_next(&mut rig);
     let report = dt_run(&mut rig);
     assert_eq!(report.outcome, DtTransfer::Completed, "{:?}", report.jobs);
