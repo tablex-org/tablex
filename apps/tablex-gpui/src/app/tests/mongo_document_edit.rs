@@ -515,6 +515,27 @@ fn the_edit_buttons_stay_inside_the_header_of_a_narrow_pane(cx: &mut TestAppCont
     assert!(document_edit_open(&app, visual, tab_id));
 }
 
+#[gpui::test]
+fn a_header_too_narrow_for_words_keeps_the_edit_controls_inside(cx: &mut TestAppContext) {
+    let (app, visual, tab_id) = document_edit_app(cx);
+    // The inspector gets about 280px of a 500px window.
+    visual.simulate_resize(gpui::size(gpui::px(500.0), gpui::px(850.0)));
+    settle(visual);
+    let inside = |visual: &mut gpui::VisualTestContext, controls: &[&'static str]| {
+        let header = visual.debug_bounds("mongo-document-header").expect("header");
+        assert!(header.right() <= gpui::px(500.0), "the header is in the window: {header:?}");
+        for control in controls {
+            let bounds = visual.debug_bounds(control).unwrap_or_else(|| panic!("{control}"));
+            assert!(bounds.left() >= header.left() && bounds.right() <= header.right(), "{control}: {bounds:?} {header:?}");
+        }
+    };
+    inside(visual, &["mongo-document-edit", "mongo-json-mode", "mongo-document-view"]);
+    assert!(visual.debug_bounds("mongo-json-mode-more").is_some());
+    open_document_editor(visual);
+    assert!(document_edit_open(&app, visual, tab_id));
+    inside(visual, &["mongo-document-cancel", "mongo-document-save", "mongo-document-view"]);
+}
+
 /// Stages one single-field update on `row` of the fixture tab, like a grid cell edit does.
 fn stage_field_update(
     app: &gpui::Entity<AppRoot>,

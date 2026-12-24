@@ -792,7 +792,7 @@ fn preview_toggle_turns_requests_off_and_on(cx: &mut TestAppContext) {
     visual.simulate_click(gpui::point(toggle.right() - gpui::px(10.0), toggle.center().y), Default::default());
     settle(visual);
     assert!(!agg_draft(&app, visual).preview);
-    assert!(visual.debug_bounds("agg-preview-off").is_some());
+    assert!(visual.debug_bounds("agg-preview-pane").is_none(), "no empty pane for a preview that is off");
     agg_type_pipeline(visual, "[{ $match: { active: true } }]");
     agg_flush(visual);
     assert_eq!(agg_calls(&app, visual).len(), 1, "no preview request while Preview is off");
@@ -2421,4 +2421,381 @@ fn a_scroll_gesture_over_a_stage_output_scrolls_the_output_and_not_the_list(cx: 
     visual.run_until_parked();
     assert!(agg_stage_output_scrolled(&app, visual, ids[0]) > 60.0, "the wheel scrolled the output on");
     assert_eq!(agg_list_top(visual, ids[0]), top_before, "the list stayed");
+}
+
+// ---- the Text editor's one output pane ----------------------------------------------------------
+
+/// The requests the preview sent (every aggregate call that is not a Run's).
+fn agg_previews(app: &gpui::Entity<AppRoot>, visual: &gpui::VisualTestContext) -> usize {
+    let calls = agg_calls(app, visual);
+    calls.len() - full_calls(&calls).len()
+}
+
+/// A Text tab at a size that fits both layouts, its first preview shown.
+fn agg_text_tab(cx: &mut TestAppContext) -> (gpui::Entity<AppRoot>, &mut gpui::VisualTestContext, u64) {
+    let (app, visual) = agg_open_tab(cx);
+    visual.update(|_, cx| actions::bind_keys(cx));
+    visual.simulate_resize(gpui::size(gpui::px(1400.0), gpui::px(900.0)));
+    settle(visual);
+    agg_flush(visual);
+    let tab = active_tab(&app, visual);
+    (app, visual, tab)
+}
+
+/// Which side the output pane shows: exactly one of the preview and the results.
+#[track_caller]
+fn assert_output_side(visual: &mut gpui::VisualTestContext, preview: bool) {
+    assert!(visual.debug_bounds("agg-output-switch").is_some(), "the switch");
+    assert_eq!(visual.debug_bounds("agg-preview-pane").is_some(), preview, "preview pane");
+    assert_eq!(visual.debug_bounds("agg-results").is_some(), !preview, "results pane");
+}
+
+#[gpui::test]
+fn the_output_pane_opens_on_the_preview_run_switches_and_edits_never_do(cx: &mut TestAppContext) {
+    use crate::app::results::placement::ResultsPlace;
+    let (app, visual, tab) = agg_text_tab(cx);
+    // Before the first run: the preview, in the place the results go (below by default).
+    assert_output_side(visual, true);
+    let editor = visual.debug_bounds("agg-tab").expect("editor");
+    let pane = visual.debug_bounds("agg-preview-pane").expect("preview");
+    assert!(pane.top() >= editor.bottom() - gpui::px(1.0), "below the editor: {editor:?} {pane:?}");
+    assert!(pane.size.width >= editor.size.width - gpui::px(1.0), "across the panel: {pane:?}");
+    // The Results side before a run says what to do, with the control that places the pane.
+    agg_click(visual, "agg-output-results");
+    assert_output_side(visual, false);
+    assert!(visual.debug_bounds("agg-results-before-run").is_some());
+    assert!(visual.debug_bounds("agg-editability").is_none(), "nothing to say about a result yet");
+    assert!(visual.debug_bounds("results-place").is_some());
+    agg_click(visual, "agg-output-preview");
+    assert_output_side(visual, true);
+    // Run switches to the results, and the user switches back.
+    agg_click(visual, "agg-run");
+    assert_output_side(visual, false);
+    assert!(visual.debug_bounds("agg-results-before-run").is_none());
+    assert!(visual.debug_bounds("grid-body-cell-0-0").is_some(), "the rows of the run");
+    agg_click(visual, "agg-output-preview");
+    assert_output_side(visual, true);
+    assert!(visual.debug_bounds("agg-preview-tree").is_some() && visual.debug_bounds("agg-preview-view").is_some());
+    // An edit leaves the side the user is on, either one.
+    agg_type_pipeline(visual, "[{ $match: { active: true } }]");
+    agg_flush(visual);
+    assert_output_side(visual, true);
+    agg_click(visual, "agg-output-results");
+    agg_type_pipeline(visual, "[{ $match: { active: false } }]");
+    agg_flush(visual);
+    assert_output_side(visual, false);
+    // Right of the editor: still one pane.
+    pick_results_place(visual, "right");
+    app.read_with(visual, |this, _| assert_eq!(this.results_place(tab), ResultsPlace::Right));
+    assert_output_side(visual, false);
+    agg_click(visual, "agg-output-preview");
+    let editor = visual.debug_bounds("agg-tab").expect("editor");
+    let text = visual.debug_bounds("agg-text-pane").expect("pipeline");
+    let pane = visual.debug_bounds("agg-preview-pane").expect("preview");
+    assert!(pane.left() >= editor.right() - gpui::px(1.0), "right of the editor: {editor:?} {pane:?}");
+    assert_eq!(text.size.width, editor.size.width, "no third column in the editor");
+}
+
+#[gpui::test]
+fn the_preview_sends_nothing_while_it_is_hidden_and_is_current_when_shown(cx: &mut TestAppContext) {
+    let (app, visual, _) = agg_text_tab(cx);
+    assert_eq!(agg_previews(&app, visual), 1);
+    agg_click(visual, "agg-run");
+    agg_click(visual, "agg-output-preview");
+    agg_flush(visual);
+    assert_eq!(agg_previews(&app, visual), 1, "nothing changed: nothing asked again");
+    // Hidden behind the results: edits send nothing.
+    agg_click(visual, "agg-output-results");
+    agg_type_pipeline(visual, "[{ $match: { active: true } }, { $limit: 3 }]");
+    agg_flush(visual);
+    assert_eq!(agg_previews(&app, visual), 1, "no preview request while hidden");
+    agg_click(visual, "agg-output-preview");
+    agg_flush(visual);
+    assert_eq!(agg_previews(&app, visual), 2, "asked for when shown");
+    let sample = |app: &gpui::Entity<AppRoot>, visual: &gpui::VisualTestContext| {
+        app.read_with(visual, |this, _| {
+            let tab = this.workspace.active_tab().unwrap().id;
+            this.aggregate_ui.tab(tab).unwrap().slot(super::aggregate::SlotKey::Main).unwrap().docs.len()
+        })
+    };
+    assert_eq!(sample(&app, visual), 3, "the current pipeline's sample");
+    // Hidden with Toggle Results: the same.
+    visual.simulate_keystrokes("secondary-6");
+    settle(visual);
+    assert!(visual.debug_bounds("agg-preview-pane").is_none(), "hidden");
+    agg_type_pipeline(visual, "[{ $match: { active: true } }, { $limit: 2 }]");
+    agg_flush(visual);
+    assert_eq!(agg_previews(&app, visual), 2);
+    visual.simulate_keystrokes("secondary-6");
+    agg_flush(visual);
+    assert_output_side(visual, true);
+    assert_eq!(agg_previews(&app, visual), 3);
+    assert_eq!(sample(&app, visual), 2);
+}
+
+#[gpui::test]
+fn hiding_the_preview_cancels_its_request_and_showing_it_asks_again(cx: &mut TestAppContext) {
+    let (app, visual) = agg_open_tab(cx);
+    app.update(visual, |this, _| {
+        this.scenario_ui.service.as_mut().unwrap().fixture_mut().set_aggregate_latency(Duration::from_secs(2));
+    });
+    agg_flush(visual);
+    let tab = active_tab(&app, visual);
+    app.read_with(visual, |this, _| assert_eq!(this.aggregate_ui.running_count(tab), 1, "request in flight"));
+    agg_click(visual, "agg-output-results");
+    let cancels = app.read_with(visual, |this, _| this.scenario_ui.service.as_ref().unwrap().fixture().aggregate_cancels());
+    assert_eq!(cancels, 1, "nobody will see its answer");
+    visual.cx.executor().advance_clock(Duration::from_secs(3));
+    settle(visual);
+    assert_eq!(agg_previews(&app, visual), 1);
+    agg_click(visual, "agg-output-preview");
+    agg_flush(visual);
+    visual.cx.executor().advance_clock(Duration::from_secs(3));
+    settle(visual);
+    assert_eq!(agg_previews(&app, visual), 2);
+    assert!(visual.debug_bounds("agg-preview-tree").is_some(), "the answer shows");
+}
+
+#[gpui::test]
+fn with_the_preview_off_the_pane_is_the_results_alone(cx: &mut TestAppContext) {
+    let (app, visual, tab) = agg_text_tab(cx);
+    app.update(visual, |this, cx| this.set_aggregate_preview_enabled(tab, false, cx));
+    settle(visual);
+    let nothing = |visual: &mut gpui::VisualTestContext| {
+        ["agg-output-switch", "agg-preview-pane"].into_iter().all(|selector| visual.debug_bounds(selector).is_none())
+    };
+    // Before the first run the editor has the panel.
+    assert!(nothing(visual) && visual.debug_bounds("agg-results").is_none());
+    let editor = visual.debug_bounds("agg-tab").expect("editor");
+    assert_eq!(visual.debug_bounds("agg-text-pane").expect("pipeline").size.width, editor.size.width);
+    assert!(editor.size.height > gpui::px(700.0), "{editor:?}");
+    agg_click(visual, "agg-run");
+    assert!(nothing(visual) && visual.debug_bounds("agg-results").is_some());
+    assert!(visual.debug_bounds("results-header").is_some());
+}
+
+#[gpui::test]
+fn results_in_a_tab_leave_the_preview_beside_the_editor(cx: &mut TestAppContext) {
+    let (app, visual, query) = agg_text_tab(cx);
+    agg_click(visual, "agg-run");
+    let before = agg_previews(&app, visual);
+    agg_type_pipeline(visual, "[{ $match: { active: true } }, { $limit: 3 }]");
+    agg_flush(visual);
+    assert_eq!(agg_previews(&app, visual), before, "hidden behind the results");
+    pick_results_place(visual, "tab");
+    let host = active_tab(&app, visual);
+    assert_ne!(host, query);
+    assert!(visual.debug_bounds("agg-results").is_some(), "the Results tab");
+    assert!(visual.debug_bounds("agg-output-switch").is_none(), "without a switch");
+    activate_tab_by_click(visual, query);
+    agg_flush(visual);
+    let text = visual.debug_bounds("agg-text-pane").expect("pipeline");
+    let pane = visual.debug_bounds("agg-preview-pane").expect("the preview stays beside the editor");
+    assert!(pane.left() >= text.right() - gpui::px(1.0), "{text:?} {pane:?}");
+    assert!(visual.debug_bounds("agg-output-switch").is_none());
+    assert!(visual.debug_bounds("agg-preview-title").is_some());
+    assert_eq!(agg_previews(&app, visual), before + 1, "current once it is on screen again");
+}
+
+#[gpui::test]
+fn stages_mode_has_no_output_switch(cx: &mut TestAppContext) {
+    let (_app, visual, _) = agg_text_tab(cx);
+    agg_click(visual, "agg-mode-stages");
+    agg_flush(visual);
+    assert!(visual.debug_bounds("agg-output-switch").is_none() && visual.debug_bounds("agg-results").is_none());
+    agg_click(visual, "agg-run");
+    assert!(visual.debug_bounds("agg-results").is_some() && visual.debug_bounds("results-header").is_some());
+    assert!(visual.debug_bounds("agg-output-switch").is_none());
+}
+
+// ---- the result's document views --------------------------------------------------------------
+
+#[gpui::test]
+fn the_json_view_of_a_run_shows_the_selected_document(cx: &mut TestAppContext) {
+    let (_app, visual, _) = agg_ran_tab(cx);
+    agg_click(visual, "agg-result-view-json");
+    assert!(visual.debug_bounds("mongo-document-row-0").is_some(), "the document list");
+    assert!(visual.debug_bounds("mongo-json-editor").is_some(), "the inspector shows the selected document");
+}
+
+/// The narrowest pane the split allows leaves the inspector about 280px: its list and document fit in it, the
+/// header's controls in the header, and the pane's own header holds its switches.
+#[gpui::test]
+fn a_narrow_results_pane_keeps_every_control_inside_it(cx: &mut TestAppContext) {
+    let (app, visual, tab) = agg_ran_tab(cx);
+    agg_click(visual, "agg-result-view-json");
+    pick_results_place(visual, "right");
+    visual.simulate_resize(gpui::size(gpui::px(800.0), gpui::px(800.0)));
+    settle(visual);
+    let pane = visual.debug_bounds("agg-results").expect("results");
+    assert!(pane.size.width <= gpui::px(320.0), "the narrowest pane: {pane:?}");
+    let panel = visual.debug_bounds("mongo-document-panel").expect("document");
+    assert!(panel.right() <= pane.right(), "the inspector fits the pane: {panel:?} {pane:?}");
+    let header = visual.debug_bounds("mongo-document-header").expect("header");
+    for control in ["mongo-json-mode", "mongo-document-view"] {
+        let bounds = visual.debug_bounds(control).unwrap_or_else(|| panic!("{control}"));
+        assert!(bounds.left() >= header.left() && bounds.right() <= header.right(), "{control}: {bounds:?} {header:?}");
+        assert!(bounds.top() >= header.top() && bounds.bottom() <= header.bottom(), "{control}: {bounds:?} {header:?}");
+    }
+    let switch = visual.debug_bounds("agg-output-switch").expect("switch");
+    let views = visual.debug_bounds("agg-result-view").expect("views");
+    let place = visual.debug_bounds("results-place").expect("place");
+    assert!(switch.left() >= pane.left() && switch.right() <= views.left(), "{switch:?} {views:?}");
+    assert!(place.right() <= pane.right(), "{place:?} {pane:?}");
+    // Shell / Canonical is in the "..." menu now.
+    agg_click(visual, "mongo-json-mode-more");
+    agg_click(visual, "mongo-json-mode-canonical");
+    app.read_with(visual, |this, _| {
+        assert_eq!(this.view(tab).mongo.document_json_mode, crate::cell_value::EjsonMode::Canonical);
+    });
+}
+
+// ---- alerts and widths the next frame takes ------------------------------------------------------
+
+#[gpui::test]
+fn a_run_that_hides_the_preview_clears_the_alert_its_failure_left(cx: &mut TestAppContext) {
+    let (app, visual) = agg_open_tab(cx);
+    app.update(visual, |this, _| {
+        this.scenario_ui.service.as_mut().unwrap().fixture_mut().fail_next_aggregate("preview", "Driver session is not connected");
+    });
+    agg_flush(visual);
+    assert_eq!(agg_attention(&app, visual).as_deref(), Some("Driver session is not connected"), "the failed preview alerts");
+    agg_click(visual, "agg-run");
+    agg_flush(visual);
+    assert_eq!(agg_attention(&app, visual), None, "the run works, and no preview will come to clear it");
+    assert_eq!(app.read_with(visual, |this, _| this.error_log.log.len()), 1, "the history keeps it");
+}
+
+/// Draws once with a width the last frame did not have, then delivers the frames that draw asked for. Nothing
+/// else redraws (`settle` would, which hides a probe whose request is lost): the frames asked for by earlier
+/// draws are delivered first, since a test delivers none by itself. `stale` sets the width.
+fn agg_draw_then_next_frame(visual: &mut gpui::VisualTestContext, stale: impl FnOnce(&mut gpui::VisualTestContext)) {
+    let frame = |visual: &mut gpui::VisualTestContext| {
+        let asked = visual.update(|window, cx| window.simulate_next_frame(cx));
+        visual.run_until_parked();
+        asked
+    };
+    assert!((0..20).any(|_| frame(visual) == 0), "the window comes to rest");
+    stale(visual);
+    visual.update(|window, _| window.refresh());
+    visual.run_until_parked();
+    frame(visual);
+}
+
+#[gpui::test]
+fn the_aggregate_header_fits_its_measured_width_by_the_next_frame(cx: &mut TestAppContext) {
+    let (app, visual, tab) = agg_text_tab(cx);
+    visual.simulate_resize(gpui::size(gpui::px(800.0), gpui::px(800.0)));
+    settle(visual);
+    settle(visual);
+    assert!(visual.debug_bounds("agg-create-new").is_none(), "a narrow header");
+    agg_draw_then_next_frame(visual, |visual| app.update(visual, |this, _| this.aggregate_ui.tab(tab).unwrap().header_width.set(3000.0)));
+    assert!(visual.debug_bounds("agg-create-new").is_none(), "drawn for the width it has");
+}
+
+#[gpui::test]
+fn the_stage_cards_take_their_measured_width_by_the_next_frame(cx: &mut TestAppContext) {
+    let (app, visual, tab) = agg_text_tab(cx);
+    visual.simulate_resize(gpui::size(gpui::px(1700.0), gpui::px(900.0)));
+    agg_type_pipeline(visual, "[{ $match: {} }]");
+    agg_click(visual, "agg-mode-stages");
+    agg_flush(visual);
+    settle(visual);
+    let first = agg_stage_ids(&app, visual)[0];
+    assert!(agg_output_beside(visual, first), "a wide card");
+    agg_draw_then_next_frame(visual, |visual| app.update(visual, |this, _| this.aggregate_ui.tab(tab).unwrap().stages_width.set(10.0)));
+    assert!(agg_output_beside(visual, first), "drawn for the width it has");
+}
+
+#[gpui::test]
+fn the_document_header_fits_its_measured_width_by_the_next_frame(cx: &mut TestAppContext) {
+    let (app, visual, tab) = document_edit_app(cx);
+    assert!(visual.debug_bounds("mongo-json-mode-more").is_none(), "a wide header");
+    agg_draw_then_next_frame(visual, |visual| app.update(visual, |this, _| this.view(tab).mongo.document_header_width.set(100.0)));
+    assert!(visual.debug_bounds("mongo-json-mode-more").is_none(), "drawn for the width it has");
+}
+
+// ---- the two headers, the document list's width, what stays on screen ----------------------------
+
+#[gpui::test]
+fn the_two_sides_of_the_output_pane_line_up(cx: &mut TestAppContext) {
+    let (_app, visual, _) = agg_text_tab(cx);
+    agg_click(visual, "agg-run");
+    for width in [1400.0, 800.0] {
+        pick_results_place(visual, "right");
+        visual.simulate_resize(gpui::size(gpui::px(width), gpui::px(900.0)));
+        settle(visual);
+        agg_click(visual, "agg-output-results");
+        let results = visual.debug_bounds("results-header").expect("the Results header");
+        let views = visual.debug_bounds("agg-result-view").expect("List | JSON | Table");
+        let place = visual.debug_bounds("results-place").expect("the place menu");
+        let switch = visual.debug_bounds("agg-output-switch").expect("switch");
+        let note = visual.debug_bounds("agg-editability").expect("the note");
+        agg_click(visual, "agg-output-preview");
+        agg_flush(visual);
+        let preview = visual.debug_bounds("agg-preview-header").expect("the Preview header");
+        assert_eq!(preview, results, "{width}: one header, one height");
+        // (Its box stretches to the views beside it: it starts in the same spot.)
+        assert_eq!(visual.debug_bounds("agg-output-switch").map(|bounds| bounds.origin), Some(switch.origin), "{width}");
+        assert_eq!(visual.debug_bounds("results-place"), Some(place), "{width}: the menu stays");
+        let toggle = visual.debug_bounds("agg-preview-view").expect("Tree | JSON");
+        assert_eq!((toggle.right(), toggle.top()), (views.right(), views.top()), "{width}: where List | JSON | Table is");
+        assert!(switch.right() <= toggle.left(), "{width}: {switch:?} {toggle:?}");
+        let second = visual.debug_bounds("agg-preview-note").expect("the second line");
+        assert_eq!(second.top(), note.top(), "{width}: the subtitle where the read-only note is");
+        let subtitle = visual.debug_bounds("agg-preview-subtitle").expect("subtitle");
+        assert!(second.contains(&subtitle.origin), "{width}");
+    }
+}
+
+#[gpui::test]
+fn refresh_shows_the_results_as_run_does(cx: &mut TestAppContext) {
+    let (app, visual, tab) = agg_text_tab(cx);
+    agg_click(visual, "agg-run");
+    agg_click(visual, "agg-output-preview");
+    visual.update(|window, cx| app.update(cx, |this, cx| this.refresh_tab_results(tab, window, cx)));
+    settle(visual);
+    assert_output_side(visual, false);
+}
+
+#[gpui::test]
+fn the_document_list_starts_at_an_objectid_and_keeps_the_width_the_user_sets(cx: &mut TestAppContext) {
+    let (_app, visual, _) = agg_ran_tab(cx);
+    pick_results_place(visual, "right");
+    agg_click(visual, "agg-result-view-json");
+    let list = |visual: &mut gpui::VisualTestContext| visual.debug_bounds("mongo-document-list-pane").expect("the list");
+    let pane = visual.debug_bounds("agg-results").expect("results");
+    let first = list(visual).size.width;
+    assert!(pane.size.width > gpui::px(550.0), "{pane:?}");
+    assert_eq!(first, gpui::px(220.0), "what an ObjectId takes");
+    // The user widens it by the divider.
+    let from = gpui::point(list(visual).right(), list(visual).center().y);
+    let to = from + gpui::point(gpui::px(60.0), gpui::px(0.0));
+    visual.simulate_mouse_down(from, gpui::MouseButton::Left, Default::default());
+    visual.simulate_mouse_move(from + gpui::point(gpui::px(20.0), gpui::px(0.0)), Some(gpui::MouseButton::Left), Default::default());
+    visual.simulate_mouse_move(to, Some(gpui::MouseButton::Left), Default::default());
+    visual.simulate_mouse_up(to, gpui::MouseButton::Left, Default::default());
+    settle(visual);
+    let set = list(visual).size.width;
+    assert!(set > first + gpui::px(40.0), "dragged: {first:?} -> {set:?}");
+    // Kept over another view and back, and when the pane grows.
+    agg_click(visual, "agg-result-view-table");
+    assert!(visual.debug_bounds("mongo-document-list-pane").is_none());
+    agg_click(visual, "agg-result-view-json");
+    assert_eq!(list(visual).size.width, set, "after the Table view");
+    visual.simulate_resize(gpui::size(gpui::px(1800.0), gpui::px(900.0)));
+    settle(visual);
+    assert_eq!(list(visual).size.width, set, "in a wider pane");
+}
+
+#[gpui::test]
+fn the_document_list_of_a_narrow_pane_starts_at_two_fifths_of_it(cx: &mut TestAppContext) {
+    let (_app, visual, _) = agg_ran_tab(cx);
+    pick_results_place(visual, "right");
+    visual.simulate_resize(gpui::size(gpui::px(800.0), gpui::px(800.0)));
+    settle(visual);
+    agg_click(visual, "agg-result-view-json");
+    let pane = visual.debug_bounds("agg-results").expect("results").size.width;
+    let list = visual.debug_bounds("mongo-document-list-pane").expect("the list").size.width;
+    assert!(list <= pane * 0.4, "{list:?} of {pane:?}");
 }

@@ -570,6 +570,11 @@ pub(in crate::app) struct MongoTabUi {
     pub(in crate::app) filter_focus: Option<gpui::FocusHandle>,
     /// Shell-syntax / canonical Extended JSON in the document view's JSON mode.
     pub(in crate::app) document_json_mode: crate::cell_value::EjsonMode,
+    /// The split between the Document view's list and its document: kept with the tab, so a width the user set
+    /// is there again after another view was shown.
+    pub(in crate::app) document_split: std::cell::OnceCell<gpui::Entity<gpui_component::resizable::ResizableState>>,
+    /// The painted width of the Document view's header, from which it decides what its controls look like.
+    pub(in crate::app) document_header_width: std::rc::Rc<std::cell::Cell<f32>>,
     /// The open document editor of the Document view (see `document_edit`).
     pub(in crate::app) document_edit: Option<document_edit::MongoDocumentEdit>,
 }

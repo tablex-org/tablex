@@ -515,7 +515,7 @@ impl AppRoot {
             .iter()
             .find(|tab| tab.id == tab_id)
             .ok_or_else(|| "Mongo result tab is unavailable".to_string())?;
-        if self.scenario_ui.service.is_some() && tab.query_mode.is_mongo_find() {
+        if self.scenario_ui.service.is_some() && tab.query_mode.is_mongo() {
             return self
                 .scenario_ui
                 .service

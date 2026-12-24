@@ -112,10 +112,6 @@ aggregate:
     en: "Format"
     vi: "Định dạng"
     zh-CN: 格式化
-  preview_off:
-    en: "Preview is off"
-    vi: "Xem trước đang tắt"
-    zh-CN: 预览已关闭
   sample_of:
     en: "Sample of %{count} document%{s}%{elapsed}"
     vi: "Mẫu %{count} tài liệu%{s}%{elapsed}"
@@ -132,10 +128,6 @@ aggregate:
     en: "JSON"
     vi: "JSON"
     zh-CN: JSON
-  preview_turn_on:
-    en: "Turn Preview on to see the output of this pipeline."
-    vi: "Bật Xem trước để xem kết quả của pipeline này."
-    zh-CN: 开启“预览”即可查看此管道的输出。
   preview_loading:
     en: "Loading preview…"
     vi: "Đang tải bản xem trước…"
@@ -148,6 +140,10 @@ aggregate:
     en: "No documents match this pipeline."
     vi: "Không có tài liệu nào khớp pipeline này."
     zh-CN: 没有文档匹配此管道。
+  results_before_run:
+    en: "Run the pipeline to see its results."
+    vi: "Chạy pipeline để xem kết quả."
+    zh-CN: 运行管道后在此显示结果。
   preview_title:
     en: "Pipeline Output Preview"
     vi: "Xem trước kết quả pipeline"

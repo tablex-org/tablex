@@ -1,6 +1,42 @@
 use super::super::super::*;
 use super::controls::MongoTreeCopy;
 
+/// What the document list starts at: an ObjectId and its padding.
+const DOCUMENT_LIST_WIDTH: gpui::Pixels = px(220.0);
+/// The narrowest the document beside the list gets.
+const DOCUMENT_MIN_WIDTH: gpui::Pixels = px(180.0);
+
+/// Shell / Canonical as a "..." menu, for a header too narrow for the segmented control.
+fn ejson_mode_menu(tab_id: u64, mode: crate::cell_value::EjsonMode, root: gpui::WeakEntity<AppRoot>) -> impl IntoElement {
+    use crate::cell_value::EjsonMode;
+    Button::new(("mongo-json-mode-more", tab_id))
+        .icon(Icon::new(IconName::Ellipsis).size(px(12.0)))
+        .compact()
+        .ghost()
+        .with_size(Size::XSmall)
+        .debug_selector(|| "mongo-json-mode-more".into())
+        .dropdown_menu(move |menu, _, _| {
+            [
+                (EjsonMode::Shell, "mongo-json-mode-shell", tstatic!("mongo_view.shell")),
+                (EjsonMode::Canonical, "mongo-json-mode-canonical", tstatic!("mongo_view.canonical")),
+            ]
+            .into_iter()
+            .fold(menu, |menu, (option, selector, label)| {
+                let root = root.clone();
+                menu.item(
+                    PopupMenuItem::element(move |_, _| div().debug_selector(move || selector.into()).child(label))
+                        .checked(mode == option)
+                        .on_click(move |_, _, app| {
+                            let _ = root.update(app, |this, cx| {
+                                this.view_mut(tab_id).mongo.document_json_mode = option;
+                                cx.notify();
+                            });
+                        }),
+                )
+            })
+        })
+}
+
 impl AppRoot {
     fn render_mongo_json_panel(
         &self,
@@ -407,10 +443,9 @@ impl AppRoot {
                     cx.stop_propagation();
                 }
             }))
-            .w(px(300.0))
-            .min_w(px(240.0))
-            .max_w(px(420.0))
-            .h_full()
+            .size_full()
+            .min_w(px(0.0))
+            .overflow_hidden()
             .flex()
             .flex_col()
             .bg(theme::chrome())
@@ -465,6 +500,24 @@ impl AppRoot {
         } else {
             self.render_mongo_tree_panel(tab_id, snapshot.as_deref(), &expanded_paths, cx)
         };
+        // The header's own width decides what its controls look like: in a narrow pane Edit, Cancel and Save
+        // keep their icons only, and Shell / Canonical moves into a "..." menu.
+        let header_width = view.mongo.document_header_width.clone();
+        let wide_width = if can_edit || editing { 300.0 } else { 232.0 };
+        let narrow = move |width: f32| width > 0.0 && width < wide_width;
+        let compact = narrow(header_width.get());
+        let header_probe = gpui::canvas(
+            move |bounds, window, _| {
+                let width = f32::from(bounds.size.width);
+                if narrow(header_width.replace(width)) != narrow(width) {
+                    // A refresh asked for while drawing does nothing: the next frame takes it.
+                    window.on_next_frame(|window, _| window.refresh());
+                }
+            },
+            |_, _, _, _| {},
+        )
+        .absolute()
+        .size_full();
         let right = div()
             .debug_selector(|| "mongo-document-panel".into())
             // A landing place for focus when the editor closes.
@@ -501,6 +554,8 @@ impl AppRoot {
                 // narrow pane cannot push them out of sight.
                 div()
                     .debug_selector(|| "mongo-document-header".into())
+                    .relative()
+                    .child(header_probe)
                     .h(px(theme::HEADER_HEIGHT + 8.0))
                     .px(px(12.0))
                     .flex()
@@ -558,7 +613,8 @@ impl AppRoot {
                                 .gap(px(6.0))
                                 .child(
                                     Button::new(("mongo-document-cancel", tab_id))
-                                        .label(t!("mongo_view.cancel"))
+                                        .when(compact, |button| button.icon(Icon::new(IconName::Close).size(px(12.0))).tooltip(t!("mongo_view.cancel")))
+                                        .when(!compact, |button| button.label(t!("mongo_view.cancel")))
                                         .compact()
                                         .ghost()
                                         .with_size(Size::XSmall)
@@ -569,7 +625,8 @@ impl AppRoot {
                                 )
                                 .child(
                                     Button::new(("mongo-document-save", tab_id))
-                                        .label(t!("mongo_view.save"))
+                                        .when(compact, |button| button.icon(Icon::empty().path("icons/check.svg").size(px(12.0))).tooltip(t!("mongo_view.save")))
+                                        .when(!compact, |button| button.label(t!("mongo_view.save")))
                                         .compact()
                                         .primary()
                                         .with_size(Size::XSmall)
@@ -584,7 +641,7 @@ impl AppRoot {
                         this.child(
                             Button::new(("mongo-document-edit", tab_id))
                                 .icon(Icon::empty().path("icons/pencil.svg").size(px(12.0)))
-                                .label(t!("mongo_view.edit"))
+                                .when(!compact, |button| button.label(t!("mongo_view.edit")))
                                 .compact()
                                 .ghost()
                                 .with_size(Size::XSmall)
@@ -597,7 +654,8 @@ impl AppRoot {
                         )
                     })
                     .when(
-                        document_view == crate::mongo_result::MongoDocumentView::Json,
+                        // Narrow and editing: the mode is fixed then, so its name makes room.
+                        document_view == crate::mongo_result::MongoDocumentView::Json && !(compact && editing),
                         |this| {
                             this.child(
                                 div().flex_shrink_0().debug_selector(|| "mongo-json-mode".into()).child(
@@ -611,6 +669,8 @@ impl AppRoot {
                                                 crate::cell_value::EjsonMode::Canonical => t!("mongo_view.canonical"),
                                             })
                                             .into_any_element()
+                                    } else if compact {
+                                        ejson_mode_menu(tab_id, document_json_mode, cx.entity().downgrade()).into_any_element()
                                     } else {
                                         super::super::json_view::ejson_mode_toggle(
                                             ("mongo-json-mode-toggle", tab_id),
@@ -650,16 +710,30 @@ impl AppRoot {
                     ),
             )
             .child(body);
+        // The list's first width is what an ObjectId takes, and no more than two fifths of the pane; after that it
+        // is the user's. It keeps that width when the pane changes, as long as the document keeps its minimum.
+        let split = view
+            .mongo
+            .document_split
+            .get_or_init(|| cx.new(|_| gpui_component::resizable::ResizableState::default()))
+            .clone();
+        let pane = view.results_bounds.get().map(|bounds| bounds.size.width);
+        let first = pane.map_or(DOCUMENT_LIST_WIDTH, |pane| DOCUMENT_LIST_WIDTH.min(pane * 0.4));
+        let width = split.read(cx).sizes().first().copied().unwrap_or(first);
+        let keeps = pane.is_some_and(|pane| width + DOCUMENT_MIN_WIDTH + px(super::super::detail_view::RAIL_WIDTH) <= pane);
         gpui_component::resizable::h_resizable(("mongo-inspector", tab_id))
+            .with_state(&split)
             .child(
                 gpui_component::resizable::resizable_panel()
-                    .size(px(300.0))
-                    .size_range(px(160.0)..px(420.0))
+                    .size(first)
+                    // With the document's own minimum: both fit a results pane at its narrowest.
+                    .size_range(px(96.0)..px(420.0))
+                    .when(keeps, |panel| panel.fixed())
                     .child(left),
             )
             .child(
                 gpui_component::resizable::resizable_panel()
-                    .size_range(px(240.0)..gpui::Pixels::MAX)
+                    .size_range(DOCUMENT_MIN_WIDTH..gpui::Pixels::MAX)
                     .child(right),
             )
             .into_any_element()

@@ -332,11 +332,12 @@ impl AppRoot {
         let data_compare = (tab.kind == TabKind::DataCompare).then(|| self.data_compares.get(&tab_id).cloned()).flatten();
         let connection_tab = (tab.kind == TabKind::Connection).then(|| tab.clone());
         let layout = self.results_layout(tab_id);
-        // An aggregate tab has no output before its first run; any tab can hide its results.
+        // An aggregate tab has no output before its first run, unless its Text preview shares the pane; any tab
+        // can hide its results.
         let hidden = self.results_hidden(tab_id);
         let editor_only = layout == results::surface::ResultsLayout::EditorOnly
             || hidden
-            || (is_aggregate && !self.aggregate_ran(tab_id));
+            || (is_aggregate && !self.aggregate_ran(tab_id) && !self.aggregate_shares_output(tab_id));
 
         // Where the results go (see `results::placement`): beside the editor, or moved to a
         // Results tab / window, in which case this tab shows a note in their place.

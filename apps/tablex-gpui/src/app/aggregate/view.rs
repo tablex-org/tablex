@@ -237,6 +237,7 @@ impl AppRoot {
         let _timed = passes::time_alloc(&passes::EDITOR_NS, &passes::EDITOR_BYTES);
         self.ensure_aggregate_derived(tab_id);
         self.start_aggregate_tab(tab_id, cx);
+        self.sync_aggregate_preview(tab_id, cx);
         let header = self.render_aggregate_header(tab_id, window, cx);
         let draft_mode = self.aggregate_draft(tab_id).map(|draft| draft.mode);
         let body = match draft_mode {
@@ -554,7 +555,8 @@ impl AppRoot {
                 let width = f32::from(bounds.size.width);
                 let previous = header_width.replace(width);
                 if AggHeaderFit::for_width(previous) != AggHeaderFit::for_width(width) {
-                    window.refresh();
+                    // A refresh asked for while drawing does nothing: the next frame takes it.
+                    window.on_next_frame(|window, _| window.refresh());
                 }
             },
             |_, _, _, _| {},
@@ -932,7 +934,12 @@ impl AppRoot {
                         .child(error),
                 )
             });
-        let right = self.render_aggregate_main_preview(tab_id, preview_on, window, cx);
+        // The preview stands beside the editor only while the results are elsewhere: beside the editor, the two
+        // share the output pane (`render_aggregate_output`).
+        if !preview_on || self.results_place(tab_id).is_beside() {
+            return left.into_any_element();
+        }
+        let right = self.render_aggregate_main_preview(tab_id, false, window, cx);
         gpui_component::resizable::h_resizable(("agg-text-split", tab_id))
             .child(
                 gpui_component::resizable::resizable_panel()
@@ -948,10 +955,76 @@ impl AppRoot {
             .into_any_element()
     }
 
+    /// The first row of the output: its title (in the shared pane, Preview | Results), then the views of what is
+    /// shown and where the pane goes. The two sides of the shared pane use it, so nothing moves between them.
+    fn render_aggregate_output_header(
+        &self,
+        tab_id: u64,
+        shared: bool,
+        views: impl IntoElement,
+        cx: &mut Context<Self>,
+    ) -> gpui::Div {
+        let title = if shared { String::new() } else { t!("grid.results").into_owned() };
+        ui::section_header(title)
+            .justify_between()
+            .pr(px(4.0))
+            .flex_shrink_0()
+            .when(shared, |header| {
+                header.child(div().flex_1().min_w_0().overflow_hidden().child(self.render_aggregate_output_switch(tab_id, cx)))
+            })
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.0))
+                    .child(views)
+                    .child(self.render_results_place_menu(tab_id, cx)),
+            )
+    }
+
+    /// Preview | Results, in place of the title of the shared output pane.
+    fn render_aggregate_output_switch(&self, tab_id: u64, cx: &mut Context<Self>) -> AnyElement {
+        let current = self.aggregate_ui.tab(tab_id).map(|ui| ui.output).unwrap_or_default();
+        let sides = [
+            (OutputPane::Preview, "preview", tstatic!("aggregate.preview")),
+            (OutputPane::Results, "results", tstatic!("grid.results")),
+        ];
+        let root = cx.entity().downgrade();
+        div()
+            .debug_selector(|| "agg-output-switch".into())
+            .flex()
+            .child(
+                ButtonGroup::new(("agg-output-group", tab_id))
+                    .outline()
+                    .compact()
+                    .with_size(Size::XSmall)
+                    .children(sides.iter().enumerate().map(|(index, (side, slug, label))| {
+                        Button::new(("agg-output-option", index))
+                            .debug_selector({
+                                let slug = *slug;
+                                move || format!("agg-output-{slug}")
+                            })
+                            .label(*label)
+                            .selected(current == *side)
+                    }))
+                    .on_click(move |selected, _, app| {
+                        if let Some((side, _, _)) = selected.first().and_then(|index| sides.get(*index)) {
+                            let side = *side;
+                            let _ = root.update(app, |this, cx| {
+                                this.aggregate_ui.tab_mut(tab_id).output = side;
+                                cx.notify();
+                            });
+                        }
+                    }),
+            )
+            .into_any_element()
+    }
+
+    /// The sample of the Text editor: beside the editor, or (`shared`) the Preview side of the output pane.
     fn render_aggregate_main_preview(
         &mut self,
         tab_id: u64,
-        preview_on: bool,
+        shared: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -968,20 +1041,16 @@ impl AppRoot {
                 slot.and_then(|slot| slot.elapsed_ms),
             )
         };
-        let subtitle = if !preview_on {
-            t!("aggregate.preview_off").into_owned()
-        } else {
-            match &status {
-                PreviewStatus::Ready => t!(
-                    "aggregate.sample_of",
-                    count = count,
-                    s = crate::i18n::inflect(count, "", "s"),
-                    elapsed = elapsed.map(|ms| format!(" · {ms} ms")).unwrap_or_default()
-                )
-                .into_owned(),
-                PreviewStatus::Loading => t!("aggregate.loading").into_owned(),
-                _ => String::new(),
-            }
+        let subtitle = match &status {
+            PreviewStatus::Ready => t!(
+                "aggregate.sample_of",
+                count = count,
+                s = crate::i18n::inflect(count, "", "s"),
+                elapsed = elapsed.map(|ms| format!(" · {ms} ms")).unwrap_or_default()
+            )
+            .into_owned(),
+            PreviewStatus::Loading => t!("aggregate.loading").into_owned(),
+            _ => String::new(),
         };
         let views: [(PreviewView, &str, &str); 2] = [
             (PreviewView::Tree, "tree", tstatic!("aggregate.tree")),
@@ -1012,55 +1081,66 @@ impl AppRoot {
                     }
                 }),
         );
-        let body: AnyElement = if !preview_on {
-            muted(t!("aggregate.preview_turn_on"))
+        let body: AnyElement = match status {
+            PreviewStatus::Idle | PreviewStatus::Loading if rows.is_none() => {
+                muted(t!("aggregate.preview_loading"))
+                    .p(px(14.0))
+                    .debug_selector(|| "agg-preview-loading".into())
+                    .into_any_element()
+            }
+            PreviewStatus::Invalid if rows.is_none() => muted(t!("aggregate.preview_invalid"))
                 .p(px(14.0))
-                .debug_selector(|| "agg-preview-off".into())
-                .into_any_element()
-        } else {
-            match status {
-                PreviewStatus::Idle | PreviewStatus::Loading if rows.is_none() => {
-                    muted(t!("aggregate.preview_loading"))
+                .debug_selector(|| "agg-preview-invalid".into())
+                .into_any_element(),
+            PreviewStatus::Failed(message) => div()
+                .debug_selector(|| "agg-preview-error".into())
+                .p(px(14.0))
+                .text_size(px(12.0))
+                .text_color(theme::danger())
+                .child(crate::sessions::redact_secrets(&message))
+                .into_any_element(),
+            _ => {
+                let docs = docs.unwrap_or_default();
+                if docs.is_empty() && status == PreviewStatus::Ready {
+                    muted(t!("aggregate.preview_empty"))
                         .p(px(14.0))
-                        .debug_selector(|| "agg-preview-loading".into())
+                        .debug_selector(|| "agg-preview-empty".into())
                         .into_any_element()
-                }
-                PreviewStatus::Invalid if rows.is_none() => muted(t!("aggregate.preview_invalid"))
-                    .p(px(14.0))
-                    .debug_selector(|| "agg-preview-invalid".into())
-                    .into_any_element(),
-                PreviewStatus::Failed(message) => div()
-                    .debug_selector(|| "agg-preview-error".into())
-                    .p(px(14.0))
-                    .text_size(px(12.0))
-                    .text_color(theme::danger())
-                    .child(crate::sessions::redact_secrets(&message))
-                    .into_any_element(),
-                _ => {
-                    let docs = docs.unwrap_or_default();
-                    if docs.is_empty() && status == PreviewStatus::Ready {
-                        muted(t!("aggregate.preview_empty"))
-                            .p(px(14.0))
-                            .debug_selector(|| "agg-preview-empty".into())
-                            .into_any_element()
-                    } else if view == PreviewView::Json {
-                        self.render_aggregate_json_preview(tab_id, revision, &docs, window, cx)
-                    } else {
-                        let rows = rows.unwrap_or_default();
-                        self.render_aggregate_tree(tab_id, SlotKey::Main, rows, "agg-preview-tree", false, cx)
-                    }
+                } else if view == PreviewView::Json {
+                    self.render_aggregate_json_preview(tab_id, revision, &docs, window, cx)
+                } else {
+                    let rows = rows.unwrap_or_default();
+                    self.render_aggregate_tree(tab_id, SlotKey::Main, rows, "agg-preview-tree", false, cx)
                 }
             }
         };
-        div()
+        let pane = div()
             .debug_selector(|| "agg-preview-pane".into())
             .flex()
             .flex_col()
             .size_full()
-            .min_h_0()
-            .border_l_1()
-            .border_color(theme::border())
+            .min_h_0();
+        let subtitle_line = div().debug_selector(|| "agg-preview-subtitle".into());
+        let pane = if shared {
+            // Row for row the Results side: its header, then the line its "Read-only output" note is on.
+            pane.child(
+                self.render_aggregate_output_header(tab_id, true, toggle, cx)
+                    .debug_selector(|| "agg-preview-header".into()),
+            )
             .child(
+                div()
+                    .debug_selector(|| "agg-preview-note".into())
+                    .flex()
+                    .flex_shrink_0()
+                    .px(px(12.0))
+                    .py(px(4.0))
+                    .border_b_1()
+                    .border_color(theme::border())
+                    // Kept a line high while there is nothing to say, so the sample does not move.
+                    .child(subtitle_line.child(muted(if subtitle.is_empty() { "\u{a0}".into() } else { subtitle }))),
+            )
+        } else {
+            pane.border_l_1().border_color(theme::border()).child(
                 div()
                     .px(px(12.0))
                     .py(px(6.0))
@@ -1072,8 +1152,10 @@ impl AppRoot {
                     .child(
                         div()
                             .flex_1()
+                            .min_w_0()
                             .flex()
                             .flex_col()
+                            .gap(px(2.0))
                             .child(
                                 div()
                                     .debug_selector(|| "agg-preview-title".into())
@@ -1081,14 +1163,12 @@ impl AppRoot {
                                     .text_color(theme::text())
                                     .child(t!("aggregate.preview_title")),
                             )
-                            .child(
-                                div()
-                                    .debug_selector(|| "agg-preview-subtitle".into())
-                                    .child(muted(subtitle)),
-                            ),
+                            .child(subtitle_line.child(muted(subtitle))),
                     )
                     .child(toggle),
             )
+        };
+        pane
             .child(div().flex_1().min_h_0().child(body))
             .into_any_element()
     }
@@ -1321,7 +1401,7 @@ impl AppRoot {
                 let now = f32::from(bounds.size.width);
                 let before = width.replace(now);
                 if (before >= SIDE_BY_SIDE_WIDTH) != (now >= SIDE_BY_SIDE_WIDTH) {
-                    window.refresh();
+                    window.on_next_frame(|window, _| window.refresh());
                 }
             },
             |_, _, _, _| {},
@@ -1993,7 +2073,8 @@ impl AppRoot {
     // ---- run output ---------------------------------------------------------------------
 
     /// The output of an Aggregate tab: a Results header (with the control that places it), the
-    /// editability note, the grid and its footer.
+    /// editability note, the grid and its footer. Beside the Text editor the same pane also holds the
+    /// preview, and Preview | Results in the header picks one (`aggregate_shares_output`).
     pub(in crate::app) fn render_aggregate_output(
         &mut self,
         tab_id: u64,
@@ -2002,6 +2083,10 @@ impl AppRoot {
     ) -> AnyElement {
         // The output may show in a Results tab or window while the pipeline's tab is not drawn.
         self.ensure_aggregate_derived(tab_id);
+        let shared = self.aggregate_shares_output(tab_id);
+        if shared && self.aggregate_ui.tab(tab_id).is_none_or(|ui| ui.output == OutputPane::Preview) {
+            return self.render_aggregate_main_preview(tab_id, true, window, cx);
+        }
         // The views of the result are the Mongo result's own: the document list with a tree (List), the
         // document as JSON, and the table.
         let current = self.workspace.runtime(tab_id).map_or(AggregateResultView::Table, |runtime| {
@@ -2038,18 +2123,26 @@ impl AppRoot {
                     }
                 }),
         );
-        let header = ui::section_header(t!("grid.results"))
-            .debug_selector(|| "results-header".into())
-            .justify_between()
-            .pr(px(4.0))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(8.0))
-                    .child(switch)
-                    .child(self.render_results_place_menu(tab_id, cx)),
-            );
+        let header = self
+            .render_aggregate_output_header(tab_id, shared, switch, cx)
+            .debug_selector(|| "results-header".into());
+        let pane = div()
+            .debug_selector(|| "agg-results".into())
+            .flex()
+            .flex_col()
+            .size_full()
+            .min_h_0()
+            .child(header);
+        // Picked before any run: there is no result to describe yet.
+        if shared && !self.aggregate_ran(tab_id) {
+            return pane
+                .child(
+                    muted(t!("aggregate.results_before_run"))
+                        .p(px(14.0))
+                        .debug_selector(|| "agg-results-before-run".into()),
+                )
+                .into_any_element();
+        }
         // The pipeline's edit-safety is cached per draft revision; only the
         // "result has _id" part depends on the grid and is a column scan.
         let grid = self.grid(tab_id);
@@ -2078,14 +2171,7 @@ impl AppRoot {
                 .border_color(theme::border())
                 .child(muted(text))
         });
-        div()
-            .debug_selector(|| "agg-results".into())
-            .flex()
-            .flex_col()
-            .size_full()
-            .min_h_0()
-            .child(header)
-            .children(badge)
+        pane.children(badge)
             .child(self.render_results(tab_id, window, cx))
             .child(self.render_result_footer(tab_id, window, cx))
             .into_any_element()

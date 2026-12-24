@@ -128,6 +128,7 @@ impl AppRoot {
         let Ok(page) = result else {
             return;
         };
+        self.aggregate_run_succeeded(tab_id);
         let columns = page.page.columns.clone();
         let row_count = page.page.row_count;
         let total_count = page.page.total_count;
@@ -206,6 +207,7 @@ impl AppRoot {
             release_driver_page_async(Arc::clone(&session), page_id);
         }
         if let Ok((page, payload, mut page_guard)) = result {
+            self.aggregate_run_succeeded(tab_id);
             let grid = match payload {
                 DriverMongoResult::PageLease(page_lease) => {
                     GridState::new(GridContentSource::Bson(BsonGridSource::new(

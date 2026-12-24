@@ -430,6 +430,8 @@ const SWEEP_SCRIPTS: &[(&str, &str, &str, SweepScript)] = &[
     ("v021-aggregate-stage-window", "mongo-grid", "sample", |c| sweep_v021_stage_output(c, 1500.0, "table", "window")),
     ("v021-aggregate-stage-window-json", "mongo-grid", "sample", |c| sweep_v021_stage_output(c, 1500.0, "json", "window")),
     ("v019-script-open-in-aggregate", "mongo-grid", "sample", sweep_v019_script_open_in_aggregate),
+    ("aggregate-text-preview", "mongo-grid", "sample", |c| sweep_aggregate_text(c, false)),
+    ("aggregate-text-results", "mongo-grid", "sample", |c| sweep_aggregate_text(c, true)),
     ("v018-editor-menu", "connection-tree", "sample", |c| sweep_v018_editor_menu(c, false)),
     ("v018-editor-menu-text", "connection-tree", "sample", |c| sweep_v018_editor_menu(c, true)),
     ("v018-snippets-page", "connection-tree", "sample", |c| sweep_v018_snippets(c, false)),
@@ -4563,6 +4565,46 @@ fn sweep_v019_stage_menu(c: &mut SweepCapture) -> Result<(), String> {
     let window: gpui::AnyWindowHandle = window.into();
     c.settle();
     c.shot(&name, window)
+}
+
+/// Text mode with the results right of the editor: the one output pane on its Preview side, or (`run`) on the
+/// Results side with the JSON view of the first document. Also with the window narrowed to the pane's minimum.
+fn sweep_aggregate_text(c: &mut SweepCapture, run: bool) -> Result<(), String> {
+    let tab = c.with_app(|this, _, cx| {
+        let draft = crate::aggregate::AggregateDraft::restore(
+            V019_PIPELINE,
+            crate::aggregate::AggregateOptions::default(),
+            crate::aggregate::EditorMode::Text,
+            true,
+            None,
+            None,
+        );
+        let tab = this.open_aggregate_tab(crate::ui_fixture::MONGO_ID, "fixture_db_0", "fixture_collection_00", draft, cx);
+        this.set_results_place(tab, crate::app::results::placement::ResultsPlace::Right, cx);
+        tab
+    });
+    c.settle();
+    c.settle();
+    if run {
+        c.with_app(|this, window, cx| this.run_aggregate(tab, window, cx));
+        c.settle();
+        c.with_app(|this, _, cx| {
+            this.set_aggregate_result_view(tab, crate::app::aggregate::view::AggregateResultView::Json, cx)
+        });
+    }
+    c.settle();
+    c.settle();
+    let name = c.name.clone();
+    c.shot(&name, c.handle)?;
+    c.cx
+        .update_window(c.handle, |_, window, app| {
+            window.resize(gpui::size(gpui::px(860.0), gpui::px(800.0)));
+            window.bounds_changed(app);
+        })
+        .expect("the window is open");
+    c.settle();
+    c.settle();
+    c.shot(&format!("{name}-narrow"), c.handle)
 }
 
 /// A script that is one aggregate call: the toolbar offers "Open in Aggregation Builder".

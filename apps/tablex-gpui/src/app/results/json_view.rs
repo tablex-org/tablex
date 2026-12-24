@@ -248,9 +248,9 @@ impl AppRoot {
             }
         }
 
-        // Mongo document view (JSON mode), staged updates applied.
+        // Mongo document view (JSON mode), staged updates applied. Any tab whose results are Mongo
+        // documents can show it (find, script, aggregate), so the view decides, not the tab's mode.
         if results
-            && is_mongo
             && runtime.mongo.view == crate::mongo_result::MongoResultView::Document
             && runtime.mongo.document_view == crate::mongo_result::MongoDocumentView::Json
         {

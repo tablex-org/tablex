@@ -62,6 +62,8 @@ pub(super) struct PreviewSlot {
     /// Bumped whenever `docs` changes (cache key of the JSON viewer).
     pub(super) revision: u64,
     pub(super) elapsed_ms: Option<u64>,
+    /// The draft revision the documents answer.
+    answers: Option<u64>,
     /// The JSON view of the sample (made when that view is shown, see `stage_output`).
     pub(super) json: Option<results::json_view::JsonViewer>,
     /// The Table view of the sample (made when that view is shown).
@@ -80,6 +82,7 @@ impl PreviewSlot {
             fields: Arc::new(Vec::new()),
             revision: 0,
             elapsed_ms: None,
+            answers: None,
             json: None,
             table: None,
             list_scroll: gpui::UniformListScrollHandle::new(),
@@ -130,6 +133,14 @@ pub(super) enum SlotKey {
     Stage(u64),
     /// The collection's own sample: the input of the first stage (focus mode).
     Input,
+}
+
+/// What the one output pane of the Text editor shows (see `aggregate_shares_output`). Kept for the session only.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub(super) enum OutputPane {
+    #[default]
+    Preview,
+    Results,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
@@ -238,6 +249,10 @@ pub(super) struct TabUi {
     pub(super) collection_fields: Option<Arc<Vec<String>>>,
     pub(super) json_viewer: Option<results::json_view::JsonViewer>,
     pub(super) preview_view: PreviewView,
+    /// The side of the shared output pane: the preview until the first Run.
+    pub(super) output: OutputPane,
+    /// The Text preview was off screen when the tab last drew (see `sync_aggregate_preview`).
+    preview_unseen: bool,
     /// How the stage cards show their outputs (all cards of the tab): the view, the place, and the place to go back
     /// to when the window of the outputs closes (see `stage_output`).
     pub(super) stage_view: view::AggregateResultView,
@@ -1026,10 +1041,8 @@ impl AppRoot {
             self.schedule_aggregate_preview(tab_id, cx);
         } else {
             // Turning previews off stops what is running and frees results.
-            self.cancel_aggregate_preview_jobs(tab_id, cx);
+            self.stop_aggregate_previews(tab_id, cx);
             let ui = self.aggregate_ui.tab_mut(tab_id);
-            ui.debounce = None;
-            ui.generation += 1;
             ui.main = None;
             ui.stage_previews.clear();
         }
@@ -1071,6 +1084,71 @@ impl AppRoot {
         }
         ui.started = true;
         self.schedule_aggregate_preview(tab_id, cx);
+    }
+
+    /// Text mode with the preview on and the results beside the editor: one pane shows either of the two.
+    pub(in crate::app) fn aggregate_shares_output(&self, tab_id: u64) -> bool {
+        self.aggregate_draft(tab_id).is_some_and(|draft| draft.mode == EditorMode::Text && draft.preview)
+            && self.results_place(tab_id).is_beside()
+    }
+
+    /// Whether the Text editor's preview is on screen: beside the editor while the results are elsewhere, else as
+    /// the shared pane's Preview side.
+    fn aggregate_preview_on_screen(&self, tab_id: u64) -> bool {
+        !self.results_place(tab_id).is_beside()
+            || (!self.results_hidden(tab_id)
+                && self.aggregate_ui.tab(tab_id).is_none_or(|ui| ui.output == OutputPane::Preview))
+    }
+
+    /// Stops the preview requests when the Text preview leaves the screen; when it comes back, asks again unless
+    /// it already shows the current pipeline. Runs as the pipeline's tab draws, so it covers every way the
+    /// preview is hidden or shown (the pane's switch, Run, Toggle Results, the results' place).
+    pub(super) fn sync_aggregate_preview(&mut self, tab_id: u64, cx: &mut Context<Self>) {
+        let Some((revision, true)) = self
+            .aggregate_draft(tab_id)
+            .map(|draft| (draft.revision, draft.mode == EditorMode::Text && draft.preview))
+        else {
+            return;
+        };
+        let unseen = !self.aggregate_preview_on_screen(tab_id);
+        let ui = self.aggregate_ui.tab_mut(tab_id);
+        if std::mem::replace(&mut ui.preview_unseen, unseen) == unseen {
+            return;
+        }
+        if unseen {
+            self.stop_aggregate_previews(tab_id, cx);
+            return;
+        }
+        if let Some(slot) = ui.main.as_mut() {
+            if slot.status == PreviewStatus::Ready && slot.answers == Some(revision) {
+                return;
+            }
+            slot.status = PreviewStatus::Loading;
+        }
+        self.schedule_aggregate_preview(tab_id, cx);
+    }
+
+    /// A Run that worked also ends the alert of a preview that will not ask again: one hidden behind the results,
+    /// or switched off. A preview on screen says for itself whether it still fails.
+    pub(in crate::app) fn aggregate_run_succeeded(&mut self, tab_id: u64) {
+        let Some(draft) = self.aggregate_draft(tab_id) else {
+            return;
+        };
+        if draft.mode != EditorMode::Text || (draft.preview && self.aggregate_preview_on_screen(tab_id)) {
+            return;
+        }
+        if let Some(id) = self.aggregate_ui.tab_mut(tab_id).preview_failure.take() {
+            self.error_log.log.mark_entry_seen(id);
+        }
+    }
+
+    /// Cancels the preview requests in flight and drops the ones not sent yet.
+    fn stop_aggregate_previews(&mut self, tab_id: u64, cx: &mut Context<Self>) {
+        self.cancel_aggregate_preview_jobs(tab_id, cx);
+        let ui = self.aggregate_ui.tab_mut(tab_id);
+        ui.debounce = None;
+        ui.queue.clear();
+        ui.generation += 1;
     }
 
     /// Re-arms the debounce timer and cancels what is in flight.
@@ -1122,6 +1200,7 @@ impl AppRoot {
         let Some(draft) = self.aggregate_draft(tab_id).cloned() else {
             return;
         };
+        let on_screen = self.aggregate_preview_on_screen(tab_id);
         let Some(ui) = self.aggregate_ui.tabs.get_mut(&tab_id) else {
             return;
         };
@@ -1130,6 +1209,11 @@ impl AppRoot {
         }
         ui.debounce = None;
         if !draft.preview {
+            return;
+        }
+        if draft.mode == EditorMode::Text && !on_screen {
+            // Nobody sees it: asked for when it shows (`sync_aggregate_preview`).
+            ui.stage_previews.clear();
             return;
         }
         let options_ok = draft.options.validate().is_ok();
@@ -1311,10 +1395,13 @@ impl AppRoot {
         // its slot.
         if !job.cancelled && job.generation == ui.generation {
             let elapsed = u64::try_from(job.started.elapsed().as_millis()).ok();
+            // The same generation: no edit since the request was made.
+            let answers = ui.derived.as_ref().map(|derived| derived.revision);
             let slot = ui.slot_mut(job.key);
             match result {
                 Ok(output) => {
                     slot.set_docs(PreviewDocs::from_documents(&output.documents), elapsed);
+                    slot.answers = answers;
                     if job.raw {
                         ui.collection_fields = Some(Arc::clone(&ui.slot_mut(job.key).fields));
                     }

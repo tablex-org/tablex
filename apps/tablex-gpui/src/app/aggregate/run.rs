@@ -148,7 +148,9 @@ impl AppRoot {
         if let Some(runtime) = self.workspace.runtime_mut(tab_id) {
             runtime.pagination.reset();
         }
-        self.aggregate_ui.tab_mut(tab_id).notice = None;
+        let ui = self.aggregate_ui.tab_mut(tab_id);
+        ui.notice = None;
+        ui.output = OutputPane::Results;
         self.run_aggregate_page(tab_id, confirm_write, cx);
     }
 
@@ -164,6 +166,8 @@ impl AppRoot {
             cx.notify();
             return;
         }
+        // Refresh asks for the results, as Run does.
+        self.aggregate_ui.tab_mut(tab_id).output = OutputPane::Results;
         self.run_aggregate_page(tab_id, false, cx);
     }
 
