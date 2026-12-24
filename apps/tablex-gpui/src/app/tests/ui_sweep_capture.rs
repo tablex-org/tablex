@@ -184,6 +184,7 @@ const SWEEP_SEEDS: &[SweepSeed] = &[
     ("schema-compare", "connection-tree", &[("TABLEX_SEED_SCHEMA_COMPARE", "1")]),
     ("find-data", "connection-tree", &[("TABLEX_SEED_FIND_DATA", "1")]),
     ("readme-assistant", "showcase", &[("TABLEX_SEED_SHOWCASE", "assistant")]),
+    ("showcase-charts", "showcase", &[("TABLEX_SEED_SHOWCASE", "charts")]),
     ("readme-mongodb", "showcase", &[("TABLEX_SEED_SHOWCASE", "mongodb")]),
     ("readme-diagram", "showcase", &[("TABLEX_SEED_SHOWCASE", "diagram")]),
     ("access-notice", "assistant", &[("TABLEX_SEED_ACCESS_NOTICE", "1")]),

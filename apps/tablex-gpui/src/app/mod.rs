@@ -973,6 +973,10 @@ impl AppRoot {
                     }
                     app.seed_assistant_scenario(crate::ui_scenario::ScenarioKind::AssistantApprovalDangerous, cx);
                 }
+                // Capture-only: the assistant answering with charts, the picture of a release post.
+                if std::env::var("TABLEX_SEED_SHOWCASE").as_deref() == Ok("charts") {
+                    app.seed_assistant_scenario(crate::ui_scenario::ScenarioKind::AssistantChart, cx);
+                }
             }
             Some(crate::ui_scenario::ScenarioKind::ConnectionOverview) => {
                 app.seed_connection_overview_scenario();
