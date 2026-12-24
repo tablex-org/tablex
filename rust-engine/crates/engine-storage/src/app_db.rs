@@ -746,7 +746,6 @@ mod tests {
                     .args(["--exact", "app_db::tests::cross_process_child", "--test-threads=1"])
                     .env(CHILD_ENV, &path)
                     .stdout(std::process::Stdio::null())
-                    .stderr(std::process::Stdio::null())
                     .spawn()
                     .unwrap()
             })
