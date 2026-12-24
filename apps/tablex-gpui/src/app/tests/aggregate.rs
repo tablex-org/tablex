@@ -3314,3 +3314,75 @@ fn the_list_of_a_list_view_picked_before_run_starts_at_two_fifths(cx: &mut TestA
 // ---- which alert a success may clear ------------------------------------------------------------
 
 const SAME_FAILURE: &str = "Driver session is not connected";
+
+fn agg_fail_next(app: &gpui::Entity<AppRoot>, visual: &mut gpui::VisualTestContext, mode: &'static str) {
+    app.update(visual, |this, _| {
+        this.scenario_ui.service.as_mut().unwrap().fixture_mut().fail_next_aggregate(mode, SAME_FAILURE);
+    });
+}
+
+/// A preview fails, then a Run fails with the same text: the log holds one entry for both.
+fn agg_preview_and_run_fail_alike(cx: &mut TestAppContext) -> (gpui::Entity<AppRoot>, &mut gpui::VisualTestContext) {
+    let (app, visual) = agg_open_tab(cx);
+    agg_fail_next(&app, visual, "preview");
+    agg_flush(visual);
+    agg_fail_next(&app, visual, "full");
+    agg_click(visual, "agg-run");
+    agg_flush(visual);
+    app.read_with(visual, |this, _| {
+        assert_eq!(this.error_log.log.len(), 1, "folded into one entry");
+        assert_eq!(this.error_log.log.last().unwrap().repeat, 2);
+    });
+    (app, visual)
+}
+
+#[gpui::test]
+fn a_successful_run_leaves_an_alert_another_failure_joined(cx: &mut TestAppContext) {
+    let (app, visual) = agg_preview_and_run_fail_alike(cx);
+    agg_click(visual, "agg-run");
+    agg_flush(visual);
+    assert_eq!(agg_attention(&app, visual).as_deref(), Some(SAME_FAILURE), "the Run that failed is not the preview");
+}
+
+#[gpui::test]
+fn a_successful_preview_leaves_an_alert_another_failure_joined(cx: &mut TestAppContext) {
+    let (app, visual) = agg_preview_and_run_fail_alike(cx);
+    let before = agg_previews(&app, visual);
+    agg_click(visual, "agg-output-preview");
+    agg_flush(visual);
+    assert_eq!(agg_previews(&app, visual), before + 1, "asked again, and it works");
+    assert!(visual.debug_bounds("agg-preview-tree").is_some());
+    assert_eq!(agg_attention(&app, visual).as_deref(), Some(SAME_FAILURE), "the Run's failure stays");
+}
+
+#[gpui::test]
+fn a_preview_that_fails_again_after_it_worked_is_still_cleared_by_the_next_success(cx: &mut TestAppContext) {
+    let (app, visual) = agg_open_tab(cx);
+    agg_flush(visual);
+    for (failing, working) in [("[{ $limit: 1 }]", "[{ $limit: 2 }]"), ("[{ $limit: 3 }]", "[{ $limit: 4 }]")] {
+        agg_fail_next(&app, visual, "preview");
+        agg_type_pipeline(visual, failing);
+        agg_flush(visual);
+        assert_eq!(agg_attention(&app, visual).as_deref(), Some(SAME_FAILURE), "the failed preview alerts");
+        agg_type_pipeline(visual, working);
+        agg_flush(visual);
+        assert_eq!(agg_attention(&app, visual), None, "and the next one that works clears it");
+    }
+    app.read_with(visual, |this, _| assert_eq!(this.error_log.log.last().unwrap().repeat, 2, "one entry, folded"));
+}
+
+#[gpui::test]
+fn in_stages_mode_with_previews_off_a_successful_run_clears_the_old_preview_alert(cx: &mut TestAppContext) {
+    let (app, visual, tab) = agg_text_tab(cx);
+    agg_type_pipeline(visual, "[{ $match: {} }]");
+    agg_flush(visual);
+    agg_fail_next(&app, visual, "preview");
+    agg_click(visual, "agg-mode-stages");
+    agg_flush(visual);
+    assert_eq!(agg_attention(&app, visual).as_deref(), Some(SAME_FAILURE), "a stage preview failed");
+    app.update(visual, |this, cx| this.set_aggregate_preview_enabled(tab, false, cx));
+    settle(visual);
+    agg_click(visual, "agg-run");
+    agg_flush(visual);
+    assert_eq!(agg_attention(&app, visual), None, "no preview will come to clear it");
+}

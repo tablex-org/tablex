@@ -285,8 +285,9 @@ pub(super) struct TabUi {
     pub(super) notice: Option<String>,
     /// The first preview of a tab is scheduled when it first renders.
     started: bool,
-    /// Error-log entry of the last failed preview, cleared once a preview succeeds.
-    preview_failure: Option<u64>,
+    /// Error-log entry of the last failed preview and its repeat count then: cleared once a preview succeeds
+    /// (see `clear_preview_alert`).
+    preview_failure: Option<(u64, u32)>,
     /// Last text pushed into / read from the text editor, so an echoed
     /// `Change` event after a programmatic `set_value` is ignored.
     pub(super) explain: Option<run::ExplainUi>,
@@ -1140,18 +1141,40 @@ impl AppRoot {
         self.schedule_aggregate_preview(tab_id, cx);
     }
 
+    /// Records a preview's failure. The error log folds an event into the previous one with the same text: the
+    /// entry is the preview's to clear unless what still waits to be seen in it came from somewhere else.
+    fn note_preview_failure(&mut self, tab_id: u64, message: &str) {
+        let waiting = self.error_log.log.latest_attention().map(|entry| (entry.id, entry.repeat));
+        let id = self.report_query_failure(tab_id, message);
+        let repeat = self.error_log.log.find(id).map_or(0, |entry| entry.repeat);
+        let ui = self.aggregate_ui.tab_mut(tab_id);
+        // A new entry, one already seen, or one that holds only this tab's previews.
+        let ours = waiting.is_none_or(|before| before.0 != id || ui.preview_failure == Some(before));
+        ui.preview_failure = ours.then_some((id, repeat));
+    }
+
+    /// Marks a failed preview's alert seen, unless another failure with the same text has joined it since.
+    fn clear_preview_alert(&mut self, alert: Option<(u64, u32)>) {
+        let Some((id, repeat)) = alert else {
+            return;
+        };
+        if self.error_log.log.find(id).is_some_and(|entry| entry.repeat == repeat) {
+            self.error_log.log.mark_entry_seen(id);
+        }
+    }
+
     /// A Run that worked also ends the alert of a preview that will not ask again: one hidden behind the results,
     /// or switched off. A preview on screen says for itself whether it still fails.
     pub(in crate::app) fn aggregate_run_succeeded(&mut self, tab_id: u64) {
         let Some(draft) = self.aggregate_draft(tab_id) else {
             return;
         };
-        if draft.mode != EditorMode::Text || (draft.preview && self.aggregate_preview_on_screen(tab_id)) {
+        // Stages mode shows every preview that is on.
+        if draft.preview && (draft.mode != EditorMode::Text || self.aggregate_preview_on_screen(tab_id)) {
             return;
         }
-        if let Some(id) = self.aggregate_ui.tab_mut(tab_id).preview_failure.take() {
-            self.error_log.log.mark_entry_seen(id);
-        }
+        let alert = self.aggregate_ui.tab_mut(tab_id).preview_failure.take();
+        self.clear_preview_alert(alert);
     }
 
     /// Cancels the preview requests in flight and drops the ones not sent yet.
@@ -1419,7 +1442,7 @@ impl AppRoot {
                     if job.raw {
                         ui.collection_fields = Some(Arc::clone(&ui.slot_mut(job.key).fields));
                     }
-                    recovered = ui.preview_failure.take();
+                    recovered = Some(ui.preview_failure.take());
                 }
                 Err(message) if message.contains("operation cancelled") => {
                     slot.status = PreviewStatus::Idle;
@@ -1433,14 +1456,11 @@ impl AppRoot {
         if let Some(message) = failure {
             // Only a preview's own failure is remembered: a Run or Explain failure is
             // never cleared by a later preview.
-            let id = self.report_query_failure(tab_id, &message);
-            self.aggregate_ui.tab_mut(tab_id).preview_failure = Some(id);
+            self.note_preview_failure(tab_id, &message);
         }
-        if let Some(id) = recovered {
-            // The pipeline previews fine now (the session opened, the edit fixed it): the
-            // alert it left in the status bar is stale.
-            self.error_log.log.mark_entry_seen(id);
-        }
+        // The pipeline previews fine now (the session opened, the edit fixed it): the alert it left in the
+        // status bar is stale.
+        self.clear_preview_alert(recovered.flatten());
         self.pump_aggregate_previews(tab_id, cx);
         cx.notify();
     }
