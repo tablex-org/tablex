@@ -10,7 +10,9 @@
 //! preview uses. Both live in the slot of the stage and are made only while that view is chosen.
 use super::view::{muted, AggregateResultView, SampleOf};
 use super::*;
-use gpui::SharedString;
+use gpui::{DispatchPhase, ScrollHandle, ScrollEvent, SharedString, TouchPhase};
+use std::cell::Cell;
+use std::rc::Rc;
 use gpui_component::button::ButtonGroup;
 use gpui_component::table::{Column, DataTable, TableDelegate, TableState};
 use results::placement::ResultsPlace;
@@ -143,6 +145,11 @@ impl SampleTableView {
     pub(in crate::app) fn texts(&self, cx: &gpui::App) -> (Vec<String>, Vec<Vec<Option<String>>>) {
         self.state.read(cx).delegate().texts()
     }
+
+    /// How far the rows have scrolled down.
+    pub(in crate::app) fn scrolled(&self, cx: &gpui::App) -> f32 {
+        -f32::from(self.state.read(cx).vertical_scroll_handle.0.borrow().base_handle.offset().y)
+    }
 }
 
 /// The text of one value: a scalar as the tree shows it, a document or array on one line in shell syntax.
@@ -190,6 +197,91 @@ impl TableDelegate for SampleTable {
     fn cell_label(&self, row_ix: usize, col_ix: usize, _: &gpui::App) -> Option<SharedString> {
         self.rows.get(row_ix)?.get(col_ix)?.as_ref().map(|cell| cell.text.clone())
     }
+}
+
+/// Wheel packets further apart than this belong to two gestures (the scroll areas' own momentum hold).
+const GESTURE_GAP: Duration = Duration::from_millis(250);
+
+/// The wheel gesture over the stage list. Once it has moved the list, the list keeps it: `DataTable` takes any
+/// wheel its rows can use, whoever holds the gesture, so a Table sample would stop the list as it passes under
+/// the pointer.
+#[derive(Default)]
+pub(in crate::app) struct StageGesture {
+    /// The window and time of the last packet.
+    last: Cell<Option<(gpui::WindowId, Instant)>>,
+    /// Where the list was when the gesture started.
+    from: Cell<gpui::Pixels>,
+    held: Cell<bool>,
+}
+
+/// Where the list is, without the overshoot a packet leaves until the next layout.
+fn list_top(list: &ScrollHandle) -> gpui::Pixels {
+    list.offset().y.clamp(-list.max_offset().y, px(0.0))
+}
+
+impl StageGesture {
+    /// Every packet over the list, before anything in it takes it.
+    fn observe(&self, event: &ScrollEvent, list: &ScrollHandle, window: gpui::WindowId, now: Instant) {
+        let top = list_top(list);
+        let new = event.touch_phase == TouchPhase::Started
+            || self.last.get().is_none_or(|(last, at)| last != window || now.saturating_duration_since(at) >= GESTURE_GAP);
+        if new {
+            self.from.set(top);
+            self.held.set(false);
+        } else if top != self.from.get() {
+            self.held.set(true);
+        }
+        self.last.set(Some((window, now)));
+    }
+
+    /// Whether the packet being dispatched belongs to the list.
+    fn holds(&self, window: gpui::WindowId, now: Instant) -> bool {
+        self.held.get()
+            && self.last.get().is_some_and(|(last, at)| last == window && now.saturating_duration_since(at) < GESTURE_GAP)
+    }
+}
+
+/// A layer under an area's content that hears each wheel event over it before anything painted after it does.
+pub(super) fn wheel_capture(
+    listener: impl Fn(&ScrollEvent, &mut Window, &mut gpui::App) + 'static,
+) -> impl IntoElement {
+    gpui::canvas(
+        |bounds, window, _| window.insert_hitbox(bounds, gpui::HitboxBehavior::Normal),
+        move |_, hitbox, window, _| {
+            window.on_mouse_event(move |event: &ScrollEvent, phase, window, cx| {
+                if phase == DispatchPhase::Capture && hitbox.should_handle_scroll(window) {
+                    listener(event, window, cx);
+                }
+            });
+        },
+    )
+    .absolute()
+    .size_full()
+}
+
+/// The stage list's side of the gesture: notes where each one starts.
+pub(super) fn observe_stage_gesture(gesture: Rc<StageGesture>, list: ScrollHandle) -> impl IntoElement {
+    wheel_capture(move |event, window, cx| {
+        gesture.observe(event, &list, window.window_handle().window_id(), cx.background_executor().now());
+    })
+}
+
+/// Over a Table sample: a gesture the list holds goes on scrolling the list, and the rows do not see it.
+fn keep_stage_gesture(gesture: Rc<StageGesture>, list: ScrollHandle, view: gpui::EntityId) -> impl IntoElement {
+    wheel_capture(move |event, window, cx| {
+        let delta = event.delta.pixel_delta(window.line_height());
+        if delta.y == px(0.0)
+            || delta.x.abs() > delta.y.abs()
+            || !gesture.holds(window.window_handle().window_id(), cx.background_executor().now())
+        {
+            return;
+        }
+        let mut offset = list.offset();
+        offset.y = (list_top(&list) + delta.y).clamp(-list.max_offset().y, px(0.0));
+        list.set_offset(offset);
+        cx.notify(view);
+        cx.stop_propagation();
+    })
 }
 
 /// A slot's table: gpui-component's state over the cells of the sample at `revision`.
@@ -376,7 +468,7 @@ impl AppRoot {
     ) -> AnyElement {
         let slot = self.aggregate_ui.tab_mut(tab_id).slot_mut(key);
         let (revision, docs) = (slot.revision, Arc::clone(&slot.docs));
-        results::json_view::JsonViewer::sync(
+        let made = results::json_view::JsonViewer::sync(
             &mut slot.json,
             results::json_view::hash_key((tab_id, revision)),
             results::json_view::JsonViewerStyle { soft_wrap: false, line_numbers: true, folding: true },
@@ -384,6 +476,11 @@ impl AppRoot {
             window,
             cx,
         );
+        // The sample sits in the scrolling stage list: with room past its last line, text that fits would
+        // still take the wheel.
+        if let Some(viewer) = slot.json.as_ref().filter(|_| made) {
+            viewer.state.update(cx, |state, cx| state.set_scroll_beyond_last_line(Some(0), window, cx));
+        }
         let Some(viewer) = self.aggregate_ui.tab(tab_id).and_then(|ui| ui.slot(key)).and_then(|slot| slot.json.as_ref()) else {
             return div().into_any_element();
         };
@@ -407,7 +504,9 @@ impl AppRoot {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let slot = self.aggregate_ui.tab_mut(tab_id).slot_mut(key);
+        let ui = self.aggregate_ui.tab_mut(tab_id);
+        let hold = keep_stage_gesture(Rc::clone(&ui.stages_gesture), ui.stages_scroll.clone(), window.current_view());
+        let slot = ui.slot_mut(key);
         let revision = slot.revision;
         let state = match &mut slot.table {
             Some(table) if table.revision == revision => table.state.clone(),
@@ -436,6 +535,8 @@ impl AppRoot {
         div()
             .debug_selector(move || format!("{prefix}-table-{stage_id}"))
             .size_full()
+            .relative()
+            .child(hold)
             .child(DataTable::new(&state).with_size(Size::XSmall).bordered(false).stripe(true))
             .into_any_element()
     }

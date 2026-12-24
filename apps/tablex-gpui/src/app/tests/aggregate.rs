@@ -2333,6 +2333,15 @@ fn agg_list_top(visual: &mut gpui::VisualTestContext, first: u64) -> f32 {
 /// scrolls the list until the second card's `inner` is under the cursor, and goes on scrolling the list.
 fn agg_gesture_from_the_gap_into(cx: &mut TestAppContext, inner: &str) {
     let (app, visual, ids) = agg_long_stages_app(cx);
+    agg_gesture_from_the_gap(&app, visual, &ids, inner);
+}
+
+fn agg_gesture_from_the_gap(
+    app: &gpui::Entity<AppRoot>,
+    visual: &mut gpui::VisualTestContext,
+    ids: &[u64],
+    inner: &str,
+) {
     let first_card = agg_bounds(visual, format!("agg-stage-{}", ids[0])).expect("first card");
     let second_card = agg_bounds(visual, format!("agg-stage-{}", ids[1])).expect("second card");
     let second_inner = agg_bounds(visual, format!("agg-stage-{inner}-{}", ids[1])).expect("the second card's area");
@@ -2351,12 +2360,12 @@ fn agg_gesture_from_the_gap_into(cx: &mut TestAppContext, inner: &str) {
         if inner == "body" {
             agg_stage_editor_scrolled(app, visual, ids[1])
         } else {
-            agg_stage_output_scrolled(app, visual, ids[1])
+            agg_sample_scrolled(app, visual, ids[1])
         }
     };
     // The list bounces on every platform, so it holds the gesture everywhere.
     assert!(scrolled > 150.0, "the list scrolled with the whole gesture: {scrolled}");
-    assert_eq!(inner_scrolled(&app, visual), 0.0, "the area under the cursor did not scroll");
+    assert_eq!(inner_scrolled(app, visual), 0.0, "the area under the cursor did not scroll");
     agg_gesture_packet(visual, start, 0.0, gpui::TouchPhase::Ended);
 }
 
@@ -2728,6 +2737,230 @@ fn a_stage_output_says_its_groups_read_a_limited_input(cx: &mut TestAppContext) 
     };
     assert!(!said(visual, ids[0]), "the $match stage reads nothing less");
     assert!(said(visual, ids[1]), "the $group stage does");
+}
+
+// ---- scrolling: every sample view, fitting content, and the Text mode's output pane ---------------
+
+/// How far the sample of a stage card has scrolled down, in whichever view it shows.
+fn agg_sample_scrolled(app: &gpui::Entity<AppRoot>, visual: &gpui::VisualTestContext, stage: u64) -> f32 {
+    use crate::app::aggregate::view::AggregateResultView;
+    app.read_with(visual, |this, cx| {
+        let tab = this.workspace.active_tab().unwrap().id;
+        let slot = this.aggregate_ui.tab(tab).unwrap().slot(super::aggregate::SlotKey::Stage(stage)).unwrap();
+        match this.stage_view(tab) {
+            AggregateResultView::List => -f32::from(slot.list_scroll.0.borrow().base_handle.offset().y),
+            AggregateResultView::Json => {
+                -f32::from(slot.json.as_ref().expect("the JSON view").state.read(cx).scroll_offset().y)
+            }
+            AggregateResultView::Table => slot.table.as_ref().expect("the table").scrolled(cx),
+        }
+    })
+}
+
+fn agg_show_stage_view(
+    app: &gpui::Entity<AppRoot>,
+    visual: &mut gpui::VisualTestContext,
+    view: crate::app::aggregate::view::AggregateResultView,
+) {
+    app.update(visual, |this, cx| {
+        let tab = this.workspace.active_tab().unwrap().id;
+        this.set_stage_view(tab, view, cx);
+    });
+    settle(visual);
+    settle(visual);
+}
+
+/// Puts the "first N documents only" line over every stage sample, as a driver that cut the input would.
+fn agg_show_limit_notices(app: &gpui::Entity<AppRoot>, visual: &mut gpui::VisualTestContext, ids: &[u64]) {
+    app.update(visual, |this, cx| {
+        let tab = this.workspace.active_tab().unwrap().id;
+        for id in ids {
+            this.aggregate_ui.tab_mut(tab).stage_previews.get_mut(id).unwrap().limited = Some(100);
+        }
+        cx.notify();
+    });
+    settle(visual);
+    settle(visual);
+    assert!(agg_bounds(visual, format!("agg-stage-limited-{}", ids[1])).is_some(), "the line is shown");
+}
+
+/// One whole trackpad gesture of `packets` moves of `dy` at `at`.
+fn agg_gesture(visual: &mut gpui::VisualTestContext, at: gpui::Point<gpui::Pixels>, dy: f32, packets: usize) {
+    agg_gesture_packet(visual, at, 0.0, gpui::TouchPhase::Started);
+    for _ in 0..packets {
+        agg_gesture_packet(visual, at, dy, gpui::TouchPhase::Moved);
+    }
+    agg_gesture_packet(visual, at, 0.0, gpui::TouchPhase::Ended);
+    // Past the momentum hold, so that the next gesture is a new one.
+    visual.cx.executor().advance_clock(Duration::from_secs(1));
+    settle(visual);
+}
+
+#[gpui::test]
+fn a_scroll_gesture_on_the_stage_list_keeps_scrolling_it_under_every_sample_view(cx: &mut TestAppContext) {
+    use crate::app::aggregate::view::AggregateResultView;
+    for (view, inner, noticed) in [
+        (AggregateResultView::List, "body", true),
+        (AggregateResultView::List, "docs", true),
+        (AggregateResultView::Json, "docs", false),
+        (AggregateResultView::Json, "docs", true),
+        (AggregateResultView::Table, "docs", false),
+        (AggregateResultView::Table, "docs", true),
+    ] {
+        let (app, visual, ids) = agg_long_stages_app(cx);
+        agg_show_stage_view(&app, visual, view);
+        if noticed {
+            agg_show_limit_notices(&app, visual, &ids);
+        }
+        agg_gesture_from_the_gap(&app, visual, &ids, inner);
+    }
+}
+
+#[gpui::test]
+fn a_sample_or_editor_that_fits_leaves_the_wheel_to_the_stage_list(cx: &mut TestAppContext) {
+    use crate::app::aggregate::view::AggregateResultView;
+    let (app, visual) = agg_stages_app(cx);
+    visual.update(|_, cx| cx.set_reduce_motion(false));
+    agg_click(visual, "agg-mode-text");
+    agg_type_pipeline(visual, "[{ $group: { _id: '$active' } }, { $sort: { _id: 1 } }, { $match: {} }]");
+    agg_click(visual, "agg-mode-stages");
+    visual.simulate_resize(gpui::size(gpui::px(1700.0), gpui::px(600.0)));
+    agg_flush(visual);
+    settle(visual);
+    let ids = agg_stage_ids(&app, visual);
+    // A body that fits its box and fills more than half of it.
+    let body = app.read_with(visual, |this, _| {
+        let tab = this.workspace.active_tab().unwrap().id;
+        this.aggregate_ui.tab(tab).unwrap().stages[&ids[0]].body.clone()
+    });
+    let lines = "\n".repeat(7);
+    visual.update(|window, cx| {
+        body.update(cx, |state, cx| state.set_value(format!("{{ _id: '$active'{lines} }}"), window, cx))
+    });
+    agg_flush(visual);
+    settle(visual);
+    let box_height = agg_bounds(visual, format!("agg-stage-body-{}", ids[0])).expect("the editor").size.height;
+    assert!(box_height > gpui::px(170.0) && box_height < gpui::px(320.0), "the body fits and is more than half: {box_height:?}");
+    // Two collapsed documents.
+    app.update(visual, |this, cx| {
+        let tab = this.workspace.active_tab().unwrap().id;
+        this.aggregate_ui.tab_mut(tab).stage_previews.get_mut(&ids[0]).unwrap().toggle("/0");
+        cx.notify();
+    });
+    settle(visual);
+    for view in [AggregateResultView::List, AggregateResultView::Json, AggregateResultView::Table] {
+        agg_show_stage_view(&app, visual, view);
+        for inner in ["docs", "body"] {
+            let area = agg_bounds(visual, format!("agg-stage-{inner}-{}", ids[0])).expect("the first card's area");
+            let top = agg_list_top(visual, ids[0]);
+            agg_gesture(visual, area.center(), -15.0, 4);
+            let scrolled = top - agg_list_top(visual, ids[0]);
+            assert!(scrolled > 30.0, "{view:?} {inner}: the list took the gesture: {scrolled}");
+            agg_gesture(visual, area.center() - gpui::point(gpui::px(0.0), gpui::px(scrolled)), 15.0, 8);
+            assert_eq!(agg_list_top(visual, ids[0]), top, "{view:?} {inner}: back at the top");
+            // A mouse wheel (lines) too.
+            visual.simulate_event(gpui::ScrollEvent {
+                position: area.center(),
+                delta: gpui::ScrollDelta::Lines(gpui::point(0.0, -3.0)),
+                ..Default::default()
+            });
+            visual.update(|window, _| window.refresh());
+            visual.run_until_parked();
+            let scrolled = top - agg_list_top(visual, ids[0]);
+            assert!(scrolled > 30.0, "{view:?} {inner}: the list took the wheel: {scrolled}");
+            agg_gesture(visual, area.center() - gpui::point(gpui::px(0.0), gpui::px(scrolled)), 15.0, 12);
+            assert_eq!(agg_list_top(visual, ids[0]), top, "{view:?} {inner}: back at the top");
+        }
+    }
+}
+
+#[gpui::test]
+fn a_gesture_over_a_long_sample_scrolls_it_and_the_next_one_at_its_end_scrolls_the_list(cx: &mut TestAppContext) {
+    use crate::app::aggregate::view::AggregateResultView;
+    for (view, inner) in [
+        (AggregateResultView::List, "body"),
+        (AggregateResultView::List, "docs"),
+        (AggregateResultView::Json, "docs"),
+        (AggregateResultView::Table, "docs"),
+    ] {
+        let (app, visual, ids) = agg_long_stages_app(cx);
+        agg_show_stage_view(&app, visual, view);
+        let at = agg_bounds(visual, format!("agg-stage-{inner}-{}", ids[0])).expect("the first card's area").center();
+        let inner_scrolled = |app: &gpui::Entity<AppRoot>, visual: &gpui::VisualTestContext| {
+            if inner == "body" {
+                agg_stage_editor_scrolled(app, visual, ids[0])
+            } else {
+                agg_sample_scrolled(app, visual, ids[0])
+            }
+        };
+        let top = agg_list_top(visual, ids[0]);
+        agg_gesture(visual, at, -15.0, 4);
+        assert!(inner_scrolled(&app, visual) > 30.0, "{view:?} {inner} scrolled");
+        assert_eq!(agg_list_top(visual, ids[0]), top, "{view:?} {inner}: the list stayed");
+        // To the end of its content in one packet (nothing is left over to go on into the list), then a new gesture.
+        agg_gesture(visual, at, -20000.0, 1);
+        let end = inner_scrolled(&app, visual);
+        assert_eq!(agg_list_top(visual, ids[0]), top, "{view:?} {inner}: the list stayed");
+        agg_gesture(visual, at, -15.0, 4);
+        assert!(top - agg_list_top(visual, ids[0]) > 30.0, "{view:?} {inner}: at its end the list scrolls");
+        assert_eq!(inner_scrolled(&app, visual), end, "{view:?} {inner}: nothing more to scroll");
+    }
+}
+
+fn agg_wheel_over_the_output_pane(cx: &mut TestAppContext, place: &str) {
+    let (app, visual, tab) = agg_text_tab(cx);
+    visual.update(|_, cx| cx.set_reduce_motion(false));
+    visual.simulate_resize(gpui::size(gpui::px(1400.0), gpui::px(800.0)));
+    // More lines than the editor shows.
+    let lines: String = (0..200).map(|n| format!("  f{n:03}: 1,\n")).collect();
+    let editor = app.read_with(visual, |this, _| this.aggregate_ui.tab(tab).unwrap().text_editor.clone().unwrap());
+    visual.update(|window, cx| {
+        editor.update(cx, |state, cx| state.set_value(format!("[{{ $match: {{}} }}]\n/*\n{lines}*/"), window, cx))
+    });
+    agg_flush(visual);
+    let editor_scrolled = |visual: &gpui::VisualTestContext| editor.read_with(visual, |state, _| state.scroll_offset().y);
+    let at_start = editor_scrolled(visual);
+    if place == "right" {
+        agg_click(visual, "agg-run");
+        pick_results_place(visual, "right");
+        agg_click(visual, "agg-output-preview");
+        agg_flush(visual);
+    }
+    // The preview: its tree scrolls.
+    let preview = visual.debug_bounds("agg-preview-tree").expect("preview").center();
+    for _ in 0..2 {
+        agg_gesture(visual, preview, -60.0, 8);
+    }
+    let tree = app.read_with(visual, |this, _| {
+        let slot = this.aggregate_ui.tab(tab).unwrap().slot(super::aggregate::SlotKey::Main).unwrap();
+        -f32::from(slot.list_scroll.0.borrow().base_handle.offset().y)
+    });
+    // Ten fields of one open document and twenty closed ones: more than the pane shows below the editor.
+    if place == "below" {
+        assert!(tree > 0.0, "{place}: the preview scrolled: {tree}");
+    }
+    assert_eq!(editor_scrolled(visual), at_start, "{place}: the editor stayed under the preview");
+    // The results, at both ends of them.
+    if place == "below" {
+        agg_click(visual, "agg-run");
+    } else {
+        agg_click(visual, "agg-output-results");
+    }
+    let cell = visual.debug_bounds("grid-body-cell-0-0").expect("the grid").center();
+    for dy in [-600.0, -600.0, 600.0, 600.0, 600.0] {
+        agg_gesture(visual, cell, dy, 6);
+        assert_eq!(editor_scrolled(visual), at_start, "{place}: the editor stayed under the results");
+    }
+}
+
+#[gpui::test]
+fn the_wheel_over_the_output_pane_below_the_text_editor_never_scrolls_the_editor(cx: &mut TestAppContext) {
+    agg_wheel_over_the_output_pane(cx, "below");
+}
+
+#[gpui::test]
+fn the_wheel_over_the_output_pane_right_of_the_text_editor_never_scrolls_the_editor(cx: &mut TestAppContext) {
+    agg_wheel_over_the_output_pane(cx, "right");
 }
 
 // ---- alerts and widths the next frame takes ------------------------------------------------------

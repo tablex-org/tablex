@@ -252,6 +252,9 @@ pub(super) struct TabUi {
     pub(super) focus_pending: bool,
     /// The painted width of the stage list, from which a card puts its editor beside its output or above it.
     pub(super) stages_width: std::rc::Rc<std::cell::Cell<f32>>,
+    /// The stage list's scroll position, and the wheel gesture over it.
+    pub(super) stages_scroll: gpui::ScrollHandle,
+    pub(super) stages_gesture: std::rc::Rc<stage_output::StageGesture>,
     /// Field names of the collection itself (the sample of the first preview of an empty pipeline).
     pub(super) collection_fields: Option<Arc<Vec<String>>>,
     pub(super) json_viewer: Option<results::json_view::JsonViewer>,
@@ -583,6 +586,8 @@ impl AppRoot {
                 .language("javascript")
                 .line_number(false)
                 .soft_wrap(true)
+                // No room past the last line: a body that fits must leave the wheel to the stage list.
+                .scroll_beyond_last_line(Some(0))
                 .default_value(stage.body.clone())
                 .completion(completion, window, cx)
         });

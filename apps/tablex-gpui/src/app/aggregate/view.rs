@@ -6,7 +6,8 @@
 //! `DropdownButton`, `Popover` and `Dialog`. Output previews are virtualized
 //! `uniform_list`s over pre-flattened rows; nothing here parses, formats or
 //! flattens per frame.
-use super::stage_output::{StageControls, StagePlace};
+use super::stage_output::{self, StageControls, StagePlace};
+use gpui_component::InteractiveElementExt as _;
 use super::*;
 use crate::mongo_result::MongoTreeRow;
 use gpui_component::button::ButtonGroup;
@@ -1436,18 +1437,17 @@ impl AppRoot {
         )
         .absolute()
         .size_full();
+        let (scroll, gesture) = {
+            let ui = self.aggregate_ui.tab_mut(tab_id);
+            (ui.stages_scroll.clone(), std::rc::Rc::clone(&ui.stages_gesture))
+        };
         let mut list = div()
             .debug_selector(|| "agg-stages".into())
             .flex()
             .flex_col()
-            .p(px(12.0))
-            // The official scroll area: a gesture that began on the list stays with it while a card's
-            // editor or output passes under the cursor (a plain scroll div hands it to them).
-            .overflow_y_scrollbar()
-            // Holding a gesture rides on the bounce, which is off by default outside macOS, iOS and Android.
-            .scroll_bounce(true)
-            .id(("agg-stages", tab_id))
-            .size_full();
+            .flex_none()
+            .min_h_full()
+            .p(px(12.0));
         if total == 0 {
             list = list.child(
                 div()
@@ -1499,11 +1499,28 @@ impl AppRoot {
                     })),
             ),
         );
+        // What gpui-component's `overflow_y_scrollbar` builds, with the scroll position kept here: the gesture
+        // hold over a Table sample moves the list itself.
+        let area = div()
+            .id(("agg-stages", tab_id))
+            .size_full()
+            .flex()
+            .flex_col()
+            .track_scroll(&scroll)
+            .overflow_y_scroll()
+            .lock_scroll_axis()
+            .child(list);
         div()
             .relative()
             .size_full()
+            .flex()
+            .flex_col()
             .child(probe)
-            .child(list)
+            .child(stage_output::observe_stage_gesture(gesture, scroll.clone()))
+            // The bounce is what keeps a gesture that began on the list with it while a card's editor or
+            // output passes under the cursor; it is off by default outside macOS, iOS and Android.
+            .child(gpui_base::ScrollBounce::new(("agg-stages-bounce", tab_id), &scroll, area).enabled(true))
+            .vertical_scrollbar(&scroll)
             .into_any_element()
     }
 
