@@ -11,7 +11,7 @@
 use super::view::{muted, AggregateResultView, SampleOf};
 use super::*;
 use gpui::{DispatchPhase, ScrollHandle, ScrollEvent, SharedString, TouchPhase};
-use std::cell::{Cell, RefCell};
+use std::cell::Cell;
 use std::rc::Rc;
 use gpui_component::button::ButtonGroup;
 use gpui_component::table::{Column, DataTable, TableDelegate, TableState};
@@ -217,8 +217,6 @@ pub(in crate::app) struct StageGesture {
     /// Where the list was when the gesture started.
     from: Cell<gpui::Pixels>,
     held: Cell<bool>,
-    /// Draws the list again once the packets stop, which takes the cover off.
-    over: RefCell<Option<gpui::Task<()>>>,
 }
 
 /// Where the list is, without the overshoot a packet leaves until the next layout.
@@ -227,69 +225,42 @@ fn list_top(list: &ScrollHandle) -> gpui::Pixels {
 }
 
 impl StageGesture {
-    /// Every packet over the list, before anything in it takes it.
-    fn observe(&self, event: &ScrollEvent, list: &ScrollHandle, window: gpui::WindowId, now: Instant) {
+    /// Notes a packet over the list; whether it belongs to the list, the gesture under way having moved it.
+    fn observe(&self, event: &ScrollEvent, list: &ScrollHandle, window: gpui::WindowId, now: Instant) -> bool {
         let top = list_top(list);
-        if event.touch_phase == TouchPhase::Started || !self.going_on(window, now) {
+        let going_on =
+            self.last.get().is_some_and(|(last, at)| last == window && now.saturating_duration_since(at) < GESTURE_GAP);
+        if event.touch_phase == TouchPhase::Started || !going_on {
             self.from.set(top);
             self.held.set(false);
         } else if top != self.from.get() {
             self.held.set(true);
         }
         self.last.set(Some((window, now)));
-    }
-
-    fn going_on(&self, window: gpui::WindowId, now: Instant) -> bool {
-        self.last.get().is_some_and(|(last, at)| last == window && now.saturating_duration_since(at) < GESTURE_GAP)
-    }
-
-    /// Whether the list is to be covered now: the gesture under way has moved it.
-    pub(super) fn covers(&self, list: &ScrollHandle, window: gpui::WindowId, now: Instant) -> bool {
-        self.going_on(window, now) && (self.held.get() || list_top(list) != self.from.get())
+        self.held.get()
     }
 }
 
-/// Under the stage list's content: notes where each gesture starts, covered or not.
-pub(super) fn observe_stage_gesture(gesture: Rc<StageGesture>, list: ScrollHandle, view: gpui::EntityId) -> impl IntoElement {
+/// Under the stage list's content and painted before the list's bounce, so it hears each wheel packet first. A
+/// gesture that has moved the list is taken here: nothing painted later (an editor, a table's wheel masks, the
+/// bounce) sees the packet or leaves a claim on it. Only the wheel: the mouse is left alone.
+pub(super) fn hold_stage_gesture(gesture: Rc<StageGesture>, list: ScrollHandle, view: gpui::EntityId) -> impl IntoElement {
     gpui::canvas(
-        |_, _, _| {},
-        move |bounds, _, window, _| {
-            window.on_mouse_event(move |event: &ScrollEvent, phase, window, cx| {
-                if phase != DispatchPhase::Capture || !bounds.contains(&event.position) {
-                    return;
-                }
-                let executor = cx.background_executor().clone();
-                gesture.observe(event, &list, window.window_handle().window_id(), executor.now());
-                // Replaced by the next packet: it fires once, after the last one.
-                let redraw = cx.spawn(async move |cx| {
-                    executor.timer(GESTURE_GAP).await;
-                    cx.update(|cx| cx.notify(view));
-                });
-                *gesture.over.borrow_mut() = Some(redraw);
-            });
-        },
-    )
-    .absolute()
-    .size_full()
-}
-
-/// Over the stage list's content while the list holds a gesture: hit first, so that nothing under it (an editor,
-/// a table's rows and their wheel masks) sees a packet or leaves a claim on it, and it moves the list itself.
-/// A sideways packet of the held gesture goes nowhere: the gesture stays on its axis.
-pub(super) fn cover_stage_list(gesture: Rc<StageGesture>, list: ScrollHandle, view: gpui::EntityId) -> impl IntoElement {
-    gpui::canvas(
-        |bounds, window, _| window.insert_hitbox(bounds, gpui::HitboxBehavior::BlockMouse),
+        |bounds, window, _| window.insert_hitbox(bounds, gpui::HitboxBehavior::Normal),
         move |_, hitbox, window, _| {
             window.on_mouse_event(move |event: &ScrollEvent, phase, window, cx| {
+                // A dialog or menu over the list keeps its own wheel.
                 if phase != DispatchPhase::Capture || !hitbox.should_handle_scroll(window) {
                     return;
                 }
-                if !gesture.held.get() || !gesture.going_on(window.window_handle().window_id(), cx.background_executor().now()) {
-                    // A new gesture: the cover comes off.
-                    cx.notify(view);
+                let window_id = window.window_handle().window_id();
+                let held = gesture.observe(event, &list, window_id, cx.background_executor().now());
+                let delta = event.delta.pixel_delta(window.line_height());
+                // A packet that moves nothing goes on: the bounce has to see the lift.
+                if !held || delta == gpui::Point::default() {
                     return;
                 }
-                let delta = event.delta.pixel_delta(window.line_height());
+                // Vertical only: a sideways packet of the held gesture goes nowhere.
                 if delta.y != px(0.0) {
                     let mut offset = list.offset();
                     offset.y = (list_top(&list) + delta.y).clamp(-list.max_offset().y, px(0.0));
@@ -297,6 +268,13 @@ pub(super) fn cover_stage_list(gesture: Rc<StageGesture>, list: ScrollHandle, vi
                     cx.notify(view);
                 }
                 cx.stop_propagation();
+                if matches!(event.touch_phase, TouchPhase::Ended | TouchPhase::Cancelled) {
+                    // The lift moved too, so it was taken: the same lift follows, moving nothing.
+                    let lift = ScrollEvent { delta: gpui::ScrollDelta::Pixels(gpui::Point::default()), ..event.clone() };
+                    window.defer(cx, move |window, cx| {
+                        window.dispatch_event(gpui::PlatformInput::Scroll(lift), cx);
+                    });
+                }
             });
         },
     )
