@@ -25,6 +25,7 @@ use serde::{Deserialize, Serialize};
 
 pub const DEFAULT_SAMPLE_SIZE: u64 = engine::DEFAULT_SAMPLE_SIZE;
 pub const MAX_SAMPLE_SIZE: u64 = engine::MAX_SAMPLE_SIZE;
+pub const DEFAULT_PREVIEW_INPUT_LIMIT: u64 = engine::DEFAULT_PREVIEW_INPUT_LIMIT;
 /// Debounce between the last edit and the preview request.
 pub const PREVIEW_DEBOUNCE_MS: u64 = 400;
 /// Saved-aggregate `kind` written by this editor (the old app's value).
@@ -175,6 +176,10 @@ pub struct AggregateOptions {
     pub sample_size: u64,
     /// `maxTimeMS`; `0` = the driver default per mode.
     pub max_time_ms: u64,
+    /// Documents a preview's grouping stages read at most; `0` = no limit. Written only when it is not
+    /// the default, so what an earlier release saved is saved back as it was.
+    #[serde(skip_serializing_if = "is_default_input_limit")]
+    pub preview_input_limit: u64,
     pub allow_disk_use: bool,
     /// Collation as text (`{ locale: "en", strength: 2 }`); empty = none.
     pub collation: String,
@@ -186,11 +191,16 @@ pub struct AggregateOptions {
     pub shell_text: Option<String>,
 }
 
+fn is_default_input_limit(limit: &u64) -> bool {
+    *limit == DEFAULT_PREVIEW_INPUT_LIMIT
+}
+
 impl Default for AggregateOptions {
     fn default() -> Self {
         Self {
             sample_size: DEFAULT_SAMPLE_SIZE,
             max_time_ms: 0,
+            preview_input_limit: DEFAULT_PREVIEW_INPUT_LIMIT,
             allow_disk_use: false,
             collation: String::new(),
             disabled: Vec::new(),
@@ -709,11 +719,18 @@ impl AggregateDraft {
         payload
     }
 
+    /// What every preview payload has: the mode and the input limit, which no other request carries.
+    fn base_preview_payload(&self) -> serde_json::Value {
+        let mut payload = self.base_payload();
+        payload["mode"] = "preview".into();
+        payload["preview_input_limit"] = self.options.preview_input_limit.into();
+        payload
+    }
+
     /// `mongo_aggregate` preview payload (`through` = enabled-stage index for
     /// a per-stage preview).
     pub fn preview_payload(&self, through: Option<usize>) -> serde_json::Value {
-        let mut payload = self.base_payload();
-        payload["mode"] = "preview".into();
+        let mut payload = self.base_preview_payload();
         if let Some(index) = through {
             payload["stage_index"] = index.into();
         }
@@ -724,9 +741,8 @@ impl AggregateDraft {
     /// stages are not sent, so a broken one does not stop this one.
     pub fn prefix_payload(&self, index: usize) -> serde_json::Value {
         let kept: Vec<StageDraft> = self.enabled_stages().take(index + 1).cloned().collect();
-        let mut payload = self.base_payload();
+        let mut payload = self.base_preview_payload();
         payload["pipeline"] = generate_text(&kept).into();
-        payload["mode"] = "preview".into();
         payload["stage_index"] = index.into();
         payload
     }
@@ -734,9 +750,8 @@ impl AggregateDraft {
     /// `mongo_aggregate` preview payload of the collection itself (an empty pipeline): the
     /// documents the first stage receives.
     pub fn input_payload(&self) -> serde_json::Value {
-        let mut payload = self.base_payload();
+        let mut payload = self.base_preview_payload();
         payload["pipeline"] = "[]".into();
-        payload["mode"] = "preview".into();
         payload
     }
 
@@ -1097,6 +1112,7 @@ mod tests {
         draft.options = AggregateOptions {
             sample_size: 50,
             max_time_ms: 20_000,
+            preview_input_limit: 5_000,
             allow_disk_use: true,
             collation: "{ locale: 'en' }".into(),
             disabled: Vec::new(),
@@ -1175,6 +1191,7 @@ mod tests {
         let options = AggregateOptions {
             sample_size: 100,
             max_time_ms: 5000,
+            preview_input_limit: 0,
             allow_disk_use: true,
             collation: "{ locale: 'fr' }".into(),
             disabled: vec![DisabledStage { at: 2, operator: "$sort".into(), body: "{ a: 1 }".into() }],
@@ -1192,6 +1209,40 @@ mod tests {
             AggregateOptions::from_json(Some(r#"{"future_field": 1}"#)),
             AggregateOptions::default()
         );
+        // What v0.1.26 wrote has no input limit: the default. A limit of 0 (off) stays off.
+        let old = AggregateOptions::from_json(Some(
+            r#"{"sample_size":40,"max_time_ms":0,"allow_disk_use":false,"collation":"","disabled":[]}"#,
+        ));
+        assert_eq!((old.sample_size, old.preview_input_limit), (40, DEFAULT_PREVIEW_INPUT_LIMIT));
+        assert_eq!(AggregateOptions::from_json(Some(r#"{"preview_input_limit": 0}"#)).preview_input_limit, 0);
+        assert!(!old.to_json().contains("preview_input_limit"), "the default is not written");
+    }
+
+    #[test]
+    fn only_preview_payloads_carry_the_input_limit_and_disabled_stages_get_none() {
+        let mut draft = draft("[{ $match: {} }, { $group: { _id: '$a' } }, { $sort: { _id: 1 } }]");
+        for payload in [draft.preview_payload(None), draft.prefix_payload(1), draft.input_payload()] {
+            assert_eq!(payload["preview_input_limit"], DEFAULT_PREVIEW_INPUT_LIMIT, "{payload}");
+        }
+        let others = [
+            draft.run_payload(false),
+            draft.export_payload(),
+            draft.explain_payload(engine::ExplainVerbosity::QueryPlanner),
+        ];
+        for payload in others {
+            assert!(payload.get("preview_input_limit").is_none(), "{payload}");
+        }
+        assert!(!draft.mongosh_code("orders").unwrap().contains("$limit"), "Export Code");
+        let limited = |draft: &AggregateDraft| {
+            let request = engine::parse_request_payload(&draft.preview_payload(None)).unwrap();
+            engine::preview_pipeline(&request.stages, None, request.sample_size, request.preview_input_limit)
+                .may_be_incomplete(|| None)
+        };
+        assert!(limited(&draft));
+        draft.set_mode(EditorMode::Stages).unwrap();
+        let group = draft.stages[1].id;
+        draft.set_stage_enabled(group, false);
+        assert!(!limited(&draft), "a disabled $group is not sent");
     }
 
     #[test]

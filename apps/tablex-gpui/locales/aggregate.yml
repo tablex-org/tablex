@@ -84,6 +84,10 @@ aggregate:
     en: "Max time (ms)"
     vi: "Thời gian tối đa (ms)"
     zh-CN: 最长时间 (ms)
+  input_limit:
+    en: "Preview input limit"
+    vi: "Giới hạn đầu vào xem trước"
+    zh-CN: 预览输入上限
   collation:
     en: "Collation"
     vi: "Collation"
@@ -93,13 +97,17 @@ aggregate:
     vi: "Cho phép dùng đĩa"
     zh-CN: 允许使用磁盘
   options_note:
-    en: "Sample size applies to previews. Max time 0 uses the default (30 s previews, 60 s runs)."
-    vi: "Cỡ mẫu áp dụng cho bản xem trước. Thời gian tối đa 0 dùng mặc định (30 giây khi xem trước, 60 giây khi chạy)."
-    zh-CN: 样本大小用于预览。最长时间为 0 时使用默认值（预览 30 s，运行 60 s）。
+    en: "Sample size applies to previews. Max time 0 uses the default (30 s previews, 60 s runs). The input limit caps what $group, $bucket and $bucketAuto read in previews; empty or 0 = no limit."
+    vi: "Cỡ mẫu áp dụng cho bản xem trước. Thời gian tối đa 0 dùng mặc định (30 giây khi xem trước, 60 giây khi chạy). Giới hạn đầu vào chặn số tài liệu $group, $bucket và $bucketAuto đọc khi xem trước; để trống hoặc 0 = không giới hạn."
+    zh-CN: 样本大小用于预览。最长时间为 0 时使用默认值（预览 30 s，运行 60 s）。输入上限限制预览时 $group、$bucket 和 $bucketAuto 读取的文档数；留空或 0 表示不限制。
   err_sample:
     en: "Sample size must be a whole number."
     vi: "Cỡ mẫu phải là số nguyên."
     zh-CN: 样本大小必须是整数。
+  err_input_limit:
+    en: "Preview input limit must be a whole number."
+    vi: "Giới hạn đầu vào xem trước phải là số nguyên."
+    zh-CN: 预览输入上限必须是整数。
   err_max_time:
     en: "Max time must be a whole number of milliseconds."
     vi: "Thời gian tối đa phải là số nguyên mili giây."
@@ -140,6 +148,10 @@ aggregate:
     en: "No documents match this pipeline."
     vi: "Không có tài liệu nào khớp pipeline này."
     zh-CN: 没有文档匹配此管道。
+  preview_limited:
+    en: "First %{limit} documents only"
+    vi: "Chỉ %{limit} tài liệu đầu tiên"
+    zh-CN: 仅前 %{limit} 个文档
   results_before_run:
     en: "Run the pipeline to see its results."
     vi: "Chạy pipeline để xem kết quả."

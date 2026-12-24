@@ -82,6 +82,8 @@ pub struct UiFixture {
     aggregate_export_failure: Option<String>,
     /// When set, the next aggregate request of that mode ("preview" / "full") fails with this message.
     aggregate_failure: Option<(&'static str, String)>,
+    #[cfg(test)]
+    aggregate_old_driver: bool,
     /// Whether Mongo script runs are served by the fixture (opt-in: the
     /// default scenario refuses them, which existing flows rely on).
     mongo_scripts_enabled: bool,
@@ -435,6 +437,8 @@ impl UiFixture {
             aggregate_exports: Vec::new(),
             aggregate_export_failure: None,
             aggregate_failure: None,
+            #[cfg(test)]
+            aggregate_old_driver: false,
             // Capture runs opt in with TABLEX_FIXTURE_SCRIPTS=1.
             mongo_scripts_enabled: std::env::var("TABLEX_FIXTURE_SCRIPTS").as_deref() == Ok("1"),
             redis: None,
@@ -696,6 +700,7 @@ impl UiFixture {
         if self.kind == FixtureKind::Empty {
             source.clear();
         }
+        let mut truncated = false;
         let (kind, pipeline, documents, total_count, total_is_exact) = if explain {
             let verbosity = payload
                 .get("verbosity")
@@ -722,11 +727,19 @@ impl UiFixture {
         } else {
             match request.mode {
                 engine::RunMode::Preview => {
-                    let pipeline = engine::preview_pipeline(
+                    #[cfg(test)]
+                    let input_limit = if self.aggregate_old_driver { 0 } else { request.preview_input_limit };
+                    #[cfg(not(test))]
+                    let input_limit = request.preview_input_limit;
+                    let plan = engine::preview_pipeline(
                         &request.stages,
                         request.stage_index,
                         request.sample_size,
+                        input_limit,
                     );
+                    let size = source.len() as u64;
+                    truncated = plan.may_be_incomplete(|| Some(size));
+                    let pipeline = plan.pipeline;
                     let documents = fixture_run_pipeline(source, &pipeline)?;
                     let count = documents.len() as u64;
                     ("mongo_aggregate", pipeline, documents, count, false)
@@ -782,13 +795,19 @@ impl UiFixture {
                 total_count: Some(total_count),
                 total_is_exact,
                 flags: engine_driver_api::PageFlags {
-                    truncated: false,
+                    truncated,
                     cancelled: false,
                     read_only: true,
                 },
             },
             lease,
         })
+    }
+
+    /// Test hook: answer previews as a driver from before the input limit does (the field is ignored).
+    #[cfg(test)]
+    pub fn use_old_aggregate_driver(&mut self) {
+        self.aggregate_old_driver = true;
     }
 
     /// Admin features the fixture's Mongo "driver" advertises.

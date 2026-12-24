@@ -1027,6 +1027,7 @@ fn aggregate_page(connection_id: u64, request: &QueryRequest) -> *mut c_char {
                 documents: vec![document],
                 total_count: 1,
                 total_is_exact: true,
+                truncated: false,
             })
     } else {
         driver.mongo_aggregate(
@@ -1063,6 +1064,7 @@ fn aggregate_page(connection_id: u64, request: &QueryRequest) -> *mut c_char {
         }
     };
     let prepared = crate::pages::BsonPageCache::prepare_page(&output.documents);
+    let truncated = output.truncated;
     let Some(mtx) = SESSION.get() else {
         return error_envelope("query.not_connected", "session not initialized");
     };
@@ -1089,9 +1091,10 @@ fn aggregate_page(connection_id: u64, request: &QueryRequest) -> *mut c_char {
             output.total_is_exact,
         ),
     };
-    let Some(page) = page else {
+    let Some(mut page) = page else {
         return error_envelope("query.page_cache_full", "open query results use all of the driver's 64 MB of result memory; close some result tabs and run the query again");
     };
+    page.flags.truncated = truncated;
     success_json(serde_json::to_value(page).expect("query page serializes"))
 }
 
@@ -2647,6 +2650,23 @@ mod tests {
             assert!(features.iter().any(|candidate| candidate == feature), "{feature}");
         }
         assert_eq!(value["abi_version"], 2, "additive: no ABI bump");
+    }
+
+    #[test]
+    fn a_preview_page_is_flagged_truncated_when_its_input_was_limited() {
+        let _serial = test_serial();
+        let id = aggregate_connection(AggregateBackend::new(Ok(vec![doc! { "_id": 1 }])));
+        let _cleanup = TestConnectionCleanup([id, u64::MAX]);
+        // The backend tells no size, so a limit that was put in counts.
+        for (operation, pipeline, truncated) in [(41, "[{ $group: { _id: 1 } }]", true), (42, "[{ $match: {} }]", false)] {
+            let value = aggregate_query(
+                id,
+                operation,
+                "mongo_aggregate",
+                serde_json::json!({ "pipeline": pipeline, "mode": "preview", "preview_input_limit": 10 }),
+            );
+            assert_eq!(value["value"]["flags"]["truncated"], truncated, "{value}");
+        }
     }
 
     #[test]

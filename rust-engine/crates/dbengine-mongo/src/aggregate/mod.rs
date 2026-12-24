@@ -12,6 +12,8 @@
 //! * previews **always** end in `$limit N`; the old code skipped the cap when
 //!   the pipeline already contained any `$limit` (even a huge or mid-pipeline
 //!   one) — see [`preview_pipeline`];
+//! * previews can cap what each grouping stage reads (`preview_input_limit`),
+//!   so a large collection is not grouped whole on every edit;
 //! * `$out` / `$merge` are stripped from every preview, per-stage preview and
 //!   `executionStats` explain, and a full run of a pipeline ending in a write
 //!   stage never gets `$skip` / `$limit` appended after it — see
@@ -38,6 +40,14 @@ pub const DEFAULT_PREVIEW_MAX_TIME_MS: u64 = 30_000;
 /// `maxTimeMS` applied to full runs unless the request overrides it.
 pub const DEFAULT_RUN_MAX_TIME_MS: u64 = 60_000;
 pub const WRITE_STAGES: [&str; 2] = ["$out", "$merge"];
+/// The preview input limit a new pipeline starts with (see [`preview_pipeline`]).
+/// The driver itself has no default: a payload without one gets no limit.
+#[allow(dead_code)] // the app's
+pub const DEFAULT_PREVIEW_INPUT_LIMIT: u64 = 100_000;
+/// Stages that read their whole input before they give anything.
+const GROUPING_STAGES: [&str; 3] = ["$group", "$bucket", "$bucketAuto"];
+/// Stages that can give more documents than they get.
+const GROWING_STAGES: [&str; 3] = ["$unwind", "$unionWith", "$densify"];
 
 /// The single operator key of a stage (`None` for an empty / multi-key
 /// document).
@@ -157,24 +167,58 @@ pub fn clamp_sample_size(requested: u64) -> u64 {
     requested.clamp(1, MAX_SAMPLE_SIZE)
 }
 
+/// The pipeline a preview runs, and what its input limit did to it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PreviewPlan {
+    pub pipeline: Vec<Document>,
+    /// The limit, when it was put in front of at least one stage.
+    input_limit: Option<u64>,
+    /// A stage in front of a limit can give more documents than it gets.
+    grows: bool,
+}
+
+impl PreviewPlan {
+    /// Whether the collection's size decides whether the preview may be incomplete.
+    pub fn needs_size(&self) -> bool {
+        self.input_limit.is_some() && !self.grows
+    }
+
+    /// Whether the input limit may have left documents out. `count` (the collection's size, `None`
+    /// when it is not known) is asked only when the answer depends on it.
+    pub fn may_be_incomplete(&self, count: impl FnOnce() -> Option<u64>) -> bool {
+        self.input_limit
+            .is_some_and(|limit| self.grows || count().is_none_or(|count| count > limit))
+    }
+}
+
 /// Pipeline for a preview: stages `0..=through_stage` (all when `None`), with
 /// every `$out` / `$merge` removed (a preview must never write) and a
-/// trailing `$limit sample_size` that is **always** appended.
+/// trailing `$limit sample_size` that is **always** appended. With an
+/// `input_limit` above 0, a `$limit` of it also goes in front of every
+/// top-level grouping stage. `through_stage` counts the stages as given.
 pub fn preview_pipeline(
     stages: &[Document],
     through_stage: Option<usize>,
     sample_size: u64,
-) -> Vec<Document> {
+    input_limit: u64,
+) -> PreviewPlan {
     let end = through_stage
         .map(|index| (index + 1).min(stages.len()))
         .unwrap_or(stages.len());
-    let mut pipeline: Vec<Document> = stages[..end]
-        .iter()
-        .filter(|stage| write_operator(stage).is_none())
-        .cloned()
-        .collect();
+    let mut pipeline = Vec::with_capacity(end + 1);
+    let (mut limited, mut growing, mut grows) = (false, false, false);
+    for stage in stages[..end].iter().filter(|stage| write_operator(stage).is_none()) {
+        let operator = stage_operator(stage).unwrap_or_default();
+        if input_limit > 0 && GROUPING_STAGES.contains(&operator) {
+            pipeline.push(bson::doc! { "$limit": i64::try_from(input_limit).unwrap_or(i64::MAX) });
+            limited = true;
+            grows |= growing;
+        }
+        growing |= GROWING_STAGES.contains(&operator);
+        pipeline.push(stage.clone());
+    }
     pipeline.push(bson::doc! { "$limit": clamp_sample_size(sample_size) as i64 });
-    pipeline
+    PreviewPlan { pipeline, input_limit: limited.then_some(input_limit), grows }
 }
 
 /// Pipeline for one page of a full run, plus what the caller must know.
@@ -357,6 +401,7 @@ pub enum RunMode {
 ///   "mode": "preview" | "full",          // default "full"
 ///   "stage_index": 2,                    // preview only: truncate after stage 2 (0-based)
 ///   "sample_size": 20,                   // preview, clamped to 1..=1000
+///   "preview_input_limit": 100000,       // preview only; absent or 0 = no limit
 ///   "max_time_ms": 30000,                // 0 = no limit; default per mode
 ///   "allow_disk_use": false,
 ///   "collation": { "locale": "en" } | "<text>",
@@ -369,6 +414,8 @@ pub struct AggregateRequest {
     pub mode: RunMode,
     pub stage_index: Option<usize>,
     pub sample_size: u64,
+    /// `0` = no limit.
+    pub preview_input_limit: u64,
     pub max_time_ms: Option<u64>,
     pub allow_disk_use: bool,
     pub collation: Option<Document>,
@@ -451,6 +498,12 @@ pub fn parse_request_payload(payload: &serde_json::Value) -> Result<AggregateReq
                 .ok_or_else(|| payload_error("sample_size must be an unsigned integer"))?,
         ),
     };
+    let preview_input_limit = match payload.get("preview_input_limit") {
+        None | Some(serde_json::Value::Null) => 0,
+        Some(value) => value
+            .as_u64()
+            .ok_or_else(|| payload_error("preview_input_limit must be an unsigned integer"))?,
+    };
     let max_time_ms = match payload.get("max_time_ms") {
         None | Some(serde_json::Value::Null) => Some(match mode {
             RunMode::Preview => DEFAULT_PREVIEW_MAX_TIME_MS,
@@ -493,6 +546,7 @@ pub fn parse_request_payload(payload: &serde_json::Value) -> Result<AggregateReq
         mode,
         stage_index,
         sample_size,
+        preview_input_limit,
         max_time_ms,
         allow_disk_use,
         collation,
@@ -541,7 +595,7 @@ mod tests {
     fn preview_always_appends_limit_even_when_pipeline_has_one() {
         // Old behaviour: any existing $limit suppressed the cap.
         let pipeline = stages("[{ $match: {} }, { $limit: 1000000 }, { $sort: { a: 1 } }]");
-        let preview = preview_pipeline(&pipeline, None, 20);
+        let preview = preview_pipeline(&pipeline, None, 20, 0).pipeline;
         assert_eq!(preview.last().unwrap(), &doc! { "$limit": 20_i64 });
         assert_eq!(preview.len(), 4);
         assert_eq!(preview[1], doc! { "$limit": 1_000_000 }, "user stage kept");
@@ -550,7 +604,7 @@ mod tests {
     #[test]
     fn preview_truncates_at_stage_and_clamps_sample() {
         let pipeline = stages("[{ $match: {} }, { $sort: { a: 1 } }, { $group: { _id: '$a' } }]");
-        let preview = preview_pipeline(&pipeline, Some(1), 5);
+        let preview = preview_pipeline(&pipeline, Some(1), 5, 0).pipeline;
         assert_eq!(
             preview,
             vec![
@@ -560,21 +614,21 @@ mod tests {
             ]
         );
         assert_eq!(
-            preview_pipeline(&pipeline, Some(0), 0).last().unwrap(),
+            preview_pipeline(&pipeline, Some(0), 0, 0).pipeline.last().unwrap(),
             &doc! { "$limit": 1_i64 }
         );
         assert_eq!(
-            preview_pipeline(&pipeline, Some(99), 5_000_000).last().unwrap(),
+            preview_pipeline(&pipeline, Some(99), 5_000_000, 0).pipeline.last().unwrap(),
             &doc! { "$limit": MAX_SAMPLE_SIZE as i64 }
         );
-        assert_eq!(preview_pipeline(&[], None, 7), vec![doc! { "$limit": 7_i64 }]);
+        assert_eq!(preview_pipeline(&[], None, 7, 0).pipeline, vec![doc! { "$limit": 7_i64 }]);
     }
 
     #[test]
     fn preview_never_contains_a_write_stage() {
         let pipeline = stages("[{ $match: {} }, { $out: 'copy' }]");
         for through in [None, Some(0), Some(1)] {
-            let preview = preview_pipeline(&pipeline, through, 20);
+            let preview = preview_pipeline(&pipeline, through, 20, 0).pipeline;
             assert!(
                 preview.iter().all(|stage| stage_operator(stage) != Some("$out")),
                 "{through:?}: {preview:?}"
@@ -582,7 +636,73 @@ mod tests {
             assert_eq!(preview.last().unwrap(), &doc! { "$limit": 20_i64 });
         }
         let merge = stages("[{ $merge: { into: { db: 'a', coll: 'b' } } }]");
-        assert_eq!(preview_pipeline(&merge, None, 3), vec![doc! { "$limit": 3_i64 }]);
+        assert_eq!(preview_pipeline(&merge, None, 3, 0).pipeline, vec![doc! { "$limit": 3_i64 }]);
+    }
+
+    // ---- preview input limit ------------------------------------------
+
+    #[test]
+    fn a_limit_goes_in_front_of_every_top_level_grouping_stage() {
+        let pipeline = stages(
+            "[{ $match: {} }, { $group: { _id: '$a' } }, { $sort: { _id: 1 } }, { $bucket: { groupBy: '$_id', boundaries: [0, 1] } }, { $bucketAuto: { groupBy: '$_id', buckets: 2 } }]",
+        );
+        let limit = doc! { "$limit": 1000_i64 };
+        let plan = preview_pipeline(&pipeline, None, 20, 1000);
+        assert_eq!(
+            plan.pipeline,
+            vec![
+                pipeline[0].clone(),
+                limit.clone(),
+                pipeline[1].clone(),
+                pipeline[2].clone(),
+                limit.clone(),
+                pipeline[3].clone(),
+                limit.clone(),
+                pipeline[4].clone(),
+                doc! { "$limit": 20_i64 },
+            ]
+        );
+        // The stage index counts the user's stages, not the inserted limits.
+        assert_eq!(
+            preview_pipeline(&pipeline, Some(2), 20, 1000).pipeline,
+            vec![pipeline[0].clone(), limit, pipeline[1].clone(), pipeline[2].clone(), doc! { "$limit": 20_i64 }]
+        );
+    }
+
+    #[test]
+    fn no_input_limit_without_a_grouping_stage_or_when_it_is_off() {
+        // Only top-level stages count: a $group inside $facet keeps its input.
+        let nested = stages("[{ $facet: { a: [{ $group: { _id: 1 } }] } }, { $sort: { a: 1 } }]");
+        let plan = preview_pipeline(&nested, None, 20, 1000);
+        assert_eq!(plan.pipeline[..2], nested[..]);
+        assert_eq!(plan.pipeline.len(), 3);
+        assert!(!plan.may_be_incomplete(|| panic!("no limit: the size does not matter")));
+        let grouped = stages("[{ $group: { _id: '$a' } }]");
+        let off = preview_pipeline(&grouped, None, 20, 0);
+        assert_eq!(off.pipeline, vec![grouped[0].clone(), doc! { "$limit": 20_i64 }]);
+        assert!(!off.may_be_incomplete(|| panic!("off")));
+        // A grouping stage past the previewed one gets nothing.
+        let later = stages("[{ $match: {} }, { $group: { _id: '$a' } }]");
+        assert!(!preview_pipeline(&later, Some(0), 20, 1000).may_be_incomplete(|| panic!("not reached")));
+    }
+
+    #[test]
+    fn a_limited_preview_may_be_incomplete_only_when_the_input_can_exceed_the_limit() {
+        let plan = preview_pipeline(&stages("[{ $match: {} }, { $group: { _id: '$a' } }]"), None, 20, 1000);
+        assert!(!plan.may_be_incomplete(|| Some(1000)));
+        assert!(plan.may_be_incomplete(|| Some(1001)));
+        assert!(plan.may_be_incomplete(|| None), "a size the server does not tell");
+        // A stage that multiplies documents in front of the limit: the collection's size says nothing.
+        for text in [
+            "[{ $unwind: '$items' }, { $group: { _id: '$items' } }]",
+            "[{ $unionWith: 'other' }, { $group: { _id: 1 } }]",
+            "[{ $densify: { field: 'n', range: { step: 1, bounds: 'full' } } }, { $group: { _id: 1 } }]",
+        ] {
+            assert!(preview_pipeline(&stages(text), None, 20, 1000).may_be_incomplete(|| Some(1)), "{text}");
+        }
+        // After the last limit it changes nothing the groups were made of.
+        let after = preview_pipeline(&stages("[{ $group: { _id: '$a' } }, { $unwind: '$_id' }]"), None, 20, 1000);
+        assert!(!after.may_be_incomplete(|| Some(1)));
     }
 
     // ---- full run -----------------------------------------------------
@@ -718,6 +838,15 @@ mod tests {
         .unwrap();
         assert_eq!(preview.max_time_ms, Some(DEFAULT_PREVIEW_MAX_TIME_MS));
         assert_eq!(preview.sample_size, 7);
+        // A payload without the field (an older app's) gets no input limit.
+        assert_eq!(preview.preview_input_limit, 0);
+        for (value, wanted) in [(json!(null), 0), (json!(0), 0), (json!(5000), 5000)] {
+            let request = parse_request_payload(&json!({ "pipeline": "[]", "mode": "preview", "preview_input_limit": value })).unwrap();
+            assert_eq!(request.preview_input_limit, wanted);
+        }
+        for bad in [json!(-1), json!("10"), json!(1.5)] {
+            assert!(parse_request_payload(&json!({ "pipeline": "[]", "preview_input_limit": bad })).is_err(), "{bad}");
+        }
         let unlimited =
             parse_request_payload(&json!({ "pipeline": "[]", "max_time_ms": 0 })).unwrap();
         assert_eq!(unlimited.max_time_ms, None);

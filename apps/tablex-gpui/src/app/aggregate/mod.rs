@@ -64,6 +64,9 @@ pub(super) struct PreviewSlot {
     pub(super) elapsed_ms: Option<u64>,
     /// The draft revision the documents answer.
     answers: Option<u64>,
+    /// The input limit of the request, when the driver says it may have left documents out. A driver
+    /// that does not know the limit never says so.
+    pub(super) limited: Option<u64>,
     /// The JSON view of the sample (made when that view is shown, see `stage_output`).
     pub(super) json: Option<results::json_view::JsonViewer>,
     /// The Table view of the sample (made when that view is shown).
@@ -83,6 +86,7 @@ impl PreviewSlot {
             revision: 0,
             elapsed_ms: None,
             answers: None,
+            limited: None,
             json: None,
             table: None,
             list_scroll: gpui::UniformListScrollHandle::new(),
@@ -160,6 +164,8 @@ struct PreviewJob {
 struct RunningJob {
     key: SlotKey,
     raw: bool,
+    /// The `preview_input_limit` sent with the request.
+    input_limit: u64,
     generation: u64,
     started: Instant,
     operation: Option<DriverQueryOperation>,
@@ -225,6 +231,7 @@ pub(super) struct OptionInputs {
     pub(super) sample: gpui::Entity<InputState>,
     pub(super) max_time: gpui::Entity<InputState>,
     pub(super) collation: gpui::Entity<InputState>,
+    pub(super) input_limit: gpui::Entity<InputState>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -1313,6 +1320,7 @@ impl AppRoot {
                 RunningJob {
                     key: job.key,
                     raw: job.raw,
+                    input_limit: job.payload["preview_input_limit"].as_u64().unwrap_or(0),
                     generation,
                     started: Instant::now(),
                     operation: None,
@@ -1402,6 +1410,7 @@ impl AppRoot {
                 Ok(output) => {
                     slot.set_docs(PreviewDocs::from_documents(&output.documents), elapsed);
                     slot.answers = answers;
+                    slot.limited = output.truncated.then_some(job.input_limit);
                     if job.raw {
                         ui.collection_fields = Some(Arc::clone(&ui.slot_mut(job.key).fields));
                     }
@@ -1444,6 +1453,8 @@ pub(super) struct AggregateCall {
 /// Decoded documents of a preview / explain page.
 pub(super) struct AggregateDocs {
     pub(super) documents: Vec<bson::Document>,
+    /// The page's `truncated` flag: a preview's input limit may have left documents out.
+    pub(super) truncated: bool,
 }
 
 pub(super) enum DispatchedAggregate {
@@ -1497,7 +1508,7 @@ impl AppRoot {
                 )
                 .and_then(|page| {
                     decode_page_documents(&page.lease, page.page.row_count)
-                        .map(|documents| AggregateDocs { documents })
+                        .map(|documents| AggregateDocs { documents, truncated: page.page.flags.truncated })
                 });
             if latency.is_zero() {
                 return DispatchedAggregate::Done(result);
@@ -1560,7 +1571,7 @@ impl AppRoot {
                     .and_then(|lease| decode_page_documents(&lease, page.row_count));
                 // Previews never keep a driver page: they are decoded and freed.
                 let _ = session.release_page(page.page_id);
-                decoded.map(|documents| AggregateDocs { documents })
+                decoded.map(|documents| AggregateDocs { documents, truncated: page.flags.truncated })
             })
             .await
         });

@@ -132,6 +132,17 @@ pub(crate) trait MongoBackend: Send + Sync {
     ) -> Result<Vec<Document>, String> {
         Err("this MongoDB backend does not support aggregation".into())
     }
+    /// `$collStats: { count: {} }` of the collection, one document per shard, within [`SIZE_BUDGET`].
+    /// It reads metadata only: a view fails it instead of being counted by running it.
+    fn collection_counts(
+        &self,
+        _database: &str,
+        _collection: &str,
+        _comment: Option<&str>,
+        _cancel: Option<&CancelToken>,
+    ) -> Result<Vec<Document>, String> {
+        Err("this MongoDB backend does not support collection statistics".into())
+    }
     /// Streams an aggregation through **one** cursor into `sink`, document by
     /// document (Export Data). Cursor and sink errors fail the call; the
     /// cancel token ends it early with [`CANCELLED_MESSAGE`].
@@ -196,6 +207,28 @@ const COUNT_BUDGET: std::time::Duration = std::time::Duration::from_secs(3);
 /// without asking the server to count; `None` when the page is full or lies past the end.
 fn page_total(offset: u64, limit: u64, found: u64) -> Option<u64> {
     (found < limit && (found > 0 || offset == 0)).then(|| offset.saturating_add(found))
+}
+
+/// How long a preview waits for the collection's size.
+const SIZE_BUDGET: std::time::Duration = std::time::Duration::from_secs(1);
+
+/// The documents in a `$collStats` count of `namespace`, one reply per shard. `None` when the replies
+/// do not tell: a time-series collection answers for its buckets, under another namespace.
+fn documents_counted(namespace: &str, replies: &[Document]) -> Option<u64> {
+    if replies.is_empty() {
+        return None;
+    }
+    replies.iter().try_fold(0u64, |total, reply| {
+        if reply.get_str("ns") != Ok(namespace) {
+            return None;
+        }
+        let count = match reply.get("count")? {
+            bson::Bson::Int32(count) => u64::try_from(*count).ok()?,
+            bson::Bson::Int64(count) => u64::try_from(*count).ok()?,
+            _ => return None,
+        };
+        total.checked_add(count)
+    })
 }
 
 /// `MaxTimeMSExpired`: the count hit [`COUNT_BUDGET`].
@@ -578,6 +611,34 @@ impl MongoBackend for MongoClientBackend {
         ))
     }
 
+    fn collection_counts(
+        &self,
+        database: &str,
+        collection: &str,
+        comment: Option<&str>,
+        cancel: Option<&CancelToken>,
+    ) -> Result<Vec<Document>, String> {
+        crate::RUNTIME.block_on(run_controlled(
+            async {
+                let mut options = mongodb::options::AggregateOptions::default();
+                options.max_time = Some(SIZE_BUDGET);
+                // The preview's own tag, so that cancelling it reaches this read too.
+                options.comment = comment.map(|comment| bson::Bson::String(comment.into()));
+                let cursor = self
+                    .client
+                    .database(database)
+                    .collection::<Document>(collection)
+                    .aggregate([bson::doc! { "$collStats": { "count": {} } }])
+                    .with_options(options)
+                    .await
+                    .map_err(|error| error.to_string())?;
+                collect_cursor(cursor, cancel).await
+            },
+            cancel,
+            Some(SIZE_BUDGET),
+        ))
+    }
+
     fn aggregate_stream(
         &self,
         database: &str,
@@ -868,6 +929,8 @@ pub(crate) struct AggregateOutput {
     pub documents: Vec<Document>,
     pub total_count: u64,
     pub total_is_exact: bool,
+    /// A preview whose input limit may have left documents out.
+    pub truncated: bool,
 }
 
 #[derive(Debug)]
@@ -1121,14 +1184,34 @@ impl MongoDriver {
         let mut options = control.options(request);
         match request.mode {
             RunMode::Preview => {
-                let pipeline =
-                    preview_pipeline(&request.stages, request.stage_index, request.sample_size);
+                let mut plan = preview_pipeline(
+                    &request.stages,
+                    request.stage_index,
+                    request.sample_size,
+                    request.preview_input_limit,
+                );
                 options.batch_size = Some(request.sample_size.min(1000) as u32);
-                let documents = self
-                    .backend
-                    .aggregate_documents(database, collection, pipeline, &options)
-                    .map_err(AggregateError::from_backend)?;
+                let pipeline = std::mem::take(&mut plan.pipeline);
+                // The size is asked beside the preview, not after it: the page waits for the slower of the two.
+                let (documents, size) = std::thread::scope(|scope| {
+                    let size = plan.needs_size().then(|| {
+                        scope.spawn(|| {
+                            let replies = self.backend.collection_counts(
+                                database,
+                                collection,
+                                control.comment.as_deref(),
+                                control.cancel.as_ref(),
+                            );
+                            documents_counted(&format!("{database}.{collection}"), &replies.ok()?)
+                        })
+                    });
+                    let documents = self.backend.aggregate_documents(database, collection, pipeline, &options);
+                    (documents, size.and_then(|size| size.join().ok().flatten()))
+                });
+                let documents = documents.map_err(AggregateError::from_backend)?;
+                let truncated = plan.may_be_incomplete(|| size);
                 Ok(AggregateOutput {
+                    truncated,
                     total_count: documents.len() as u64,
                     // A preview is a sample, never the full count.
                     total_is_exact: false,
@@ -1151,6 +1234,7 @@ impl MongoDriver {
                 if let Some(write) = plan.write {
                     // `$out` / `$merge` return no documents; report what ran.
                     return Ok(AggregateOutput {
+                        truncated: false,
                         documents: vec![bson::doc! {
                             "stage": write.operator,
                             "target": write.target,
@@ -1169,6 +1253,7 @@ impl MongoDriver {
                     documents,
                     total_count,
                     total_is_exact: !has_more,
+                    truncated: false,
                 })
             }
         }
@@ -1469,6 +1554,11 @@ mod tests {
         find_result: Vec<Document>,
         find_calls: FindCalls,
         aggregate_result: Result<Vec<Document>, String>,
+        /// What `$collStats` answers (`None`: it fails), and the comment of each time it was asked.
+        counts: Option<Vec<Document>>,
+        count_reads: std::sync::Arc<Mutex<Vec<Option<String>>>>,
+        /// The aggregate answers only once the size was asked for, and notes whether it was in time.
+        aggregate_waits_for_count: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
         explain_result: Result<Document, String>,
         /// Rows an update / delete reports (the defaults are 2 and 3).
         affected: Option<u64>,
@@ -1497,6 +1587,9 @@ mod tests {
                 find_result: Vec::new(),
                 find_calls: std::sync::Arc::new(Mutex::new(Vec::new())),
                 aggregate_result: Ok(Vec::new()),
+                counts: None,
+                count_reads: std::sync::Arc::default(),
+                aggregate_waits_for_count: None,
                 explain_result: Ok(Document::new()),
                 affected: None,
                 write_calls: std::sync::Arc::new(Mutex::new(Vec::new())),
@@ -1507,6 +1600,11 @@ mod tests {
 
         fn with_aggregate_result(mut self, result: Result<Vec<Document>, String>) -> Self {
             self.aggregate_result = result;
+            self
+        }
+
+        fn with_counts(mut self, counts: Vec<Document>) -> Self {
+            self.counts = Some(counts);
             self
         }
 
@@ -1572,7 +1670,25 @@ mod tests {
                 pipeline,
                 options.clone(),
             ));
+            if let Some(beside) = &self.aggregate_waits_for_count {
+                let started = std::time::Instant::now();
+                while self.count_reads.lock().unwrap().is_empty() && started.elapsed() < std::time::Duration::from_secs(5) {
+                    std::thread::yield_now();
+                }
+                beside.store(!self.count_reads.lock().unwrap().is_empty(), Ordering::Relaxed);
+            }
             self.aggregate_result.clone()
+        }
+
+        fn collection_counts(
+            &self,
+            _database: &str,
+            _collection: &str,
+            comment: Option<&str>,
+            _cancel: Option<&CancelToken>,
+        ) -> Result<Vec<Document>, String> {
+            self.count_reads.lock().unwrap().push(comment.map(str::to_string));
+            self.counts.clone().ok_or_else(|| "command not supported on view".into())
         }
 
         fn explain_aggregate(
@@ -2034,6 +2150,67 @@ mod tests {
     }
 
     #[test]
+    fn a_preview_limits_what_groups_read_and_says_when_that_can_leave_documents_out() {
+        let payload = |mode: &str| {
+            json!({
+                "pipeline": "[{ $match: {} }, { $group: { _id: '$a' } }]",
+                "mode": mode, "sample_size": 5, "preview_input_limit": 100,
+            })
+        };
+        let shard = |count: i32| bson::doc! { "ns": "app.orders", "count": count };
+        for (counts, truncated) in [
+            (Some(vec![shard(100)]), false),
+            (Some(vec![shard(101)]), true),
+            // A sharded collection: the shards' counts together.
+            (Some(vec![shard(60), shard(40)]), false),
+            (Some(vec![shard(60), shard(41)]), true),
+            (Some(vec![bson::doc! { "ns": "app.orders", "count": 7_i64 }]), false),
+            // Not told: an error (a view, no privilege, no answer in time), no reply, the buckets of a
+            // time-series collection.
+            (None, true),
+            (Some(Vec::new()), true),
+            (Some(vec![bson::doc! { "ns": "app.system.buckets.orders", "count": 3 }]), true),
+            (Some(vec![shard(1), bson::doc! { "ns": "app.orders" }]), true),
+        ] {
+            let mut backend = MockBackend::new(vec![], vec![]).with_aggregate_result(Ok(numbered(3)));
+            let described = format!("{counts:?}");
+            if let Some(counts) = counts {
+                backend = backend.with_counts(counts);
+            }
+            let beside = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+            backend.aggregate_waits_for_count = Some(beside.clone());
+            let (calls, reads) = (backend.aggregate_calls.clone(), backend.count_reads.clone());
+            let driver = MongoDriver::from_backend(Box::new(backend));
+            let control = AggControl { comment: Some("tablex:7".into()), ..AggControl::default() };
+            let page = driver
+                .mongo_aggregate("app", "orders", &agg_request(payload("preview")), 0, 50, &control)
+                .unwrap();
+            assert_eq!(page.truncated, truncated, "{described}");
+            assert_eq!(calls.lock().unwrap()[0].2[1], bson::doc! { "$limit": 100_i64 });
+            assert!(beside.load(Ordering::Relaxed), "the size is asked while the preview runs");
+            // The same tag as the preview's, so a cancel reaches both.
+            assert_eq!(*reads.lock().unwrap(), [Some("tablex:7".to_string())]);
+            assert_eq!(calls.lock().unwrap()[0].3.comment.as_deref(), Some("tablex:7"));
+        }
+        // Run and Explain never get the limit, whatever the payload holds.
+        let backend = MockBackend::new(vec![], vec![]);
+        let (calls, explains, reads) =
+            (backend.aggregate_calls.clone(), backend.explain_calls.clone(), backend.count_reads.clone());
+        let driver = MongoDriver::from_backend(Box::new(backend));
+        let request = agg_request(payload("full"));
+        let page = driver.mongo_aggregate("app", "orders", &request, 0, 50, &AggControl::default()).unwrap();
+        assert!(!page.truncated);
+        driver
+            .mongo_aggregate_explain("app", "orders", &request, ExplainVerbosity::ExecutionStats, &AggControl::default())
+            .unwrap();
+        let run = calls.lock().unwrap()[0].2.clone();
+        assert_eq!(run.len(), 3, "the user's two stages and the page window: {run:?}");
+        assert_eq!(run[2], bson::doc! { "$limit": 51_i64 });
+        assert_eq!(explains.lock().unwrap()[0].0, request.stages);
+        assert!(reads.lock().unwrap().is_empty());
+    }
+
+    #[test]
     fn aggregate_full_pages_with_skip_limit_and_detects_the_next_page() {
         let backend = MockBackend::new(vec![], vec![]).with_aggregate_result(Ok(numbered(21)));
         let calls = backend.aggregate_calls.clone();
@@ -2219,6 +2396,77 @@ mod tests {
             .unwrap()
             .iter()
             .any(|existing| existing == name)
+    }
+
+    /// The preview input limit against a real server, in its own database `agg_limit_check` (dropped before
+    /// and after). Opt-in like the round trip below.
+    #[test]
+    fn live_server_preview_input_limit() {
+        let Ok(uri) = std::env::var("TABLEX_TEST_MONGO_URI") else {
+            eprintln!("live_server_preview_input_limit: TABLEX_TEST_MONGO_URI not set, skipped");
+            return;
+        };
+        const DB: &str = "agg_limit_check";
+        let (_, driver) = MongoDriver::connect(&uri).expect("connect to test server");
+        let admin = crate::RUNTIME.block_on(mongodb::Client::with_uri_str(&uri)).expect("client");
+        let database = admin.database(DB);
+        crate::RUNTIME.block_on(async {
+            database.drop().await.expect("drop");
+            database
+                .collection::<Document>("orders")
+                .insert_many((0..500).map(|n| bson::doc! { "n": n }))
+                .await
+                .expect("insert");
+            database
+                .run_command(bson::doc! { "create": "open_orders", "viewOn": "orders", "pipeline": [] })
+                .await
+                .expect("view");
+            database
+                .run_command(bson::doc! { "create": "readings", "timeseries": { "timeField": "at" } })
+                .await
+                .expect("time series");
+            database
+                .collection::<Document>("readings")
+                .insert_many((0..500_i64).map(|n| bson::doc! { "at": bson::DateTime::from_millis(1_700_000_000_000 + n * 1000), "n": n }))
+                .await
+                .expect("insert readings");
+        });
+        // How many documents the group saw, and whether the page says that can be too few.
+        let grouped = |collection: &str, mode: &str, limit: u64| {
+            let request = agg_request(json!({
+                "pipeline": "[{ $group: { _id: null, seen: { $sum: 1 } } }]",
+                "mode": mode, "preview_input_limit": limit,
+            }));
+            let control = AggControl { comment: Some(format!("tablex:live:{collection}")), ..AggControl::default() };
+            let started = std::time::Instant::now();
+            let page = driver.mongo_aggregate(DB, collection, &request, 0, 50, &control).expect("aggregate");
+            let seen = page.documents[0].get("seen").map(ToString::to_string).unwrap_or_default();
+            eprintln!("LIVE {collection} {mode} limit={limit}: seen={seen} truncated={} in {:?}", page.truncated, started.elapsed());
+            (seen, page.truncated)
+        };
+        for name in ["orders", "open_orders", "readings", "missing"] {
+            let replies = driver.backend.collection_counts(DB, name, None, None).map(|replies| {
+                replies.iter().map(|reply| format!("ns={:?} count={:?}", reply.get_str("ns").ok(), reply.get("count"))).collect::<Vec<_>>()
+            });
+            eprintln!("LIVE $collStats {name}: {}", match replies {
+                Ok(replies) => format!("{replies:?}"),
+                Err(error) => format!("error: {}", error.chars().take(160).collect::<String>()),
+            });
+        }
+        assert_eq!(grouped("orders", "preview", 100), ("100".into(), true));
+        assert_eq!(grouped("orders", "full", 100), ("500".into(), false));
+        assert_eq!(grouped("orders", "preview", 0), ("500".into(), false));
+        assert_eq!(grouped("orders", "preview", 1000), ("500".into(), false), "the collection is under the limit");
+        assert_eq!(grouped("open_orders", "preview", 100), ("100".into(), true));
+        assert_eq!(grouped("open_orders", "preview", 1000), ("500".into(), true), "a view's size is not told");
+        assert_eq!(grouped("readings", "preview", 100), ("100".into(), true));
+        assert_eq!(grouped("readings", "preview", 1000), ("500".into(), true), "its count is of buckets");
+        let left = crate::RUNTIME.block_on(async {
+            database.drop().await.expect("drop");
+            admin.list_database_names().await.expect("list")
+        });
+        eprintln!("LIVE databases after: {left:?}");
+        assert!(!left.iter().any(|name| name == DB));
     }
 
     /// End-to-end against a real server. Opt-in: set `TABLEX_TEST_MONGO_URI`

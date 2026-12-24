@@ -339,6 +339,8 @@ fn populated_session() -> GpuiSession {
                 options: AggregateOptions {
                     sample_size: 50,
                     max_time_ms: 5000,
+                    // New after v0.1.26: the sets up to it have no field and read the default, which is not written.
+                    preview_input_limit: crate::aggregate::DEFAULT_PREVIEW_INPUT_LIMIT,
                     allow_disk_use: true,
                     collation: r#"{ locale: "en" }"#.into(),
                     disabled: vec![DisabledStage { at: 1, operator: "$limit".into(), body: "10".into() }],

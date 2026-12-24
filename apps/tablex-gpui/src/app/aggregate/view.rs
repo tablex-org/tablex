@@ -212,6 +212,12 @@ pub(in crate::app) fn stage_menu(
     ))
 }
 
+/// Said with a preview whose input limit may have left documents out.
+fn input_limit_notice(limit: u64) -> gpui::Div {
+    let limit = crate::app::data_import::view::grouped(limit);
+    muted(t!("aggregate.preview_limited", limit = limit).into_owned()).text_color(theme::warning())
+}
+
 pub(super) fn muted(text: impl Into<gpui::SharedString>) -> gpui::Div {
     div()
         .text_size(px(11.0))
@@ -709,6 +715,7 @@ impl AppRoot {
                     .child(div().text_size(px(13.0)).child(t!("aggregate.options_title")))
                     .child(labelled(tstatic!("aggregate.sample_size"), "agg-opt-sample", &inputs.0))
                     .child(labelled(tstatic!("aggregate.max_time"), "agg-opt-maxtime", &inputs.1))
+                    .child(labelled(tstatic!("aggregate.input_limit"), "agg-opt-input-limit", &inputs.3))
                     .child(labelled(tstatic!("aggregate.collation"), "agg-opt-collation", &inputs.2))
                     .child(
                         div()
@@ -745,6 +752,7 @@ impl AppRoot {
         gpui::Entity<InputState>,
         gpui::Entity<InputState>,
         gpui::Entity<InputState>,
+        gpui::Entity<InputState>,
     ) {
         if let Some(inputs) = self
             .aggregate_ui
@@ -755,17 +763,19 @@ impl AppRoot {
                 inputs.sample.clone(),
                 inputs.max_time.clone(),
                 inputs.collation.clone(),
+                inputs.input_limit.clone(),
             );
         }
         // Created once (the popover opened for the first time): read the
         // options by reference, no copy of the draft.
-        let (sample_text, max_time_text, collation_text) = self
+        let (sample_text, max_time_text, collation_text, input_limit_text) = self
             .aggregate_draft(tab_id)
             .map(|draft| {
                 (
                     draft.options.sample_size.to_string(),
                     draft.options.max_time_ms.to_string(),
                     draft.options.collation.clone(),
+                    draft.options.preview_input_limit.to_string(),
                 )
             })
             .unwrap_or_default();
@@ -776,8 +786,9 @@ impl AppRoot {
                 .placeholder("{ locale: \"en\", strength: 2 }")
                 .default_value(collation_text)
         });
+        let input_limit = cx.new(|cx| InputState::new(window, cx).default_value(input_limit_text));
         let mut subscriptions = Vec::new();
-        for (input, field) in [(&sample, 0u8), (&max_time, 1), (&collation, 2)] {
+        for (input, field) in [(&sample, 0u8), (&max_time, 1), (&collation, 2), (&input_limit, 3)] {
             subscriptions.push(cx.subscribe_in(
                 input,
                 window,
@@ -797,9 +808,10 @@ impl AppRoot {
             sample: sample.clone(),
             max_time: max_time.clone(),
             collation: collation.clone(),
+            input_limit: input_limit.clone(),
             _subscriptions: subscriptions,
         });
-        (sample, max_time, collation)
+        (sample, max_time, collation, input_limit)
     }
 
     fn on_aggregate_option_edit(&mut self, tab_id: u64, field: u8, text: String, cx: &mut Context<Self>) {
@@ -819,7 +831,14 @@ impl AppRoot {
                     Err(_) => error = Some(t!("aggregate.err_max_time").into_owned()),
                 },
             },
-            _ => draft.options.collation = text,
+            2 => draft.options.collation = text,
+            _ => match text.trim() {
+                "" => draft.options.preview_input_limit = 0,
+                other => match other.parse::<u64>() {
+                    Ok(value) => draft.options.preview_input_limit = value,
+                    Err(_) => error = Some(t!("aggregate.err_input_limit").into_owned()),
+                },
+            },
         }
         draft.touch();
         if error.is_none() {
@@ -1028,7 +1047,7 @@ impl AppRoot {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let (status, count, rows, revision, view, docs, elapsed) = {
+        let (status, count, rows, revision, view, docs, elapsed, limited) = {
             let ui = self.aggregate_ui.tab(tab_id);
             let slot = ui.and_then(|ui| ui.slot(SlotKey::Main));
             (
@@ -1039,8 +1058,12 @@ impl AppRoot {
                 ui.map(|ui| ui.preview_view).unwrap_or_default(),
                 slot.map(|slot| Arc::clone(&slot.docs)),
                 slot.and_then(|slot| slot.elapsed_ms),
+                slot.and_then(|slot| slot.limited),
             )
         };
+        // Kept while the documents it is about are on screen (a newer preview loading, a pipeline that does not
+        // parse), so nothing moves.
+        let limited = limited.filter(|_| !matches!(status, PreviewStatus::Failed(_)));
         let subtitle = match &status {
             PreviewStatus::Ready => t!(
                 "aggregate.sample_of",
@@ -1121,6 +1144,7 @@ impl AppRoot {
             .size_full()
             .min_h_0();
         let subtitle_line = div().debug_selector(|| "agg-preview-subtitle".into());
+        let notice = limited.map(|limit| input_limit_notice(limit).debug_selector(|| "agg-preview-limited".into()));
         let pane = if shared {
             // Row for row the Results side: its header, then the line its "Read-only output" note is on.
             pane.child(
@@ -1131,13 +1155,16 @@ impl AppRoot {
                 div()
                     .debug_selector(|| "agg-preview-note".into())
                     .flex()
+                    .flex_wrap()
                     .flex_shrink_0()
+                    .gap_x(px(8.0))
                     .px(px(12.0))
                     .py(px(4.0))
                     .border_b_1()
                     .border_color(theme::border())
                     // Kept a line high while there is nothing to say, so the sample does not move.
-                    .child(subtitle_line.child(muted(if subtitle.is_empty() { "\u{a0}".into() } else { subtitle }))),
+                    .child(subtitle_line.child(muted(if subtitle.is_empty() { "\u{a0}".into() } else { subtitle })))
+                    .children(notice),
             )
         } else {
             pane.border_l_1().border_color(theme::border()).child(
@@ -1163,7 +1190,8 @@ impl AppRoot {
                                     .text_color(theme::text())
                                     .child(t!("aggregate.preview_title")),
                             )
-                            .child(subtitle_line.child(muted(subtitle))),
+                            .child(subtitle_line.child(muted(subtitle)))
+                            .children(notice),
                     )
                     .child(toggle),
             )
@@ -1685,14 +1713,16 @@ impl AppRoot {
             SampleOf::Input { previous: Some((id, _)) } => SlotKey::Stage(*id),
             SampleOf::Input { previous: None } => SlotKey::Input,
         };
-        let (status, count, rows) = {
+        let (status, count, rows, limited) = {
             let slot = self.aggregate_ui.tab(tab_id).and_then(|ui| ui.slot(key));
             (
                 slot.map(|slot| slot.status.clone()).unwrap_or(PreviewStatus::Idle),
                 slot.map_or(0, |slot| slot.docs.len()),
                 slot.map(|slot| Arc::clone(&slot.rows)),
+                slot.and_then(|slot| slot.limited),
             )
         };
+        let limited = limited.filter(|_| status == PreviewStatus::Ready && !(matches!(sample, SampleOf::Output { .. }) && !enabled));
         let output = matches!(sample, SampleOf::Output { .. });
         // What a stage that cannot run says: its own parse error (one line), or which earlier stage to fix.
         let subject = match &sample {
@@ -1792,6 +1822,11 @@ impl AppRoot {
             .min_h_0()
             .size_full()
             .child(heading)
+            .children(limited.map(|limit| {
+                input_limit_notice(limit)
+                    .px(px(8.0))
+                    .debug_selector(move || format!("{prefix}-limited-{stage_id}"))
+            }))
             .child(body)
             .into_any_element()
     }

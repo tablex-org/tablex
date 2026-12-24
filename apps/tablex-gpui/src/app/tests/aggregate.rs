@@ -2650,6 +2650,86 @@ fn a_narrow_results_pane_keeps_every_control_inside_it(cx: &mut TestAppContext) 
     });
 }
 
+// ---- the preview's input limit ----------------------------------------------------------------
+
+/// The fixture collection holds 240 documents: a limit below that leaves some out of a `$group`.
+const GROUPED: &str = "[{ $group: { _id: '$active' } }]";
+
+fn agg_set_limit(visual: &mut gpui::VisualTestContext, text: &str) {
+    agg_click(visual, "agg-options");
+    agg_set_input(visual, "agg-opt-input-limit", text);
+    if text.is_empty() {
+        // Typing nothing leaves the selection: delete it.
+        visual.simulate_keystrokes("backspace");
+    }
+    visual.simulate_keystrokes("escape");
+    settle(visual);
+    agg_flush(visual);
+}
+
+#[gpui::test]
+fn the_input_limit_option_goes_with_previews_only_and_is_said_when_it_can_cut(cx: &mut TestAppContext) {
+    let (app, visual, _) = agg_text_tab(cx);
+    let sent = |app: &gpui::Entity<AppRoot>, visual: &gpui::VisualTestContext| agg_calls(app, visual).last().unwrap().clone();
+    assert_eq!(sent(&app, visual).payload["preview_input_limit"], 100_000, "the default");
+    agg_type_pipeline(visual, GROUPED);
+    agg_flush(visual);
+    assert!(visual.debug_bounds("agg-preview-limited").is_none(), "240 documents are under the default limit");
+    agg_set_limit(visual, "100");
+    assert_eq!(agg_draft(&app, visual).options.preview_input_limit, 100);
+    let preview = sent(&app, visual);
+    assert_eq!(preview.pipeline[0], bson::doc! { "$limit": 100_i64 });
+    assert!(visual.debug_bounds("agg-preview-limited").is_some(), "said under the sample's line");
+    // Run reads everything and says nothing of it.
+    agg_click(visual, "agg-run");
+    let run = sent(&app, visual);
+    assert!(run.payload.get("preview_input_limit").is_none());
+    assert_eq!(run.pipeline.len(), 2, "the group and the page window: {:?}", run.pipeline);
+    // No grouping stage: no limit, no notice.
+    agg_click(visual, "agg-output-preview");
+    agg_type_pipeline(visual, "[{ $match: {} }]");
+    agg_flush(visual);
+    assert!(visual.debug_bounds("agg-preview-limited").is_none());
+    // Empty = off; anything else that is no number is refused and keeps the last value.
+    agg_type_pipeline(visual, GROUPED);
+    agg_set_limit(visual, "");
+    assert_eq!(agg_draft(&app, visual).options.preview_input_limit, 0);
+    assert_eq!(sent(&app, visual).pipeline[0].keys().next().map(String::as_str), Some("$group"));
+    assert!(visual.debug_bounds("agg-preview-limited").is_none());
+    agg_click(visual, "agg-options");
+    agg_set_input(visual, "agg-opt-input-limit", "many");
+    assert!(visual.debug_bounds("agg-opt-error").is_some());
+}
+
+#[gpui::test]
+fn a_driver_without_the_input_limit_never_gets_it_claimed(cx: &mut TestAppContext) {
+    let (app, visual, _) = agg_text_tab(cx);
+    app.update(visual, |this, _| {
+        this.scenario_ui.service.as_mut().unwrap().fixture_mut().use_old_aggregate_driver();
+    });
+    agg_type_pipeline(visual, GROUPED);
+    agg_set_limit(visual, "100");
+    let preview = agg_calls(&app, visual).last().unwrap().clone();
+    assert_eq!(preview.payload["preview_input_limit"], 100, "sent all the same");
+    assert_eq!(preview.pipeline[0].keys().next().map(String::as_str), Some("$group"), "and ignored");
+    assert!(visual.debug_bounds("agg-preview-limited").is_none());
+}
+
+#[gpui::test]
+fn a_stage_output_says_its_groups_read_a_limited_input(cx: &mut TestAppContext) {
+    let (app, visual, _) = agg_text_tab(cx);
+    agg_type_pipeline(visual, "[{ $match: {} }, { $group: { _id: '$active' } }]");
+    agg_set_limit(visual, "100");
+    agg_click(visual, "agg-mode-stages");
+    agg_flush(visual);
+    let ids = agg_stage_ids(&app, visual);
+    let said = |visual: &mut gpui::VisualTestContext, id: u64| {
+        visual.debug_bounds(Box::leak(format!("agg-stage-limited-{id}").into_boxed_str())).is_some()
+    };
+    assert!(!said(visual, ids[0]), "the $match stage reads nothing less");
+    assert!(said(visual, ids[1]), "the $group stage does");
+}
+
 // ---- alerts and widths the next frame takes ------------------------------------------------------
 
 #[gpui::test]
@@ -2798,4 +2878,25 @@ fn the_document_list_of_a_narrow_pane_starts_at_two_fifths_of_it(cx: &mut TestAp
     let pane = visual.debug_bounds("agg-results").expect("results").size.width;
     let list = visual.debug_bounds("mongo-document-list-pane").expect("the list").size.width;
     assert!(list <= pane * 0.4, "{list:?} of {pane:?}");
+}
+
+#[gpui::test]
+fn the_limit_line_stays_while_the_sample_it_is_about_is_on_screen(cx: &mut TestAppContext) {
+    let (app, visual, tab) = agg_text_tab(cx);
+    agg_type_pipeline(visual, GROUPED);
+    agg_set_limit(visual, "100");
+    assert!(visual.debug_bounds("agg-preview-limited").is_some());
+    // A pipeline that does not parse leaves the old sample, and the line about it, where they are.
+    agg_type_pipeline(visual, "[{ $group: ");
+    agg_flush(visual);
+    assert!(visual.debug_bounds("agg-preview-tree").is_some());
+    assert!(visual.debug_bounds("agg-preview-limited").is_some(), "invalid: still about the sample shown");
+    // So does a newer preview on its way.
+    app.update(visual, |this, _| {
+        this.scenario_ui.service.as_mut().unwrap().fixture_mut().set_aggregate_latency(Duration::from_secs(2));
+    });
+    agg_type_pipeline(visual, GROUPED);
+    agg_flush(visual);
+    app.read_with(visual, |this, _| assert_eq!(this.aggregate_ui.running_count(tab), 1, "loading"));
+    assert!(visual.debug_bounds("agg-preview-limited").is_some(), "loading: still about the sample shown");
 }
