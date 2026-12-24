@@ -149,6 +149,15 @@ impl AppRoot {
             };
             (run, runtime.pagination.offset().max(0) as u64, runtime.mongo.window)
         };
+        // A run is under way or queued: a restored tab that waited to load has nothing left to wait for.
+        self.connection_ui.load_on_connect.remove(&tab_id);
+        // The connection is still opening: the run waits for it, as a SQL or script run does.
+        if let Some(epoch) = self.sessions.generation(&connection).filter(|_| self.awaits_connection(&connection)) {
+            let kind = workspace::PendingRunKind::MongoRequest { database, collection, parts: (filter, sort, project, script), aggregate };
+            self.query_tasks.pending_runs.insert(tab_id, workspace::PendingRun { connection, epoch, run, kind });
+            self.notify_tab(tab_id, cx);
+            return;
+        }
         if !self.query_tasks.registry.register(tab_id, run) {
             if let Some(runtime) = self.workspace.runtime_mut(tab_id) {
                 let _ = runtime.query.fail(run, "Query task already exists");

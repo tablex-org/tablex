@@ -24,15 +24,24 @@ fn recovery_rig_of<'a>(
 
 /// Installs the rig's driver in a driver store of its own, so a reconnect finds it.
 fn install_store<'a>(rig: SqlRig<'a>, kind: ConnectionKind, schemes: &[&str]) -> SqlRig<'a> {
-    let dylib = rig._driver_copy.path.clone();
+    let (store, _) = driver_store_of(&rig._driver_copy.path, kind, schemes);
+    rig.app.update(rig.visual, |this, _| {
+        this.driver_ui.store = Arc::new(store.clone());
+        this.driver_ui.installed = drivers::DriverManagerUi::installed_ids(&store);
+    });
+    rig
+}
+
+/// A driver store of its own with `dylib` installed as the driver of `kind`, and its folder.
+fn driver_store_of(dylib: &std::path::Path, kind: ConnectionKind, schemes: &[&str]) -> (engine_driver_host::InstalledDriverStore, std::path::PathBuf) {
     let store_dir = std::env::temp_dir().join(format!("tablex-recovery-store-{}", uuid::Uuid::new_v4()));
     let store = engine_driver_host::InstalledDriverStore::new(&store_dir);
     store
         .save(engine_driver_host::InstalledDriverRecord {
             id: kind.driver_id().into(),
             version: "0.0.0-test".into(),
-            sha256: driver_sha256(&dylib),
-            path: dylib,
+            sha256: driver_sha256(dylib),
+            path: dylib.to_path_buf(),
             team_id: "TEST".into(),
             installed_at: "2026-10-11T00:00:00Z".into(),
             app_abi_version: 2,
@@ -43,11 +52,7 @@ fn install_store<'a>(rig: SqlRig<'a>, kind: ConnectionKind, schemes: &[&str]) ->
             ..Default::default()
         })
         .unwrap();
-    rig.app.update(rig.visual, |this, _| {
-        this.driver_ui.store = Arc::new(store.clone());
-        this.driver_ui.installed = drivers::DriverManagerUi::installed_ids(&store);
-    });
-    rig
+    (store, store_dir)
 }
 
 impl SqlRig<'_> {

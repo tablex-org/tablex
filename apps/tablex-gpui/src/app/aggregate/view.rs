@@ -251,6 +251,13 @@ impl AppRoot {
             Some(EditorMode::Stages) => self.render_aggregate_stages(tab_id, window, cx),
             _ => self.render_aggregate_text(tab_id, window, cx),
         };
+        // In Stages mode every card holds a sample: one banner says why none of them answers.
+        let offline = self
+            .aggregate_draft(tab_id)
+            .is_some_and(|draft| draft.mode == EditorMode::Stages && draft.preview)
+            .then(|| self.aggregate_preview_offline(tab_id))
+            .flatten()
+            .map(|(connection, state)| self.render_result_connection_banner(tab_id, &connection, state, cx));
         div()
             .debug_selector(|| "agg-tab".into())
             .flex()
@@ -260,6 +267,7 @@ impl AppRoot {
             .min_w_0()
             .bg(theme::background())
             .child(header)
+            .children(offline)
             .child(div().flex_1().min_h_0().child(body))
             .into_any_element()
     }
@@ -1062,10 +1070,16 @@ impl AppRoot {
                 slot.and_then(|slot| slot.limited),
             )
         };
+        // No session and none coming: the connection stands in for the sample. A pipeline that does not parse
+        // says that first.
+        // A slot without a document to show (one only marked Loading or Invalid holds an empty list).
+        let bare = rows.as_ref().is_none_or(|rows| rows.is_empty());
+        let offline = self.aggregate_preview_offline(tab_id).filter(|_| !(status == PreviewStatus::Invalid && bare));
         // Kept while the documents it is about are on screen (a newer preview loading, a pipeline that does not
         // parse), so nothing moves.
-        let limited = limited.filter(|_| !matches!(status, PreviewStatus::Failed(_)));
+        let limited = limited.filter(|_| offline.is_none() && !matches!(status, PreviewStatus::Failed(_)));
         let subtitle = match &status {
+            _ if offline.is_some() => String::new(),
             PreviewStatus::Ready => t!(
                 "aggregate.sample_of",
                 count = count,
@@ -1106,13 +1120,17 @@ impl AppRoot {
                 }),
         );
         let body: AnyElement = match status {
-            PreviewStatus::Idle | PreviewStatus::Loading if rows.is_none() => {
+            _ if offline.is_some() => {
+                let (connection, state) = offline.expect("checked by the arm");
+                self.render_result_connection_state(tab_id, &connection, state, cx)
+            }
+            PreviewStatus::Idle | PreviewStatus::Loading if bare => {
                 muted(t!("aggregate.preview_loading"))
                     .p(px(14.0))
                     .debug_selector(|| "agg-preview-loading".into())
                     .into_any_element()
             }
-            PreviewStatus::Invalid if rows.is_none() => muted(t!("aggregate.preview_invalid"))
+            PreviewStatus::Invalid if bare => muted(t!("aggregate.preview_invalid"))
                 .p(px(14.0))
                 .debug_selector(|| "agg-preview-invalid".into())
                 .into_any_element(),
@@ -1657,7 +1675,7 @@ impl AppRoot {
             .ghost()
             .tooltip(t!("aggregate.stage_more"))
             .dropdown_menu(move |menu, _, _| stage_menu(menu, root.clone(), tab_id, stage_id, enabled));
-        let count = if enabled && !collapsed {
+        let count = if enabled && !collapsed && self.aggregate_preview_offline(tab_id).is_none() {
             let label = doc_count_label_for(&slot_status, slot_count);
             match (label.is_empty(), elapsed) {
                 (false, Some(ms)) if slot_status == PreviewStatus::Ready => format!("{label} · {ms} ms"),
@@ -1741,7 +1759,8 @@ impl AppRoot {
                 slot.and_then(|slot| slot.limited),
             )
         };
-        let limited = limited.filter(|_| status == PreviewStatus::Ready && !(matches!(sample, SampleOf::Output { .. }) && !enabled));
+        let offline = status != PreviewStatus::Invalid && self.aggregate_preview_offline(tab_id).is_some();
+        let limited = limited.filter(|_| !offline && status == PreviewStatus::Ready && !(matches!(sample, SampleOf::Output { .. }) && !enabled));
         let output = matches!(sample, SampleOf::Output { .. });
         // What a stage that cannot run says: its own parse error (one line), or which earlier stage to fix.
         let subject = match &sample {
@@ -1759,6 +1778,8 @@ impl AppRoot {
         let disabled = output && !enabled;
         let title = if disabled {
             t!("aggregate.stage_disabled_output").into_owned()
+        } else if offline {
+            t!("connection_dialog.disconnected").into_owned()
         } else {
             match (&status, &sample) {
                 (PreviewStatus::Ready, SampleOf::Output { operator }) => t!(
@@ -1788,6 +1809,7 @@ impl AppRoot {
             }
         };
         let failed = !disabled
+            && !offline
             && (matches!(status, PreviewStatus::Failed(_)) || (status == PreviewStatus::Invalid && own_error.is_some()));
         let heading = div()
             .debug_selector(move || format!("{prefix}-title-{stage_id}"))
@@ -1806,7 +1828,7 @@ impl AppRoot {
             .pr(px(4.0))
             .child(heading)
             .children(self.render_stage_output_controls(tab_id, stage_id, controls, cx));
-        let body: AnyElement = if disabled {
+        let body: AnyElement = if disabled || offline {
             div().into_any_element()
         } else {
             match &status {

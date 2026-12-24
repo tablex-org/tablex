@@ -1312,6 +1312,7 @@ mod tests {
     include!("tests/export_extras.rs");
     include!("tests/images.rs");
     include!("tests/recovery.rs");
+    include!("tests/restored_mongo.rs");
     include!("tests/script_run.rs");
     include!("tests/explain.rs");
     include!("tests/sql_editor.rs");

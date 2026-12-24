@@ -27,6 +27,8 @@ pub(super) struct ConnectionUiState {
     /// Table-data / Mongo find tabs that were inactive when their connection
     /// came back: they re-run their current query when next activated.
     pub(super) rerun_on_activate: HashSet<u64>,
+    /// Restored tabs that wait for somebody to open their connection, then load once.
+    pub(super) load_on_connect: HashSet<u64>,
     /// Inputs of the most recently opened dialog (tests inspect field state).
     #[cfg(test)]
     pub(super) last_inputs: Option<ConnectionDialogInputs>,
@@ -54,6 +56,7 @@ impl Default for ConnectionUiState {
             test_generation: 0,
             test_in_flight: Default::default(),
             rerun_on_activate: HashSet::new(),
+            load_on_connect: HashSet::new(),
             #[cfg(test)]
             last_inputs: None,
             // Tests never reach the OS credential store: an in-memory one stands in.
@@ -1513,13 +1516,22 @@ impl AppRoot {
             .filter(|tab| {
                 self.workspace
                     .runtime(tab.id)
-                    .is_some_and(|runtime| runtime.has_run() && runtime.query.can_run())
+                    .is_some_and(|runtime| {
+                        // A find the user cancelled before it was sent stays unloaded.
+                        let never_sent = tab.query_mode.is_mongo_find()
+                            && matches!(runtime.query.status(), crate::query::QueryStatus::Cancelled)
+                            && runtime.last_executed_query.is_none();
+                        ((runtime.has_run() && !never_sent) || self.connection_ui.load_on_connect.contains(&tab.id))
+                            && runtime.query.can_run()
+                    })
             })
             .map(|tab| tab.id)
             .collect();
         for tab_id in stale {
+            self.connection_ui.load_on_connect.remove(&tab_id);
             self.refresh_tab_when_seen(tab_id, cx);
         }
+        self.aggregate_connection_reopened(connection, cx);
         self.process_list_connection_reopened(connection, cx);
         self.gridfs_connection_reopened(connection, cx);
         self.nats_connection_reopened(connection, cx);

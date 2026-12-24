@@ -207,10 +207,10 @@ impl AppRoot {
         if self.workspace.tabs().is_empty() && !session.tabs.is_empty() {
             self.workspace.open_welcome_tab();
         }
-        // Only the active data tab loads at startup; the others wait for the
-        // user (their grids stay empty until activated and refreshed).
-        if !scenario_enabled && self.workspace.active_tab().is_some_and(is_data_tab) {
-            self.run_active_tab_query(cx);
+        // Only the active tab loads at startup; the others wait for the user (their grids
+        // stay empty until activated and refreshed).
+        if !scenario_enabled {
+            self.load_restored_tab(cx);
         }
         // A source tab shows what the server has now: fetch it when it is the active tab.
         if let Some(tab_id) = self
@@ -220,6 +220,35 @@ impl AppRoot {
             .map(|tab| tab.id)
         {
             self.ensure_source_loaded(tab_id, cx);
+        }
+    }
+
+    /// Loads the restored active tab. A table or key tab opens its connection by running. A Mongo
+    /// find, and an Aggregate tab whose previews are on, open it here: the find then waits in
+    /// `pending_runs`, the preview for the session.
+    fn load_restored_tab(&mut self, cx: &mut Context<Self>) {
+        let Some(tab) = self.workspace.active_tab() else {
+            return;
+        };
+        let data = is_data_tab(tab);
+        let find = data && tab.query_mode.is_mongo_find();
+        let preview = tab.kind == TabKind::Query
+            && tab.query_mode.is_mongo_aggregate()
+            && tab.aggregate.as_ref().is_some_and(|draft| draft.preview);
+        let (id, connection) = (tab.id, tab.connection_id.clone());
+        if (find || preview) && self.scenario_ui.service.is_none() && !self.driver_runtime.sessions.contains_key(&connection) {
+            if self.saved_connections.iter().any(|saved| saved.matches_id(&connection) && !saved.disabled) {
+                self.ensure_connected(connection.clone(), None, cx);
+            }
+            // No attempt under way (a disabled connection, or a connect that failed at once and said why):
+            // the find loads when somebody opens the connection.
+            if find && !self.awaits_connection(&connection) {
+                self.connection_ui.load_on_connect.insert(id);
+                return;
+            }
+        }
+        if data {
+            self.run_active_tab_query(cx);
         }
     }
 

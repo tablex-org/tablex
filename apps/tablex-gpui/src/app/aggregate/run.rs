@@ -193,7 +193,7 @@ impl AppRoot {
             cx.notify();
             return;
         }
-        if !self.driver_runtime.sessions.contains_key(&connection) {
+        if !self.driver_runtime.sessions.contains_key(&connection) && !self.awaits_connection(&connection) {
             self.fail_mongo_script(tab_id, tstatic!("aggregate.not_connected"), cx);
             return;
         }

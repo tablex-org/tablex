@@ -17,6 +17,7 @@
 //! A preview page is decoded once into `serde_json` and released at once, so
 //! previews never hold driver page-cache slots, and the tree rows are
 //! flattened when the data or the expansion changes, never per frame.
+use super::connection_ui::ResultConnectionState;
 use super::*;
 use crate::aggregate::{AggregateDraft, EditorMode, PreviewDocs, PREVIEW_DEBOUNCE_MS};
 use crate::mongo_aggregate as engine;
@@ -275,6 +276,8 @@ pub(super) struct TabUi {
     queue: VecDeque<PreviewJob>,
     running: HashMap<u64, RunningJob>,
     next_job: u64,
+    /// The last previews asked for had no session: they are asked for when one opens.
+    held: bool,
     pub(super) options_open: bool,
     /// The painted width of the header, from which it decides what to show (`view::AggHeaderFit`).
     pub(super) header_width: std::rc::Rc<std::cell::Cell<f32>>,
@@ -1142,15 +1145,21 @@ impl AppRoot {
     }
 
     /// Records a preview's failure. The error log folds an event into the previous one with the same text: the
-    /// entry is the preview's to clear unless what still waits to be seen in it came from somewhere else.
+    /// entry is the previews' to clear unless what still waits to be seen in it came from somewhere else. Tabs
+    /// whose previews share an entry (one connection lost) each may clear it.
     fn note_preview_failure(&mut self, tab_id: u64, message: &str) {
         let waiting = self.error_log.log.latest_attention().map(|entry| (entry.id, entry.repeat));
         let id = self.report_query_failure(tab_id, message);
         let repeat = self.error_log.log.find(id).map_or(0, |entry| entry.repeat);
-        let ui = self.aggregate_ui.tab_mut(tab_id);
-        // A new entry, one already seen, or one that holds only this tab's previews.
-        let ours = waiting.is_none_or(|before| before.0 != id || ui.preview_failure == Some(before));
-        ui.preview_failure = ours.then_some((id, repeat));
+        // What this event folded into, when that was still waiting.
+        let shared = waiting.filter(|before| before.0 == id);
+        let previews = shared.is_none_or(|before| self.aggregate_ui.tabs.values().any(|ui| ui.preview_failure == Some(before)));
+        if let Some(before) = shared.filter(|_| previews) {
+            for ui in self.aggregate_ui.tabs.values_mut().filter(|ui| ui.preview_failure == Some(before)) {
+                ui.preview_failure = Some((id, repeat));
+            }
+        }
+        self.aggregate_ui.tab_mut(tab_id).preview_failure = previews.then_some((id, repeat));
     }
 
     /// Marks a failed preview's alert seen, unless another failure with the same text has joined it since.
@@ -1177,6 +1186,16 @@ impl AppRoot {
         self.clear_preview_alert(alert);
     }
 
+    /// The main preview answering with `documents`, for tests without a server.
+    #[cfg(test)]
+    pub(in crate::app) fn answer_main_preview(&mut self, tab_id: u64, documents: &[bson::Document]) {
+        let ui = self.aggregate_ui.tab_mut(tab_id);
+        let answers = ui.derived.as_ref().map(|derived| derived.revision);
+        let slot = ui.slot_mut(SlotKey::Main);
+        slot.set_docs(PreviewDocs::from_documents(documents), None);
+        slot.answers = answers;
+    }
+
     /// Cancels the preview requests in flight and drops the ones not sent yet.
     fn stop_aggregate_previews(&mut self, tab_id: u64, cx: &mut Context<Self>) {
         self.cancel_aggregate_preview_jobs(tab_id, cx);
@@ -1184,6 +1203,34 @@ impl AppRoot {
         ui.debounce = None;
         ui.queue.clear();
         ui.generation += 1;
+    }
+
+    /// The connection state that stands in for the previews of `tab_id`: there is no session to ask and
+    /// none on its way, so whatever the slots hold is not an answer to the pipeline on screen.
+    pub(in crate::app) fn aggregate_preview_offline(&self, tab_id: u64) -> Option<(String, ResultConnectionState)> {
+        if self.scenario_ui.service.is_some() {
+            return None;
+        }
+        let tab = self.workspace.tab(tab_id)?;
+        if self.driver_runtime.sessions.contains_key(&tab.connection_id) {
+            return None;
+        }
+        let state = self.result_connection_state(tab)?;
+        (state != ResultConnectionState::Connecting).then(|| (tab.connection_id.clone(), state))
+    }
+
+    /// `connection` is open: the previews that waited for it are asked for.
+    pub(in crate::app) fn aggregate_connection_reopened(&mut self, connection: &str, cx: &mut Context<Self>) {
+        let waiting: Vec<u64> = self
+            .workspace
+            .tabs()
+            .iter()
+            .filter(|tab| tab.connection_id == connection && self.aggregate_ui.tabs.get(&tab.id).is_some_and(|ui| ui.held))
+            .map(|tab| tab.id)
+            .collect();
+        for tab_id in waiting {
+            self.schedule_aggregate_preview(tab_id, cx);
+        }
     }
 
     /// Re-arms the debounce timer and cancels what is in flight.
@@ -1236,6 +1283,8 @@ impl AppRoot {
             return;
         };
         let on_screen = self.aggregate_preview_on_screen(tab_id);
+        let no_session = self.scenario_ui.service.is_none()
+            && self.workspace.tab(tab_id).is_some_and(|tab| !self.driver_runtime.sessions.contains_key(&tab.connection_id));
         let Some(ui) = self.aggregate_ui.tabs.get_mut(&tab_id) else {
             return;
         };
@@ -1323,6 +1372,14 @@ impl AppRoot {
         }
         for job in &jobs {
             ui.slot_mut(job.key).status = PreviewStatus::Loading;
+        }
+        // No session: nothing is sent, and it is asked for when one opens (`aggregate_connection_reopened`).
+        // While the connection opens the slots show as loading; with no attempt under way the panes show the
+        // connection instead (`aggregate_preview_offline`).
+        ui.held = no_session;
+        if no_session {
+            cx.notify();
+            return;
         }
         ui.queue = jobs.into();
         self.pump_aggregate_previews(tab_id, cx);

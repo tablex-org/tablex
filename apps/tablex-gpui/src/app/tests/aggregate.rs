@@ -3520,3 +3520,26 @@ fn a_dialog_over_the_stage_list_keeps_the_wheel_of_a_held_gesture(cx: &mut TestA
 }
 
 // ---- preview alerts across tabs -----------------------------------------------------------------
+
+#[gpui::test]
+fn two_tabs_whose_previews_failed_alike_have_the_alert_cleared_by_a_success(cx: &mut TestAppContext) {
+    let (app, visual) = agg_open_tab(cx);
+    agg_flush(visual);
+    let first = active_tab(&app, visual);
+    agg_fail_next(&app, visual, "preview");
+    agg_type_pipeline(visual, "[{ $limit: 1 }]");
+    agg_flush(visual);
+    right_click_label(&app, visual, "fixture_collection_00");
+    click_debug_button(visual, "mongo-menu-new-aggregation");
+    settle(visual);
+    agg_flush(visual);
+    assert_ne!(active_tab(&app, visual), first);
+    agg_fail_next(&app, visual, "preview");
+    agg_type_pipeline(visual, "[{ $limit: 2 }]");
+    agg_flush(visual);
+    app.read_with(visual, |this, _| assert_eq!(this.error_log.log.last().unwrap().repeat, 2, "one entry for both"));
+    assert_eq!(agg_attention(&app, visual).as_deref(), Some(SAME_FAILURE));
+    agg_type_pipeline(visual, "[{ $limit: 3 }]");
+    agg_flush(visual);
+    assert_eq!(agg_attention(&app, visual), None, "a preview works again: the alert both left is gone");
+}

@@ -180,6 +180,13 @@ pub(super) enum PendingRunKind {
         selection: bool,
     },
     Sql(SqlRun),
+    /// A Mongo find or aggregate page, as `run_active_mongo_request` takes it.
+    MongoRequest {
+        database: String,
+        collection: String,
+        parts: (String, String, String, Option<String>),
+        aggregate: Option<serde_json::Value>,
+    },
 }
 
 #[derive(Default)]
@@ -965,6 +972,7 @@ impl AppRoot {
         self.history_tab_closing(tab_id, cx);
         self.tasks_tab_closing(tab_id);
         self.auto_refresh.tasks.remove(&tab_id);
+        self.connection_ui.load_on_connect.remove(&tab_id);
         self.query_tasks.started_at.remove(&tab_id);
         self.query_tasks.stages.remove(&tab_id);
         self.query_tasks.tickers.remove(&tab_id);
@@ -1195,6 +1203,9 @@ impl AppRoot {
                     self.resume_pending_mongo_script(tab_id, connection, run, (sql, selection), cx);
                 }
                 PendingRunKind::Sql(request) => self.resume_pending_sql(run, request, cx),
+                PendingRunKind::MongoRequest { database, collection, parts, aggregate } => {
+                    self.run_active_mongo_request(tab_id, connection.to_string(), database, collection, parts, aggregate, Some(run), cx);
+                }
             }
         }
     }
@@ -1234,7 +1245,21 @@ impl AppRoot {
         match pending.kind {
             PendingRunKind::MongoScript { .. } => self.fail_mongo_script(tab_id, reason, cx),
             PendingRunKind::Sql(_) => self.fail_pending_sql(tab_id, pending.run, reason, cx),
+            // What ended the connect has reported itself (or was the user's own cancel): the
+            // tab takes the text, without a second alert.
+            PendingRunKind::MongoRequest { .. } => {
+                if let Some(runtime) = self.workspace.runtime_mut(tab_id) {
+                    runtime.query.fail(pending.run, crate::sessions::redact_secrets(reason));
+                }
+                cx.notify();
+            }
         }
+    }
+
+    /// Whether `connection` is opening and has no session yet: what needs one waits for it.
+    pub(super) fn awaits_connection(&self, connection: &str) -> bool {
+        !self.driver_runtime.sessions.contains_key(connection)
+            && matches!(self.sessions.status(connection), ConnectionStatus::Connecting)
     }
 
     /// How long the run `run` of `tab_id` has been going, in ms (read before the result is applied,
@@ -1392,6 +1417,10 @@ impl AppRoot {
         // The page that is already loading: the same click (or key) again would only restart it.
         // The other direction replaces the run.
         if self.query_tasks.paging_direction(tab_id) == Some(forward) {
+            return;
+        }
+        // A run waiting for its connection has fetched nothing yet: another page now would skip one.
+        if self.query_tasks.pending_runs.contains_key(&tab_id) {
             return;
         }
         self.page_tab_query_inner(tab_id, forward, cx);
