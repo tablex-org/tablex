@@ -1499,8 +1499,13 @@ impl AppRoot {
                     })),
             ),
         );
-        // What gpui-component's `overflow_y_scrollbar` builds, with the scroll position kept here: the gesture
-        // hold over a Table sample moves the list itself.
+        // What gpui-component's `overflow_y_scrollbar` builds, with the scroll position kept here: the cover that
+        // holds a gesture over Table samples moves the list itself. Only that view has tables.
+        let tables = self.stage_view(tab_id) == AggregateResultView::Table;
+        let view = window.current_view();
+        let watch = tables.then(|| stage_output::observe_stage_gesture(std::rc::Rc::clone(&gesture), scroll.clone(), view));
+        let cover = (tables && gesture.covers(&scroll, window.window_handle().window_id(), cx.background_executor().now()))
+            .then(|| stage_output::cover_stage_list(gesture, scroll.clone(), view));
         let area = div()
             .id(("agg-stages", tab_id))
             .size_full()
@@ -1516,10 +1521,11 @@ impl AppRoot {
             .flex()
             .flex_col()
             .child(probe)
-            .child(stage_output::observe_stage_gesture(gesture, scroll.clone()))
+            .children(watch)
             // The bounce is what keeps a gesture that began on the list with it while a card's editor or
             // output passes under the cursor; it is off by default outside macOS, iOS and Android.
             .child(gpui_base::ScrollBounce::new(("agg-stages-bounce", tab_id), &scroll, area).enabled(true))
+            .children(cover)
             .vertical_scrollbar(&scroll)
             .into_any_element()
     }

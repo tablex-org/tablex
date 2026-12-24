@@ -11,7 +11,7 @@
 use super::view::{muted, AggregateResultView, SampleOf};
 use super::*;
 use gpui::{DispatchPhase, ScrollHandle, ScrollEvent, SharedString, TouchPhase};
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use gpui_component::button::ButtonGroup;
 use gpui_component::table::{Column, DataTable, TableDelegate, TableState};
@@ -150,6 +150,11 @@ impl SampleTableView {
     pub(in crate::app) fn scrolled(&self, cx: &gpui::App) -> f32 {
         -f32::from(self.state.read(cx).vertical_scroll_handle.0.borrow().base_handle.offset().y)
     }
+
+    /// How far the columns have scrolled sideways.
+    pub(in crate::app) fn scrolled_sideways(&self, cx: &gpui::App) -> f32 {
+        -f32::from(self.state.read(cx).horizontal_scroll_handle.offset().x)
+    }
 }
 
 /// The text of one value: a scalar as the tree shows it, a document or array on one line in shell syntax.
@@ -202,9 +207,9 @@ impl TableDelegate for SampleTable {
 /// Wheel packets further apart than this belong to two gestures (the scroll areas' own momentum hold).
 const GESTURE_GAP: Duration = Duration::from_millis(250);
 
-/// The wheel gesture over the stage list. Once it has moved the list, the list keeps it: `DataTable` takes any
-/// wheel its rows can use, whoever holds the gesture, so a Table sample would stop the list as it passes under
-/// the pointer.
+/// The wheel gesture over the stage list while Table samples are shown. Once it has moved the list, the list
+/// keeps it: `DataTable` takes any wheel its rows can use, whoever holds the gesture, so a sample would stop the
+/// list as it passes under the pointer.
 #[derive(Default)]
 pub(in crate::app) struct StageGesture {
     /// The window and time of the last packet.
@@ -212,6 +217,8 @@ pub(in crate::app) struct StageGesture {
     /// Where the list was when the gesture started.
     from: Cell<gpui::Pixels>,
     held: Cell<bool>,
+    /// Draws the list again once the packets stop, which takes the cover off.
+    over: RefCell<Option<gpui::Task<()>>>,
 }
 
 /// Where the list is, without the overshoot a packet leaves until the next layout.
@@ -223,9 +230,7 @@ impl StageGesture {
     /// Every packet over the list, before anything in it takes it.
     fn observe(&self, event: &ScrollEvent, list: &ScrollHandle, window: gpui::WindowId, now: Instant) {
         let top = list_top(list);
-        let new = event.touch_phase == TouchPhase::Started
-            || self.last.get().is_none_or(|(last, at)| last != window || now.saturating_duration_since(at) >= GESTURE_GAP);
-        if new {
+        if event.touch_phase == TouchPhase::Started || !self.going_on(window, now) {
             self.from.set(top);
             self.held.set(false);
         } else if top != self.from.get() {
@@ -234,24 +239,33 @@ impl StageGesture {
         self.last.set(Some((window, now)));
     }
 
-    /// Whether the packet being dispatched belongs to the list.
-    fn holds(&self, window: gpui::WindowId, now: Instant) -> bool {
-        self.held.get()
-            && self.last.get().is_some_and(|(last, at)| last == window && now.saturating_duration_since(at) < GESTURE_GAP)
+    fn going_on(&self, window: gpui::WindowId, now: Instant) -> bool {
+        self.last.get().is_some_and(|(last, at)| last == window && now.saturating_duration_since(at) < GESTURE_GAP)
+    }
+
+    /// Whether the list is to be covered now: the gesture under way has moved it.
+    pub(super) fn covers(&self, list: &ScrollHandle, window: gpui::WindowId, now: Instant) -> bool {
+        self.going_on(window, now) && (self.held.get() || list_top(list) != self.from.get())
     }
 }
 
-/// A layer under an area's content that hears each wheel event over it before anything painted after it does.
-pub(super) fn wheel_capture(
-    listener: impl Fn(&ScrollEvent, &mut Window, &mut gpui::App) + 'static,
-) -> impl IntoElement {
+/// Under the stage list's content: notes where each gesture starts, covered or not.
+pub(super) fn observe_stage_gesture(gesture: Rc<StageGesture>, list: ScrollHandle, view: gpui::EntityId) -> impl IntoElement {
     gpui::canvas(
-        |bounds, window, _| window.insert_hitbox(bounds, gpui::HitboxBehavior::Normal),
-        move |_, hitbox, window, _| {
+        |_, _, _| {},
+        move |bounds, _, window, _| {
             window.on_mouse_event(move |event: &ScrollEvent, phase, window, cx| {
-                if phase == DispatchPhase::Capture && hitbox.should_handle_scroll(window) {
-                    listener(event, window, cx);
+                if phase != DispatchPhase::Capture || !bounds.contains(&event.position) {
+                    return;
                 }
+                let executor = cx.background_executor().clone();
+                gesture.observe(event, &list, window.window_handle().window_id(), executor.now());
+                // Replaced by the next packet: it fires once, after the last one.
+                let redraw = cx.spawn(async move |cx| {
+                    executor.timer(GESTURE_GAP).await;
+                    cx.update(|cx| cx.notify(view));
+                });
+                *gesture.over.borrow_mut() = Some(redraw);
             });
         },
     )
@@ -259,29 +273,35 @@ pub(super) fn wheel_capture(
     .size_full()
 }
 
-/// The stage list's side of the gesture: notes where each one starts.
-pub(super) fn observe_stage_gesture(gesture: Rc<StageGesture>, list: ScrollHandle) -> impl IntoElement {
-    wheel_capture(move |event, window, cx| {
-        gesture.observe(event, &list, window.window_handle().window_id(), cx.background_executor().now());
-    })
-}
-
-/// Over a Table sample: a gesture the list holds goes on scrolling the list, and the rows do not see it.
-fn keep_stage_gesture(gesture: Rc<StageGesture>, list: ScrollHandle, view: gpui::EntityId) -> impl IntoElement {
-    wheel_capture(move |event, window, cx| {
-        let delta = event.delta.pixel_delta(window.line_height());
-        if delta.y == px(0.0)
-            || delta.x.abs() > delta.y.abs()
-            || !gesture.holds(window.window_handle().window_id(), cx.background_executor().now())
-        {
-            return;
-        }
-        let mut offset = list.offset();
-        offset.y = (list_top(&list) + delta.y).clamp(-list.max_offset().y, px(0.0));
-        list.set_offset(offset);
-        cx.notify(view);
-        cx.stop_propagation();
-    })
+/// Over the stage list's content while the list holds a gesture: hit first, so that nothing under it (an editor,
+/// a table's rows and their wheel masks) sees a packet or leaves a claim on it, and it moves the list itself.
+/// A sideways packet of the held gesture goes nowhere: the gesture stays on its axis.
+pub(super) fn cover_stage_list(gesture: Rc<StageGesture>, list: ScrollHandle, view: gpui::EntityId) -> impl IntoElement {
+    gpui::canvas(
+        |bounds, window, _| window.insert_hitbox(bounds, gpui::HitboxBehavior::BlockMouse),
+        move |_, hitbox, window, _| {
+            window.on_mouse_event(move |event: &ScrollEvent, phase, window, cx| {
+                if phase != DispatchPhase::Capture || !hitbox.should_handle_scroll(window) {
+                    return;
+                }
+                if !gesture.held.get() || !gesture.going_on(window.window_handle().window_id(), cx.background_executor().now()) {
+                    // A new gesture: the cover comes off.
+                    cx.notify(view);
+                    return;
+                }
+                let delta = event.delta.pixel_delta(window.line_height());
+                if delta.y != px(0.0) {
+                    let mut offset = list.offset();
+                    offset.y = (list_top(&list) + delta.y).clamp(-list.max_offset().y, px(0.0));
+                    list.set_offset(offset);
+                    cx.notify(view);
+                }
+                cx.stop_propagation();
+            });
+        },
+    )
+    .absolute()
+    .size_full()
 }
 
 /// A slot's table: gpui-component's state over the cells of the sample at `revision`.
@@ -504,9 +524,7 @@ impl AppRoot {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let ui = self.aggregate_ui.tab_mut(tab_id);
-        let hold = keep_stage_gesture(Rc::clone(&ui.stages_gesture), ui.stages_scroll.clone(), window.current_view());
-        let slot = ui.slot_mut(key);
+        let slot = self.aggregate_ui.tab_mut(tab_id).slot_mut(key);
         let revision = slot.revision;
         let state = match &mut slot.table {
             Some(table) if table.revision == revision => table.state.clone(),
@@ -535,8 +553,6 @@ impl AppRoot {
         div()
             .debug_selector(move || format!("{prefix}-table-{stage_id}"))
             .size_full()
-            .relative()
-            .child(hold)
             .child(DataTable::new(&state).with_size(Size::XSmall).bordered(false).stripe(true))
             .into_any_element()
     }

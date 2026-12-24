@@ -3133,3 +3133,153 @@ fn the_limit_line_stays_while_the_sample_it_is_about_is_on_screen(cx: &mut TestA
     app.read_with(visual, |this, _| assert_eq!(this.aggregate_ui.running_count(tab), 1, "loading"));
     assert!(visual.debug_bounds("agg-preview-limited").is_some(), "loading: still about the sample shown");
 }
+
+// ---- the hold leaves nothing behind -------------------------------------------------------------
+
+/// What ends a list gesture that went on over a Table sample.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum AggGestureEnd {
+    /// A trackpad: the lift, its momentum, a last packet that moves nothing.
+    Trackpad,
+    /// A wheel with precise deltas and no phases: it just stops.
+    Unphased,
+    /// A wheel with notches.
+    Notches,
+}
+
+/// One packet as `agg_gesture_packet` sends it, a frame's time after the one before.
+fn agg_held_packet(
+    visual: &mut gpui::VisualTestContext,
+    at: gpui::Point<gpui::Pixels>,
+    delta: gpui::ScrollDelta,
+    phase: gpui::TouchPhase,
+) {
+    visual.cx.executor().advance_clock(Duration::from_millis(20));
+    visual.simulate_event(gpui::ScrollEvent { position: at, delta, touch_phase: phase, ..Default::default() });
+    visual.update(|window, _| window.refresh());
+    visual.run_until_parked();
+}
+
+/// A gesture that began between two cards goes on over a Table sample for longer than the momentum gap, and
+/// ends as `end` says. The editors of the window must scroll afterwards.
+fn agg_editor_scrolls_after_a_held_gesture(cx: &mut TestAppContext, end: AggGestureEnd) {
+    use crate::app::aggregate::view::AggregateResultView;
+    let (app, visual, ids) = agg_long_stages_app(cx);
+    agg_show_stage_view(&app, visual, AggregateResultView::Table);
+    let first_card = agg_bounds(visual, format!("agg-stage-{}", ids[0])).expect("first card");
+    let second_card = agg_bounds(visual, format!("agg-stage-{}", ids[1])).expect("second card");
+    let docs = agg_bounds(visual, format!("agg-stage-docs-{}", ids[1])).expect("the second card's table");
+    let at = gpui::point(docs.center().x, (first_card.bottom() + second_card.top()) / 2.0);
+    let pixels = |dy: f32| gpui::ScrollDelta::Pixels(gpui::point(gpui::px(0.0), gpui::px(dy)));
+    // A notched wheel counts in lines: as far as the pixel packets it stands in for.
+    let line = f32::from(visual.update(|window, _| window.line_height()));
+    let notch = move |dy: f32| gpui::ScrollDelta::Lines(gpui::point(0.0, dy / line));
+    let top = agg_list_top(visual, ids[0]);
+    let first = if end == AggGestureEnd::Trackpad { gpui::TouchPhase::Started } else { gpui::TouchPhase::Moved };
+    agg_held_packet(visual, at, pixels(0.0), first);
+    for _ in 0..12 {
+        let delta = if end == AggGestureEnd::Notches { notch(-15.0) } else { pixels(-15.0) };
+        agg_held_packet(visual, at, delta, gpui::TouchPhase::Moved);
+    }
+    if end == AggGestureEnd::Trackpad {
+        agg_held_packet(visual, at, pixels(0.0), gpui::TouchPhase::Ended);
+    }
+    // Over the table, well past the 250 ms of momentum the list's own bounce holds.
+    for _ in 0..20 {
+        let delta = if end == AggGestureEnd::Notches { notch(-3.0) } else { pixels(-3.0) };
+        agg_held_packet(visual, at, delta, gpui::TouchPhase::Moved);
+    }
+    let docs = agg_bounds(visual, format!("agg-stage-docs-{}", ids[1])).expect("the second card's table");
+    assert!(docs.contains(&at), "{end:?}: the table is under the pointer: {docs:?} {at:?}");
+    assert!(top - agg_list_top(visual, ids[0]) > 150.0, "{end:?}: the list took the gesture");
+    if end == AggGestureEnd::Trackpad {
+        agg_held_packet(visual, at, pixels(0.0), gpui::TouchPhase::Moved);
+    }
+    visual.cx.executor().advance_clock(Duration::from_secs(1));
+    settle(visual);
+    // A new gesture on the second card's editor.
+    let body = agg_bounds(visual, format!("agg-stage-body-{}", ids[1])).expect("the second card's editor");
+    let window_height = visual.update(|window, _| window.viewport_size().height);
+    let over = gpui::point(body.center().x, body.center().y.min(window_height - gpui::px(40.0)));
+    assert!(body.contains(&over), "{end:?}: {body:?} {over:?}");
+    let before = agg_stage_editor_scrolled(&app, visual, ids[1]);
+    agg_held_packet(visual, over, pixels(0.0), first);
+    for _ in 0..4 {
+        agg_held_packet(visual, over, pixels(-15.0), gpui::TouchPhase::Moved);
+    }
+    assert!(
+        agg_stage_editor_scrolled(&app, visual, ids[1]) - before > 30.0,
+        "{end:?}: the editor scrolls after the held gesture: {before} -> {}",
+        agg_stage_editor_scrolled(&app, visual, ids[1])
+    );
+}
+
+#[gpui::test]
+fn an_editor_scrolls_after_a_held_trackpad_gesture_crossed_a_table(cx: &mut TestAppContext) {
+    agg_editor_scrolls_after_a_held_gesture(cx, AggGestureEnd::Trackpad);
+}
+
+#[gpui::test]
+fn an_editor_scrolls_after_a_held_unphased_wheel_crossed_a_table(cx: &mut TestAppContext) {
+    agg_editor_scrolls_after_a_held_gesture(cx, AggGestureEnd::Unphased);
+}
+
+#[gpui::test]
+fn an_editor_scrolls_after_a_held_notched_wheel_crossed_a_table(cx: &mut TestAppContext) {
+    agg_editor_scrolls_after_a_held_gesture(cx, AggGestureEnd::Notches);
+}
+
+/// How far the rows and the columns of a stage card's Table sample have scrolled.
+fn agg_table_scrolled(app: &gpui::Entity<AppRoot>, visual: &gpui::VisualTestContext, stage: u64) -> (f32, f32) {
+    app.read_with(visual, |this, cx| {
+        let tab = this.workspace.active_tab().unwrap().id;
+        let slot = this.aggregate_ui.tab(tab).unwrap().slot(super::aggregate::SlotKey::Stage(stage)).unwrap();
+        let table = slot.table.as_ref().expect("the table");
+        (table.scrolled(cx), table.scrolled_sideways(cx))
+    })
+}
+
+/// A held gesture that crossed a table for longer than the momentum gap goes on over the next card's editor
+/// without that editor taking it, and a sideways packet of it moves no column.
+#[gpui::test]
+fn a_held_gesture_stays_with_the_list_past_a_table_and_on_its_axis(cx: &mut TestAppContext) {
+    use crate::app::aggregate::view::AggregateResultView;
+    let (app, visual, ids) = agg_long_stages_app(cx);
+    agg_show_stage_view(&app, visual, AggregateResultView::Table);
+    let first_card = agg_bounds(visual, format!("agg-stage-{}", ids[0])).expect("first card");
+    let second_card = agg_bounds(visual, format!("agg-stage-{}", ids[1])).expect("second card");
+    let docs = agg_bounds(visual, format!("agg-stage-docs-{}", ids[1])).expect("the second card's table");
+    let at = gpui::point(docs.center().x, (first_card.bottom() + second_card.top()) / 2.0);
+    let pixels = |dx: f32, dy: f32| gpui::ScrollDelta::Pixels(gpui::point(gpui::px(dx), gpui::px(dy)));
+    agg_held_packet(visual, at, pixels(0.0, 0.0), gpui::TouchPhase::Started);
+    for _ in 0..12 {
+        agg_held_packet(visual, at, pixels(0.0, -15.0), gpui::TouchPhase::Moved);
+    }
+    let top = agg_list_top(visual, ids[0]);
+    for _ in 0..16 {
+        agg_held_packet(visual, at, pixels(0.0, -1.0), gpui::TouchPhase::Moved);
+    }
+    agg_held_packet(visual, at, pixels(-120.0, -1.0), gpui::TouchPhase::Moved);
+    assert_eq!(agg_table_scrolled(&app, visual, ids[1]), (0.0, 0.0), "no row and no column moved");
+    assert!(top - agg_list_top(visual, ids[0]) > 10.0, "the list took them");
+    // The same gesture, now with the pointer on an editor (the next card's, or this one's).
+    let body = agg_bounds(visual, format!("agg-stage-body-{}", ids[1])).expect("the second card's editor");
+    let window_height = visual.update(|window, _| window.viewport_size().height);
+    let over = gpui::point(body.center().x, body.center().y.min(window_height - gpui::px(40.0)));
+    let before = agg_list_top(visual, ids[0]);
+    for _ in 0..6 {
+        agg_held_packet(visual, over, pixels(0.0, -10.0), gpui::TouchPhase::Moved);
+    }
+    assert!(before - agg_list_top(visual, ids[0]) > 40.0, "the list keeps it");
+    assert_eq!(agg_stage_editor_scrolled(&app, visual, ids[1]), 0.0, "the editor under it does not scroll");
+    // Once it is over, the cover is gone: a sideways gesture on the table moves its columns.
+    visual.cx.executor().advance_clock(Duration::from_secs(1));
+    visual.run_until_parked();
+    let docs = agg_bounds(visual, format!("agg-stage-docs-{}", ids[1])).expect("the second card's table");
+    let over = gpui::point(docs.center().x, docs.center().y.max(gpui::px(160.0)).min(window_height - gpui::px(40.0)));
+    agg_held_packet(visual, over, pixels(0.0, 0.0), gpui::TouchPhase::Started);
+    agg_held_packet(visual, over, pixels(-120.0, 0.0), gpui::TouchPhase::Moved);
+    assert!(agg_table_scrolled(&app, visual, ids[1]).1 > 30.0, "the columns scroll: {:?}", agg_table_scrolled(&app, visual, ids[1]));
+}
+
+// ---- the list's first width when the view was picked before the pane held results ----------------
