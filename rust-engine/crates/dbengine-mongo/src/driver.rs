@@ -1196,8 +1196,9 @@ impl MongoDriver {
                 let pipeline = std::mem::take(&mut plan.pipeline);
                 // The size is asked beside the preview, not after it: the page waits for the slower of the two.
                 let (documents, size) = std::thread::scope(|scope| {
+                    // No thread for it (the system refuses one) leaves the size unknown.
                     let size = plan.needs_size().then(|| {
-                        scope.spawn(|| {
+                        std::thread::Builder::new().name("mongo-size".into()).spawn_scoped(scope, || {
                             let replies = self.backend.collection_counts(
                                 database,
                                 collection,
@@ -1208,7 +1209,7 @@ impl MongoDriver {
                         })
                     });
                     let documents = self.backend.aggregate_documents(database, collection, pipeline, &options);
-                    (documents, size.and_then(|size| size.join().ok().flatten()))
+                    (documents, size.and_then(Result::ok).and_then(|size| size.join().ok().flatten()))
                 });
                 let documents = documents.map_err(AggregateError::from_backend)?;
                 let truncated = plan.may_be_incomplete(|| size);
