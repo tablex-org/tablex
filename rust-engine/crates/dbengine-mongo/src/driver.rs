@@ -132,7 +132,7 @@ pub(crate) trait MongoBackend: Send + Sync {
     ) -> Result<Vec<Document>, String> {
         Err("this MongoDB backend does not support aggregation".into())
     }
-    /// `$collStats: { count: {} }` of the collection, one document per shard, within [`SIZE_BUDGET`].
+    /// `$collStats` (count and storage) of the collection, one document per shard, within [`SIZE_BUDGET`].
     /// It reads metadata only: a view fails it instead of being counted by running it.
     fn collection_counts(
         &self,
@@ -213,13 +213,15 @@ fn page_total(offset: u64, limit: u64, found: u64) -> Option<u64> {
 const SIZE_BUDGET: std::time::Duration = std::time::Duration::from_secs(1);
 
 /// The documents in a `$collStats` count of `namespace`, one reply per shard. `None` when the replies
-/// do not tell: a time-series collection answers for its buckets, under another namespace.
+/// do not tell: a time-series collection answers for its buckets, not for its documents (servers with a
+/// separate bucket collection under that one's namespace, every server with `storageStats.timeseries`).
 fn documents_counted(namespace: &str, replies: &[Document]) -> Option<u64> {
     if replies.is_empty() {
         return None;
     }
     replies.iter().try_fold(0u64, |total, reply| {
-        if reply.get_str("ns") != Ok(namespace) {
+        let buckets = reply.get_document("storageStats").is_ok_and(|stats| stats.contains_key("timeseries"));
+        if buckets || reply.get_str("ns") != Ok(namespace) {
             return None;
         }
         let count = match reply.get("count")? {
@@ -628,7 +630,7 @@ impl MongoBackend for MongoClientBackend {
                     .client
                     .database(database)
                     .collection::<Document>(collection)
-                    .aggregate([bson::doc! { "$collStats": { "count": {} } }])
+                    .aggregate([bson::doc! { "$collStats": { "count": {}, "storageStats": {} } }])
                     .with_options(options)
                     .await
                     .map_err(|error| error.to_string())?;
@@ -2170,6 +2172,8 @@ mod tests {
             (None, true),
             (Some(Vec::new()), true),
             (Some(vec![bson::doc! { "ns": "app.system.buckets.orders", "count": 3 }]), true),
+            (Some(vec![bson::doc! { "ns": "app.orders", "count": 3, "storageStats": { "timeseries": {} } }]), true),
+            (Some(vec![bson::doc! { "ns": "app.orders", "count": 3, "storageStats": { "size": 9 } }]), false),
             (Some(vec![shard(1), bson::doc! { "ns": "app.orders" }]), true),
         ] {
             let mut backend = MockBackend::new(vec![], vec![]).with_aggregate_result(Ok(numbered(3)));
