@@ -1677,7 +1677,7 @@ impl AppRoot {
 }
 
 /// Width of the left/right rails flanking the results area.
-pub(in crate::app) const RAIL_WIDTH: f32 = 36.0;
+const RAIL_WIDTH: f32 = 36.0;
 const ROW_TREE_HEIGHT: f32 = 24.0;
 const ROW_TREE_INDENT: f32 = 14.0;
 const ROW_TREE_KEY_WIDTH: f32 = 100.0;

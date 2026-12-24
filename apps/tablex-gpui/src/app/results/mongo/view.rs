@@ -710,19 +710,32 @@ impl AppRoot {
                     ),
             )
             .child(body);
-        // The list's first width is what an ObjectId takes, and no more than two fifths of the pane; after that it
-        // is the user's. It keeps that width when the pane changes, as long as the document keeps its minimum.
-        let split = view
-            .mongo
-            .document_split
-            .get_or_init(|| cx.new(|_| gpui_component::resizable::ResizableState::default()))
-            .clone();
-        let pane = view.results_bounds.get().map(|bounds| bounds.size.width);
+        // The list's first width is what an ObjectId takes, and no more than two fifths of the view; after that it
+        // is the user's. It keeps that width when the view changes, as long as the document keeps its minimum.
+        // The split is made once the view has been measured (its own width, whatever drew it first).
+        let measured = view.mongo.document_view_width.clone();
+        let pane = Some(px(measured.get())).filter(|width| *width > px(0.0));
+        let split = pane.map(|_| {
+            view.mongo
+                .document_split
+                .get_or_init(|| cx.new(|_| gpui_component::resizable::ResizableState::default()))
+                .clone()
+        });
         let first = pane.map_or(DOCUMENT_LIST_WIDTH, |pane| DOCUMENT_LIST_WIDTH.min(pane * 0.4));
-        let width = split.read(cx).sizes().first().copied().unwrap_or(first);
-        let keeps = pane.is_some_and(|pane| width + DOCUMENT_MIN_WIDTH + px(super::super::detail_view::RAIL_WIDTH) <= pane);
-        gpui_component::resizable::h_resizable(("mongo-inspector", tab_id))
-            .with_state(&split)
+        let width = split.as_ref().and_then(|split| split.read(cx).sizes().first().copied()).unwrap_or(first);
+        let keeps = pane.is_some_and(|pane| width + DOCUMENT_MIN_WIDTH <= pane);
+        let probe = gpui::canvas(
+            move |bounds, window, _| {
+                let width = f32::from(bounds.size.width);
+                if measured.replace(width) != width {
+                    window.on_next_frame(|window, _| window.refresh());
+                }
+            },
+            |_, _, _, _| {},
+        )
+        .absolute()
+        .size_full();
+        let group = gpui_component::resizable::h_resizable(("mongo-inspector", tab_id))
             .child(
                 gpui_component::resizable::resizable_panel()
                     .size(first)
@@ -735,7 +748,20 @@ impl AppRoot {
                 gpui_component::resizable::resizable_panel()
                     .size_range(DOCUMENT_MIN_WIDTH..gpui::Pixels::MAX)
                     .child(right),
-            )
+            );
+        let group = match &split {
+            Some(split) => group.with_state(split),
+            None => group,
+        };
+        div()
+            .relative()
+            .flex()
+            .flex_1()
+            .size_full()
+            .min_w_0()
+            .min_h_0()
+            .child(probe)
+            .child(group)
             .into_any_element()
     }
 }

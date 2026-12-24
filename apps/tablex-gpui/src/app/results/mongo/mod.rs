@@ -573,6 +573,8 @@ pub(in crate::app) struct MongoTabUi {
     /// The split between the Document view's list and its document: kept with the tab, so a width the user set
     /// is there again after another view was shown.
     pub(in crate::app) document_split: std::cell::OnceCell<gpui::Entity<gpui_component::resizable::ResizableState>>,
+    /// The painted width of the whole Document view: what the split's first width is measured against.
+    pub(in crate::app) document_view_width: std::rc::Rc<std::cell::Cell<f32>>,
     /// The painted width of the Document view's header, from which it decides what its controls look like.
     pub(in crate::app) document_header_width: std::rc::Rc<std::cell::Cell<f32>>,
     /// The open document editor of the Document view (see `document_edit`).

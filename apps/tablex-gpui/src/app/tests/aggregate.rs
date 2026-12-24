@@ -3283,3 +3283,34 @@ fn a_held_gesture_stays_with_the_list_past_a_table_and_on_its_axis(cx: &mut Test
 }
 
 // ---- the list's first width when the view was picked before the pane held results ----------------
+
+/// A right-docked pane narrow enough for the two fifths to bite, yet wide enough for 220px of list beside the
+/// document's minimum (narrower ones squeeze the list anyway), with `view` picked before the first Run.
+fn agg_narrow_list_of_a_view_picked_before_run(cx: &mut TestAppContext, view: &str) {
+    let (_app, visual, _) = agg_text_tab(cx);
+    pick_results_place(visual, "right");
+    visual.simulate_resize(gpui::size(gpui::px(1140.0), gpui::px(800.0)));
+    settle(visual);
+    agg_click(visual, "agg-output-results");
+    agg_click(visual, view);
+    agg_click(visual, "agg-run");
+    settle(visual);
+    let pane = visual.debug_bounds("agg-results").expect("results").size.width;
+    let list = visual.debug_bounds("mongo-document-list-pane").expect("the list").size.width;
+    assert!(pane > gpui::px(440.0) && pane < gpui::px(540.0), "{pane:?}");
+    assert!(list <= pane * 0.4, "{view}: {list:?} of {pane:?}");
+}
+
+#[gpui::test]
+fn the_list_of_a_json_view_picked_before_run_starts_at_two_fifths(cx: &mut TestAppContext) {
+    agg_narrow_list_of_a_view_picked_before_run(cx, "agg-result-view-json");
+}
+
+#[gpui::test]
+fn the_list_of_a_list_view_picked_before_run_starts_at_two_fifths(cx: &mut TestAppContext) {
+    agg_narrow_list_of_a_view_picked_before_run(cx, "agg-result-view-list");
+}
+
+// ---- which alert a success may clear ------------------------------------------------------------
+
+const SAME_FAILURE: &str = "Driver session is not connected";
