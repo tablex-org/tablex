@@ -248,6 +248,39 @@ fn cass_live_verify(cx: &mut TestAppContext, uri: &str) {
     assert_eq!(rig.staged(), (0, 1));
     rig.app.update(rig.visual, |this, _| this.workspace.runtime_mut(tab).unwrap().pending_sql_rows.clear());
     rig.rerun_table("", "");
+    // Whole rows from the cell menu: Set NULL changes the clicked column of those rows, Delete takes those rows and no other of
+    // their partition, and a copy of several rows is refused, as the keys are typed by hand.
+    rig.visual.simulate_resize(gpui::size(gpui::px(1400.0), gpui::px(900.0)));
+    ca_open(&mut rig, &ks, "orders");
+    rig.wait_structure();
+    rig.rerun_table("tenant = 1 AND id IN (10, 11, 12)", "");
+    assert_eq!(rig.rows(), 3);
+    let app = rig.app.clone();
+    let placed = ca_column(&mut rig, "placed");
+    mr_select_rows(&app, rig.visual, 0, 1);
+    mr_right_click(rig.visual, 0, placed);
+    assert!(mr_shows(rig.visual, "clone-blocked-reason"));
+    mr_click(rig.visual, "grid-menu-set-null");
+    assert_eq!(mr_edits(&app, rig.visual), [(0, placed), (1, placed)]);
+    rig.apply();
+    rig.wait_apply_finished();
+    assert_eq!(rig.detail_error(), None);
+    assert_eq!(dt_select(&rig.session, &format!("SELECT customer_id, total, placed FROM {ks}.orders WHERE tenant = 1 AND id = 12")), "1|12|2024-01-01");
+    let without_date = dt_select(&rig.session, &format!("SELECT customer_id, total, placed FROM {ks}.orders WHERE tenant = 1 AND id = 10"));
+    assert!(without_date.starts_with("2|10|") && !without_date.contains("2024"), "{without_date}");
+    rig.rerun_table("tenant = 1 AND id IN (10, 11, 12)", "");
+    mr_select_rows(&app, rig.visual, 0, 1);
+    mr_right_click(rig.visual, 0, placed);
+    mr_click(rig.visual, "grid-menu-delete-row");
+    rig.visual.simulate_keystrokes("enter");
+    settle(rig.visual);
+    assert_eq!(rig.staged(), (0, 2));
+    rig.apply();
+    rig.wait_apply_finished();
+    assert_eq!(rig.detail_error(), None);
+    assert_eq!(dt_select(&rig.session, &format!("SELECT COUNT(*) FROM {ks}.orders WHERE tenant = 1")), "248");
+    assert_eq!(dt_select(&rig.session, &format!("SELECT id FROM {ks}.orders WHERE tenant = 1 AND id IN (10, 11, 12)")), "12");
+    rig.rerun_table("", "");
     // The collection columns of a table are read-only in the grid.
     ca_open(&mut rig, &ks, "customers");
     rig.wait_structure();
