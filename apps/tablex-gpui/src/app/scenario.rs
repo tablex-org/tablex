@@ -467,6 +467,7 @@ impl AppRoot {
             let Some(run) = runtime.query.begin() else {
                 return;
             };
+            runtime.mongo.page_is_partial = super::results::mongo::projection_hides_fields(&runtime.mongo.project);
             (
                 run,
                 runtime.pagination.offset().max(0) as u64,

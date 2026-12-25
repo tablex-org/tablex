@@ -794,3 +794,41 @@ fn a_running_commit_disables_row_changes_and_refuses_a_second_one(cx: &mut TestA
     assert_eq!(mr_mutations(&app, visual), staged, "what was sent stays as it was sent");
     assert_eq!(status(visual), crate::mongo_result::MongoCommitStatus::Running);
 }
+
+/// Shows the collection again as a find with `projection` would.
+fn mr_project(app: &gpui::Entity<AppRoot>, visual: &mut gpui::VisualTestContext, projection: &str) {
+    app.update(visual, |this, cx| {
+        let tab = this.active_id();
+        this.workspace.runtime_mut(tab).unwrap().mongo.project = projection.into();
+        this.run_scenario_query_for_tab(tab);
+        cx.notify();
+    });
+    settle(visual);
+}
+
+#[gpui::test]
+fn partial_documents_are_not_cloned_together_and_the_editor_says_so(cx: &mut TestAppContext) {
+    let (app, visual) = mr_mongo(cx);
+    let name = mr_column(&app, visual, "name");
+    mr_project(&app, visual, "{ \"name\": 1 }");
+    mr_select_rows(&app, visual, 0, 2);
+    mr_right_click(visual, 1, name);
+    let (reason, _) = mr_clone_blocked(&app, visual).expect("the copies would lack fields");
+    assert!(reason.contains("only some fields"), "{reason}");
+    mr_click(visual, "grid-menu-clone");
+    assert!(mr_mutations(&app, visual).is_empty());
+    visual.simulate_keystrokes("escape");
+    settle(visual);
+    mr_select_rows(&app, visual, 1, 1);
+    mr_right_click(visual, 1, name);
+    mr_click(visual, "grid-menu-clone");
+    assert!(mr_shows(visual, "document-editor") && mr_shows(visual, "document-editor-partial"));
+    visual.simulate_keystrokes("escape");
+    settle(visual);
+    // `_id` is dropped from a copy anyway: leaving it out hides nothing of it.
+    mr_project(&app, visual, "{ \"_id\": 0 }");
+    mr_select_rows(&app, visual, 0, 1);
+    let name = mr_column(&app, visual, "name");
+    mr_right_click(visual, 0, name);
+    assert_eq!(mr_clone_blocked(&app, visual), None);
+}

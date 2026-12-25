@@ -209,6 +209,7 @@ impl AppRoot {
             mongo_find_statement(&collection, &filter, &sort, &project),
             limit,
         ));
+        let partial = aggregate.is_none() && script.is_none() && super::projection_hides_fields(&project);
         let (find_offset, find_limit) = find_page(window, offset, limit.max(1) as u64);
         let mut request = match aggregate {
             Some(payload) => mongo_aggregate_request(
@@ -318,6 +319,9 @@ impl AppRoot {
                 let elapsed = this.query_elapsed_ms(tab_id, run);
                 let outcome = result.as_ref().map(|(page, ..)| page.row_count as i64).map_err(|error| error.clone());
                 let applied = this.apply_driver_query_result(tab_id, run, connection, result);
+                if let Some(runtime) = this.workspace.runtime_mut(tab_id).filter(|_| applied) {
+                    runtime.mongo.page_is_partial = partial;
+                }
                 if let Some((connection, database, collection, statement, limit)) = history {
                     // A failure counts when it is the tab's own (a cancel leaves the run replaced).
                     let failed_here = this.workspace.runtime(tab_id).is_some_and(|runtime| matches!(runtime.query.status(), crate::query::QueryStatus::Failed(_)));

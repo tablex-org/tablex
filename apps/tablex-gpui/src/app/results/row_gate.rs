@@ -362,7 +362,11 @@ impl AppRoot {
         } else if mongo {
             // The documents of a selection are read up to this many.
             let most = crate::mongo_result::RowFieldsCache::CAPACITY;
-            (rows > most).then(|| (t!("grid.clone_blocked_too_many", count = most), false))
+            if several.is_some() && self.workspace.runtime(tab_id).is_some_and(|runtime| runtime.mongo.page_is_partial) {
+                Some((t!("grid.clone_partial_documents"), false))
+            } else {
+                (rows > most).then(|| (t!("grid.clone_blocked_too_many", count = most), false))
+            }
         } else if let Some(blocker) = self.sql_clone_blocker(tab_id) {
             Some((blocker.reason(), blocker == super::mutations::CloneBlocker::NoMetadata))
         } else {

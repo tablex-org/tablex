@@ -1296,6 +1296,8 @@ pub struct MongoResultState {
     /// Enter or Run was pressed while something stopped the query; the bar says what until it clears.
     pub run_refused: bool,
     pub project: String,
+    /// The documents of the page on screen came with fields left out (the projection they were read with).
+    pub page_is_partial: bool,
     pub known_columns: Vec<String>,
     pub visible_columns: HashSet<String>,
     pub projection_columns: HashSet<String>,

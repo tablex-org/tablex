@@ -1261,7 +1261,7 @@ impl AppRoot {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.open_mongo_insert_row_editor_with_default(tab, "{}".into(), window, cx);
+        self.open_mongo_insert_row_editor_with_default(tab, "{}".into(), None, window, cx);
     }
 
     pub(in crate::app) fn open_mongo_duplicate_row_editor(
@@ -1289,13 +1289,21 @@ impl AppRoot {
         let Some(default_value) = super::mongo::mongo_duplicate_text(&row_fields.fields) else {
             return;
         };
-        self.open_mongo_insert_row_editor_with_default(tab, default_value, window, cx);
+        // The copy holds what the query returned: the same words as where several rows are refused.
+        let note = self
+            .workspace
+            .runtime(tab_id)
+            .is_some_and(|runtime| runtime.mongo.page_is_partial)
+            .then(|| t!("grid.clone_partial_documents"));
+        self.open_mongo_insert_row_editor_with_default(tab, default_value, note, window, cx);
     }
 
     fn open_mongo_insert_row_editor_with_default(
         &mut self,
         tab: Tab,
         default_value: String,
+        // Shown above the text.
+        note: Option<std::borrow::Cow<'static, str>>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -1316,6 +1324,15 @@ impl AppRoot {
             dialog
                 .width((window.viewport_size().width - px(48.0)).min(px(640.0)))
                 .title(format!("Insert into {}", tab.collection))
+                .when_some(note.clone(), |dialog, note| {
+                    dialog.child(
+                        div()
+                            .debug_selector(|| "document-editor-partial".into())
+                            .text_size(px(12.0))
+                            .text_color(theme::text_muted())
+                            .child(note),
+                    )
+                })
                 .child(
                     div()
                         .debug_selector(|| "document-editor".into())

@@ -291,6 +291,22 @@ pub(in crate::app) fn mongo_duplicate_text(fields: &[engine_driver_api::RowField
     crate::cell_value::shell_text(&document, true)
 }
 
+/// Whether a find with `project` returns documents without some of their fields. Leaving out `_id` alone hides nothing
+/// a copy would hold; a text that cannot be read is taken to hide something.
+pub(in crate::app) fn projection_hides_fields(project: &str) -> bool {
+    if project.trim().is_empty() {
+        return false;
+    }
+    engine_mongo_script::shell_value::parse_document(project, engine_mongo_script::shell_value::NumberTyping::Mongosh)
+        .map_or(true, |document| {
+            document.iter().any(|(field, value)| {
+                let excluded = matches!(value, bson::Bson::Boolean(false) | bson::Bson::Int32(0) | bson::Bson::Int64(0))
+                    || matches!(value, bson::Bson::Double(value) if *value == 0.0);
+                field != "_id" || !excluded
+            })
+        })
+}
+
 /// The staged insert of the document an editor's `text` holds: shell syntax or Extended JSON, where a plain number is
 /// typed like mongosh types it and `Long('5')` / `ISODate('…')` / `{"$numberLong": "5"}` give a value its type. The
 /// request carries canonical Extended JSON, so no value changes type on the way.
