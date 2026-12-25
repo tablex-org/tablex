@@ -134,7 +134,7 @@ pub(super) fn read_sample(path: &Path, encoding: Encoding, kind: ConnectionKind,
     let size = file.metadata().map_err(|source| SampleError::Read { path: path.to_owned(), source })?.len();
     let text = encoding.decode(file).map_err(|source| SampleError::Read { path: path.to_owned(), source })?;
     if !cut {
-        return Ok(uncut_sample(size, text).map_err(|source| SampleError::Read { path: path.to_owned(), source })?);
+        return uncut_sample(size, text).map_err(|source| SampleError::Read { path: path.to_owned(), source });
     }
     let mut reader = ScriptReader::with_limits(text, order::session_lex_options(kind, dialect, None), syntax_for(kind), crate::sql_script::CHUNK, SAMPLE_STATEMENT_LIMIT);
     let mut first = Vec::new();

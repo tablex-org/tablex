@@ -224,25 +224,6 @@ fn plain_message(message: &str) -> std::borrow::Cow<'_, str> {
 }
 
 #[cfg(test)]
-mod report_tests {
-    use super::*;
-
-    fn failed(message: &str) -> String {
-        let outcome = Outcome { applied: Vec::new(), failed: Some(Failure { step: 0, message: message.into() }), transactional: false, rolled_back: false, rollback_error: None, cancelled: false, short: Vec::new(), committed: 0 };
-        outcome.report(&[Step { change: 0, sql: "DELETE FROM `t` WHERE true".into() }])
-    }
-
-    #[test]
-    fn a_statement_with_no_answer_is_not_said_to_have_failed_and_a_commit_too_large_says_what_to_do() {
-        let unknown = failed("driver rejected the request: query.commit_unknown: Connection reset by peer (os error 104)");
-        assert!(unknown.contains("did not say whether") && unknown.contains("reset by peer") && !unknown.contains("failed") && !unknown.contains("Nothing was applied"), "{unknown}");
-        let large = failed("driver rejected the request: query.failed: The transaction contains too many mutations. Insert and update operations count with the multiplicity of the number of columns they affect.");
-        assert!(large.contains("80,000") && large.contains("WHERE"), "{large}");
-        assert!(failed("driver rejected the request: query.failed: no such table").contains("Statement 1 of 1 failed: "));
-    }
-}
-
-#[cfg(test)]
 /// Runs `planned`'s statements. Returns the outcome; an unexecutable plan
 /// (a change that could not become SQL) runs nothing.
 pub fn apply<R: StatementRunner + ?Sized>(planned: &Planned, runner: &mut R) -> Outcome {
@@ -369,4 +350,23 @@ pub fn apply_checked<R: StatementRunner + ?Sized, E>(
         }
     }
     Ok(outcome)
+}
+
+#[cfg(test)]
+mod report_tests {
+    use super::*;
+
+    fn failed(message: &str) -> String {
+        let outcome = Outcome { applied: Vec::new(), failed: Some(Failure { step: 0, message: message.into() }), transactional: false, rolled_back: false, rollback_error: None, cancelled: false, short: Vec::new(), committed: 0 };
+        outcome.report(&[Step { change: 0, sql: "DELETE FROM `t` WHERE true".into() }])
+    }
+
+    #[test]
+    fn a_statement_with_no_answer_is_not_said_to_have_failed_and_a_commit_too_large_says_what_to_do() {
+        let unknown = failed("driver rejected the request: query.commit_unknown: Connection reset by peer (os error 104)");
+        assert!(unknown.contains("did not say whether") && unknown.contains("reset by peer") && !unknown.contains("failed") && !unknown.contains("Nothing was applied"), "{unknown}");
+        let large = failed("driver rejected the request: query.failed: The transaction contains too many mutations. Insert and update operations count with the multiplicity of the number of columns they affect.");
+        assert!(large.contains("80,000") && large.contains("WHERE"), "{large}");
+        assert!(failed("driver rejected the request: query.failed: no such table").contains("Statement 1 of 1 failed: "));
+    }
 }

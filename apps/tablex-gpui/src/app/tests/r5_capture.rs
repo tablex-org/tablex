@@ -116,7 +116,7 @@ fn capture_file_run_screens() {
                             entry(1_204_331, 1_204_333, "INSERT INTO public.orders VALUES (1204331, 'Customer 1204331', 3612993.31)", "duplicate key value violates unique constraint \"orders_pkey\"", EntryKind::Failed),
                         ],
                         entries_total: 3,
-                        uncertain: false,
+                        uncertain: false, unconfirmed: false,
                         bytes: 311_000_000,
                         elapsed: std::time::Duration::from_secs_f64(94.2),
                     },
