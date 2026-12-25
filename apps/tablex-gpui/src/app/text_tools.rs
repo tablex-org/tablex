@@ -5,7 +5,7 @@
 //! answer as one undo step and says what happened.
 
 use super::assistant::is_sql_editor;
-use super::completion::{flavor_of, kind_of_tab, navigator_catalog, object_path, sql_editor_for};
+use super::completion::{kind_of_tab, navigator_catalog, object_path, sql_editor_for, tab_flavor};
 use super::*;
 use crate::completion::sql_lex::{lex, statement_bounds, Tok};
 use crate::completion::{expand_star_at, identifier_at, SqlFlavor, Star};
@@ -113,7 +113,7 @@ impl AppRoot {
         let Some(tab_id) = self.active_sql_tab() else { return };
         let Some(editor) = self.query_editors.by_tab.get(&tab_id).cloned() else { return };
         let Some(tab) = self.workspace.tab(tab_id).cloned() else { return };
-        let flavor = flavor_of(kind_of_tab(self, &tab));
+        let flavor = tab_flavor(self, &tab);
         let (text, selection, cursor) = {
             let state = editor.read(cx);
             (state.value().to_string(), state.selected_range(), state.cursor())
@@ -313,7 +313,7 @@ impl AppRoot {
         if start > 0 && after.chars_at(start).reversed().next() == Some('.') {
             return;
         }
-        let flavor = flavor_of(kind_of_tab(self, tab));
+        let flavor = tab_flavor(self, tab);
         let word = after.slice(start..at).to_string();
         let recased = if case == KeywordCase::Upper { word.to_uppercase() } else { word.to_lowercase() };
         if recased == word || !crate::completion::is_keyword(&word, flavor) {

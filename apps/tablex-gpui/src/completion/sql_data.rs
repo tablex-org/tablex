@@ -2,7 +2,7 @@
 //! dialects that accept them. Everything is `&'static` data filtered by a bit
 //! mask at query time, so a keystroke never allocates the catalog.
 
-use super::{sql_data_cassandra, sql_data_clickhouse, sql_data_duckdb, sql_data_dynamodb, sql_data_elasticsearch, sql_data_firebird, sql_data_mssql, sql_data_trino, SqlFlavor};
+use super::{sql_data_cassandra, sql_data_clickhouse, sql_data_duckdb, sql_data_dynamodb, sql_data_elasticsearch, sql_data_firebird, sql_data_mssql, sql_data_spanner, sql_data_trino, SqlFlavor};
 
 /// Dialect bits for [`Keyword::dialects`] / [`Function::dialects`].
 pub(super) const PG: u16 = 1;
@@ -28,10 +28,13 @@ pub(super) const CQL: u16 = 1024;
 pub(super) const ES: u16 = 2048;
 /// DynamoDB's PartiQL (and the table commands): its own list, `sql_data_dynamodb`; `ANY` leaves it out.
 pub(super) const DDB: u16 = 4096;
+/// Spanner's GoogleSQL and its PostgreSQL dialect: their own list, `sql_data_spanner`; `ANY` leaves them out.
+pub(super) const SPN: u16 = 8192;
+pub(super) const SPG: u16 = 16384;
 const MY: u16 = MYSQL | MARIADB;
 /// Function takes no arguments: inserted as `NAME()`.
 pub(super) const NOARG: u16 = 16;
-const DIALECT_BITS: u16 = ANY | CQL | ES | DDB;
+const DIALECT_BITS: u16 = ANY | CQL | ES | DDB | SPN | SPG;
 
 impl SqlFlavor {
     pub(super) const fn bit(self) -> u16 {
@@ -48,6 +51,8 @@ impl SqlFlavor {
             Self::Cassandra => CQL,
             Self::Elasticsearch => ES,
             Self::Dynamodb => DDB,
+            Self::Spanner => SPN,
+            Self::SpannerPostgres => SPG,
         }
     }
 }
@@ -698,6 +703,7 @@ pub(super) fn functions_for(flavor: SqlFlavor) -> impl Iterator<Item = &'static 
         SqlFlavor::Cassandra => sql_data_cassandra::FUNCTIONS,
         SqlFlavor::Elasticsearch => sql_data_elasticsearch::FUNCTIONS,
         SqlFlavor::Dynamodb => sql_data_dynamodb::FUNCTIONS,
+        SqlFlavor::Spanner | SqlFlavor::SpannerPostgres => sql_data_spanner::FUNCTIONS,
         _ => &[],
     };
     FUNCTIONS
@@ -736,6 +742,7 @@ pub(super) fn keywords_for(
         SqlFlavor::Cassandra => sql_data_cassandra::KEYWORDS,
         SqlFlavor::Elasticsearch => sql_data_elasticsearch::KEYWORDS,
         SqlFlavor::Dynamodb => sql_data_dynamodb::KEYWORDS,
+        SqlFlavor::Spanner | SqlFlavor::SpannerPostgres => sql_data_spanner::KEYWORDS,
         _ => &[],
     };
     KEYWORDS

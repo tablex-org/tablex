@@ -73,7 +73,23 @@ impl<'a> Scanner<'a> {
 
     /// `\` escapes inside `'…'`, and `#` starts a line comment.
     fn backslash_strings(&self) -> bool {
-        self.mysql() || self.flavor == SqlFlavor::Clickhouse
+        self.mysql() || matches!(self.flavor, SqlFlavor::Clickhouse | SqlFlavor::Spanner)
+    }
+
+    /// GoogleSQL's `'''…'''` and `"""…"""`: a backslash escapes, a lone quote does not close it.
+    fn triple_quoted(&mut self, quote: char) -> bool {
+        self.pos += 3;
+        while let Some(c) = self.peek() {
+            if c == quote && self.rest().chars().take(3).filter(|next| *next == quote).count() == 3 {
+                self.pos += 3;
+                return true;
+            }
+            self.pos += c.len_utf8();
+            if c == '\\' {
+                self.pos += self.peek().map_or(0, char::len_utf8);
+            }
+        }
+        false
     }
 
     /// Consumes up to and including `close`; a doubled `close` (or a
@@ -159,11 +175,15 @@ impl<'a> Scanner<'a> {
                 terminated = self.block_comment();
                 Tok::Comment
             }
+            '\'' | '"' if self.flavor == SqlFlavor::Spanner && rest.chars().take(3).filter(|next| *next == c).count() == 3 => {
+                terminated = self.triple_quoted(c);
+                Tok::Str
+            }
             '\'' => {
                 terminated = self.quoted('\'', self.backslash_strings());
                 Tok::Str
             }
-            '"' if self.mysql() => {
+            '"' if self.mysql() || self.flavor == SqlFlavor::Spanner => {
                 terminated = self.quoted('"', true);
                 Tok::Str
             }
@@ -172,7 +192,7 @@ impl<'a> Scanner<'a> {
                 Tok::Quoted
             }
             '`' => {
-                terminated = self.quoted('`', false);
+                terminated = self.quoted('`', self.flavor == SqlFlavor::Spanner);
                 Tok::Quoted
             }
             // `[name]`: `]]` is a `]`, which `quoted` reads as a doubled close.

@@ -9,7 +9,7 @@
 //! The editor drops its diagnostics at every edit, so a result for text that has changed since it was
 //! asked for is dropped as well (`generation`).
 
-use super::completion::{flavor_of, kind_of_tab, navigator_catalog, sql_editor_for};
+use super::completion::{kind_of_tab, navigator_catalog, sql_editor_for, tab_flavor};
 use super::*;
 use crate::completion::diagnose::{diagnose, Problem, Script};
 use crate::completion::sql_lex::statement_bounds;
@@ -114,7 +114,7 @@ impl AppRoot {
         if !super::assistant::is_sql_editor(tab) || !self.settings.editor.live_diagnostics {
             return;
         }
-        let flavor = flavor_of(kind_of_tab(self, tab));
+        let flavor = tab_flavor(self, tab);
         let (rope, cursor) = {
             let state = editor.read(cx);
             // The rope is shared, not copied.

@@ -374,6 +374,15 @@ fn window_around(text: &Rope, offset: usize) -> (usize, String) {
     (start, window)
 }
 
+/// [`flavor_of`] the connection of `tab`: Spanner's depends on the database.
+pub(super) fn tab_flavor(root: &AppRoot, tab: &Tab) -> SqlFlavor {
+    if root.spanner_postgres(&tab.connection_id) {
+        SqlFlavor::SpannerPostgres
+    } else {
+        flavor_of(kind_of_tab(root, tab))
+    }
+}
+
 pub(super) fn flavor_of(kind: Option<ConnectionKind>) -> SqlFlavor {
     match kind {
         Some(ConnectionKind::Sqlite) => SqlFlavor::Sqlite,
@@ -387,6 +396,8 @@ pub(super) fn flavor_of(kind: Option<ConnectionKind>) -> SqlFlavor {
         Some(ConnectionKind::Cassandra) => SqlFlavor::Cassandra,
         Some(ConnectionKind::Elasticsearch) => SqlFlavor::Elasticsearch,
         Some(ConnectionKind::Dynamodb) => SqlFlavor::Dynamodb,
+        // Until a connection says its database's dialect (see [`tab_flavor`]).
+        Some(ConnectionKind::Spanner) => SqlFlavor::Spanner,
         _ => SqlFlavor::Postgres,
     }
 }
@@ -536,7 +547,9 @@ pub(super) fn table_loads(
         Some(ConnectionKind::Oracle | ConnectionKind::Db2 | ConnectionKind::Trino) => {
             schema.filter(|schema| !schema.is_empty())
         }
-        _ => default_namespace(kind, schema, database),
+        // Which of the two dialects the database has is not known here; GoogleSQL's default schema is the empty name.
+        Some(ConnectionKind::Spanner) => schema,
+        _ => default_namespace(kind, false, schema, database),
     };
     let need = ObjectNeed {
         connection: connection.to_owned(),
@@ -895,7 +908,7 @@ fn suggest(
     let objects = (!namespaces.is_empty()).then(|| ObjectNeed {
         connection: tab.connection_id.clone(),
         database: tab.database.clone(),
-        default_namespace: default_namespace(kind, tab.schema.as_deref(), &tab.database).map(str::to_owned),
+        default_namespace: default_namespace(kind, root.spanner_postgres(&tab.connection_id), tab.schema.as_deref(), &tab.database).map(str::to_owned),
         namespaces,
     });
     let warm = Warm {
@@ -915,7 +928,7 @@ pub(super) fn sql_editor_for<'a>(
     manual: bool,
     fragment_of: Option<Fragment<'a>>,
 ) -> SqlEditor<'a> {
-    let flavor = flavor_of(kind);
+    let flavor = if root.spanner_postgres(&tab.connection_id) { SqlFlavor::SpannerPostgres } else { flavor_of(kind) };
     let identifier_quote = root.sql_dialect_for_connection(&tab.connection_id).map_or(
         if matches!(flavor, SqlFlavor::Mysql | SqlFlavor::Mariadb | SqlFlavor::Clickhouse) { '`' } else { '"' },
         |dialect| dialect.identifier_quote,
@@ -989,7 +1002,7 @@ pub(super) fn navigator_catalog<'a>(
         uncached_keys: RefCell::new(Vec::new()),
         connection: &tab.connection_id,
         database: &tab.database,
-        default_namespace: default_namespace(kind, tab.schema.as_deref(), &tab.database),
+        default_namespace: default_namespace(kind, root.spanner_postgres(&tab.connection_id), tab.schema.as_deref(), &tab.database),
         structure: table_fragment
             .then(|| runtime.map(|runtime| (tab.collection.as_str(), runtime.structure_columns.as_slice())))
             .flatten(),
@@ -1000,7 +1013,7 @@ pub(super) fn navigator_catalog<'a>(
     }
 }
 
-fn default_namespace<'a>(kind: Option<ConnectionKind>, schema: Option<&'a str>, database: &'a str) -> Option<&'a str> {
+fn default_namespace<'a>(kind: Option<ConnectionKind>, spanner_postgres: bool, schema: Option<&'a str>, database: &'a str) -> Option<&'a str> {
     let schema = schema.filter(|schema| !schema.is_empty());
     let database = Some(database).filter(|database| !database.is_empty());
     match kind {
@@ -1019,6 +1032,8 @@ fn default_namespace<'a>(kind: Option<ConnectionKind>, schema: Option<&'a str>, 
         Some(ConnectionKind::Db2) => schema,
         // Firebird (before 6) has no schemas: its one, nameless schema is the default, so no name is qualified.
         Some(ConnectionKind::Firebird) => Some(""),
+        // GoogleSQL's default schema has no name; the PostgreSQL dialect's is `public`.
+        Some(ConnectionKind::Spanner) => schema.or(Some(if spanner_postgres { "public" } else { "" })),
         // Trino: the schema the tab is in; the session's own (`USE`, or the one of the URL) is not known here.
         Some(ConnectionKind::Trino) => schema,
         _ => schema.or(Some("public")),

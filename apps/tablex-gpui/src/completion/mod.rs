@@ -24,6 +24,7 @@ mod sql_data_mssql;
 mod sql_data_trino;
 mod sql_data_cassandra;
 mod sql_data_dynamodb;
+mod sql_data_spanner;
 mod sql_data_elasticsearch;
 pub(crate) mod sql_lex;
 pub mod diagnose;
@@ -67,6 +68,11 @@ pub enum SqlFlavor {
     Elasticsearch,
     /// DynamoDB's PartiQL: one table or index a statement, no join, aggregate or `LIMIT`; names keep their case and no schema.
     Dynamodb,
+    /// Cloud Spanner's GoogleSQL: backtick names, `"…"` strings, backslash escapes, triple quotes, `#` comments, `@name`
+    /// parameters; names are read in any case.
+    Spanner,
+    /// Cloud Spanner's PostgreSQL dialect: `"…"` names that fold to lower case, its own list of clauses and functions.
+    SpannerPostgres,
 }
 
 /// What a candidate is, for the icon / ordering the menu shows.

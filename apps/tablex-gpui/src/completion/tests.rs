@@ -521,6 +521,28 @@ fn keywords_follow_the_dialect() {
     assert!(!run(&ddb, "select * from t j|", &EmptyCatalog).has("JOIN"));
     assert!(!run(&ddb, "select * from t li|", &EmptyCatalog).has("LIMIT"));
     assert!(!run(&ddb, "select cou|", &EmptyCatalog).has("COUNT"));
+    // Spanner: each dialect's own statements, clauses, types and functions; nothing of the shared tables that Spanner refuses.
+    let google = sql_editor(SqlFlavor::Spanner);
+    let pg = sql_editor(SqlFlavor::SpannerPostgres);
+    for spanner in [&google, &pg] {
+        assert!(run(spanner, "sel|", &EmptyCatalog).has("SELECT"));
+        assert!(run(spanner, "select * from t inter|", &EmptyCatalog).has("INTERSECT DISTINCT"));
+        assert!(run(spanner, "select cou|", &EmptyCatalog).has("COUNT"));
+        assert!(!run(spanner, "trun|", &EmptyCatalog).has("TRUNCATE TABLE"));
+    }
+    assert!(run(&google, "insert or|", &EmptyCatalog).has("INSERT OR UPDATE INTO"));
+    assert!(run(&google, "select safe_d|", &EmptyCatalog).has("SAFE_DIVIDE"));
+    assert!(!run(&google, "select * from t where a ilik|", &EmptyCatalog).has("ILIKE"));
+    assert!(!run(&google, "select to_ch|", &EmptyCatalog).has("to_char"));
+    assert!(run(&pg, "select to_ch|", &EmptyCatalog).has("to_char"));
+    assert!(run(&pg, "select * from t where a ilik|", &EmptyCatalog).has("ILIKE"));
+    assert!(!run(&pg, "insert or|", &EmptyCatalog).has("INSERT OR UPDATE INTO"));
+    assert!(!run(&pg, "select safe_d|", &EmptyCatalog).has("SAFE_DIVIDE"));
+    // GoogleSQL: `#` comments, triple quotes (a quote or a `;` inside them ends nothing) and `"…"` strings.
+    assert!(!run(&google, "select 1 # sel|", &EmptyCatalog).has("SELECT"));
+    assert!(!run(&google, "select '''a ' ; sel|", &EmptyCatalog).has("SELECT"));
+    assert!(run(&google, "select '''a ' ;'''; sel|", &EmptyCatalog).has("SELECT"));
+    assert!(!run(&google, "select \"a ; sel|", &EmptyCatalog).has("SELECT"));
     // What DuckDB does not have is not offered from PostgreSQL's list, and none of it leaks the other way.
     assert!(!run(&duckdb, "create table t (a jsonb|", &EmptyCatalog).has("JSONB"));
     assert!(!run(&duckdb, "create table t (a bigser|", &EmptyCatalog).has("BIGSERIAL"));
