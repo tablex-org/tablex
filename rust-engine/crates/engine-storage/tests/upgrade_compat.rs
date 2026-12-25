@@ -14,6 +14,11 @@ use std::path::{Path, PathBuf};
 /// The releases whose fixture sets are checked. Append the version when its fixtures are added.
 const VERSIONS: &[&str] = &["v0.1.10", "v0.1.11", "v0.1.12", "v0.1.13", "v0.1.14", "v0.1.15", "v0.1.16", "v0.1.17", "v0.1.18", "v0.1.19", "v0.1.20", "v0.1.21", "v0.1.22", "v0.1.23", "v0.1.24", "v0.1.25", "v0.1.26", "v0.1.27"];
 
+/// The schema every set from 0.1.16 on was written at: migrations 9 to 11 came in 0.1.16, and no
+/// release after it added one before this build's migration 12. The per-release tests below say
+/// what each set holds and that this build migrates it forward, keeping every row.
+const SET_SCHEMA: u32 = 11;
+
 /// Whether a set was written by `first` or later.
 fn since(version: &str, first: &str) -> bool {
     VERSIONS.iter().position(|known| *known == version) >= VERSIONS.iter().position(|known| *known == first)
@@ -133,6 +138,20 @@ fn min_reader_version(path: &Path) -> u32 {
         .unwrap()
         .parse()
         .unwrap()
+}
+
+/// After `app_db::open` migrated `path` forward: every table that was there keeps its rows
+/// (read on the columns it had), and every table this build added is empty.
+fn keep_rows(path: &Path, before: &BTreeMap<String, Rows>, before_columns: &BTreeMap<String, Vec<String>>) {
+    let after = dump_columns(path, Some(before_columns));
+    for (table, rows) in before {
+        assert_eq!(after.get(table), Some(rows), "`{table}` kept its rows on open");
+    }
+    for (table, rows) in &after {
+        if !before_columns.contains_key(table) {
+            assert_eq!(rows.len(), 0, "`{table}` is new and comes in empty");
+        }
+    }
 }
 
 #[test]
@@ -490,20 +509,84 @@ fn the_virtual_keys_table_of_0_1_16_comes_in_empty_and_changes_nothing_else() {
     }
 }
 
-/// The v0.1.16 set holds rows in the tables of migrations 9 to 11 (an SSH profile, a task with two runs, three virtual
-/// keys). It is at the current schema, opening it changes nothing, `min_reader_version` stays what the release wrote (so the
-/// release before, which ignores the three tables, still opens the file), and each store reads its rows back.
+/// What this build adds to the database (migration 12): the `replication_groups` and
+/// `replication_group_runs` tables, empty. Every set of an earlier release opens with them and
+/// nothing else changes (every table that was there keeps its rows), and `min_reader_version`
+/// stays, so the release that wrote the file opens it again. A group saved afterwards is stored
+/// and read back without touching what an older build reads.
 #[test]
-fn the_v0_1_16_set_holds_rows_in_the_tables_of_migrations_9_to_11_and_opens_unchanged() {
+fn the_replication_group_tables_come_in_empty_and_change_nothing_else() {
+    for version in VERSIONS {
+        let (_dir, path) = copy_of(version);
+        let before = dump(&path);
+        let before_columns = columns(&path);
+        let minimum = min_reader_version(&path);
+        assert!(!before_columns.contains_key("replication_groups"), "{version}");
+
+        drop(app_db::open(&path).unwrap());
+
+        let grown = columns(&path);
+        assert_eq!(grown["replication_groups"], ["id", "name", "family", "body_json", "created_at", "updated_at"], "{version}");
+        assert_eq!(
+            grown["replication_group_runs"],
+            ["id", "group_id", "kind", "started_at", "duration_ms", "outcome", "started_by", "result_json", "message"],
+            "{version}"
+        );
+        keep_rows(&path, &before, &before_columns);
+        assert_eq!(min_reader_version(&path), minimum, "{version}: the release that wrote the file still opens it");
+        assert!(engine_storage::replication::list(&path).unwrap().is_empty(), "{version}");
+
+        // A group saved on a connection of the set is stored and read back; the rows of the
+        // tables an older release reads stay as they were.
+        let connection = before["saved_connections"].first().map(|row| row[0].clone()).unwrap_or_else(|| "c".into());
+        let group = engine_storage::replication::GroupRecord {
+            id: "g".into(),
+            name: "Mesh".into(),
+            family: "postgresql".into(),
+            body_json: format!(r#"{{"v":1,"nodes":[{{"connection_id":"{connection}","database":"db"}}],"topology":"full_mesh"}}"#),
+            created_at: 1.0,
+            updated_at: 1.0,
+        };
+        engine_storage::replication::save(&path, &group).unwrap();
+        assert_eq!(engine_storage::replication::get(&path, "g").unwrap().as_ref(), Some(&group), "{version}");
+        let run = engine_storage::replication::GroupRun {
+            id: 0,
+            group_id: "g".into(),
+            kind: "health".into(),
+            started_at: 2.0,
+            duration_ms: 3,
+            outcome: "ok".into(),
+            started_by: "manual".into(),
+            result_json: r#"{"v":1}"#.into(),
+            message: String::new(),
+        };
+        engine_storage::replication::add_run(&path, &run).unwrap();
+        assert_eq!(engine_storage::replication::runs(&path, "g").unwrap().len(), 1, "{version}");
+        let again = dump_columns(&path, Some(&before_columns));
+        for (table, rows) in &before {
+            assert_eq!(&again[table], rows, "{version}: {table} is as it was after a group was saved");
+        }
+        assert_eq!(min_reader_version(&path), minimum, "{version}");
+    }
+}
+
+/// The v0.1.16 set holds rows in the tables of migrations 9 to 11 (an SSH profile, a task with two runs, three virtual
+/// keys). It was written at schema 11; this build migrates it forward, keeping every row, and
+/// `min_reader_version` stays what the release wrote (so the release before, which ignores those
+/// tables, still opens the file). Each store reads its rows back.
+#[test]
+fn the_v0_1_16_set_holds_rows_in_the_tables_of_migrations_9_to_11_and_keeps_them() {
     use engine_storage::virtual_keys::{Kind, VirtualKey};
     let (_dir, path) = copy_of("v0.1.16");
-    assert_eq!(user_version(&path), app_db::SCHEMA_VERSION);
+    assert_eq!(user_version(&path), SET_SCHEMA, "the set as 0.1.16 wrote it");
     assert_eq!(min_reader_version(&path), 5, "an additive migration leaves the minimum where it was");
     let before = dump(&path);
+    let before_columns = columns(&path);
     assert_eq!([before["ssh_profiles"].len(), before["tasks"].len(), before["task_runs"].len(), before["virtual_keys"].len()], [1, 1, 2, 3]);
 
     drop(app_db::open(&path).unwrap());
-    assert_eq!(dump(&path), before, "opening the set changed rows");
+    assert_eq!(user_version(&path), app_db::SCHEMA_VERSION, "this build migrates it forward");
+    keep_rows(&path, &before, &before_columns);
     assert_eq!(min_reader_version(&path), 5);
 
     let profiles = engine_storage::ssh_profiles::list(&path).unwrap();
@@ -552,20 +635,23 @@ fn the_v0_1_16_set_holds_rows_in_the_tables_of_migrations_9_to_11_and_opens_unch
     );
 }
 
-/// 0.1.17 added no migration: its set has the tables and columns of the v0.1.16 one, is at the current schema, opens unchanged and
-/// keeps `min_reader_version` where it was (so 0.1.16 opens it again). What is new in it is rows: six more connections (five
-/// presets and an Oracle one with a wallet) and one more sealed secret, the wallet password.
+/// 0.1.17 added no migration: its set was written at the schema of the v0.1.16 one and has its
+/// tables and columns; this build migrates it forward, keeping every row, and `min_reader_version`
+/// stays where it was (so 0.1.16 opens it again). What is new in it is rows: six more connections
+/// (five presets and an Oracle one with a wallet) and one more sealed secret, the wallet password.
 #[test]
 fn the_v0_1_17_set_is_at_the_schema_of_v0_1_16_and_only_holds_more_rows() {
     let (_old_dir, old_path) = copy_of("v0.1.16");
     let (_dir, path) = copy_of("v0.1.17");
-    assert_eq!((user_version(&path), user_version(&old_path)), (app_db::SCHEMA_VERSION, app_db::SCHEMA_VERSION));
+    assert_eq!((user_version(&path), user_version(&old_path)), (SET_SCHEMA, SET_SCHEMA), "both as their releases wrote them");
     assert_eq!((min_reader_version(&path), min_reader_version(&old_path)), (5, 5), "no migration of 0.1.17 raised the minimum");
-    assert_eq!(columns(&path), columns(&old_path));
+    let before_columns = columns(&path);
+    assert_eq!(before_columns, columns(&old_path));
     assert_eq!(schema(&path), schema(&old_path));
     let before = dump(&path);
     drop(app_db::open(&path).unwrap());
-    assert_eq!(dump(&path), before, "opening the set changed rows");
+    assert_eq!(user_version(&path), app_db::SCHEMA_VERSION, "this build migrates it forward");
+    keep_rows(&path, &before, &before_columns);
     assert_eq!(min_reader_version(&path), 5);
 
     let old = dump(&old_path);
@@ -612,20 +698,24 @@ fn the_kind_filter_finds_the_rows_of_earlier_releases_as_reads() {
     }
 }
 
-/// 0.1.18 added no migration either: its set has the tables and columns of the v0.1.17 one, is at the current schema (still 11), opens
-/// unchanged and keeps `min_reader_version` at 5. What is new in it is rows: two more connections (an IBM Db2 one and one with a
-/// generated name), the Db2 password as one more sealed secret, and two pins of rows with a parent-scoped provider id.
+/// 0.1.18 added no migration either: its set was written at the schema of the v0.1.17 one and has
+/// its tables and columns; this build migrates it forward, keeping every row, and
+/// `min_reader_version` stays at 5. What is new in it is rows: two more connections (an IBM Db2 one
+/// and one with a generated name), the Db2 password as one more sealed secret, and two pins of rows
+/// with a parent-scoped provider id.
 #[test]
 fn the_v0_1_18_set_is_at_the_schema_of_v0_1_17_and_only_holds_more_rows() {
     let (_old_dir, old_path) = copy_of("v0.1.17");
     let (_dir, path) = copy_of("v0.1.18");
-    assert_eq!((user_version(&path), user_version(&old_path)), (app_db::SCHEMA_VERSION, app_db::SCHEMA_VERSION));
+    assert_eq!((user_version(&path), user_version(&old_path)), (SET_SCHEMA, SET_SCHEMA), "both as their releases wrote them");
     assert_eq!((min_reader_version(&path), min_reader_version(&old_path)), (5, 5), "no migration of 0.1.18 raised the minimum");
-    assert_eq!(columns(&path), columns(&old_path));
+    let before_columns = columns(&path);
+    assert_eq!(before_columns, columns(&old_path));
     assert_eq!(schema(&path), schema(&old_path));
     let before = dump(&path);
     drop(app_db::open(&path).unwrap());
-    assert_eq!(dump(&path), before, "opening the set changed rows");
+    assert_eq!(user_version(&path), app_db::SCHEMA_VERSION, "this build migrates it forward");
+    keep_rows(&path, &before, &before_columns);
     assert_eq!(min_reader_version(&path), 5);
 
     let old = dump(&old_path);
@@ -639,22 +729,25 @@ fn the_v0_1_18_set_is_at_the_schema_of_v0_1_17_and_only_holds_more_rows() {
     }
 }
 
-/// 0.1.19 added no migration either (`SCHEMA_VERSION` is still 11, `min_reader_version` still 5): its set has the tables and columns of the
-/// v0.1.18 one, opens unchanged, and what is new in it is rows: three more connections (Redis behind Sentinels, a Redis cluster, and a
-/// PostgreSQL one whose overrides hold the agent's level of asking and its production databases) and two more sealed secrets (the
-/// Sentinels' password, a kind of its own, and the data nodes' password of that connection).
+/// 0.1.19 added no migration either: its set was written at the schema of the v0.1.18 one and has
+/// its tables and columns; this build migrates it forward, keeping every row, and
+/// `min_reader_version` stays at 5. What is new in it is rows: three more connections (Redis behind
+/// Sentinels, a Redis cluster, and a PostgreSQL one whose overrides hold the agent's level of asking
+/// and its production databases) and two more sealed secrets (the Sentinels' password, a kind of its
+/// own, and the data nodes' password of that connection).
 #[test]
 fn the_v0_1_19_set_is_at_the_schema_of_v0_1_18_and_only_holds_more_rows() {
     let (_old_dir, old_path) = copy_of("v0.1.18");
     let (_dir, path) = copy_of("v0.1.19");
-    assert_eq!((user_version(&path), user_version(&old_path)), (app_db::SCHEMA_VERSION, app_db::SCHEMA_VERSION));
-    assert_eq!(app_db::SCHEMA_VERSION, 11, "a migration of 0.1.19 needs a test of its own: the set says it added none");
+    assert_eq!((user_version(&path), user_version(&old_path)), (SET_SCHEMA, SET_SCHEMA), "both as their releases wrote them");
     assert_eq!((min_reader_version(&path), min_reader_version(&old_path)), (5, 5), "no migration of 0.1.19 raised the minimum");
-    assert_eq!(columns(&path), columns(&old_path));
+    let before_columns = columns(&path);
+    assert_eq!(before_columns, columns(&old_path));
     assert_eq!(schema(&path), schema(&old_path));
     let before = dump(&path);
     drop(app_db::open(&path).unwrap());
-    assert_eq!(dump(&path), before, "opening the set changed rows");
+    assert_eq!(user_version(&path), app_db::SCHEMA_VERSION, "this build migrates it forward");
+    keep_rows(&path, &before, &before_columns);
     assert_eq!(min_reader_version(&path), 5);
 
     let old = dump(&old_path);
@@ -671,21 +764,23 @@ fn the_v0_1_19_set_is_at_the_schema_of_v0_1_18_and_only_holds_more_rows() {
     assert!(guarded.is_some_and(|row| format!("{row:?}").contains("agent.changes")), "the overrides of the connection that sets them");
 }
 
-/// 0.1.20 is a Windows fix release: it added no migration (`SCHEMA_VERSION` is still 11, `min_reader_version` still 5) and no row. Its set has
-/// the tables and columns of the v0.1.19 one and the same number of rows in each, the same saved connections and pinned rows (the sealed
-/// secrets are random per set, so only their number is compared), and opens unchanged.
+/// 0.1.20 is a Windows fix release: it added no migration and no row. Its set was written at the
+/// schema of the v0.1.19 one and has its tables and columns and the same number of rows in each,
+/// the same saved connections and pinned rows (the sealed secrets are random per set, so only their
+/// number is compared); this build migrates it forward, keeping every row.
 #[test]
 fn the_v0_1_20_set_is_at_the_schema_of_v0_1_19_and_holds_the_same_rows() {
     let (_old_dir, old_path) = copy_of("v0.1.19");
     let (_dir, path) = copy_of("v0.1.20");
-    assert_eq!((user_version(&path), user_version(&old_path)), (app_db::SCHEMA_VERSION, app_db::SCHEMA_VERSION));
-    assert_eq!(app_db::SCHEMA_VERSION, 11, "a migration of 0.1.20 needs a test of its own: the set says it added none");
+    assert_eq!((user_version(&path), user_version(&old_path)), (SET_SCHEMA, SET_SCHEMA), "both as their releases wrote them");
     assert_eq!((min_reader_version(&path), min_reader_version(&old_path)), (5, 5), "no migration of 0.1.20 raised the minimum");
-    assert_eq!(columns(&path), columns(&old_path));
+    let before_columns = columns(&path);
+    assert_eq!(before_columns, columns(&old_path));
     assert_eq!(schema(&path), schema(&old_path));
     let before = dump(&path);
     drop(app_db::open(&path).unwrap());
-    assert_eq!(dump(&path), before, "opening the set changed rows");
+    assert_eq!(user_version(&path), app_db::SCHEMA_VERSION, "this build migrates it forward");
+    keep_rows(&path, &before, &before_columns);
     assert_eq!(min_reader_version(&path), 5);
 
     let old = dump(&old_path);
@@ -700,21 +795,24 @@ fn the_v0_1_20_set_is_at_the_schema_of_v0_1_19_and_holds_the_same_rows() {
     }
 }
 
-/// 0.1.21 added no migration either (`SCHEMA_VERSION` is still 11, `min_reader_version` still 5): its set has the tables and columns of the
-/// v0.1.20 one, opens unchanged, and what is new in it is rows: four more connections (a Firebird one and the presets OceanBase,
-/// Databend and PGlite) and one more sealed secret (the Firebird password). Every saved connection and pinned row of v0.1.20 is in it.
+/// 0.1.21 added no migration either: its set was written at the schema of the v0.1.20 one and has
+/// its tables and columns; this build migrates it forward, keeping every row, and
+/// `min_reader_version` stays at 5. What is new in it is rows: four more connections (a Firebird one
+/// and the presets OceanBase, Databend and PGlite) and one more sealed secret (the Firebird
+/// password). Every saved connection and pinned row of v0.1.20 is in it.
 #[test]
 fn the_v0_1_21_set_is_at_the_schema_of_v0_1_20_and_only_holds_more_rows() {
     let (_old_dir, old_path) = copy_of("v0.1.20");
     let (_dir, path) = copy_of("v0.1.21");
-    assert_eq!((user_version(&path), user_version(&old_path)), (app_db::SCHEMA_VERSION, app_db::SCHEMA_VERSION));
-    assert_eq!(app_db::SCHEMA_VERSION, 11, "a migration of 0.1.21 needs a test of its own: the set says it added none");
+    assert_eq!((user_version(&path), user_version(&old_path)), (SET_SCHEMA, SET_SCHEMA), "both as their releases wrote them");
     assert_eq!((min_reader_version(&path), min_reader_version(&old_path)), (5, 5), "no migration of 0.1.21 raised the minimum");
-    assert_eq!(columns(&path), columns(&old_path));
+    let before_columns = columns(&path);
+    assert_eq!(before_columns, columns(&old_path));
     assert_eq!(schema(&path), schema(&old_path));
     let before = dump(&path);
     drop(app_db::open(&path).unwrap());
-    assert_eq!(dump(&path), before, "opening the set changed rows");
+    assert_eq!(user_version(&path), app_db::SCHEMA_VERSION, "this build migrates it forward");
+    keep_rows(&path, &before, &before_columns);
     assert_eq!(min_reader_version(&path), 5);
 
     let old = dump(&old_path);
@@ -735,21 +833,22 @@ fn the_v0_1_21_set_is_at_the_schema_of_v0_1_20_and_only_holds_more_rows() {
     assert!(before["saved_connections"].iter().any(|row| format!("{row:?}").contains(r#"Text(\"firebird\")"#)), "the Firebird connection");
 }
 
-/// 0.1.24 added no migration (`SCHEMA_VERSION` is still 11, `min_reader_version` still 5): its set has the tables and columns of the
-/// v0.1.23 one, opens unchanged, and what is new in it is rows: four more connections (Elasticsearch and OpenSearch) and three more
+/// 0.1.24 added no migration (the sets stay at schema 11, `min_reader_version` still 5): its set has the tables and columns of the
+/// v0.1.23 one, this build migrates it forward keeping every row, and what is new in it is rows: four more connections (Elasticsearch and OpenSearch) and three more
 /// sealed secrets (two passwords and an API key). Every saved connection and pinned row of v0.1.23 is in it.
 #[test]
 fn the_v0_1_24_set_is_at_the_schema_of_v0_1_23_and_only_holds_more_rows() {
     let (_old_dir, old_path) = copy_of("v0.1.23");
     let (_dir, path) = copy_of("v0.1.24");
-    assert_eq!((user_version(&path), user_version(&old_path)), (app_db::SCHEMA_VERSION, app_db::SCHEMA_VERSION));
-    assert_eq!(app_db::SCHEMA_VERSION, 11, "a migration of 0.1.24 needs a test of its own: the set says it added none");
+    assert_eq!((user_version(&path), user_version(&old_path)), (SET_SCHEMA, SET_SCHEMA), "both as their releases wrote them");
     assert_eq!((min_reader_version(&path), min_reader_version(&old_path)), (5, 5), "no migration of 0.1.24 raised the minimum");
-    assert_eq!(columns(&path), columns(&old_path));
+    let before_columns = columns(&path);
+    assert_eq!(before_columns, columns(&old_path));
     assert_eq!(schema(&path), schema(&old_path));
     let before = dump(&path);
     drop(app_db::open(&path).unwrap());
-    assert_eq!(dump(&path), before, "opening the set changed rows");
+    assert_eq!(user_version(&path), app_db::SCHEMA_VERSION, "this build migrates it forward");
+    keep_rows(&path, &before, &before_columns);
     assert_eq!(min_reader_version(&path), 5);
 
     let old = dump(&old_path);
@@ -771,19 +870,20 @@ fn the_v0_1_24_set_is_at_the_schema_of_v0_1_23_and_only_holds_more_rows() {
     assert_eq!(search, 4, "the Elasticsearch and OpenSearch connections");
 }
 
-/// A release that added no migration: its set has the tables and columns of the one before, opens unchanged, and what is new in it
-/// is rows, as many in each table of `added` as it says. Every saved connection and pinned row of the set before is in it.
+/// A release that added no migration: its set has the tables and columns of the one before, this build migrates it forward keeping
+/// every row, and what is new in it is rows, as many in each table of `added` as it says. Every saved connection and pinned row of the set before is in it.
 fn assert_only_more_rows(older: &str, newer: &str, added: &[(&str, usize)]) -> BTreeMap<String, Rows> {
     let (_old_dir, old_path) = copy_of(older);
     let (_dir, path) = copy_of(newer);
-    assert_eq!((user_version(&path), user_version(&old_path)), (app_db::SCHEMA_VERSION, app_db::SCHEMA_VERSION));
-    assert_eq!(app_db::SCHEMA_VERSION, 11, "a migration of {newer} needs a test of its own: the set says it added none");
+    assert_eq!((user_version(&path), user_version(&old_path)), (SET_SCHEMA, SET_SCHEMA), "both as their releases wrote them");
     assert_eq!((min_reader_version(&path), min_reader_version(&old_path)), (5, 5), "no migration of {newer} raised the minimum");
-    assert_eq!(columns(&path), columns(&old_path));
+    let new_columns = columns(&path);
+    assert_eq!(new_columns, columns(&old_path));
     assert_eq!(schema(&path), schema(&old_path));
     let new = dump(&path);
     drop(app_db::open(&path).unwrap());
-    assert_eq!(dump(&path), new, "opening the set changed rows");
+    assert_eq!(user_version(&path), app_db::SCHEMA_VERSION, "this build migrates it forward");
+    keep_rows(&path, &new, &new_columns);
     assert_eq!(min_reader_version(&path), 5);
 
     let old = dump(&old_path);
