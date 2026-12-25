@@ -2,6 +2,7 @@
 //! reads. Link detection over the snapshots stays with the front end.
 
 use serde::{Deserialize, Serialize};
+use super::checks::PublicationHealth;
 use super::model::NodeId;
 
 /// The parts of an upstream connection string a match needs. No password, ever.
@@ -50,6 +51,8 @@ pub struct NodeSnapshot {
     pub cluster: Option<String>,
     pub subscriptions: Vec<SubSnapshot>,
     pub senders: Vec<SenderSnapshot>,
+    /// The publications this node serves, for the listings of a found mesh.
+    pub publications: Vec<PublicationHealth>,
 }
 
 /// The `replication.discovery` request: which node the scan is for and what the

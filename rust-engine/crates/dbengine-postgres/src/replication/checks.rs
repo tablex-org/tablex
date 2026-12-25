@@ -273,7 +273,7 @@ fn parse_slots(result: &Result<TextRows, ReadError>, notes: &mut Vec<String>) ->
         .collect()
 }
 
-fn parse_publications(result: &Result<TextRows, ReadError>, notes: &mut Vec<String>) -> Vec<PublicationHealth> {
+pub(crate) fn parse_publications(result: &Result<TextRows, ReadError>, notes: &mut Vec<String>) -> Vec<PublicationHealth> {
     let Some(rows) = ok(result, "publications", notes) else {
         return Vec::new();
     };

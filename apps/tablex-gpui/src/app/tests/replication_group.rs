@@ -74,6 +74,7 @@ impl DashSession for FakeSession {
             subscriptions: self.rows(discover::SUBSCRIPTIONS_SQL),
             subscription_conninfo: self.rows(discover::SUBSCRIPTION_CONNINFO_SQL),
             senders: self.rows(discover::SENDERS_SQL),
+            publications: self.rows(checks::PUBLICATIONS_SQL),
         };
         let snapshot = discover::snapshot(request.node, request.configured_host, request.configured_port, &rows, &mut notes);
         let reply = discover::DiscoverReply { snapshot, notes };

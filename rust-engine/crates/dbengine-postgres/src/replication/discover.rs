@@ -103,6 +103,8 @@ pub struct DiscoverRows {
     /// The upstream connection strings, on their own read: superuser only.
     pub subscription_conninfo: Result<TextRows, ReadError>,
     pub senders: Result<TextRows, ReadError>,
+    /// The publications this node serves, for the listings of a found mesh.
+    pub publications: Result<TextRows, ReadError>,
 }
 
 /// The snapshot of one node from its discovery rows. Failed reads leave that part
@@ -158,6 +160,7 @@ pub fn snapshot(
             })
             .collect();
     }
+    snap.publications = super::checks::parse_publications(&rows.publications, notes);
     snap
 }
 
@@ -210,6 +213,7 @@ mod tests {
                 Some("host=h2.example.com port=5432 dbname=shop user=repl".into()),
             ]]),
             senders: Ok(vec![vec![Some("slot_a".into()), None, Some("10.0.0.2".into()), Some("5432".into()), Some("streaming".into())]]),
+            publications: Ok(vec![vec![Some("pub_a".into()), Some("t".into()), Some("3".into())]]),
         };
         let mut notes = Vec::new();
         let snap = snapshot(NodeId { connection_id: "a".into(), database: "shop".into() }, Some("h1.example.com".into()), Some(5432), &rows, &mut notes);
@@ -221,6 +225,10 @@ mod tests {
         assert_eq!(upstream.host.as_deref(), Some("h2.example.com"));
         assert_eq!(snap.senders[0].client_addr.as_deref(), Some("10.0.0.2"));
         assert_eq!(snap.senders[0].application_name, None);
+        assert_eq!(snap.publications.len(), 1);
+        assert_eq!(snap.publications[0].name, "pub_a");
+        assert!(snap.publications[0].all_tables);
+        assert_eq!(snap.publications[0].tables, Some(3));
     }
 
     #[test]
@@ -239,6 +247,7 @@ mod tests {
             ]]),
             subscription_conninfo: Err(ReadError::Denied("permission denied for table pg_subscription".into())),
             senders: Ok(vec![]),
+            publications: Ok(vec![]),
         };
         let mut notes = Vec::new();
         let snap = snapshot(NodeId { connection_id: "a".into(), database: "shop".into() }, None, None, &rows, &mut notes);
