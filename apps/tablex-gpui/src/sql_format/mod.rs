@@ -169,6 +169,8 @@ pub fn wire_dialect(dialect: ExplainDialect) -> Dialect {
         ExplainDialect::Firebird => Dialect::Ansi,
         // Trino's SQL is ANSI with its own functions.
         ExplainDialect::Trino => Dialect::Ansi,
+        // Neither GoogleSQL nor Spanner's PostgreSQL has a grammar of its own here; a result that reads differently is refused.
+        ExplainDialect::Spanner => Dialect::Ansi,
     }
 }
 

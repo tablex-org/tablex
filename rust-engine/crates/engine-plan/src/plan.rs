@@ -178,6 +178,7 @@ impl Plan {
                 ExplainDialect::ClickHouse => parse::clickhouse::parse(&raw)?,
                 ExplainDialect::DuckDb => parse::duckdb::parse(&raw)?,
                 ExplainDialect::Trino => parse::trino::parse(&raw)?,
+                ExplainDialect::Spanner => parse::spanner::parse(&raw)?,
                 ExplainDialect::Sqlite | ExplainDialect::Oracle | ExplainDialect::Db2 | ExplainDialect::Firebird => unreachable!("handled above"),
             };
             (raw, parsed)

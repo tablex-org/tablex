@@ -59,6 +59,9 @@ pub enum ExplainDialect {
     /// Trino: `EXPLAIN (FORMAT JSON)`, the distributed plan as one tree (its fragments joined at their `RemoteSource`s). No
     /// `Analyze`: `EXPLAIN ANALYZE` answers text only.
     Trino,
+    /// Cloud Spanner, either dialect: the driver's `EXPLAIN` / `EXPLAIN ANALYZE` answer the plan (`queryMode: PLAN` / `PROFILE`)
+    /// as one JSON cell.
+    Spanner,
 }
 
 impl ExplainDialect {
@@ -75,6 +78,7 @@ impl ExplainDialect {
             Self::Db2 => "Db2",
             Self::Firebird => "Firebird",
             Self::Trino => "Trino",
+            Self::Spanner => "Spanner",
         }
     }
 
@@ -94,12 +98,14 @@ impl ExplainDialect {
             Self::Db2 => SqlLexOptions::db2(),
             Self::Firebird => SqlLexOptions::firebird(),
             Self::Trino => SqlLexOptions::trino(),
+            // GoogleSQL's; a database in the PostgreSQL dialect reads as PostgreSQL.
+            Self::Spanner => SqlLexOptions::googlesql(),
         }
     }
 
     /// Whether `ExplainMode::Analyze` (execute and measure) exists for this dialect.
     pub fn supports_analyze(self) -> bool {
-        matches!(self, Self::Postgres | Self::MySql | Self::MariaDb | Self::DuckDb)
+        matches!(self, Self::Postgres | Self::MySql | Self::MariaDb | Self::DuckDb | Self::Spanner)
     }
 }
 

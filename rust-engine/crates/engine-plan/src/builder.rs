@@ -25,6 +25,7 @@ use crate::{ExplainDialect, ExplainError, ExplainMode, ExplainStatement, PlanFor
 /// | Oracle | `EXPLAIN PLAN SET STATEMENT_ID = '…' FOR s;` then a `SELECT` of the `PLAN_TABLE` rows | refused |
 /// | Db2 | `EXPLAIN PLAN SET QUERYTAG = '…' FOR s;` then a `SELECT` of the `EXPLAIN_*` rows (see [`explain_sql_in`]) | refused |
 /// | Trino | `EXPLAIN (FORMAT JSON) s` | refused |
+/// | Spanner | `EXPLAIN s` | `EXPLAIN ANALYZE s` |
 /// | Firebird | `s` itself, which is not run: the plan is the driver's `describe_object` answer for it ([`PlanFormat::Describe`]) | refused |
 pub fn explain_sql(
     dialect: ExplainDialect,
@@ -93,6 +94,8 @@ pub fn explain_sql_in(
         (ExplainDialect::DuckDb, ExplainMode::Estimate) => ("EXPLAIN (FORMAT JSON)", PlanFormat::Json),
         (ExplainDialect::DuckDb, ExplainMode::Analyze) => ("EXPLAIN ANALYZE (FORMAT JSON)", PlanFormat::Json),
         (ExplainDialect::Trino, _) => ("EXPLAIN (FORMAT JSON)", PlanFormat::Json),
+        (ExplainDialect::Spanner, ExplainMode::Estimate) => ("EXPLAIN", PlanFormat::Json),
+        (ExplainDialect::Spanner, ExplainMode::Analyze) => ("EXPLAIN ANALYZE", PlanFormat::Json),
         (ExplainDialect::Oracle | ExplainDialect::Db2 | ExplainDialect::Firebird, _) => unreachable!("built above"),
     };
     Ok(ExplainStatement { sql: format!("{prefix} {body}"), format })

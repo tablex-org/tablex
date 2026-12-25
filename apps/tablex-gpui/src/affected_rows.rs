@@ -135,6 +135,8 @@ impl Syntax {
             ExplainDialect::Firebird => base,
             // Trino's UPDATE and DELETE take a table and a WHERE, no modifier, and `LIMIT` is a clause of a SELECT only.
             ExplainDialect::Trino => base,
+            // Spanner's: a table and a WHERE. Its preview is not run (see `affected_preview_with`: a count is billed).
+            ExplainDialect::Spanner => base,
         }
     }
 }
@@ -701,6 +703,7 @@ mod tests {
             ExplainDialect::Db2 => SqlLexOptions::db2(),
             ExplainDialect::Firebird => SqlLexOptions::firebird(),
             ExplainDialect::Trino => SqlLexOptions::trino(),
+            ExplainDialect::Spanner => SqlLexOptions::googlesql(),
         }
     }
 
