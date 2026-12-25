@@ -64,9 +64,23 @@ pub struct Classified {
     pub blocked_function: Option<String>,
 }
 
-/// What the refusal of a DuckDB text with a Unicode space character in its code names (the message
+/// What the refusal of a text with a hidden blank in its code names (see [`hidden_blank`]; the message
 /// reads "the {clause} clause is not available to agents; send the query without it").
 const UNICODE_SPACE_CLAUSE: &str = "Unicode space character outside quotes (U+00A0, U+2000, U+3000, ...: use an ASCII space)";
+
+/// Whether the code of `sql` (not its strings, quoted names or comments) holds a character that some server or driver takes
+/// for a blank, or drops, and the lexer for part of a word: a no-break space, a zero-width one, a vertical tab. What is judged
+/// would then not be what runs (`<U+00A0>DROP TABLE t` has no first word `DROP`), and no agent needs one there.
+fn hidden_blank(sql: &str, options: &SqlLexOptions) -> bool {
+    let hidden = |c: char| match c {
+        ' ' | '\t' | '\n' | '\r' | '\u{c}' => false,
+        '\u{180e}' | '\u{200b}'..='\u{200d}' | '\u{2060}' | '\u{feff}' => true,
+        c => c.is_whitespace() || c.is_control(),
+    };
+    sql.contains(hidden)
+        && engine_driver_kit::sql::token_iter(sql, options)
+            .any(|token| token.kind != SqlTokenKind::Quoted && sql[token.range].contains(hidden))
+}
 
 /// Characters of a session-state statement a refusal message quotes.
 const SESSION_STATEMENT_CHARS: usize = 100;
@@ -163,7 +177,7 @@ pub fn classify_sql(sql: &str, kind: ConnectionKind, options: &SqlLexOptions) ->
     let normalized = (kind == ConnectionKind::DuckDb)
         .then(|| engine_driver_kit::sql::normalize_duckdb_spaces(sql))
         .flatten();
-    let unicode_space = normalized.is_some();
+    let unicode_space = normalized.is_some() || hidden_blank(sql, options);
     let sql = normalized.as_deref().unwrap_or(sql);
     let classification = classify(sql, options);
     let split = routines::split(sql, kind, options);
@@ -2717,6 +2731,40 @@ CREATE TRIGGER items_set_updated_at BEFORE UPDATE ON items FOR EACH ROW EXECUTE 
 
     /// Firebird PSQL: a block with sub-routines and later declarations, an ordinary body, and bodies with a change that needs a look.
     const FB_BLOCK: &str = "EXECUTE BLOCK AS\nDECLARE A INT = 1;\nDECLARE FUNCTION F (X INT) RETURNS INT AS BEGIN RETURN X; END\nDECLARE B INT = 2;\nBEGIN\n  INSERT INTO t VALUES (:A);\n  INSERT INTO t VALUES (F(:B));\nEND";
+
+    #[test]
+    fn a_blank_the_lexer_reads_as_part_of_a_word_is_refused_on_every_engine() {
+        let engines = [
+            (ConnectionKind::PostgreSql, SqlLexOptions::postgres()),
+            (ConnectionKind::MySql, SqlLexOptions::mysql()),
+            (ConnectionKind::Sqlite, SqlLexOptions::sqlite()),
+            (ConnectionKind::ClickHouse, SqlLexOptions::clickhouse()),
+            (ConnectionKind::Mssql, SqlLexOptions::mssql()),
+            (ConnectionKind::Oracle, SqlLexOptions::oracle()),
+            (ConnectionKind::Trino, SqlLexOptions::trino()),
+            (ConnectionKind::Cassandra, SqlLexOptions::cassandra()),
+        ];
+        for (kind, options) in engines {
+            for blank in ['\u{a0}', '\u{85}', '\u{b}', '\u{2003}', '\u{2028}', '\u{3000}', '\u{200b}', '\u{feff}'] {
+                for sql in [
+                    format!("{blank}DROP TABLE t"),
+                    format!("DROP{blank}TABLE t"),
+                    format!("DELETE FROM t WHERE 1=1{blank}"),
+                    format!("SELECT 1;{blank}DROP TABLE t"),
+                ] {
+                    let judged = classify_sql(&sql, kind, &options);
+                    assert!(judged.unsupported_clause.is_some(), "{kind:?} {sql:?}");
+                }
+                for sql in [
+                    format!("SELECT 'a{blank}b' FROM t"),
+                    format!("SELECT 1 /* a{blank}b */ FROM t"),
+                    "SELECT\t'x'\r\n FROM \u{e9}t\u{e9}".to_owned(),
+                ] {
+                    assert_eq!(classify_sql(&sql, kind, &options).unsupported_clause, None, "{kind:?} {sql:?}");
+                }
+            }
+        }
+    }
 
     #[test]
     fn a_firebird_block_or_routine_is_one_statement_with_the_semicolons_of_its_body() {
