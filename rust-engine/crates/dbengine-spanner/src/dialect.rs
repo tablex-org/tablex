@@ -49,6 +49,7 @@ impl Dialect {
                 options.dash_comment_needs_space = false;
                 options.executable_comments = false;
                 options.line_comment_ends_at_cr = true;
+                options.backslash_in_identifiers = true;
                 options
             }
         }
@@ -539,6 +540,14 @@ mod tests {
             ("INSERT INTO t (a) SELECT a FROM u WHERE true", Dialect::Google),
         ] {
             assert_eq!(danger(sql, dialect), None, "{sql}");
+        }
+    }
+
+    #[test]
+    fn an_escaped_backtick_in_a_name_does_not_end_it() {
+        for sql in ["SELECT 1 AS `a\\`;b`", "SELECT * FROM `t\\`; DROP TABLE u; `"] {
+            let script = split(sql, Dialect::Google).unwrap();
+            assert_eq!((script.statements.len(), script.danger), (1, None), "{sql}: {script:?}");
         }
     }
 }
