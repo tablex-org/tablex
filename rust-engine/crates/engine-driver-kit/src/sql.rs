@@ -58,6 +58,7 @@
 //! assert!(classify("/*!50000 USE prod */", &SqlLexOptions::mysql()).changes_database);
 //! ```
 
+use std::collections::HashSet;
 use std::ops::Range;
 
 /// How the lexer reads one SQL dialect. Start from a preset and adjust.
@@ -792,22 +793,28 @@ fn finish_statement(
 /// Whether `statement` (one statement; an `EXPLAIN [ANALYZE]` in front is looked through) is an `UPDATE` or `DELETE` of
 /// Spanner, in the dialect of `options`, whose own `WHERE`, or an `OR` branch of it, names no column: `true`, `1 < 2`,
 /// `NOT 1 = 2`, `TRUE IS TRUE`, `... OR 't'`, `true::bool`, `EXISTS (SELECT 1)`. Such a condition does not choose rows by
-/// what they hold, so it may change every one (a false one, `1 = 2`, is asked about too). What a subquery names counts for
-/// nothing: `EXISTS (SELECT .. WHERE u.id = t.id)` is asked about. A condition that names a column is taken at its word
-/// (`id IS NOT NULL`, `a = a`). GoogleSQL demands a `WHERE`, so this is how a whole table is changed there. [`classify`]
-/// does not say it: it only says that a `WHERE` is missing.
+/// what they hold, so it may change every one (a false one, `1 = 2`, is asked about too).
+///
+/// The rule fails safe: a name is a column only where an operand stands (beside an operator, `IN`, `LIKE`, `BETWEEN`,
+/// `IS`, as an argument, or as a whole branch), and not before a literal or a word that is no operator. A form nobody
+/// thought of therefore asks. A subquery counts when its own `WHERE` or `ON` qualifies a name with the statement's table
+/// or alias (a correlated `EXISTS`). A condition that names a column is taken at its word (`id IS NOT NULL`, `a = a`).
+///
+/// GoogleSQL demands a `WHERE`, so this is how a whole table is changed there. [`classify`] does not say it: it only says
+/// that a `WHERE` is missing.
 pub fn where_changes_every_row(statement: &str, options: &SqlLexOptions) -> bool {
-    let condition = Condition { sql: statement, options };
+    let mut condition = Condition { sql: statement, options, target: None };
     let tokens = tokens(statement, options).tokens;
-    let mut words = tokens.iter().filter(|token| token.kind == SqlTokenKind::Word).peekable();
-    words.next_if(|token| condition.is(token, "EXPLAIN"));
-    words.next_if(|token| condition.is(token, "ANALYZE"));
-    if !words.next().is_some_and(|token| condition.is(token, "UPDATE") || condition.is(token, "DELETE")) {
+    let mut words = tokens.iter().enumerate().filter(|(_, token)| token.kind == SqlTokenKind::Word).peekable();
+    words.next_if(|(_, token)| condition.is(token, "EXPLAIN"));
+    words.next_if(|(_, token)| condition.is(token, "ANALYZE"));
+    let Some((verb, _)) = words.next().filter(|(_, token)| condition.is(token, "UPDATE") || condition.is(token, "DELETE")) else {
         return false;
-    }
+    };
     let Some(start) = condition.where_at(&tokens) else {
         return false;
     };
+    condition.target = condition.target_of(&tokens[verb + 1..]);
     let clause = &tokens[start + 1..];
     condition.names_no_column(&clause[..condition.clause_end(clause)], 0)
 }
@@ -815,7 +822,7 @@ pub fn where_changes_every_row(statement: &str, options: &SqlLexOptions) -> bool
 /// How deep a condition is read. Past it the answer is "every row": a text nested that far is asked about, not walked.
 const MAX_CONDITION_DEPTH: u32 = 64;
 
-/// Words that no column is called unless its name is quoted: operators and the constants of both dialects.
+/// Words that are never a column unless quoted: operators and the constants of both dialects.
 const CONDITION_WORDS: &[&str] = &[
     "ALL", "AND", "ANY", "ARRAY", "AS", "ASYMMETRIC", "BETWEEN", "CASE", "CAST", "COLLATE", "CURRENT_DATE",
     "CURRENT_TIMESTAMP", "DISTINCT", "ELSE", "END", "ESCAPE", "EXCEPT", "EXISTS", "EXTRACT", "FALSE", "FOR", "FROM", "IF",
@@ -827,12 +834,20 @@ const POSTGRES_CONDITION_WORDS: &[&str] = &[
     "BOTH", "CURRENT_CATALOG", "CURRENT_ROLE", "CURRENT_SCHEMA", "CURRENT_TIME", "CURRENT_USER", "LEADING", "LOCALTIME",
     "LOCALTIMESTAMP", "OVERLAPS", "PLACING", "SESSION_USER", "TRAILING", "USER",
 ];
-/// The forms of `NORMALIZE`, which are words of their own.
-const NORMAL_FORMS: &[&str] = &["NFC", "NFD", "NFKC", "NFKD"];
-/// Parts of a date, which are words of their own where a function or an interval takes one.
-const DATE_PARTS: &[&str] = &[
+/// The words an operand may follow (`NOT` unless it is the one of `IS NOT`, `TO` in `SIMILAR TO`: see `is_operand`).
+const BEFORE_OPERAND: &[&str] = &[
+    "AND", "ASYMMETRIC", "BETWEEN", "BOTH", "CASE", "DISTINCT", "ELSE", "ESCAPE", "FOR", "FROM", "ILIKE", "IN", "LEADING",
+    "LIKE", "OR", "OVERLAPS", "PLACING", "SYMMETRIC", "THEN", "TRAILING", "WHEN",
+];
+/// The words that may follow an operand.
+const AFTER_OPERAND: &[&str] = &[
+    "AND", "AS", "AT", "BETWEEN", "COLLATE", "ELSE", "END", "ESCAPE", "FOR", "FROM", "ILIKE", "IN", "IS", "ISNULL", "LIKE",
+    "NOT", "NOTNULL", "OR", "OVERLAPS", "PLACING", "SIMILAR", "THEN", "WHEN",
+];
+/// Words of their own where a function takes one as an argument after its first.
+const ARGUMENT_WORDS: &[&str] = &[
     "DATE", "DATETIME", "DAY", "DAYOFWEEK", "DAYOFYEAR", "HOUR", "ISOWEEK", "ISOYEAR", "MICROSECOND", "MILLISECOND",
-    "MINUTE", "MONTH", "NANOSECOND", "QUARTER", "SECOND", "TIME", "WEEK", "YEAR",
+    "MINUTE", "MONTH", "NANOSECOND", "NFC", "NFD", "NFKC", "NFKD", "QUARTER", "SECOND", "TIME", "WEEK", "YEAR",
 ];
 const WEEKDAYS: &[&str] = &["MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY", "SATURDAY", "SUNDAY"];
 /// What follows the first word of a type written after `::`.
@@ -842,10 +857,12 @@ const TYPE_WORDS: &[&str] = &["PRECISION", "VARYING", "WITH", "WITHOUT", "TIME",
 struct Condition<'a> {
     sql: &'a str,
     options: &'a SqlLexOptions,
+    /// What qualifies a column of the changed table: its alias, else its name.
+    target: Option<&'a str>,
 }
 
-impl Condition<'_> {
-    fn text(&self, token: &SqlToken) -> &str {
+impl<'a> Condition<'a> {
+    fn text(&self, token: &SqlToken) -> &'a str {
         &self.sql[token.range.clone()]
     }
 
@@ -859,6 +876,13 @@ impl Condition<'_> {
 
     fn is_symbol(&self, token: Option<&SqlToken>, symbol: &str) -> bool {
         token.is_some_and(|token| token.kind == SqlTokenKind::Other && self.text(token) == symbol)
+    }
+
+    /// Whether the symbols `first` and `second` stand at `at`, with nothing between: `->`, `=>`.
+    fn is_pair(&self, tokens: &[SqlToken], at: usize, first: &str, second: &str) -> bool {
+        self.is_symbol(tokens.get(at), first)
+            && self.is_symbol(tokens.get(at + 1), second)
+            && tokens[at].range.end == tokens[at + 1].range.start
     }
 
     /// Where the first `word` outside parentheses is.
@@ -886,40 +910,82 @@ impl Condition<'_> {
         }
     }
 
-    /// Where the condition that `clause` starts with ends: at what the dialect puts after a `WHERE`. A word that only looks
-    /// like it (`returning.id`, a column `return` in GoogleSQL) ends nothing.
+    /// Where the condition that `clause` starts with ends: at what the dialect puts after a `WHERE`. PostgreSQL reserves
+    /// `RETURNING`; GoogleSQL has `THEN RETURN` and reserves `ASSERT_ROWS_MODIFIED`, whatever follows it.
     fn clause_end(&self, clause: &[SqlToken]) -> usize {
         let postgres = !self.options.googlesql;
         let (mut depth, mut cases) = (0_u32, 0_u32);
         for (at, token) in clause.iter().enumerate() {
             let next = clause.get(at + 1);
+            let in_a_path = at > 0 && self.is_symbol(clause.get(at - 1), ".");
             match token.kind {
                 SqlTokenKind::Open => depth += 1,
                 SqlTokenKind::Close => depth = depth.saturating_sub(1),
                 SqlTokenKind::Semicolon => return at,
-                _ if depth > 0 => {}
+                _ if depth > 0 || in_a_path => {}
                 _ if self.is(token, "CASE") => cases += 1,
                 _ if self.is(token, "END") => cases = cases.saturating_sub(1),
-                _ if postgres
-                    && self.is(token, "RETURNING")
-                    && !(at > 0 && self.is_symbol(clause.get(at - 1), "."))
-                    && !self.is_symbol(next, ".") =>
-                {
-                    return at
-                }
+                _ if postgres && self.is(token, "RETURNING") && !self.is_symbol(next, ".") => return at,
                 _ if !postgres && cases == 0 && self.is(token, "THEN") && next.is_some_and(|next| self.is(next, "RETURN")) => {
                     return at
                 }
-                _ if !postgres
-                    && self.is(token, "ASSERT_ROWS_MODIFIED")
-                    && (next.is_some_and(|next| next.kind == SqlTokenKind::Number) || self.is_symbol(next, "@")) =>
-                {
-                    return at
-                }
+                _ if !postgres && self.is(token, "ASSERT_ROWS_MODIFIED") => return at,
                 _ => {}
             }
         }
         clause.len()
+    }
+
+    /// The alias of the table named after the verb (`[FROM] [ONLY] path [*] [[AS] alias]`), else the table's last name.
+    fn target_of(&self, rest: &[SqlToken]) -> Option<&'a str> {
+        let mut at = 0;
+        while rest.get(at).is_some_and(|token| self.is_one_of(token, &["FROM", "ONLY"])) {
+            at += 1;
+        }
+        rest.get(at).filter(|token| self.is_name(token))?;
+        let mut next = self.path_end(rest, at);
+        let mut name = &rest[next - 1];
+        if self.is_symbol(rest.get(next), "*") {
+            next += 1;
+        }
+        if rest.get(next).is_some_and(|token| self.is(token, "AS")) {
+            name = rest.get(next + 1).filter(|token| self.is_name(token))?;
+        } else if let Some(alias) = rest.get(next).filter(|token| {
+            self.is_name(token) && !self.is_one_of(token, &["WHERE", "SET", "FROM", "USING", "RETURNING", "THEN"])
+        }) {
+            name = alias;
+        }
+        Some(self.unquoted(name))
+    }
+
+    /// The last name a token spells, quotes off.
+    fn unquoted(&self, token: &SqlToken) -> &'a str {
+        let text = self.text(token);
+        let inner = match token.kind {
+            SqlTokenKind::Quoted => text.get(1..text.len().max(2) - 1).unwrap_or(text),
+            _ => text,
+        };
+        inner.rsplit('.').next().unwrap_or(inner)
+    }
+
+    /// Whether the subquery `group` picks by the changed row: after a `WHERE` or `ON` it qualifies a name with the target,
+    /// and nothing in it gives the target's name to something of its own (`FROM t`, `AS t`).
+    fn is_correlated(&self, group: &[SqlToken]) -> bool {
+        let Some(target) = self.target else {
+            return false;
+        };
+        let (mut filtering, mut found) = (false, false);
+        for (at, token) in group.iter().enumerate() {
+            if self.is_one_of(token, &["WHERE", "ON"]) {
+                filtering = true;
+            } else if self.is_name(token) && self.unquoted(token).eq_ignore_ascii_case(target) {
+                if !(self.is_symbol(group.get(at + 1), ".") && group.get(at + 2).is_some_and(|next| self.is_name(next))) {
+                    return false;
+                }
+                found |= filtering && !(at > 0 && self.is_symbol(group.get(at - 1), "."));
+            }
+        }
+        found
     }
 
     fn split<'t>(&self, mut tokens: &'t [SqlToken], word: &str) -> Vec<&'t [SqlToken]> {
@@ -977,31 +1043,36 @@ impl Condition<'_> {
     }
 
     fn starts_a_query(&self, token: &SqlToken) -> bool {
-        self.is_one_of(token, &["SELECT", "WITH", "FROM"])
+        self.is_one_of(token, &["SELECT", "WITH", "FROM", "TABLE", "VALUES"])
     }
 
-    /// Whether the symbols `first` and `second` stand at `at`, with nothing between: `->`, `=>`.
-    fn is_pair(&self, tokens: &[SqlToken], at: usize, first: &str, second: &str) -> bool {
-        self.is_symbol(tokens.get(at), first)
-            && self.is_symbol(tokens.get(at + 1), second)
-            && tokens[at].range.end == tokens[at + 1].range.start
-    }
-
-    /// The parameters of GoogleSQL's lambdas in `tokens` (`e -> ..`, `(e, i) -> ..`), which are no columns. PostgreSQL's
-    /// `->` reads JSON.
-    fn lambda_params(&self, tokens: &[SqlToken]) -> Vec<&str> {
-        let mut params = Vec::new();
+    /// The parameters of GoogleSQL's lambdas in `tokens` (`e -> ..`, `(e, i) -> ..`), in capitals: no columns.
+    /// PostgreSQL's `->` reads JSON.
+    fn lambda_params(&self, tokens: &[SqlToken]) -> HashSet<String> {
+        let mut params = HashSet::new();
         if !self.options.googlesql {
             return params;
         }
-        for arrow in (1..tokens.len()).filter(|at| self.is_pair(tokens, *at, "-", ">")) {
-            let before = &tokens[..arrow];
-            if before[arrow - 1].kind != SqlTokenKind::Close {
-                params.push(self.text(&before[arrow - 1]));
-                continue;
+        // The words standing directly in each group that is open, and in the one closed last.
+        let (mut open, mut closed): (Vec<Vec<&str>>, Vec<&str>) = (Vec::new(), Vec::new());
+        for (at, token) in tokens.iter().enumerate() {
+            match token.kind {
+                SqlTokenKind::Open => open.push(Vec::new()),
+                SqlTokenKind::Close => closed = open.pop().unwrap_or_default(),
+                SqlTokenKind::Word => {
+                    if let Some(words) = open.last_mut() {
+                        words.push(self.text(token));
+                    }
+                }
+                _ if at > 0 && self.is_pair(tokens, at, "-", ">") => {
+                    if tokens[at - 1].kind == SqlTokenKind::Close {
+                        params.extend(closed.drain(..).map(str::to_ascii_uppercase));
+                    } else {
+                        params.insert(self.text(&tokens[at - 1]).to_ascii_uppercase());
+                    }
+                }
+                _ => {}
             }
-            let words = before.iter().rev().skip(1).take_while(|token| token.kind != SqlTokenKind::Open);
-            params.extend(words.filter(|token| token.kind == SqlTokenKind::Word).map(|token| self.text(token)));
         }
         params
     }
@@ -1016,11 +1087,6 @@ impl Condition<'_> {
             }
             _ => false,
         }
-    }
-
-    /// A string, a number or what closes a group: no column follows one directly.
-    fn ends_a_value(&self, token: &SqlToken) -> bool {
-        matches!(token.kind, SqlTokenKind::Number | SqlTokenKind::Close) || (token.kind == SqlTokenKind::Quoted && !self.is_name(token))
     }
 
     /// The end of the path `a.b.c` that starts with the name at `at`.
@@ -1047,45 +1113,66 @@ impl Condition<'_> {
         at
     }
 
-    /// Whether the word at `at`, which begins no path, is a part of the language there and no column.
-    fn is_no_column(&self, tokens: &[SqlToken], at: usize) -> bool {
+    /// Whether what `tokens[at..end]` spell stands where an operand does: after an operator, a `(`, a `,` or a word that
+    /// takes one (or first), and before an operator, a `)`, a `,` or a word that follows one (or last). A literal, a value
+    /// or an unknown word on either side says it is part of something else: a typed literal, a unit, a type.
+    fn is_operand(&self, tokens: &[SqlToken], at: usize, end: usize) -> bool {
+        let before = at.checked_sub(1).is_none_or(|at| {
+            let previous = &tokens[at];
+            let earlier = |word: &str| at.checked_sub(1).is_some_and(|at| self.is(&tokens[at], word));
+            match previous.kind {
+                SqlTokenKind::Open | SqlTokenKind::Comma => true,
+                // Not a field (`.a`), a parameter (`@p`) or what follows a subscript.
+                SqlTokenKind::Other => !matches!(self.text(previous), "." | "@" | "]" | "}"),
+                SqlTokenKind::Word if self.is(previous, "NOT") => !earlier("IS"),
+                SqlTokenKind::Word if self.is(previous, "TO") => earlier("SIMILAR"),
+                SqlTokenKind::Word => self.is_one_of(previous, BEFORE_OPERAND),
+                _ => false,
+            }
+        });
+        let after = tokens.get(end).is_none_or(|next| match next.kind {
+            SqlTokenKind::Close | SqlTokenKind::Comma | SqlTokenKind::Other => true,
+            SqlTokenKind::Word => self.is_one_of(next, AFTER_OPERAND),
+            _ => false,
+        });
+        before && after
+    }
+
+    /// Whether the name path `tokens[at..end]`, standing as an operand, is known to be something else than a column.
+    fn is_no_column(&self, tokens: &[SqlToken], at: usize, end: usize, params: &HashSet<String>) -> bool {
         let token = &tokens[at];
-        if self.is_one_of(token, CONDITION_WORDS) || (!self.options.googlesql && self.is_one_of(token, POSTGRES_CONDITION_WORDS)) {
+        // A blank only some reader takes for one, or any such character, is no part of a column's name.
+        let odd = |c: char| !(c.is_alphanumeric() || c == '_' || c == '$');
+        if tokens[at..end].iter().any(|token| token.kind == SqlTokenKind::Word && self.text(token).contains(odd)) {
+            return true;
+        }
+        if end == at + 1
+            && token.kind == SqlTokenKind::Word
+            && (self.is_one_of(token, CONDITION_WORDS)
+                || (!self.options.googlesql && self.is_one_of(token, POSTGRES_CONDITION_WORDS))
+                || (!params.is_empty() && params.contains(&self.text(token).to_ascii_uppercase())))
+        {
             return true;
         }
         let previous = at.checked_sub(1).map(|at| &tokens[at]);
-        let next = tokens.get(at + 1);
-        let after = |word: &str| previous.is_some_and(|previous| self.is(previous, word));
-        let before = |word: &str| next.is_some_and(|next| self.is(next, word));
+        let next = tokens.get(end);
         let opens = previous.is_some_and(|previous| previous.kind == SqlTokenKind::Open);
         let comma = previous.is_some_and(|previous| previous.kind == SqlTokenKind::Comma);
         let closes = next.is_some_and(|next| next.kind == SqlTokenKind::Close);
         let listed = next.is_some_and(|next| matches!(next.kind, SqlTokenKind::Close | SqlTokenKind::Comma));
-        let negated = after("IS") || after("NOT");
-        // A parameter, a field of a value (`STRUCT(..).a`), a typed literal or a prefix (`DATE '..'`, `r'..'`), the unit of
-        // an interval, the name of an argument (`name => ..`).
-        self.is_symbol(previous, "@")
-            || self.is_symbol(previous, ".")
-            || next.is_some_and(|next| next.kind == SqlTokenKind::Quoted && !self.is_name(next))
-            || previous.is_some_and(|previous| self.ends_a_value(previous))
-            || self.is_pair(tokens, at + 1, "=", ">")
-            // `IS UNKNOWN`, `IS NOT NFC NORMALIZED`, `NORMALIZE(x, NFKC)`.
-            || (self.is(token, "UNKNOWN") && negated)
-            || (self.is(token, "NORMALIZED") && (negated || previous.is_some_and(|previous| self.is_one_of(previous, NORMAL_FORMS))))
-            || (self.is_one_of(token, NORMAL_FORMS) && (negated || (comma && closes)))
-            // `AT TIME ZONE`, `AT LOCAL`.
-            || (self.is(token, "AT") && (before("TIME") || before("LOCAL")))
-            || (self.is(token, "LOCAL") && after("AT"))
-            || (self.is(token, "TIME") && after("AT") && before("ZONE"))
-            || (self.is(token, "ZONE") && after("TIME"))
-            // `EXTRACT(<unit> FROM ..)`, `DATE_TRUNC(.., MONTH)`, `WEEK(MONDAY)`, `.. TO MONTH`.
-            || (opens && before("FROM") && at >= 2 && self.is(&tokens[at - 2], "EXTRACT"))
-            || (self.is_one_of(token, DATE_PARTS) && ((comma && listed) || after("TO")))
-            || (self.is_one_of(token, WEEKDAYS) && opens && closes)
+        let call_of = |word: &str| at >= 2 && self.is(&tokens[at - 2], word);
+        // `name => ..`, `U&'..'`, `EXTRACT(<unit> FROM ..)`, `DATE_TRUNC(.., MONTH)`, `WEEK(MONDAY)`.
+        self.is_pair(tokens, end, "=", ">")
+            || (self.is(token, "U")
+                && self.is_symbol(next, "&")
+                && tokens.get(end + 1).is_some_and(|quoted| quoted.kind == SqlTokenKind::Quoted && !self.is_name(quoted)))
+            || (opens && call_of("EXTRACT") && next.is_some_and(|next| self.is(next, "FROM")))
+            || (comma && listed && self.is_one_of(token, ARGUMENT_WORDS))
+            || (opens && closes && call_of("WEEK") && self.is_one_of(token, WEEKDAYS))
     }
 
-    /// Whether a column is named in `tokens`: a name that is no operator, function, type or constant. A subquery's names
-    /// are its own.
+    /// Whether a column is named in `tokens`: a name where an operand stands that is nothing else. What a subquery names
+    /// is its own, unless it is correlated.
     fn names_a_column(&self, tokens: &[SqlToken]) -> bool {
         let params = self.lambda_params(tokens);
         let (mut at, mut depth) = (0, 0_u32);
@@ -1093,7 +1180,11 @@ impl Condition<'_> {
             match token.kind {
                 SqlTokenKind::Open => {
                     if tokens.get(at + 1).is_some_and(|next| self.starts_a_query(next)) {
-                        at = self.close_of(tokens, at) + 1;
+                        let close = self.close_of(tokens, at);
+                        if self.is_correlated(&tokens[at + 1..close]) {
+                            return true;
+                        }
+                        at = close + 1;
                         continue;
                     }
                     depth += 1;
@@ -1128,10 +1219,6 @@ impl Condition<'_> {
                     at = self.skip_angles(tokens, at + 1);
                     continue;
                 }
-                SqlTokenKind::Word if self.is(token, "COLLATE") => {
-                    at += 2;
-                    continue;
-                }
                 // `WITH(a AS .., ..)` names values of its own, `OPERATOR(schema.=)` an operator.
                 SqlTokenKind::Word
                     if self.is_one_of(token, &["WITH", "OPERATOR"]) && tokens.get(at + 1).is_some_and(|next| next.kind == SqlTokenKind::Open) =>
@@ -1139,18 +1226,9 @@ impl Condition<'_> {
                     at = self.close_of(tokens, at + 1) + 1;
                     continue;
                 }
-                // `SEQUENCE name` as an argument.
-                SqlTokenKind::Word if self.is(token, "SEQUENCE") && tokens.get(at + 1).is_some_and(|next| self.is_name(next)) => {
-                    at = self.path_end(tokens, at + 1);
-                    continue;
-                }
                 _ if self.is_name(token) => {
                     let end = self.path_end(tokens, at);
-                    let call = tokens.get(end).is_some_and(|token| token.kind == SqlTokenKind::Open);
-                    let path = end > at + 1 || token.kind == SqlTokenKind::Quoted;
-                    // A path is a column unless it is called; `IN (..)` and `NOT (..)` are no calls, and name nothing.
-                    let param = !path && params.iter().any(|param| param.eq_ignore_ascii_case(self.text(token)));
-                    if !call && !param && (path || !self.is_no_column(tokens, at)) {
+                    if self.is_operand(tokens, at, end) && !self.is_no_column(tokens, at, end, &params) {
                         return true;
                     }
                     at = end;
@@ -2509,7 +2587,13 @@ mod tests {
             "DELETE FROM t WHERE (1) = (1)",
             "DELETE FROM t WHERE EXISTS (SELECT 1)",
             "DELETE FROM t WHERE NOT EXISTS (SELECT 1 FROM u)",
-            "DELETE FROM t WHERE EXISTS (SELECT 1 FROM u WHERE u.id = t.id)",
+            // A subquery that only looks as if it picked by the changed row.
+            "DELETE FROM t WHERE EXISTS (SELECT 1 FROM t WHERE t.id = 1)",
+            "DELETE FROM t WHERE EXISTS (SELECT t.id FROM u)",
+            "DELETE FROM t WHERE EXISTS (SELECT 1 FROM u AS t WHERE t.id = 1)",
+            "DELETE FROM t AS x WHERE EXISTS (SELECT 1 FROM u WHERE u.id = t.id)",
+            "DELETE FROM t WHERE EXISTS (SELECT 1 FROM u WHERE u.id = other.id)",
+            "DELETE FROM t WHERE EXISTS (TABLE u)",
             "DELETE FROM t WHERE 1 IN (SELECT id FROM u)",
             "DELETE FROM t WHERE a = 1 OR (SELECT COUNT(*) FROM u) > 0",
             "DELETE FROM t WHERE CAST('true' AS BOOL)",
@@ -2561,6 +2645,12 @@ mod tests {
             "DELETE FROM t WHERE MAKE_INTERVAL(year => 1) > INTERVAL 0 DAY",
             "DELETE FROM t WHERE STRUCT(1 AS a).a = 1",
             "DELETE FROM t WHERE STRUCT<a INT64>(1).a = 1",
+            "DELETE FROM t WHERE true ASSERT_ROWS_MODIFIED CAST(3 AS INT64)",
+            "DELETE FROM t WHERE unknown form 1",
+            "DELETE FROM t WHERE new_keyword something",
+            "DELETE FROM t WHERE 1 IS NOT json",
+            "DELETE FROM t WHERE true\u{2028}",
+            "DELETE FROM t WHERE id = 1 OR true\u{1680}",
         ] {
             assert!(where_changes_every_row(sql, &google), "{sql}");
         }
@@ -2579,6 +2669,16 @@ mod tests {
             "DELETE FROM t WHERE extract(epoch from now()) > 0",
             "DELETE FROM t WHERE 'a' IS NOT NFKD NORMALIZED",
             "DELETE FROM t WHERE 1 OPERATOR(pg_catalog.=) 1",
+            "DELETE FROM t WHERE U&'a' = 'a'",
+            "DELETE FROM t WHERE timestamp with time zone '2020-01-01' < now()",
+            "DELETE FROM t WHERE double precision '1' = 1",
+            "DELETE FROM t WHERE character varying 'a' = 'a'",
+            "DELETE FROM t WHERE pg_catalog.bool 't'",
+            "DELETE FROM t WHERE \"bool\" 't'",
+            "DELETE FROM t WHERE bool 't'",
+            "DELETE FROM t WHERE 1 = 1 AND \"bool\" 't'",
+            "DELETE FROM t WHERE true\u{a0}",
+            "DELETE FROM t WHERE id = 1 OR true\u{3000}",
         ] {
             assert!(where_changes_every_row(sql, &pg), "{sql}");
         }
@@ -2606,6 +2706,33 @@ mod tests {
             "DELETE FROM t WHERE EXTRACT(DAY FROM created) = 1",
             "DELETE FROM t WHERE NORMALIZE(name, NFC) = 'a'",
             "DELETE FROM t WHERE TIMESTAMP_TRUNC(created, DAY, 'UTC') > CURRENT_TIMESTAMP",
+            "DELETE FROM t WHERE name LIKE 'a%'",
+            "DELETE FROM t WHERE name NOT LIKE 'a%' ESCAPE '!'",
+            "DELETE FROM t WHERE id BETWEEN 1 AND 10",
+            "DELETE FROM t WHERE 5 BETWEEN low AND high",
+            "DELETE FROM t WHERE name IS NULL",
+            "DELETE FROM t WHERE id = ANY(ARRAY[1, 2])",
+            "DELETE FROM t WHERE id = 1 AND true",
+            "DELETE FROM t WHERE type = 'x'",
+            "DELETE FROM t WHERE active",
+            "DELETE FROM t WHERE NOT deleted",
+            "DELETE FROM t WHERE data.city = 'x'",
+            "DELETE FROM t WHERE tags[OFFSET(0)] = 'x'",
+            "DELETE FROM t WHERE -balance < 0",
+            "DELETE FROM t WHERE price * 2 > 10",
+            "DELETE FROM t WHERE COALESCE(flag, false)",
+            "DELETE FROM t WHERE CASE status WHEN 'a' THEN true ELSE false END",
+            "DELETE FROM t WHERE created < CURRENT_TIMESTAMP - INTERVAL 1 DAY",
+            "DELETE FROM t WHERE EXTRACT(YEAR FROM date) = 2020",
+            "DELETE FROM t WHERE (id) IN (1)",
+            "DELETE FROM t WHERE 1 IN (a, b)",
+            "DELETE FROM t WHERE 'x' IN UNNEST(tags)",
+            "DELETE FROM t WHERE EXISTS (SELECT 1 FROM u WHERE u.id = t.id)",
+            "DELETE FROM t WHERE NOT EXISTS (SELECT 1 FROM u WHERE u.id = t.id)",
+            "DELETE FROM t x WHERE EXISTS (SELECT 1 FROM u WHERE u.id = x.id)",
+            "DELETE FROM sch.t AS x WHERE EXISTS (SELECT 1 FROM sch.u AS u JOIN v ON v.id = x.id)",
+            "DELETE FROM sch.t WHERE (SELECT COUNT(*) FROM u WHERE u.tid = t.id) > 0",
+            "UPDATE t SET a = 1 WHERE EXISTS (SELECT 1 FROM u WHERE u.id = t.id AND u.x > 0)",
             "UPDATE t SET a = (SELECT b FROM u WHERE true) WHERE id = 1",
             "SELECT * FROM t WHERE true",
             "INSERT INTO t (a) SELECT a FROM u WHERE true",
@@ -2616,6 +2743,10 @@ mod tests {
         for sql in [
             "DELETE FROM t WHERE `true` = 1",
             "DELETE FROM t WHERE `a` = `a`",
+            "DELETE FROM t WHERE `active`",
+            "DELETE FROM t WHERE t.a = @p",
+            "DELETE FROM t WHERE id IN UNNEST(@ids)",
+            "DELETE FROM `my-t` AS o WHERE EXISTS (SELECT 1 FROM u WHERE u.id = `o`.id)",
             "DELETE FROM t WHERE id = @p1",
             // GoogleSQL takes a column of these names.
             "DELETE FROM t WHERE user = 'x'",
@@ -2635,11 +2766,25 @@ mod tests {
             "DELETE FROM t WHERE id = $1",
             "DELETE FROM t WHERE x::text = '1'",
             "DELETE FROM t WHERE data -> 'a' IS NOT NULL",
+            "DELETE FROM ONLY public.t AS x WHERE EXISTS (SELECT 1 FROM u WHERE u.id = x.id)",
+            "DELETE FROM t WHERE name SIMILAR TO 'a'",
+            "DELETE FROM t WHERE name ILIKE 'a' AND id ISNULL",
         ] {
             assert!(!where_changes_every_row(sql, &pg), "{sql}");
         }
         let deep = format!("DELETE FROM t WHERE {}a = 1{}", "(".repeat(100_000), ")".repeat(100_000));
         assert!(where_changes_every_row(&deep, &google), "too deep to read is asked about");
+    }
+
+    #[test]
+    fn a_long_condition_is_read_in_one_pass() {
+        let google = SqlLexOptions::googlesql();
+        // Lambdas and names by the hundred thousand: a pass that went back for each would not end.
+        for condition in ["f(a) -> ".repeat(100_000), format!("f({}1)", "x -> x + ".repeat(100_000)), "a) -> ".repeat(100_000)] {
+            let started = std::time::Instant::now();
+            where_changes_every_row(&format!("DELETE FROM t WHERE {condition}"), &google);
+            assert!(started.elapsed() < std::time::Duration::from_secs(20), "{:?}", started.elapsed());
+        }
     }
 
     #[test]
