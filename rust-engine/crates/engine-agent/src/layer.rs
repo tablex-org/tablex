@@ -1226,6 +1226,17 @@ impl ToolLayer {
         if let Some(id) = arguments.get("connection_id").and_then(Value::as_str) {
             trace.connection_id = Some(id.chars().take(128).collect());
         }
+        // A byte order mark in front of a statement (a file pasted whole) goes here, before anything reads the text, so
+        // that what is judged and what is sent are one text.
+        if matches!(tool, ToolName::ExecuteQuery | ToolName::ExecuteBatch | ToolName::ExplainQuery | ToolName::ExecuteAndShow) {
+            for key in ["statement", "script", "query"] {
+                if let Some(Value::String(text)) = arguments.get_mut(key) {
+                    if text.starts_with('\u{feff}') {
+                        text.remove(0);
+                    }
+                }
+            }
+        }
         self.check_database_scope(tool, &arguments)?;
         // `session_id` of the statement tools is read here and not by their typed requests: it
         // means the same everywhere (see `session_slot`). Without pinned sessions it is left in
@@ -4159,9 +4170,7 @@ impl ToolLayer {
             return Err(AgentError::BlockedFunction(function.clone()));
         }
         if let Some(clause) = &classified.unsupported_clause {
-            return Err(AgentError::Unsupported(format!(
-                "the {clause} clause is not available to agents; send the SQL statement without it"
-            )));
+            return Err(crate::classify::unsupported(clause, "SQL statement"));
         }
         // (A session without a SQL dialect, MongoDB or Redis, has nothing to allow: the verdict is a
         // refusal whatever the lexer.)

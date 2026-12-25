@@ -248,6 +248,25 @@ fn the_default_schema_needs_no_name_and_the_digest_names_the_dialect_and_what_is
 }
 
 #[test]
+fn a_byte_order_mark_in_front_is_neither_judged_nor_sent() {
+    for rig in both(AgentAccess::ReadWrite) {
+        assert!(!rig.run("\u{feff}SELECT 1", json!({})).is_error());
+        assert_eq!(refused(rig.run("\u{feff}DROP TABLE t", json!({})), "drop").0, "agent.dangerous_refused");
+        assert!(!rig.run("\u{feff}DROP TABLE t", json!({"dangerous": true})).is_error());
+        assert!(!rig.call("execute_batch", json!({"script": "\u{feff}INSERT INTO t (a) VALUES (1)"})).is_error());
+        let _ = rig.call("explain_query", json!({"statement": "\u{feff}SELECT 2"}));
+        assert!(!rig.call("execute_and_show", json!({"query": "\u{feff}SELECT 3"})).is_error());
+        let sent: Vec<String> = rig.session.runs.lock().unwrap().iter().map(|(text, _)| text.clone()).collect();
+        assert_eq!(sent, ["SELECT 1", "DROP TABLE t", "INSERT INTO t (a) VALUES (1)", "EXPLAIN SELECT 2"]);
+        // Only the one in front is a file's mark.
+        for statement in ["\u{feff}\u{feff}SELECT 1", "SELECT\u{feff} 1"] {
+            let (code, message) = refused(rig.run(statement, json!({})), statement);
+            assert!(code == "agent.unsupported" && message.contains("U+FEFF") && message.contains("remove it, or quote the name"), "{code} {message}");
+        }
+    }
+}
+
+#[test]
 fn a_query_is_run_in_the_app_only_when_both_dialects_read_it_as_one_read() {
     let runs = |query: &str| ToolLayer::check_runs_as_read(ConnectionKind::Spanner, AgentAccess::ReadWrite, query);
     for query in ["SELECT * FROM t WHERE a = 'x'", "WITH a AS (SELECT 1) SELECT * FROM a", "EXPLAIN SELECT 1"] {

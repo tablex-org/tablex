@@ -853,7 +853,7 @@ fn a_unicode_space_cannot_hide_a_delete_in_a_read_for_an_agent() {
         for tool in ["execute_query", "explain_query"] {
             let outcome = rig.call(tool, json!({"connection_id": ID, "statement": attack}));
             assert_eq!(code(&outcome), "agent.unsupported", "{access} {tool}: {outcome:?}");
-            assert!(message(&outcome).contains("Unicode space"), "{}", message(&outcome));
+            assert!(message(&outcome).contains("remove it, or quote the name"), "{}", message(&outcome));
         }
         let batch = rig.call("execute_batch", json!({"connection_id": ID, "script": format!("{attack}; SELECT 1")}));
         assert!(batch.is_error(), "{access}: {batch:?}");

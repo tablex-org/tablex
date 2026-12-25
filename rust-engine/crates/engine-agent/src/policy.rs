@@ -132,9 +132,7 @@ pub fn check_statement(
         return Err(session_state_refusal(access, what, &[(None, text)]));
     }
     if let Some(clause) = &classified.unsupported_clause {
-        return Err(AgentError::Unsupported(format!(
-            "the {clause} clause is not available to agents; send the {what} without it"
-        )));
+        return Err(crate::classify::unsupported(clause, what));
     }
     if let Some(function) = &classified.blocked_function {
         return Err(AgentError::BlockedFunction(function.clone()));

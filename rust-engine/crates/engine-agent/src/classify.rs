@@ -11,6 +11,7 @@
 //! are writes for an agent, and server-side code (`FUNCTION`, `FCALL`, `DEBUG`,
 //! ...) is blocked for it.
 
+use crate::error::AgentError;
 use crate::functions;
 use crate::routines;
 #[cfg(test)]
@@ -64,22 +65,41 @@ pub struct Classified {
     pub blocked_function: Option<String>,
 }
 
-/// What the refusal of a text with a hidden blank in its code names (see [`hidden_blank`]; the message
-/// reads "the {clause} clause is not available to agents; send the query without it").
-const UNICODE_SPACE_CLAUSE: &str = "Unicode space character outside quotes (U+00A0, U+2000, U+3000, ...: use an ASCII space)";
+/// Why a clause the classifier reports cannot be sent. A hidden character is reported as its code point (`U+00A0`,
+/// see [`hidden_blank`]), anything else as a clause.
+pub(crate) fn unsupported(clause: &str, what: &str) -> AgentError {
+    AgentError::Unsupported(if clause.starts_with("U+") {
+        format!("the {what} has the character {clause} outside quotes, where what runs may not be what it looks like: remove it, or quote the name")
+    } else {
+        format!("the {clause} clause is not available to agents; send the {what} without it")
+    })
+}
 
-/// Whether the code of `sql` (not its strings, quoted names or comments) holds a character that some server or driver takes
-/// for a blank, or drops, and the lexer for part of a word: a no-break space, a zero-width one, a vertical tab. What is judged
-/// would then not be what runs (`<U+00A0>DROP TABLE t` has no first word `DROP`), and no agent needs one there.
-fn hidden_blank(sql: &str, options: &SqlLexOptions) -> bool {
+/// The first character in the code of `sql` (not its strings, quoted names or comments) that some server or driver takes for
+/// a blank, or drops, and the lexer for part of a word: a no-break space, a zero-width one, a vertical tab. What is judged
+/// would then not be what runs (`<U+00A0>DROP TABLE t` has no first word `DROP`), and no agent needs one there. A joiner
+/// inside a word of a script that writes with one (Persian, the scripts of India) is part of the word.
+fn hidden_blank(sql: &str, options: &SqlLexOptions) -> Option<char> {
     let hidden = |c: char| match c {
         ' ' | '\t' | '\n' | '\r' | '\u{c}' => false,
         '\u{180e}' | '\u{200b}'..='\u{200d}' | '\u{2060}' | '\u{feff}' => true,
         c => c.is_whitespace() || c.is_control(),
     };
-    sql.contains(hidden)
-        && engine_driver_kit::sql::token_iter(sql, options)
-            .any(|token| token.kind != SqlTokenKind::Quoted && sql[token.range].contains(hidden))
+    if !sql.contains(hidden) {
+        return None;
+    }
+    // Between letters outside ASCII, so that no word of SQL can be written with one inside it.
+    let letter = |c: char| !c.is_ascii() && c.is_alphabetic();
+    let virama = |c: char| matches!(c, '\u{94d}' | '\u{9cd}' | '\u{a4d}' | '\u{acd}' | '\u{b4d}' | '\u{bcd}' | '\u{c4d}' | '\u{ccd}' | '\u{d4d}' | '\u{dca}');
+    let joins = |at: usize, c: char| {
+        matches!(c, '\u{200c}' | '\u{200d}')
+            && sql[..at].chars().next_back().is_some_and(|before| letter(before) || virama(before))
+            && sql[at + c.len_utf8()..].chars().next().is_some_and(letter)
+    };
+    engine_driver_kit::sql::token_iter(sql, options).filter(|token| token.kind != SqlTokenKind::Quoted).find_map(|token| {
+        let start = token.range.start;
+        sql[token.range].char_indices().find(|(at, c)| hidden(*c) && !joins(start + at, *c)).map(|(_, c)| c)
+    })
 }
 
 /// Characters of a session-state statement a refusal message quotes.
@@ -177,7 +197,11 @@ pub fn classify_sql(sql: &str, kind: ConnectionKind, options: &SqlLexOptions) ->
     let normalized = (kind == ConnectionKind::DuckDb)
         .then(|| engine_driver_kit::sql::normalize_duckdb_spaces(sql))
         .flatten();
-    let unicode_space = normalized.is_some() || hidden_blank(sql, options);
+    let hidden = hidden_blank(sql, options).or_else(|| {
+        // What DuckDB rewrites and the check above let be (in a comment of a kind only the lexer knows).
+        let normalized = normalized.as_deref()?.as_bytes();
+        sql.char_indices().find(|(at, _)| normalized[*at] != sql.as_bytes()[*at]).map(|(_, c)| c)
+    });
     let sql = normalized.as_deref().unwrap_or(sql);
     let classification = classify(sql, options);
     let split = routines::split(sql, kind, options);
@@ -229,8 +253,8 @@ pub fn classify_sql(sql: &str, kind: ConnectionKind, options: &SqlLexOptions) ->
         session_state,
         session_statement: session_state
             .then(|| clean(sql.trim().trim_end_matches(';').trim_end(), SESSION_STATEMENT_CHARS)),
-        unsupported_clause: unicode_space
-            .then(|| UNICODE_SPACE_CLAUSE.to_owned())
+        unsupported_clause: hidden
+            .map(|c| format!("U+{:04X}", u32::from(c)))
             .or_else(|| functions::unsupported_clause(sql, kind, options))
             .or_else(|| (kind == ConnectionKind::Spanner && crate::spanner::unread_hint(sql, options)).then(|| crate::spanner::UNREAD_HINT.to_owned()))
             .or(split.refused),
@@ -2764,6 +2788,30 @@ CREATE TRIGGER items_set_updated_at BEFORE UPDATE ON items FOR EACH ROW EXECUTE 
                 }
             }
         }
+    }
+
+    #[test]
+    fn a_joiner_inside_a_word_is_part_of_it_and_the_refusal_names_the_character() {
+        for (kind, options) in [(ConnectionKind::PostgreSql, SqlLexOptions::postgres()), (ConnectionKind::MySql, SqlLexOptions::mysql())] {
+            // Persian with a non-joiner, Devanagari with a joiner after its virama.
+            for sql in ["SELECT \u{645}\u{6cc}\u{200c}\u{62e} FROM t", "SELECT \u{915}\u{94d}\u{200d}\u{937} FROM t"] {
+                assert_eq!(classify_sql(sql, kind, &options).unsupported_clause, None, "{sql:?}");
+            }
+            for (sql, code) in [
+                ("DR\u{200c}OP TABLE t", "U+200C"),
+                ("SELECT a\u{200d}b FROM t", "U+200D"),
+                ("SELECT \u{645}\u{200c} FROM t", "U+200C"),
+                ("\u{200c}\u{645}\u{645}", "U+200C"),
+                ("SELECT \u{645}\u{200b}\u{645}", "U+200B"),
+                ("\u{feff}SELECT 1", "U+FEFF"),
+                ("SELECT\u{a0}1", "U+00A0"),
+            ] {
+                let judged = classify_sql(sql, kind, &options);
+                assert_eq!(judged.unsupported_clause.as_deref(), Some(code), "{sql:?}");
+            }
+        }
+        let message = unsupported("U+FEFF", "SQL statement").to_string();
+        assert!(message.contains("U+FEFF") && message.contains("remove it, or quote the name") && !message.contains("space"), "{message}");
     }
 
     #[test]
