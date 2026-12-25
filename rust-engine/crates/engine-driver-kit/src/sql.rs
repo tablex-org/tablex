@@ -818,15 +818,17 @@ const MAX_CONDITION_DEPTH: u32 = 64;
 /// Words that no column is called unless its name is quoted: operators and the constants of both dialects.
 const CONDITION_WORDS: &[&str] = &[
     "ALL", "AND", "ANY", "ARRAY", "AS", "ASYMMETRIC", "BETWEEN", "CASE", "CAST", "COLLATE", "CURRENT_DATE",
-    "CURRENT_TIMESTAMP", "DISTINCT", "ELSE", "END", "ESCAPE", "EXISTS", "EXTRACT", "FALSE", "FROM", "IF", "ILIKE", "IN",
-    "INTERVAL", "IS", "ISNULL", "LIKE", "NEW", "NOT", "NOTNULL", "NULL", "OR", "SIMILAR", "SOME", "STRUCT", "SYMMETRIC",
-    "THEN", "TO", "TRUE", "WHEN",
+    "CURRENT_TIMESTAMP", "DISTINCT", "ELSE", "END", "ESCAPE", "EXCEPT", "EXISTS", "EXTRACT", "FALSE", "FOR", "FROM", "IF",
+    "ILIKE", "IN", "INTERSECT", "INTERVAL", "IS", "ISNULL", "LIKE", "NEW", "NOT", "NOTNULL", "NULL", "OR", "SIMILAR",
+    "SOME", "STRUCT", "SYMMETRIC", "THEN", "TO", "TRUE", "UNION", "WHEN",
 ];
 /// The same in PostgreSQL only: GoogleSQL takes a column of these names.
 const POSTGRES_CONDITION_WORDS: &[&str] = &[
-    "CURRENT_CATALOG", "CURRENT_ROLE", "CURRENT_SCHEMA", "CURRENT_TIME", "CURRENT_USER", "LOCALTIME", "LOCALTIMESTAMP",
-    "SESSION_USER", "USER",
+    "BOTH", "CURRENT_CATALOG", "CURRENT_ROLE", "CURRENT_SCHEMA", "CURRENT_TIME", "CURRENT_USER", "LEADING", "LOCALTIME",
+    "LOCALTIMESTAMP", "OVERLAPS", "PLACING", "SESSION_USER", "TRAILING", "USER",
 ];
+/// The forms of `NORMALIZE`, which are words of their own.
+const NORMAL_FORMS: &[&str] = &["NFC", "NFD", "NFKC", "NFKD"];
 /// Parts of a date, which are words of their own where a function or an interval takes one.
 const DATE_PARTS: &[&str] = &[
     "DATE", "DATETIME", "DAY", "DAYOFWEEK", "DAYOFYEAR", "HOUR", "ISOWEEK", "ISOYEAR", "MICROSECOND", "MILLISECOND",
@@ -962,12 +964,46 @@ impl Condition<'_> {
             return all.into_iter().all(|part| self.names_no_column(part, depth + 1));
         }
         match tokens {
-            // `(..)` around all of it.
-            [first, inner @ .., _] if first.kind == SqlTokenKind::Open && self.close_of(tokens, 0) == tokens.len() - 1 => {
+            // `(..)` around all of it, not those of a subquery.
+            [first, inner @ .., _]
+                if first.kind == SqlTokenKind::Open
+                    && self.close_of(tokens, 0) == tokens.len() - 1
+                    && !inner.first().is_some_and(|token| self.starts_a_query(token)) =>
+            {
                 self.names_no_column(inner, depth + 1)
             }
             _ => !self.names_a_column(tokens),
         }
+    }
+
+    fn starts_a_query(&self, token: &SqlToken) -> bool {
+        self.is_one_of(token, &["SELECT", "WITH", "FROM"])
+    }
+
+    /// Whether the symbols `first` and `second` stand at `at`, with nothing between: `->`, `=>`.
+    fn is_pair(&self, tokens: &[SqlToken], at: usize, first: &str, second: &str) -> bool {
+        self.is_symbol(tokens.get(at), first)
+            && self.is_symbol(tokens.get(at + 1), second)
+            && tokens[at].range.end == tokens[at + 1].range.start
+    }
+
+    /// The parameters of GoogleSQL's lambdas in `tokens` (`e -> ..`, `(e, i) -> ..`), which are no columns. PostgreSQL's
+    /// `->` reads JSON.
+    fn lambda_params(&self, tokens: &[SqlToken]) -> Vec<&str> {
+        let mut params = Vec::new();
+        if !self.options.googlesql {
+            return params;
+        }
+        for arrow in (1..tokens.len()).filter(|at| self.is_pair(tokens, *at, "-", ">")) {
+            let before = &tokens[..arrow];
+            if before[arrow - 1].kind != SqlTokenKind::Close {
+                params.push(self.text(&before[arrow - 1]));
+                continue;
+            }
+            let words = before.iter().rev().skip(1).take_while(|token| token.kind != SqlTokenKind::Open);
+            params.extend(words.filter(|token| token.kind == SqlTokenKind::Word).map(|token| self.text(token)));
+        }
+        params
     }
 
     /// A name: a word, or what the dialect reads as a quoted identifier.
@@ -1021,33 +1057,42 @@ impl Condition<'_> {
         let next = tokens.get(at + 1);
         let after = |word: &str| previous.is_some_and(|previous| self.is(previous, word));
         let before = |word: &str| next.is_some_and(|next| self.is(next, word));
-        // A parameter, a typed literal or a prefix (`DATE '..'`, `r'..'`), the unit of an interval, `IS UNKNOWN`.
-        if self.is_symbol(previous, "@")
-            || next.is_some_and(|next| next.kind == SqlTokenKind::Quoted && !self.is_name(next))
-            || previous.is_some_and(|previous| self.ends_a_value(previous))
-            || (self.is(token, "UNKNOWN") && (after("IS") || after("NOT")))
-            || (self.is(token, "AT") && before("TIME"))
-            || (self.is(token, "TIME") && after("AT") && before("ZONE"))
-            || (self.is(token, "ZONE") && after("TIME"))
-        {
-            return true;
-        }
         let opens = previous.is_some_and(|previous| previous.kind == SqlTokenKind::Open);
         let comma = previous.is_some_and(|previous| previous.kind == SqlTokenKind::Comma);
         let closes = next.is_some_and(|next| next.kind == SqlTokenKind::Close);
-        // `EXTRACT(DAY FROM ..)`, `DATE_TRUNC(.., MONTH)`, `WEEK(MONDAY)`, `.. TO MONTH`.
-        (self.is_one_of(token, DATE_PARTS) && ((opens && before("FROM")) || (comma && closes) || after("TO")))
+        let listed = next.is_some_and(|next| matches!(next.kind, SqlTokenKind::Close | SqlTokenKind::Comma));
+        let negated = after("IS") || after("NOT");
+        // A parameter, a field of a value (`STRUCT(..).a`), a typed literal or a prefix (`DATE '..'`, `r'..'`), the unit of
+        // an interval, the name of an argument (`name => ..`).
+        self.is_symbol(previous, "@")
+            || self.is_symbol(previous, ".")
+            || next.is_some_and(|next| next.kind == SqlTokenKind::Quoted && !self.is_name(next))
+            || previous.is_some_and(|previous| self.ends_a_value(previous))
+            || self.is_pair(tokens, at + 1, "=", ">")
+            // `IS UNKNOWN`, `IS NOT NFC NORMALIZED`, `NORMALIZE(x, NFKC)`.
+            || (self.is(token, "UNKNOWN") && negated)
+            || (self.is(token, "NORMALIZED") && (negated || previous.is_some_and(|previous| self.is_one_of(previous, NORMAL_FORMS))))
+            || (self.is_one_of(token, NORMAL_FORMS) && (negated || (comma && closes)))
+            // `AT TIME ZONE`, `AT LOCAL`.
+            || (self.is(token, "AT") && (before("TIME") || before("LOCAL")))
+            || (self.is(token, "LOCAL") && after("AT"))
+            || (self.is(token, "TIME") && after("AT") && before("ZONE"))
+            || (self.is(token, "ZONE") && after("TIME"))
+            // `EXTRACT(<unit> FROM ..)`, `DATE_TRUNC(.., MONTH)`, `WEEK(MONDAY)`, `.. TO MONTH`.
+            || (opens && before("FROM") && at >= 2 && self.is(&tokens[at - 2], "EXTRACT"))
+            || (self.is_one_of(token, DATE_PARTS) && ((comma && listed) || after("TO")))
             || (self.is_one_of(token, WEEKDAYS) && opens && closes)
     }
 
     /// Whether a column is named in `tokens`: a name that is no operator, function, type or constant. A subquery's names
     /// are its own.
     fn names_a_column(&self, tokens: &[SqlToken]) -> bool {
+        let params = self.lambda_params(tokens);
         let (mut at, mut depth) = (0, 0_u32);
         while let Some(token) = tokens.get(at) {
             match token.kind {
                 SqlTokenKind::Open => {
-                    if tokens.get(at + 1).is_some_and(|next| self.is_one_of(next, &["SELECT", "WITH", "FROM"])) {
+                    if tokens.get(at + 1).is_some_and(|next| self.starts_a_query(next)) {
                         at = self.close_of(tokens, at) + 1;
                         continue;
                     }
@@ -1087,12 +1132,25 @@ impl Condition<'_> {
                     at += 2;
                     continue;
                 }
+                // `WITH(a AS .., ..)` names values of its own, `OPERATOR(schema.=)` an operator.
+                SqlTokenKind::Word
+                    if self.is_one_of(token, &["WITH", "OPERATOR"]) && tokens.get(at + 1).is_some_and(|next| next.kind == SqlTokenKind::Open) =>
+                {
+                    at = self.close_of(tokens, at + 1) + 1;
+                    continue;
+                }
+                // `SEQUENCE name` as an argument.
+                SqlTokenKind::Word if self.is(token, "SEQUENCE") && tokens.get(at + 1).is_some_and(|next| self.is_name(next)) => {
+                    at = self.path_end(tokens, at + 1);
+                    continue;
+                }
                 _ if self.is_name(token) => {
                     let end = self.path_end(tokens, at);
                     let call = tokens.get(end).is_some_and(|token| token.kind == SqlTokenKind::Open);
                     let path = end > at + 1 || token.kind == SqlTokenKind::Quoted;
                     // A path is a column unless it is called; `IN (..)` and `NOT (..)` are no calls, and name nothing.
-                    if !call && (path || !self.is_no_column(tokens, at)) {
+                    let param = !path && params.iter().any(|param| param.eq_ignore_ascii_case(self.text(token)));
+                    if !call && !param && (path || !self.is_no_column(tokens, at)) {
                         return true;
                     }
                     at = end;
@@ -2461,6 +2519,8 @@ mod tests {
             "DELETE FROM t WHERE EXTRACT(YEAR FROM CURRENT_DATE) > 2000",
             "DELETE FROM t WHERE CURRENT_TIMESTAMP AT TIME ZONE 'UTC' > TIMESTAMP '2000-01-01'",
             "DELETE FROM t WHERE INTERVAL '1' DAY > INTERVAL '0' DAY",
+            "DELETE FROM t WHERE (SELECT 1) BETWEEN (SELECT 1) AND (SELECT 1)",
+            "DELETE FROM t WHERE true AND (SELECT true)",
             "UPDATE t SET a = 1 WHERE true -- every row",
             "UPDATE t SET a = 1 WHERE /* c */ true;",
             "UPDATE t SET t.where = 1 WHERE true",
@@ -2489,6 +2549,18 @@ mod tests {
             "DELETE FROM t WHERE @p = 1",
             "DELETE FROM t WHERE SAFE.SUBSTR('a', 1) = 'a'",
             "DELETE FROM t WHERE CAST(1 AS STRUCT<a INT64, b STRING>) IS NULL",
+            "DELETE FROM t WHERE NORMALIZE('a', NFC) IS NOT NULL",
+            "DELETE FROM t WHERE NORMALIZE_AND_CASEFOLD('A', NFKC) = 'a'",
+            "DELETE FROM t WHERE TIMESTAMP_TRUNC(CURRENT_TIMESTAMP(), DAY, 'UTC') IS NOT NULL",
+            "DELETE FROM t WHERE ARRAY_LENGTH(ARRAY_FILTER([1], e -> e > 0)) = 1",
+            "DELETE FROM t WHERE ARRAY_LENGTH(ARRAY_TRANSFORM([1], (e, i) -> e + i)) = 1",
+            "DELETE FROM t WHERE ARRAY_INCLUDES([1], x -> x = 1)",
+            "DELETE FROM t WHERE WITH(a AS 1, a = 1)",
+            "DELETE FROM t WHERE GET_NEXT_SEQUENCE_VALUE(SEQUENCE s) > 0",
+            "DELETE FROM t WHERE TO_JSON(1, stringify_wide_numbers => true) IS NOT NULL",
+            "DELETE FROM t WHERE MAKE_INTERVAL(year => 1) > INTERVAL 0 DAY",
+            "DELETE FROM t WHERE STRUCT(1 AS a).a = 1",
+            "DELETE FROM t WHERE STRUCT<a INT64>(1).a = 1",
         ] {
             assert!(where_changes_every_row(sql, &google), "{sql}");
         }
@@ -2501,6 +2573,12 @@ mod tests {
             "DELETE FROM t WHERE E'a' = 'a'",
             "DELETE FROM t WHERE $$a$$ = 'a'",
             "DELETE FROM t WHERE CURRENT_USER = SESSION_USER",
+            "DELETE FROM t WHERE substring('abc' FOR 1) = 'a'",
+            "DELETE FROM t WHERE trim(LEADING FROM ' a') = 'a'",
+            "DELETE FROM t WHERE trim(BOTH FROM ' a ') = 'a'",
+            "DELETE FROM t WHERE extract(epoch from now()) > 0",
+            "DELETE FROM t WHERE 'a' IS NOT NFKD NORMALIZED",
+            "DELETE FROM t WHERE 1 OPERATOR(pg_catalog.=) 1",
         ] {
             assert!(where_changes_every_row(sql, &pg), "{sql}");
         }
@@ -2526,6 +2604,8 @@ mod tests {
             "DELETE FROM t WHERE DATE_ADD(d, INTERVAL 1 DAY) > CURRENT_DATE",
             "DELETE FROM t WHERE TIMESTAMP_DIFF(CURRENT_TIMESTAMP(), created, DAY) > 30",
             "DELETE FROM t WHERE EXTRACT(DAY FROM created) = 1",
+            "DELETE FROM t WHERE NORMALIZE(name, NFC) = 'a'",
+            "DELETE FROM t WHERE TIMESTAMP_TRUNC(created, DAY, 'UTC') > CURRENT_TIMESTAMP",
             "UPDATE t SET a = (SELECT b FROM u WHERE true) WHERE id = 1",
             "SELECT * FROM t WHERE true",
             "INSERT INTO t (a) SELECT a FROM u WHERE true",
@@ -2544,7 +2624,18 @@ mod tests {
         ] {
             assert!(!where_changes_every_row(sql, &google), "{sql}");
         }
-        for sql in ["DELETE FROM t WHERE \"a\" = \"a\"", "DELETE FROM t WHERE id = $1", "DELETE FROM t WHERE x::text = '1'"] {
+        for sql in [
+            "DELETE FROM t WHERE ARRAY_INCLUDES(tags, x -> x = 'a')",
+            "DELETE FROM t WHERE ARRAY_LENGTH(ARRAY_FILTER([1], e -> e > id)) = 1",
+        ] {
+            assert!(!where_changes_every_row(sql, &google), "{sql}");
+        }
+        for sql in [
+            "DELETE FROM t WHERE \"a\" = \"a\"",
+            "DELETE FROM t WHERE id = $1",
+            "DELETE FROM t WHERE x::text = '1'",
+            "DELETE FROM t WHERE data -> 'a' IS NOT NULL",
+        ] {
             assert!(!where_changes_every_row(sql, &pg), "{sql}");
         }
         let deep = format!("DELETE FROM t WHERE {}a = 1{}", "(".repeat(100_000), ")".repeat(100_000));
