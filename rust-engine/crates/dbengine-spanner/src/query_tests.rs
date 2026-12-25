@@ -1,0 +1,359 @@
+//! Queries, DML, DDL and plans against a scripted Spanner: what is sent, and what each way a reply
+//! can go wrong becomes.
+
+use crate::testing::*;
+use serde_json::{json, Value};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+type Script = dyn Fn(&str, &Value, usize) -> Response + Send + Sync;
+
+/// A fake database whose calls after connect are answered by `script(verb, body, n)`; `n` counts
+/// the calls of that verb from 0. Returns the connection and every call made.
+fn connect(script: impl Fn(&str, &Value, usize) -> Response + Send + Sync + 'static) -> (Kit, Arc<Mutex<Vec<(String, Value)>>>, Server) {
+    connect_as("GOOGLE_STANDARD_SQL", Box::new(script))
+}
+
+fn connect_as(dialect: &'static str, script: Box<Script>) -> (Kit, Arc<Mutex<Vec<(String, Value)>>>, Server) {
+    let calls: Arc<Mutex<Vec<(String, Value)>>> = Arc::default();
+    let seen = Arc::clone(&calls);
+    let base = fake_spanner(dialect);
+    let server = serve(move |request| {
+        let verb = match request.path.rsplit_once(':') {
+            Some((_, verb)) => verb.to_owned(),
+            None if request.path.ends_with("/ddl") => format!("ddl {}", request.method),
+            None if request.path.contains("/operations/") => "operation".to_owned(),
+            None => return base(request),
+        };
+        let body = request.json();
+        let number = {
+            let mut calls = seen.lock().unwrap();
+            let number = calls.iter().filter(|(name, _)| *name == verb).count();
+            calls.push((verb.clone(), body.clone()));
+            number
+        };
+        script(&verb, &body, number)
+    });
+    let kit = Kit::connect(&format!("spanner://tablex-test/dev/db?endpoint={}", server.url)).expect("connect");
+    (kit, calls, server)
+}
+
+fn metadata(columns: &[(&str, &str)]) -> Value {
+    let fields: Vec<Value> = columns.iter().map(|(name, code)| json!({ "name": name, "type": { "code": code } })).collect();
+    json!({ "rowType": { "fields": fields } })
+}
+
+/// The array form, one piece per part.
+fn stream(parts: Vec<Value>) -> Response {
+    let last = parts.len() - 1;
+    let pieces = parts
+        .into_iter()
+        .enumerate()
+        .map(|(at, part)| format!("{}{part}{}", if at == 0 { "[" } else { ",\n" }, if at == last { "]" } else { "" }).into_bytes())
+        .collect();
+    Response::pieces(pieces)
+}
+
+fn numbers(from: u64, to: u64) -> Response {
+    let values: Vec<String> = (from..=to).map(|n| n.to_string()).collect();
+    stream(vec![json!({ "metadata": metadata(&[("n", "INT64")]), "values": values })])
+}
+
+fn error_reply(status: u16, name: &str, message: &str) -> Response {
+    Response::json(status, json!({ "error": { "code": status, "status": name, "message": message } }))
+}
+
+#[test]
+fn a_query_reads_in_a_read_only_transaction_and_pages_on_the_server() {
+    let (kit, calls, _server) = connect(|_, _, _| numbers(3, 5));
+    let grid = kit.page("SELECT n FROM t ORDER BY n -- all", 2, 2).expect("page");
+    assert_eq!(grid.rows, vec![vec![Some("3".into())], vec![Some("4".into())]]);
+    assert_eq!(grid.page["flags"]["truncated"], true);
+    assert_eq!((grid.names(), grid.types()), (vec!["n"], vec!["INT64"]));
+    let calls = calls.lock().unwrap();
+    assert_eq!(calls[0].0, "executeStreamingSql");
+    assert_eq!(calls[0].1["sql"], "SELECT n FROM t ORDER BY n -- all\nLIMIT 3 OFFSET 2");
+    assert_eq!(calls[0].1["transaction"], json!({"singleUse": {"readOnly": {"strong": true}}}));
+}
+
+#[test]
+fn a_read_with_a_limit_of_its_own_is_paged_here_and_stopped_when_full() {
+    let (kit, calls, _server) = connect(|_, _, _| {
+        let mut reply = stream(vec![
+            json!({ "metadata": metadata(&[("n", "INT64")]), "values": ["1", "2", "3", "4"] }),
+            json!({ "values": ["5"] }),
+        ]);
+        // The rest of the result never comes.
+        reply.pieces.pop();
+        reply.hang = true;
+        reply
+    });
+    let grid = kit.page("SELECT n FROM t LIMIT 100", 1, 2).expect("page");
+    assert_eq!(grid.rows, vec![vec![Some("2".into())], vec![Some("3".into())]]);
+    assert_eq!(grid.page["flags"]["truncated"], true);
+    assert_eq!(calls.lock().unwrap()[0].1["sql"], "SELECT n FROM t LIMIT 100");
+}
+
+#[test]
+fn a_stream_that_breaks_is_never_a_shorter_result() {
+    for reply in [
+        // The connection is lost in the middle.
+        {
+            let mut reply = stream(vec![json!({ "metadata": metadata(&[("n", "INT64")]), "values": ["1"] }), json!({ "values": ["2"] })]);
+            reply.pieces.pop();
+            reply.cut = true;
+            reply
+        },
+        // The reply ends as HTTP does, the array does not.
+        {
+            let mut reply = stream(vec![json!({ "metadata": metadata(&[("n", "INT64")]), "values": ["1"] }), json!({ "values": ["2"] })]);
+            reply.pieces.pop();
+            reply
+        },
+        stream(vec![json!({ "metadata": metadata(&[("n", "INT64")]), "values": ["1"] }), json!({ "error": {"code": 500, "status": "INTERNAL", "message": "lost"} })]),
+        stream(vec![json!({ "metadata": metadata(&[("a", "STRING"), ("b", "STRING")]), "values": ["only one"] })]),
+    ] {
+        let (kit, _, _server) = connect(move |_, _, _| reply.clone());
+        let error = kit.query("SELECT n FROM t").expect_err("not a result");
+        assert!(matches!(error["code"].as_str(), Some("query.failed" | "query.interrupted")), "{error}");
+    }
+}
+
+#[test]
+fn a_session_the_server_dropped_is_made_again_once() {
+    let (kit, calls, _server) = connect(|_, _, number| match number {
+        0 => Response::json(404, json!({"error": {"code": 404, "status": "NOT_FOUND", "message": "Session not found: x"}})),
+        _ => numbers(1, 1),
+    });
+    assert_eq!(kit.query("SELECT 1").expect("again").first(), "1");
+    assert_eq!(calls.lock().unwrap().len(), 2);
+    let (kit, calls, _server) = connect(|_, _, _| Response::json(404, json!({"error": {"code": 404, "status": "NOT_FOUND", "message": "Session not found: x"}})));
+    assert!(kit.query("SELECT 1").is_err());
+    assert_eq!(calls.lock().unwrap().len(), 2, "once more, not for ever");
+}
+
+#[test]
+fn a_cancel_ends_the_wait_for_a_silent_server_at_once() {
+    let (kit, _, _server) = connect(|_, _, _| Response { status: 200, hang: true, ..Response::default() });
+    let operation = kit.operation();
+    let started = Instant::now();
+    let error = std::thread::scope(|scope| {
+        let kit = &kit;
+        scope.spawn(move || {
+            std::thread::sleep(Duration::from_millis(200));
+            kit.cancel(operation);
+        });
+        kit.request(operation, json!({"payload": {"sql": "SELECT 1"}})).expect_err("cancelled")
+    });
+    assert_eq!(error["code"], "query.cancelled", "{error}");
+    assert!(started.elapsed() < Duration::from_secs(2), "{:?}", started.elapsed());
+}
+
+/// A transaction script: `begin` answers t1, t2 ...; `dml` and `commit` are the test's.
+fn transactional(
+    dml: impl Fn(&Value, usize) -> Response + Send + Sync + 'static,
+    commit: impl Fn(&Value, usize) -> Response + Send + Sync + 'static,
+) -> (Kit, Arc<Mutex<Vec<(String, Value)>>>, Server) {
+    connect(move |verb, body, number| match verb {
+        "beginTransaction" => Response::json(200, json!({ "id": format!("t{}", number + 1) })),
+        "executeStreamingSql" => dml(body, number),
+        "commit" => commit(body, number),
+        "rollback" => Response::json(200, json!({})),
+        other => panic!("unexpected {other}"),
+    })
+}
+
+fn changed(rows: u64, token: u64) -> Response {
+    stream(vec![json!({ "metadata": { "rowType": {} }, "stats": { "rowCountExact": rows.to_string() },
+        "precommitToken": { "precommitToken": format!("p{token}"), "seqNum": token } })])
+}
+
+fn committed() -> Response {
+    Response::json(200, json!({ "commitTimestamp": "2026-12-25T00:00:00Z" }))
+}
+
+fn verbs(calls: &Arc<Mutex<Vec<(String, Value)>>>) -> Vec<String> {
+    calls.lock().unwrap().iter().map(|(verb, _)| verb.clone()).collect()
+}
+
+#[test]
+fn dml_commits_with_the_precommit_token_and_again_when_asked() {
+    let (kit, calls, _server) = transactional(
+        |_, _| changed(3, 7),
+        |_, number| match number {
+            0 => Response::json(200, json!({ "precommitToken": { "precommitToken": "newer", "seqNum": 8 } })),
+            _ => committed(),
+        },
+    );
+    let grid = kit.query("UPDATE t SET a = 1 WHERE b").expect("update");
+    assert_eq!(grid.page["total_count"], 3);
+    let calls = calls.lock().unwrap();
+    let body = |at: usize| &calls[at].1;
+    assert_eq!(body(1)["transaction"], json!({"id": "t1"}));
+    assert_eq!(body(1)["seqno"], "1");
+    assert_eq!(body(2)["precommitToken"]["precommitToken"], "p7");
+    assert_eq!((body(3)["precommitToken"]["precommitToken"].as_str(), body(3)["transactionId"].as_str()), (Some("newer"), Some("t1")));
+    assert_eq!(calls.len(), 4);
+}
+
+#[test]
+fn an_aborted_transaction_is_run_again_whole() {
+    let aborted = || error_reply(409, "ABORTED", "Transaction was aborted.");
+    for abort_commit in [false, true] {
+        let (kit, calls, _server) = transactional(
+            move |_, number| if number == 0 && !abort_commit { aborted() } else { changed(1, 1) },
+            move |_, number| if number == 0 && abort_commit { aborted() } else { committed() },
+        );
+        assert_eq!(kit.query("UPDATE t SET a = 1 WHERE b").expect("retried").page["total_count"], 1);
+        let calls = calls.lock().unwrap();
+        let begins: Vec<&Value> = calls.iter().filter(|(verb, _)| verb == "beginTransaction").map(|(_, body)| body).collect();
+        assert_eq!(begins.len(), 2);
+        assert_eq!(begins[1]["options"]["readWrite"]["multiplexedSessionPreviousTransactionId"], "t1");
+    }
+    let (kit, calls, _server) = transactional(move |_, _| aborted(), |_, _| committed());
+    let error = kit.query("UPDATE t SET a = 1 WHERE b").expect_err("bounded");
+    assert_eq!((error["code"].as_str(), error["retryable"].as_bool()), (Some("query.failed"), Some(true)), "{error}");
+    assert!(verbs(&calls).iter().filter(|verb| *verb == "beginTransaction").count() <= 12);
+    assert!(!verbs(&calls).contains(&"commit".to_owned()));
+}
+
+#[test]
+fn a_commit_without_an_answer_is_unknown_and_a_refused_one_failed() {
+    for reply in [
+        error_reply(503, "UNAVAILABLE", "try later"),
+        error_reply(504, "DEADLINE_EXCEEDED", "late"),
+        Response { status: 200, cut: true, ..Response::default() },
+        Response::json(200, json!({})),
+    ] {
+        let (kit, calls, _server) = transactional(|_, _| changed(1, 1), move |_, _| reply.clone());
+        let error = kit.query("UPDATE t SET a = 1 WHERE b").expect_err("unknown");
+        assert_eq!((error["code"].as_str(), error["retryable"].as_bool()), (Some("query.commit_unknown"), Some(false)), "{error}");
+        assert_eq!(verbs(&calls).iter().filter(|verb| *verb == "commit").count(), 1, "a commit is not repeated on a guess");
+    }
+    let (kit, calls, _server) = transactional(|_, _| changed(1, 1), |_, _| error_reply(409, "ALREADY_EXISTS", "Row exists"));
+    let error = kit.query("INSERT INTO t (a) VALUES (1)").expect_err("failed");
+    assert_eq!(error["code"], "query.failed", "{error}");
+    assert!(error["message"].as_str().unwrap().contains("Row exists"));
+    assert_eq!(verbs(&calls).last().unwrap(), "rollback");
+}
+
+#[test]
+fn a_script_says_which_statement_failed_and_what_stayed() {
+    let (kit, _, _server) = transactional(
+        |body, _| match body["sql"].as_str() {
+            Some(sql) if sql.starts_with("INSERT") => changed(1, 1),
+            _ => error_reply(400, "INVALID_ARGUMENT", "Unrecognized name"),
+        },
+        |_, _| committed(),
+    );
+    let error = kit.query("INSERT INTO t (a) VALUES (1); SELECT nope").expect_err("second");
+    let message = error["message"].as_str().unwrap();
+    assert!(message.starts_with("statement 2 of 2:") && message.contains("Unrecognized name"), "{message}");
+    assert!(message.contains("statements before it are applied"), "{message}");
+}
+
+#[test]
+fn what_is_refused_is_refused_before_anything_is_sent() {
+    let (kit, calls, _server) = connect(|verb, _, _| panic!("unexpected {verb}"));
+    let refusal = |request: Value| kit.request(kit.operation(), request).expect_err("refused")["code"].as_str().unwrap().to_owned();
+    for sql in ["UPDATE t SET a = 1 WHERE b", "CREATE TABLE t (a INT64) PRIMARY KEY (a)", "SELECT 1; DELETE FROM t WHERE a", "EXPLAIN DELETE FROM t WHERE a", "BEGIN"] {
+        assert_eq!(refusal(json!({"payload": {"sql": sql, "read_only": true, "confirmed": true}})), "query.read_only_violation", "{sql}");
+    }
+    for sql in ["BEGIN", "COMMIT", "SELECT 1; ROLLBACK"] {
+        assert_eq!(refusal(json!({"payload": {"sql": sql}})), "query.unsupported", "{sql}");
+    }
+    assert!(kit.query("BEGIN").expect_err("why")["message"].as_str().unwrap().contains("10 seconds"));
+    for sql in ["DROP TABLE t", "DELETE FROM t", "ALTER TABLE t DROP COLUMN a"] {
+        assert_eq!(refusal(json!({"payload": {"sql": sql}})), "query.confirmation_required", "{sql}");
+    }
+    assert_eq!(refusal(json!({"offset": 5, "payload": {"sql": "UPDATE t SET a = 1 WHERE b"}})), "query.not_pageable");
+    assert_eq!(refusal(json!({"database": "other", "payload": {"sql": "SELECT 1"}})), "query.unsupported");
+    assert_eq!(refusal(json!({"payload": {"sql": " "}})), "query.bad_request");
+    assert_eq!(refusal(json!({"kind": "redis.key", "payload": {"sql": "SELECT 1"}})), "query.unsupported");
+    assert!(calls.lock().unwrap().is_empty());
+}
+
+#[test]
+fn a_schema_change_is_waited_for_and_its_error_reported() {
+    let operation = "projects/tablex-test/instances/dev/databases/db/operations/o1";
+    let (kit, calls, _server) = connect(move |verb, _, number| match (verb, number) {
+        ("ddl PATCH", 0) => Response::json(200, json!({ "name": operation, "done": false })),
+        ("operation", 0) => error_reply(503, "UNAVAILABLE", "again"),
+        ("operation", _) => Response::json(200, json!({ "name": operation, "done": true, "response": {} })),
+        ("ddl PATCH", _) => Response::json(200, json!({ "name": operation, "done": true, "error": {"code": 9, "message": "Duplicate name in schema: T."} })),
+        (other, _) => panic!("unexpected {other}"),
+    });
+    assert_eq!(kit.query("CREATE TABLE T (a INT64) PRIMARY KEY (a)").expect("done").page["total_count"], 0);
+    assert_eq!(calls.lock().unwrap()[0].1, json!({"statements": ["CREATE TABLE T (a INT64) PRIMARY KEY (a)"]}));
+    let error = kit.query("CREATE TABLE T (a INT64) PRIMARY KEY (a)").expect_err("duplicate");
+    assert!(error["message"].as_str().unwrap().contains("Duplicate name in schema"), "{error}");
+}
+
+#[test]
+fn a_cancelled_schema_change_goes_on_and_says_so() {
+    let operation = "projects/tablex-test/instances/dev/databases/db/operations/o2";
+    let looks = Arc::new(AtomicUsize::new(0));
+    let counted = Arc::clone(&looks);
+    let (kit, _, _server) = connect(move |_, _, _| {
+        counted.fetch_add(1, Ordering::SeqCst);
+        Response::json(200, json!({ "name": operation, "done": false }))
+    });
+    let id = kit.operation();
+    let error = std::thread::scope(|scope| {
+        let kit = &kit;
+        scope.spawn(move || {
+            std::thread::sleep(Duration::from_millis(500));
+            kit.cancel(id);
+        });
+        kit.request(id, json!({"payload": {"sql": "CREATE INDEX i ON t(a)"}})).expect_err("cancelled")
+    });
+    assert_eq!(error["code"], "query.cancelled");
+    let message = error["message"].as_str().unwrap();
+    assert!(message.contains("goes on on the server") && message.contains(operation), "{message}");
+}
+
+/// A `ResultSetStats` as the REST reference describes it. Built from the reference, **not recorded
+/// from real Spanner** (the emulator returns no plan).
+fn recorded_stats() -> Value {
+    json!({
+        "queryPlan": { "planNodes": [
+            { "index": 0, "kind": "RELATIONAL", "displayName": "Distributed Union", "childLinks": [{ "childIndex": 1 }, { "childIndex": 2, "type": "Split Range" }],
+              "metadata": { "execution_method": "Row" }, "executionStats": { "rows": { "total": "2", "unit": "rows" }, "latency": { "total": "1.2", "unit": "msecs" } } },
+            { "index": 1, "kind": "RELATIONAL", "displayName": "Scan", "metadata": { "scan_type": "TableScan", "scan_target": "Singers" },
+              "childLinks": [{ "childIndex": 3, "variable": "SingerId" }] },
+            { "index": 2, "kind": "SCALAR", "displayName": "Constant", "shortRepresentation": { "description": "true" } },
+            { "index": 3, "kind": "SCALAR", "displayName": "Reference", "shortRepresentation": { "description": "SingerId" } }
+        ] },
+        "queryStats": { "rows_returned": "2", "elapsed_time": "1.22 msecs" }
+    })
+}
+
+#[test]
+fn explain_returns_the_plan_the_reply_carries() {
+    let (kit, calls, _server) = transactional(
+        |_, _| {
+            stream(vec![
+                json!({ "metadata": metadata(&[("SingerId", "INT64")]), "values": ["1"] }),
+                json!({ "values": ["2"], "stats": recorded_stats() }),
+            ])
+        },
+        |_, _| panic!("a plan commits nothing"),
+    );
+    for (sql, mode) in [("EXPLAIN SELECT SingerId FROM Singers", "PLAN"), ("EXPLAIN ANALYZE SELECT SingerId FROM Singers", "PROFILE")] {
+        let grid = kit.query(sql).expect(sql);
+        assert_eq!((grid.names(), grid.types(), grid.rows.len()), (vec!["QUERY PLAN"], vec!["JSON"], 1));
+        assert_eq!(serde_json::from_str::<Value>(grid.first()).unwrap(), recorded_stats());
+        let calls = calls.lock().unwrap();
+        let (_, body) = calls.last().unwrap();
+        assert_eq!((body["queryMode"].as_str(), body["sql"].as_str()), (Some(mode), Some("SELECT SingerId FROM Singers")));
+    }
+    // A write's plan is made in a transaction that is rolled back.
+    kit.query("EXPLAIN DELETE FROM Singers WHERE SingerId = 1").expect("plan of a write");
+    assert_eq!(verbs(&calls).iter().skip(2).map(String::as_str).collect::<Vec<_>>(), ["beginTransaction", "executeStreamingSql", "rollback"]);
+    let error = kit.query("EXPLAIN ANALYZE DELETE FROM Singers WHERE SingerId = 1").expect_err("would run");
+    assert_eq!(error["code"], "query.unsupported");
+    let (kit, _, _server) = connect(|_, _, _| stream(vec![json!({ "metadata": metadata(&[("a", "INT64")]) })]));
+    let error = kit.query("EXPLAIN SELECT 1").expect_err("no plan");
+    assert!(error["message"].as_str().unwrap().contains("no query plan"), "{error}");
+}

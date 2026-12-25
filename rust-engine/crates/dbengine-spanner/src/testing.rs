@@ -135,7 +135,7 @@ pub(crate) struct Key {
 }
 
 fn generate() -> Key {
-    let key = rsa::RsaPrivateKey::new(&mut rand::rng(), 2048).expect("generate");
+    let key = rsa::PrivateKey::new(&mut rand::rng(), 2048).expect("generate");
     Key {
         private_pem: key.to_pkcs8_pem(LineEnding::LF).expect("pem").to_string(),
         public_der: key.to_public_key().to_pkcs1_der().expect("der").as_bytes().to_vec(),
@@ -202,8 +202,6 @@ pub(crate) struct SignInState {
     /// How long the token server takes.
     pub delay: Duration,
 }
-
-pub(crate) type Backend = dyn Fn(&Request) -> Response + Send + Sync;
 
 pub(crate) struct Rig {
     pub server: Server,
@@ -360,5 +358,140 @@ pub(crate) fn fake_spanner(dialect: &'static str) -> impl Fn(&Request) -> Respon
             return Response::json(200, json!({ "name": format!("{}/sessions/s{number}", &database[4..]), "multiplexed": true }));
         }
         Response::json(404, json!({ "error": { "code": 404, "status": "NOT_FOUND", "message": format!("Database not found: {}", request.path) } }))
+    }
+}
+
+/// A reply's envelope, freed.
+fn envelope(ptr: *mut std::ffi::c_char) -> Result<Value, Value> {
+    // SAFETY: `ptr` is a NUL-terminated string the driver just returned.
+    let text = unsafe { std::ffi::CStr::from_ptr(ptr) }.to_str().expect("utf-8").to_owned();
+    // SAFETY: freed once, by the driver that allocated it.
+    unsafe { crate::__ENGINE_DRIVER_KIT.free_string(ptr) };
+    let mut reply: Value = serde_json::from_str(&text).expect("an envelope");
+    match reply["ok"].as_bool() {
+        Some(true) => Ok(reply["value"].take()),
+        _ => Err(reply["error"].take()),
+    }
+}
+
+fn c_string(value: &Value) -> std::ffi::CString {
+    std::ffi::CString::new(value.to_string()).expect("no NUL")
+}
+
+/// A connection through the exported entry points, as the host makes it.
+pub(crate) struct Kit {
+    pub id: u64,
+    pub connected: Value,
+    next: AtomicU64,
+}
+
+#[derive(Debug)]
+pub(crate) struct Grid {
+    pub page: Value,
+    /// Cell texts; `None` for SQL NULL.
+    pub rows: Vec<Vec<Option<String>>>,
+}
+
+impl Grid {
+    pub(crate) fn names(&self) -> Vec<&str> {
+        self.page["columns"].as_array().unwrap().iter().map(|column| column["name"].as_str().unwrap()).collect()
+    }
+
+    pub(crate) fn types(&self) -> Vec<&str> {
+        self.page["columns"].as_array().unwrap().iter().map(|column| column["type"].as_str().unwrap()).collect()
+    }
+
+    /// The first cell's text.
+    pub(crate) fn first(&self) -> &str {
+        self.rows[0][0].as_deref().unwrap_or("<null>")
+    }
+}
+
+impl Kit {
+    pub(crate) fn connect(uri: &str) -> Result<Self, Value> {
+        let request = c_string(&json!({ "uri": uri }));
+        // SAFETY: a live NUL-terminated string.
+        let connected = envelope(unsafe { crate::__ENGINE_DRIVER_KIT.connect(request.as_ptr()) })?;
+        Ok(Self { id: connected["connection_id"].as_u64().expect("id"), connected, next: AtomicU64::new(1) })
+    }
+
+    pub(crate) fn operation(&self) -> u64 {
+        self.next.fetch_add(1, Ordering::Relaxed)
+    }
+
+    fn grid(&self, page: Value) -> Grid {
+        let id = page["page_id"].as_u64().expect("page");
+        let rows = (0..page["row_count"].as_u64().expect("rows"))
+            .map(|row| {
+                let fields = envelope(crate::__ENGINE_DRIVER_KIT.inspect_row(id, row)).expect("row");
+                fields["fields"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|field| (!field["value"].is_null()).then(|| field["display_text"].as_str().unwrap().to_owned()))
+                    .collect()
+            })
+            .collect();
+        envelope(crate::__ENGINE_DRIVER_KIT.release_page(id)).expect("release");
+        Grid { page, rows }
+    }
+
+    /// Runs `request` (the fields of a `QueryRequest` besides its operation).
+    pub(crate) fn request(&self, operation: u64, request: Value) -> Result<Grid, Value> {
+        let mut full = json!({ "kind": "sql", "operation_id": operation, "database": null, "object": null, "offset": 0, "limit": 0, "payload": {} });
+        for (name, value) in request.as_object().expect("object") {
+            full[name] = value.clone();
+        }
+        let request = c_string(&full);
+        // SAFETY: as above.
+        let page = envelope(unsafe { crate::__ENGINE_DRIVER_KIT.open_query(self.id, request.as_ptr()) })?;
+        Ok(self.grid(page))
+    }
+
+    pub(crate) fn query(&self, sql: &str) -> Result<Grid, Value> {
+        self.request(self.operation(), json!({ "payload": { "sql": sql } }))
+    }
+
+    pub(crate) fn page(&self, sql: &str, offset: u64, limit: u64) -> Result<Grid, Value> {
+        self.request(self.operation(), json!({ "offset": offset, "limit": limit, "payload": { "sql": sql } }))
+    }
+
+    pub(crate) fn confirmed(&self, sql: &str) -> Result<Grid, Value> {
+        self.request(self.operation(), json!({ "payload": { "sql": sql, "confirmed": true } }))
+    }
+
+    pub(crate) fn cancel(&self, operation: u64) {
+        let request = c_string(&json!({ "operation_id": operation }));
+        // SAFETY: as above.
+        let _ = envelope(unsafe { crate::__ENGINE_DRIVER_KIT.cancel_operation(self.id, request.as_ptr()) });
+    }
+
+    pub(crate) fn mutate(&self, kind: &str, object: &str, schema: Option<&str>, payload: Value) -> Result<Value, Value> {
+        let request = c_string(&json!({
+            "operation_id": self.operation(), "kind": kind, "database": null, "object": object,
+            "identity": { "schema": schema }, "payload": payload,
+        }));
+        // SAFETY: as above.
+        envelope(unsafe { crate::__ENGINE_DRIVER_KIT.mutate(self.id, request.as_ptr()) })
+    }
+
+    pub(crate) fn nav(&self, payload: Value, cursor: Option<&str>, limit: u64) -> Result<Value, Value> {
+        let database = payload["database"].clone();
+        let payload = if payload.is_null() { Value::Null } else { payload };
+        let request = c_string(&json!({ "parent": null, "database": database, "payload": payload, "cursor": cursor, "limit": limit }));
+        // SAFETY: as above.
+        envelope(unsafe { crate::__ENGINE_DRIVER_KIT.list_nav_nodes(self.id, request.as_ptr()) })
+    }
+
+    pub(crate) fn describe(&self, request: Value) -> Result<Value, Value> {
+        let request = c_string(&request);
+        // SAFETY: as above.
+        envelope(unsafe { crate::__ENGINE_DRIVER_KIT.describe_object(self.id, request.as_ptr()) })
+    }
+}
+
+impl Drop for Kit {
+    fn drop(&mut self) {
+        let _ = envelope(crate::__ENGINE_DRIVER_KIT.disconnect(self.id));
     }
 }

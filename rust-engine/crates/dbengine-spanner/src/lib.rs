@@ -3,12 +3,19 @@
 mod api;
 mod auth;
 mod config;
+mod ddl;
 mod dialect;
 mod http;
+mod query;
+#[cfg(test)]
+mod query_tests;
 #[cfg(test)]
 mod signin_tests;
+mod stream;
 #[cfg(test)]
 mod testing;
+mod txn;
+mod types;
 
 use api::{Api, Area, SHORT};
 use auth::TokenSource;
@@ -98,7 +105,7 @@ fn capabilities() -> DriverCapabilities {
     let mut capabilities = DriverCapabilities::new(
         DRIVER,
         "Google Cloud Spanner",
-        [Capability::Navigator, Capability::QuerySql, Capability::QueryArrowCData, Capability::OperationCancel]
+        [Capability::Navigator, Capability::QuerySql, Capability::QueryArrowCData, Capability::OperationCancel, Capability::QueryReadOnly]
             .map(|capability| capability.as_str().to_owned())
             .into(),
     );
@@ -143,11 +150,11 @@ impl DriverBackend for Spanner {
     }
 
     fn open_query(
-        _connection: &Connection,
-        _request: &QueryRequest,
-        _operation: &mut OperationGuard<'_>,
+        connection: &Connection,
+        request: &QueryRequest,
+        operation: &mut OperationGuard<'_>,
     ) -> Result<QueryOutput, BackendError> {
-        Err(BackendError::new("not written yet"))
+        query::open_query(connection, request, operation)
     }
 
     fn canceller(_connection: &Connection) -> Result<(), BackendError> {

@@ -8,6 +8,7 @@
 
 use crate::auth::{SignInError, TokenSource};
 use crate::http::{Call, Failure, Http, Reply};
+use crate::stream::ResultStream;
 use engine_driver_kit::BackendError;
 use serde_json::{json, Value};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -341,7 +342,7 @@ impl Api {
         serde_json::from_slice(&text).map_err(|_| ApiError::Protocol("the server's reply is not JSON".into()))
     }
 
-    fn session(&self, cancelled: &dyn Fn() -> bool) -> Result<Arc<str>, ApiError> {
+    pub(crate) fn session(&self, cancelled: &dyn Fn() -> bool) -> Result<Arc<str>, ApiError> {
         if let Some(session) = self.session.lock().unwrap_or_else(PoisonError::into_inner).clone() {
             return Ok(session);
         }
@@ -357,7 +358,7 @@ impl Api {
         Ok(session)
     }
 
-    fn forget_session(&self, gone: &str) {
+    pub(crate) fn forget_session(&self, gone: &str) {
         let mut session = self.session.lock().unwrap_or_else(PoisonError::into_inner);
         if session.as_deref() == Some(gone) {
             *session = None;
@@ -379,6 +380,12 @@ impl Api {
             }
             result => result,
         }
+    }
+
+    /// Starts `executeStreamingSql` in `session` (its whole name).
+    pub(crate) fn execute(&self, session: &str, body: &Value, cancelled: &dyn Fn() -> bool) -> Result<ResultStream, ApiError> {
+        let path = format!("{session}:executeStreamingSql");
+        Ok(ResultStream::new(self.send("POST", &path, Some(body), LONG, cancelled)?))
     }
 
     /// Makes the session, so that a connection that cannot have one fails at connect.

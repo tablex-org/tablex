@@ -46,7 +46,7 @@ fn both_file_types_sign_in_and_one_token_serves_every_call() {
 fn a_pkcs1_key_signs_too() {
     use rsa::pkcs1::{EncodeRsaPrivateKey, LineEnding};
     use rsa::pkcs8::DecodePrivateKey;
-    let pkcs1 = rsa::RsaPrivateKey::from_pkcs8_pem(&key().private_pem).unwrap().to_pkcs1_pem(LineEnding::LF).unwrap();
+    let pkcs1 = rsa::PrivateKey::from_pkcs8_pem(&key().private_pem).unwrap().to_pkcs1_pem(LineEnding::LF).unwrap();
     let rig = Rig::new(fake_spanner("GOOGLE_STANDARD_SQL"));
     open(&rig, &rig.service_account(&pkcs1)).expect("sign in");
 }
