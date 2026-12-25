@@ -668,3 +668,72 @@ fn a_kind_that_cannot_tell_says_so_and_offers_no_update(cx: &mut TestAppContext)
     let (reason, update) = mr_clone_blocked(&app, rig.visual).expect("an older driver");
     assert!(update && reason.contains("out of date"), "{reason}");
 }
+
+/// Reloads the table the way a refresh that keeps the view does: the selection stays, the menu's cell is forgotten.
+fn mr_reload(rig: &mut SqlRig<'_>) {
+    let tab = rig.tab;
+    rig.app.update(rig.visual, |this, cx| {
+        this.keep_grid_view_for_reload(tab);
+        this.run_active_tab_query(cx);
+    });
+    rig.wait_status("the reload", |status| matches!(status, crate::query::QueryStatus::Ready { .. }));
+}
+
+fn mr_nothing_staged(app: &gpui::Entity<AppRoot>, visual: &mut gpui::VisualTestContext, what: &str) {
+    assert!(!mr_shows(visual, "dialog-layer"), "{what}: no dialog");
+    app.read_with(visual, |this, _| {
+        let runtime = this.workspace.runtime(this.active_id()).unwrap();
+        assert!(runtime.pending_edits.is_empty(), "{what}: {:?}", runtime.pending_edits.iter().map(|edit| (edit.row, edit.column)).collect::<Vec<_>>());
+        assert!(runtime.pending_sql_rows.is_empty(), "{what}: rows staged");
+        assert!(this.view(this.active_id()).detail_ui.error.is_some(), "{what}: the refusal is said");
+    });
+}
+
+#[gpui::test]
+fn a_change_under_the_open_menu_refuses_its_row_actions(cx: &mut TestAppContext) {
+    let db = SqliteDb::new(MR_ITEMS);
+    let mut rig = mr_rig(cx, &db, "items");
+    let app = rig.app.clone();
+    for item in ["grid-menu-set-null", "grid-menu-bulk-edit", "grid-menu-clone", "grid-menu-delete-row"] {
+        mr_select_rows(&app, rig.visual, 0, 2);
+        mr_right_click(rig.visual, 1, MR_NOTE);
+        mr_reload(&mut rig);
+        assert_eq!(mr_selection(&app, rig.visual), Some(((0, MR_ID), (2, MR_TOTAL))), "the reload keeps the selection");
+        mr_click(rig.visual, item);
+        mr_nothing_staged(&app, rig.visual, item);
+        rig.visual.simulate_keystrokes("escape");
+        settle(rig.visual);
+        // The rows the label counted are not the ones selected any more.
+        mr_select_rows(&app, rig.visual, 0, 2);
+        mr_right_click(rig.visual, 1, MR_NOTE);
+        mr_select_rows(&app, rig.visual, 1, 4);
+        mr_click(rig.visual, item);
+        mr_nothing_staged(&app, rig.visual, item);
+        rig.visual.simulate_keystrokes("escape");
+        settle(rig.visual);
+    }
+}
+
+/// Walks the open menu `downs` entries and into the submenu there.
+fn mr_into_submenu(visual: &mut gpui::VisualTestContext, downs: usize) {
+    for _ in 0..downs {
+        visual.simulate_keystrokes("down");
+    }
+    visual.simulate_keystrokes("right");
+    settle(visual);
+}
+
+#[gpui::test]
+fn a_change_under_the_open_menu_generates_nothing(cx: &mut TestAppContext) {
+    // Every column but the key takes text: a widened target would be written, not refused by a column.
+    let db = SqliteDb::new("CREATE TABLE notes(id INTEGER PRIMARY KEY, name TEXT, note TEXT); INSERT INTO notes(name, note) VALUES ('a', 'x'), ('b', 'y'), ('c', 'z');");
+    let mut rig = mr_rig(cx, &db, "notes");
+    let app = rig.app.clone();
+    mr_select_rows(&app, rig.visual, 0, 2);
+    mr_right_click(rig.visual, 1, MR_NOTE);
+    // Copy, Export, Screenshot, Set NULL, Bulk Edit, Generate Value.
+    mr_into_submenu(rig.visual, 6);
+    mr_reload(&mut rig);
+    mr_click(rig.visual, "grid-generate-empty");
+    mr_nothing_staged(&app, rig.visual, "Generate Value");
+}

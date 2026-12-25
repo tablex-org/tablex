@@ -87,9 +87,21 @@ pub(in crate::app) const fn unsaid_columns(kind: ConnectionKind) -> (Unsaid, Uns
     }
 }
 
+/// What a row menu was built for. Its items act on exactly this or refuse: a reload (or any other change) that lands
+/// while the menu, or a dialog it opened, is up never moves them to other cells or rows.
+pub(in crate::app) struct MenuTarget {
+    page: crate::grid::PageKey<crate::grid_source::GridContentSource>,
+    cell: Option<CellPosition>,
+    /// What Set NULL, Bulk Edit and Generate Value act on.
+    blocks: Vec<CellRange>,
+    /// What Delete takes.
+    rows: Vec<usize>,
+}
+
 /// The cell menu of a right-clicked cell, as the builder draws it. Made from metadata and the selection alone: no
 /// cell of the selected rows is read.
 pub(in crate::app) struct CellMenu {
+    pub target: std::rc::Rc<MenuTarget>,
     /// Several rows are selected, the clicked one among them.
     pub several: bool,
     /// The clicked row is staged for insert.
@@ -210,12 +222,66 @@ impl AppRoot {
         )
     }
 
+    pub(in crate::app) fn menu_target(&self, tab_id: u64) -> MenuTarget {
+        MenuTarget {
+            page: self.grid(tab_id).page_key(),
+            cell: self.view(tab_id).grid_ui.context_cell,
+            blocks: self.edit_blocks(tab_id),
+            rows: self.rows_to_delete(tab_id),
+        }
+    }
+
+    pub(in crate::app) fn target_holds(&self, tab_id: u64, target: &MenuTarget) -> bool {
+        target.page.is(self.grid(tab_id))
+            && target.cell == self.view(tab_id).grid_ui.context_cell
+            && target.blocks == self.edit_blocks(tab_id)
+            && target.rows == self.rows_to_delete(tab_id)
+    }
+
+    /// Whether a menu item may still act; says why in the status row when it may not.
+    pub(in crate::app) fn menu_still_holds(&mut self, tab_id: u64, target: &MenuTarget, cx: &mut Context<Self>) -> bool {
+        let holds = self.target_holds(tab_id, target);
+        if !holds {
+            self.view_mut(tab_id).detail_ui.error = Some(t!("grid.edit_target_changed").into_owned());
+            self.notify_tab(tab_id, cx);
+        }
+        holds
+    }
+
+    /// Clone on the menu's target: the selected rows when it was opened on several of them, else its row.
+    pub(in crate::app) fn menu_clone(&mut self, tab_id: u64, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(cell) = self.view(tab_id).grid_ui.context_cell else {
+            return;
+        };
+        if let Some(rows) = self.several_selected_rows(tab_id, cell) {
+            self.clone_selected_rows(tab_id, rows, window, cx);
+        } else if self.workspace.tab(tab_id).is_some_and(|tab| tab.query_mode.is_mongo_find()) {
+            self.select_grid_cell(tab_id, cell);
+            self.open_mongo_duplicate_row_editor(tab_id, window, cx);
+        } else if self.sql_rows_changeable(tab_id) {
+            self.clone_context_sql_row(tab_id, cell.row, window, cx);
+        }
+    }
+
+    /// Delete on the menu's target: the selected rows when it was opened on one of them, else the row it was opened on.
+    /// "Discard New Row" takes back that row only.
+    pub(in crate::app) fn menu_delete(&mut self, tab_id: u64, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(cell) = self.view(tab_id).grid_ui.context_cell else {
+            return;
+        };
+        if self.grid(tab_id).is_staged_row(cell.row) || !self.selected_rows_include(tab_id, cell) {
+            self.select_grid_cell(tab_id, cell);
+        }
+        self.confirm_delete_selected_row(tab_id, window, cx);
+    }
+
     pub(in crate::app) fn cell_menu(&self, tab_id: u64) -> Option<CellMenu> {
         let cell = self.view(tab_id).grid_ui.context_cell?;
         let several = self.several_selected_rows(tab_id, cell);
         let mongo = self.workspace.tab(tab_id)?.query_mode.is_mongo_find();
         let changeable = if mongo { self.kind_changes_rows(tab_id) } else { self.sql_rows_changeable(tab_id) };
         Some(CellMenu {
+            target: std::rc::Rc::new(self.menu_target(tab_id)),
             several: several.is_some(),
             staged_row: self.grid(tab_id).is_staged_row(cell.row),
             edit: self.edit_items(tab_id, cell),

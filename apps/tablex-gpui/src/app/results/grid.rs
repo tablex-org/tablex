@@ -1,6 +1,6 @@
 use super::super::*;
 use super::find::FindTarget;
-use super::row_gate::named_on;
+use super::row_gate::{named_on, MenuTarget};
 use super::sticky::under_sticky;
 use gpui::ScrollHandle;
 use gpui_component::menu::PopupMenu;
@@ -53,19 +53,26 @@ fn cell_text(
 pub(in crate::app) fn generate_value_submenu(
     root: gpui::WeakEntity<AppRoot>,
     tab_id: u64,
+    // The cell menu's target; `None` for the header menu, which acts on the picked columns as they are.
+    target: Option<std::rc::Rc<MenuTarget>>,
 ) -> impl Fn(gpui_component::menu::PopupMenu, &mut Window, &mut Context<gpui_component::menu::PopupMenu>) -> gpui_component::menu::PopupMenu + 'static {
     move |submenu, _, _| {
         let generate_root = root.clone();
+        let target = target.clone();
         let submenu = [
-            ("Empty String", crate::app::results::context_menu::GenerateKind::EmptyString, "icons/type.svg"),
-            ("NULL", crate::app::results::context_menu::GenerateKind::Null, "icons/circle-x.svg"),
-            ("Current DateTime", crate::app::results::context_menu::GenerateKind::CurrentDateTime, "icons/calendar-clock.svg"),
-            ("Current Date", crate::app::results::context_menu::GenerateKind::CurrentDate, "icons/calendar-days.svg"),
-            ("UUID", crate::app::results::context_menu::GenerateKind::Uuid, "icons/key-round.svg"),
-        ].into_iter().fold(submenu, |submenu, (label, kind, icon)| {
+            ("grid-generate-empty", "Empty String", crate::app::results::context_menu::GenerateKind::EmptyString, "icons/type.svg"),
+            ("grid-generate-null", "NULL", crate::app::results::context_menu::GenerateKind::Null, "icons/circle-x.svg"),
+            ("grid-generate-datetime", "Current DateTime", crate::app::results::context_menu::GenerateKind::CurrentDateTime, "icons/calendar-clock.svg"),
+            ("grid-generate-date", "Current Date", crate::app::results::context_menu::GenerateKind::CurrentDate, "icons/calendar-days.svg"),
+            ("grid-generate-uuid", "UUID", crate::app::results::context_menu::GenerateKind::Uuid, "icons/key-round.svg"),
+        ].into_iter().fold(submenu, |submenu, (selector, label, kind, icon)| {
             let root = generate_root.clone();
-            submenu.item(PopupMenuItem::new(label).icon(cell_menu_icon(icon)).on_click(move |_, _, app| {
+            let target = target.clone();
+            submenu.item(named_item(selector, label, icon).on_click(move |_, _, app| {
                 let _ = root.update(app, |this, cx| {
+                    if !still_holds(this, tab_id, target.as_deref(), cx) {
+                        return;
+                    }
                     if let Err(error) = this.generate_context_selection(tab_id, kind, cx) {
                         this.view_mut(tab_id).detail_ui.error = Some(error); this.notify_tab(tab_id, cx);
                     }
@@ -75,8 +82,13 @@ pub(in crate::app) fn generate_value_submenu(
         submenu
             .item(PopupMenuItem::new(t!("grid.increment")).icon(cell_menu_icon("icons/hash.svg")).on_click({
                 let root = generate_root.clone();
+                let target = target.clone();
                 move |_, window, app| {
-                    let _ = root.update(app, |this, cx| this.open_context_increment_dialog(tab_id, window, cx));
+                    let _ = root.update(app, |this, cx| {
+                        if still_holds(this, tab_id, target.as_deref(), cx) {
+                            this.open_context_increment_dialog(tab_id, window, cx);
+                        }
+                    });
                 }
             }))
             .separator()
@@ -85,13 +97,36 @@ pub(in crate::app) fn generate_value_submenu(
                     .icon(cell_menu_icon("icons/snowflake.svg"))
                     .on_click({
                         let root = generate_root.clone();
+                        let target = target.clone();
                         move |_, window, app| {
                             let _ = root.update(app, |this, cx| {
-                                this.open_context_snowflake_dialog(tab_id, window, cx)
+                                if still_holds(this, tab_id, target.as_deref(), cx) {
+                                    this.open_context_snowflake_dialog(tab_id, window, cx)
+                                }
                             });
                         }
                     }),
             )
+    }
+}
+
+fn still_holds(this: &mut AppRoot, tab_id: u64, target: Option<&MenuTarget>, cx: &mut Context<AppRoot>) -> bool {
+    target.is_none_or(|target| this.menu_still_holds(tab_id, target, cx))
+}
+
+/// A click on a row item: `act` on what the menu was built for, or why it no longer can.
+fn on_target(
+    root: gpui::WeakEntity<AppRoot>,
+    tab_id: u64,
+    target: std::rc::Rc<MenuTarget>,
+    act: fn(&mut AppRoot, u64, &mut Window, &mut Context<AppRoot>),
+) -> impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static {
+    move |_, window, app| {
+        let _ = root.update(app, |this, cx| {
+            if this.menu_still_holds(tab_id, &target, cx) {
+                act(this, tab_id, window, cx);
+            }
+        });
     }
 }
 
@@ -287,11 +322,13 @@ fn header_sort_button(
 
 /// A cell-menu entry that sends `action`, found by `selector` in tests.
 fn action_item(selector: &'static str, label: impl Into<gpui::SharedString>, icon: &'static str, action: Box<dyn gpui::Action>, disabled: bool) -> PopupMenuItem {
+    named_item(selector, label, icon).action(action).disabled(disabled)
+}
+
+/// A cell-menu entry found by `selector` in tests.
+fn named_item(selector: &'static str, label: impl Into<gpui::SharedString>, icon: &'static str) -> PopupMenuItem {
     let label = label.into();
-    PopupMenuItem::element(move |_, _| div().debug_selector(move || selector.into()).child(label.clone()))
-        .icon(cell_menu_icon(icon))
-        .action(action)
-        .disabled(disabled)
+    PopupMenuItem::element(move |_, _| div().debug_selector(move || selector.into()).child(label.clone())).icon(cell_menu_icon(icon))
 }
 
 /// Database sort stays visible but disabled when the active result cannot run a table sort, so capability state is
@@ -979,35 +1016,6 @@ impl AppRoot {
                     this.open_cell_editor(tab_id, window, cx);
                 }
             }))
-            .on_action(cx.listener(move |this, _: &DeleteGridRow, window, cx| {
-                if can_stage_row || this.sql_rows_changeable(tab_id) {
-                    if let Some(position) = this.view(tab_id).grid_ui.context_cell {
-                        // The selected rows when the menu was opened on one of them, else the row it was opened on.
-                        // "Discard New Row" takes back the row it was opened on only.
-                        if this.grid(tab_id).is_staged_row(position.row) || !this.selected_rows_include(tab_id, position) {
-                            this.select_grid_cell(tab_id, position);
-                        }
-                        this.confirm_delete_selected_row(tab_id, window, cx);
-                    }
-                }
-            }))
-            .on_action(cx.listener(move |this, _: &CloneGridRow, window, cx| {
-                let Some(position) = this.view(tab_id).grid_ui.context_cell else {
-                    return;
-                };
-                if let Some(rows) = this.several_selected_rows(tab_id, position) {
-                    this.clone_selected_rows(tab_id, rows, window, cx);
-                } else if this
-                    .workspace
-                    .tab(tab_id)
-                    .is_some_and(|tab| tab.query_mode.is_mongo_find())
-                {
-                    this.select_grid_cell(tab_id, position);
-                    this.open_mongo_duplicate_row_editor(tab_id, window, cx);
-                } else if this.sql_rows_changeable(tab_id) {
-                    this.clone_context_sql_row(tab_id, position.row, window, cx);
-                }
-            }))
             .on_action(cx.listener(move |this, _: &SortGridPageAscending, window, cx| {
                 this.sort_context_page(tab_id, false, window, cx);
             }))
@@ -1056,12 +1064,6 @@ impl AppRoot {
                 this.view(tab_id).grid_ui.selection.borrow_mut().clear();
                 this.notify_tab(tab_id, cx);
             }))
-            .on_action(cx.listener(move |this, _: &SetGridSelectionNull, window, cx| {
-                this.set_context_selection_null(tab_id, window, cx);
-            }))
-            .on_action(cx.listener(move |this, _: &BulkEditGridSelection, window, cx| {
-                this.open_context_bulk_edit(tab_id, window, cx);
-            }))
             .child(rows)
             .context_menu(move |menu, window, cx| {
                 let menu = crate::ui::fit_menu_to_window(menu, window);
@@ -1069,21 +1071,24 @@ impl AppRoot {
                 let Some(state) = gate_root.read_with(&*cx, |this, _| this.cell_menu(tab_id)).ok().flatten() else {
                     return menu;
                 };
+                let act = |act: fn(&mut AppRoot, u64, &mut Window, &mut Context<AppRoot>)| {
+                    on_target(gate_root.clone(), tab_id, state.target.clone(), act)
+                };
                 let set_null = |menu: PopupMenu| match &state.edit {
-                    Some(edit) => menu.item(action_item(
-                        "grid-menu-set-null",
-                        named_on(t!("grid.set_null"), edit.target.as_deref()),
-                        "icons/circle-x.svg",
-                        Box::new(SetGridSelectionNull),
-                        !edit.set_null,
-                    )),
+                    Some(edit) => menu.item(
+                        named_item("grid-menu-set-null", named_on(t!("grid.set_null"), edit.target.as_deref()), "icons/circle-x.svg")
+                            .disabled(!edit.set_null)
+                            .on_click(act(AppRoot::set_context_selection_null)),
+                    ),
                     None => menu,
                 };
                 // A row staged for insert is not stored: the menu acts on what it holds.
                 if state.staged_row {
-                    return set_null(menu)
-                        .separator()
-                        .menu_with_icon(t!("grid.discard_new_row"), cell_menu_icon("icons/eraser.svg"), Box::new(DeleteGridRow));
+                    return set_null(menu).separator().item(
+                        PopupMenuItem::new(t!("grid.discard_new_row"))
+                            .icon(cell_menu_icon("icons/eraser.svg"))
+                            .on_click(act(AppRoot::menu_delete)),
+                    );
                 }
                 let edit = |menu: PopupMenu, window: &mut Window, cx: &mut Context<PopupMenu>| {
                     let Some(edit) = &state.edit else {
@@ -1091,13 +1096,11 @@ impl AppRoot {
                     };
                     let target = edit.target.as_deref();
                     let bulk_edit = if target.is_some() { t!("grid.bulk_edit") } else { t!("grid.bulk_edit_selection") };
-                    let menu = set_null(menu).item(action_item(
-                        "grid-menu-bulk-edit",
-                        named_on(bulk_edit, target),
-                        "icons/pencil.svg",
-                        Box::new(BulkEditGridSelection),
-                        !edit.values,
-                    ));
+                    let menu = set_null(menu).item(
+                        named_item("grid-menu-bulk-edit", named_on(bulk_edit, target), "icons/pencil.svg")
+                            .disabled(!edit.values)
+                            .on_click(act(AppRoot::open_context_bulk_edit)),
+                    );
                     let generate = named_on(t!("grid.generate_value"), target);
                     if edit.values {
                         menu.submenu_with_icon(
@@ -1105,7 +1108,7 @@ impl AppRoot {
                             generate,
                             window,
                             cx,
-                            generate_value_submenu(generate_root.clone(), tab_id),
+                            generate_value_submenu(generate_root.clone(), tab_id, Some(state.target.clone())),
                         )
                     } else {
                         menu.item(PopupMenuItem::new(generate).icon(cell_menu_icon("icons/wand-sparkles.svg")).disabled(true))
@@ -1311,7 +1314,11 @@ impl AppRoot {
                         1 => t!("grid.clone_as_new_row"),
                         count => t!("grid.clone_rows", count = count),
                     };
-                    let menu = menu.item(action_item("grid-menu-clone", label, "icons/circle-plus.svg", Box::new(CloneGridRow), clone.blocked.is_some()));
+                    let menu = menu.item(
+                        named_item("grid-menu-clone", label, "icons/circle-plus.svg")
+                            .disabled(clone.blocked.is_some())
+                            .on_click(act(AppRoot::menu_clone)),
+                    );
                     let Some((reason, update_driver)) = clone.blocked.clone() else {
                         return menu;
                     };
@@ -1357,7 +1364,7 @@ impl AppRoot {
                                 .child(super::mutations::delete_rows_label(rows))
                         })
                         .icon(cell_menu_icon("icons/trash.svg").text_color(theme::danger()))
-                        .action(Box::new(DeleteGridRow)),
+                        .on_click(act(AppRoot::menu_delete)),
                     )
                 };
                 let export = |menu: PopupMenu, window: &mut Window, cx: &mut Context<PopupMenu>| {

@@ -1409,9 +1409,15 @@ impl AppRoot {
         Ok((count, skipped))
     }
 
-    /// A dialog that named whole rows' column stages for that and nothing wider.
-    fn check_edit_target(&self, tab_id: u64, named: Option<crate::grid::CellRange>) -> Result<(), String> {
-        if named.is_some() && self.whole_rows_target(tab_id) != named {
+    /// The cells a dialog is opened on: it stages for those or not at all. Picked columns mean those columns, whatever
+    /// rows they hold by then.
+    fn dialog_target(&self, tab_id: u64) -> Option<std::rc::Rc<super::row_gate::MenuTarget>> {
+        let cells = self.view(tab_id).grid_ui.selection.borrow().columns.is_none();
+        cells.then(|| std::rc::Rc::new(self.menu_target(tab_id)))
+    }
+
+    fn check_dialog_target(&self, tab_id: u64, opened: Option<&super::row_gate::MenuTarget>) -> Result<(), String> {
+        if opened.is_some_and(|target| !self.target_holds(tab_id, target)) {
             return Err(t!("grid.edit_target_changed").into_owned());
         }
         Ok(())
@@ -1426,11 +1432,12 @@ impl AppRoot {
         let input = cx.new(|cx| InputState::new(window, cx).default_value("1"));
         let root = cx.entity().downgrade();
         let error = std::rc::Rc::new(std::cell::RefCell::new(None::<String>));
-        let target = self.whole_rows_target(tab_id);
+        let target = self.dialog_target(tab_id);
         let title = super::row_gate::named_on(t!("grid.increment_from"), self.edit_target_label(tab_id).as_deref());
         window.open_alert_dialog(cx, move |dialog, _, _| {
             let input = input.clone();
             let root = root.clone();
+            let target = target.clone();
             let error = error.clone();
             let message = error.borrow().clone();
             dialog
@@ -1450,7 +1457,7 @@ impl AppRoot {
                         .map_err(|_| "Enter a valid signed integer".to_string())
                         .and_then(|start| {
                             root.update(cx, |this, cx| {
-                                this.check_edit_target(tab_id, target)?;
+                                this.check_dialog_target(tab_id, target.as_deref())?;
                                 this.generate_context_selection(tab_id, GenerateKind::Increment(start), cx)
                             })
                             .map_err(|_| "Result tab was closed".to_string())?
@@ -1513,7 +1520,7 @@ impl AppRoot {
         let input = cx.new(|cx| InputState::new(window, cx).default_value(""));
         let root = cx.entity().downgrade();
         let error = std::rc::Rc::new(std::cell::RefCell::new(None::<String>));
-        let target = self.whole_rows_target(tab_id);
+        let target = self.dialog_target(tab_id);
         let title = match self.edit_target_label(tab_id) {
             Some(label) => super::row_gate::named_on(t!("grid.bulk_edit"), Some(&label)),
             None => t!("grid.bulk_edit_selected_cells").into(),
@@ -1521,6 +1528,7 @@ impl AppRoot {
         window.open_alert_dialog(cx, move |dialog, _, _| {
             let input = input.clone();
             let root = root.clone();
+            let target = target.clone();
             let error = error.clone();
             let message = error.borrow().clone();
             dialog
@@ -1537,7 +1545,7 @@ impl AppRoot {
                     let text = input.read(cx).value().to_string();
                     let result = root.update(cx, |this, cx| {
                         let value = (!text.is_empty()).then_some(text.as_str());
-                        this.check_edit_target(tab_id, target)?;
+                        this.check_dialog_target(tab_id, target.as_deref())?;
                         let edits = this.prepare_context_edits(tab_id, value)?;
                         this.stage_context_edits(tab_id, edits, value, cx)?;
                         Ok::<_, String>(())

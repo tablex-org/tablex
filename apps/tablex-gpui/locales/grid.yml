@@ -1045,9 +1045,9 @@ grid:
     vi: "Sửa hàng loạt"
     zh-CN: "批量编辑"
   edit_target_changed:
-    en: "The selection changed while this was open: nothing was staged."
-    vi: "Vùng chọn đã thay đổi khi hộp thoại đang mở: chưa chuẩn bị gì."
-    zh-CN: "对话框打开期间所选内容已改变：未暂存任何内容。"
+    en: "The rows changed while this was open: nothing was done."
+    vi: "Các dòng đã thay đổi khi menu hoặc hộp thoại đang mở: chưa làm gì."
+    zh-CN: "打开期间这些行已改变：未执行任何操作。"
   clone_rows:
     en: "Clone %{count} Rows"
     vi: "Nhân bản %{count} dòng"
