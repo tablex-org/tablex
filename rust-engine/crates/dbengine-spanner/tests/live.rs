@@ -591,7 +591,7 @@ fn navigator_and_properties(postgres: bool) {
     let foreign = credits.foreign_keys.unwrap();
     assert_eq!(
         (foreign.len(), foreign[0].columns.clone(), foreign[0].referenced_table.clone(), foreign[0].referenced_columns.clone()),
-        (1, vec![case("Singer")], if postgres { "public.singers".to_owned() } else { "Singers".to_owned() }, vec![case("SingerId")])
+        (1, vec![case("Singer")], if postgres { "public.singers".to_owned() } else { ".Singers".to_owned() }, vec![case("SingerId")])
     );
     let view = describe(&mut conn, default, &case("Names"));
     assert_eq!(view.columns.iter().map(|column| column.name.clone()).collect::<Vec<_>>(), [case("Name")]);
@@ -675,4 +675,111 @@ fn doubles_keep_every_digit_through_a_read_and_an_edit() {
     let value: Value = serde_json::from_str(&nested).unwrap();
     exact(&value[0]["x"].to_string(), doubles[0]);
     exact32(&value[0]["y"].to_string(), doubles[0] as f32);
+}
+
+/// Foreign keys both ways: across the default schema and a named one (with a table of the same name in
+/// each), composite, onto a table itself, and onto columns that are not the primary key.
+fn keys_in_both_directions(postgres: bool) {
+    let google = [
+        "CREATE SCHEMA app",
+        "CREATE TABLE P (a INT64 NOT NULL, b INT64 NOT NULL, code STRING(10) NOT NULL) PRIMARY KEY (a, b)",
+        "CREATE TABLE app.P (id INT64 NOT NULL) PRIMARY KEY (id)",
+        "CREATE TABLE C (id INT64 NOT NULL, pa INT64, pb INT64, app_id INT64, CONSTRAINT fk_c_p FOREIGN KEY (pa, pb) REFERENCES P (a, b) ON DELETE CASCADE, CONSTRAINT fk_c_app FOREIGN KEY (app_id) REFERENCES app.P (id)) PRIMARY KEY (id)",
+        "CREATE TABLE app.O (id INT64 NOT NULL, pa INT64, pb INT64, own INT64, CONSTRAINT fk_o_p FOREIGN KEY (pa, pb) REFERENCES P (a, b), CONSTRAINT fk_o_own FOREIGN KEY (own) REFERENCES app.P (id)) PRIMARY KEY (id)",
+        "CREATE TABLE Tree (id INT64 NOT NULL, up INT64, code STRING(10), CONSTRAINT fk_tree FOREIGN KEY (up) REFERENCES Tree (id), CONSTRAINT fk_tree_code FOREIGN KEY (code) REFERENCES P (code)) PRIMARY KEY (id)",
+    ];
+    let pg = [
+        "CREATE SCHEMA app",
+        "CREATE TABLE p (a bigint NOT NULL, b bigint NOT NULL, code varchar(10) NOT NULL, PRIMARY KEY (a, b))",
+        "CREATE TABLE app.p (id bigint PRIMARY KEY)",
+        "CREATE TABLE c (id bigint PRIMARY KEY, pa bigint, pb bigint, app_id bigint, CONSTRAINT fk_c_p FOREIGN KEY (pa, pb) REFERENCES p (a, b) ON DELETE CASCADE, CONSTRAINT fk_c_app FOREIGN KEY (app_id) REFERENCES app.p (id))",
+        "CREATE TABLE app.o (id bigint PRIMARY KEY, pa bigint, pb bigint, own bigint, CONSTRAINT fk_o_p FOREIGN KEY (pa, pb) REFERENCES p (a, b), CONSTRAINT fk_o_own FOREIGN KEY (own) REFERENCES app.p (id))",
+        "CREATE TABLE tree (id bigint PRIMARY KEY, up bigint, code varchar(10), CONSTRAINT fk_tree FOREIGN KEY (up) REFERENCES tree (id), CONSTRAINT fk_tree_code FOREIGN KEY (code) REFERENCES p (code))",
+    ];
+    let database = Database::new("keys", postgres, if postgres { &pg } else { &google });
+    let fixture = database.fixture();
+    let ctx = Ctx::load_bare(&dylib(), &database.uri(), &fixture).expect("load");
+    let mut conn = ok(ctx.connect());
+    let case = |name: &str| if postgres { name.to_lowercase() } else { name.to_owned() };
+    let default = if postgres { "public" } else { "" };
+    // How a table of `schema` is named to a reader of a table of `from`.
+    let named = |from: &str, schema: &str, table: &str| match postgres || schema != from {
+        true => format!("{schema}.{}", case(table)),
+        false => case(table),
+    };
+    /// `(name, table, columns, referenced table, referenced columns, on delete)`.
+    type Key = (String, String, Vec<String>, String, Vec<String>, String);
+    let mut describe = |schema: &str, table: &str| -> (Vec<Key>, Vec<Key>) {
+        let value = conn.describe(&json!({"schema": schema, "object": case(table)})).unwrap_or_else(|error| panic!("{table}: {error}"));
+        let properties: TableProperties = serde_json::from_value(value).expect("properties");
+        let shown = |keys: Option<Vec<engine_driver_api::sql::TableForeignKey>>| {
+            keys.expect("reported")
+                .into_iter()
+                .map(|key| (key.name, key.table, key.columns, key.referenced_table, key.referenced_columns, key.on_delete.unwrap_or_default()))
+                .collect()
+        };
+        (shown(properties.foreign_keys), shown(properties.references))
+    };
+    let key = |from: &str, name: &str, table: (&str, &str), columns: &[&str], referenced: (&str, &str), there: &[&str], on_delete: &str| -> Key {
+        (
+            name.to_owned(),
+            named(from, table.0, table.1),
+            columns.iter().map(|column| (*column).to_owned()).collect(),
+            named(from, referenced.0, referenced.1),
+            there.iter().map(|column| (*column).to_owned()).collect(),
+            on_delete.to_owned(),
+        )
+    };
+    let none = "NO ACTION";
+
+    // The table everything points at: its own schema, another one, composite, and by a column that is no key.
+    let by_name = |mut keys: Vec<Key>| {
+        keys.sort();
+        keys
+    };
+    let (own, referencing) = describe(default, "P");
+    assert_eq!(own, []);
+    assert_eq!(
+        by_name(referencing),
+        [
+            key(default, "fk_c_p", (default, "C"), &["pa", "pb"], (default, "P"), &["a", "b"], "CASCADE"),
+            key(default, "fk_o_p", ("app", "O"), &["pa", "pb"], (default, "P"), &["a", "b"], none),
+            key(default, "fk_tree_code", (default, "Tree"), &["code"], (default, "P"), &["code"], none),
+        ]
+    );
+    // Seen from a named schema, a table of the default one is told apart from its namesake here.
+    let (own, referencing) = describe("app", "O");
+    assert_eq!(
+        own,
+        [
+            key("app", "fk_o_own", ("app", "O"), &["own"], ("app", "P"), &["id"], none),
+            key("app", "fk_o_p", ("app", "O"), &["pa", "pb"], (default, "P"), &["a", "b"], none),
+        ]
+    );
+    assert_eq!(referencing, []);
+    let (_, referencing) = describe("app", "P");
+    assert_eq!(
+        by_name(referencing),
+        [
+            key("app", "fk_c_app", (default, "C"), &["app_id"], ("app", "P"), &["id"], none),
+            key("app", "fk_o_own", ("app", "O"), &["own"], ("app", "P"), &["id"], none),
+        ]
+    );
+    // A key onto the table itself is both.
+    let (own, referencing) = describe(default, "Tree");
+    let itself = key(default, "fk_tree", (default, "Tree"), &["up"], (default, "Tree"), &["id"], none);
+    assert_eq!(own, [itself.clone(), key(default, "fk_tree_code", (default, "Tree"), &["code"], (default, "P"), &["code"], none)]);
+    assert_eq!(referencing, [itself]);
+}
+
+#[test]
+#[ignore = "needs TABLEX_SPANNER_ENDPOINT (the emulator)"]
+fn googlesql_foreign_keys_are_listed_in_both_directions() {
+    keys_in_both_directions(false);
+}
+
+#[test]
+#[ignore = "needs TABLEX_SPANNER_ENDPOINT (the emulator)"]
+fn postgresql_foreign_keys_are_listed_in_both_directions() {
+    keys_in_both_directions(true);
 }

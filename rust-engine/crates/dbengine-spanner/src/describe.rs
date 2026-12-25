@@ -1,6 +1,7 @@
 //! `dbengine_describe_object`: a table or view (`TableProperties`), or the source of a sequence.
 //!
-//! Columns, keys (with their directions), check constraints, foreign keys, indexes (their `STORING`
+//! Columns, keys (with their directions), check constraints, foreign keys both ways (the tables named
+//! as [`reference_name`] writes them), indexes (their `STORING`
 //! columns in the definition) and, for an interleaved table, its parent and `ON DELETE` as a
 //! constraint named `INTERLEAVE`. The DDL text is the statements of `GET …/ddl` that create or alter
 //! the object and create its indexes.
@@ -196,48 +197,72 @@ fn indexes(
         .collect())
 }
 
-fn foreign_keys(connection: &Connection, schema: &str, table: &str) -> Result<Vec<TableForeignKey>, BackendError> {
+/// How a table of a foreign key is named to a reader of a table of the schema `from`.
+///
+/// PostgreSQL: always `schema.table`, as tablex's PostgreSQL driver writes it. GoogleSQL: the bare
+/// name in the reader's own schema, else `schema.table`; its default schema is named `""`, so a table
+/// of it seen from a named schema is `.table`, which is not the bare name of a table beside it.
+fn reference_name(dialect: Dialect, from: &str, schema: &str, table: &str) -> String {
+    match dialect {
+        Dialect::Google if schema == from => table.to_owned(),
+        _ => format!("{schema}.{table}"),
+    }
+}
+
+/// The keys `table` declares and the keys that point at it (a key onto its own table is both), from
+/// rows of `[schema, table, constraint, column, referenced schema, referenced table, referenced
+/// column, on update, on delete]` in the order of the constraints' columns.
+fn sides(dialect: Dialect, schema: &str, table: &str, rows: &[Vec<Value>]) -> (Vec<TableForeignKey>, Vec<TableForeignKey>) {
+    let (mut own, mut references) = (Vec::<TableForeignKey>::new(), Vec::<TableForeignKey>::new());
+    for row in rows {
+        let cell = |at: usize| text(row, at).unwrap_or_default();
+        let holder = reference_name(dialect, schema, cell(0), cell(1));
+        let add = |keys: &mut Vec<TableForeignKey>| {
+            if keys.last().is_none_or(|key| key.name != cell(2) || key.table != holder) {
+                keys.push(TableForeignKey {
+                    name: cell(2).to_owned(),
+                    table: holder.clone(),
+                    columns: Vec::new(),
+                    referenced_table: reference_name(dialect, schema, cell(4), cell(5)),
+                    referenced_columns: Vec::new(),
+                    on_update: text(row, 7).map(str::to_owned),
+                    on_delete: text(row, 8).map(str::to_owned),
+                    definition: None,
+                });
+            }
+            if let Some(key) = keys.last_mut() {
+                key.columns.push(cell(3).to_owned());
+                key.referenced_columns.push(cell(6).to_owned());
+            }
+        };
+        if (cell(0), cell(1)) == (schema, table) {
+            add(&mut own);
+        }
+        if (cell(4), cell(5)) == (schema, table) {
+            add(&mut references);
+        }
+    }
+    (own, references)
+}
+
+/// [`sides`] of the table, in one query of the catalog.
+fn foreign_keys(connection: &Connection, schema: &str, table: &str) -> Result<(Vec<TableForeignKey>, Vec<TableForeignKey>), BackendError> {
     let found = catalog::rows(
         connection,
         Area::Describe,
-        "SELECT k.constraint_name, k.column_name, r.table_schema, r.table_name, r.column_name, c.update_rule, c.delete_rule \
+        "SELECT k.table_schema, k.table_name, k.constraint_name, k.column_name, r.table_schema, r.table_name, r.column_name, \
+                c.update_rule, c.delete_rule \
          FROM information_schema.referential_constraints AS c \
          JOIN information_schema.key_column_usage AS k \
            ON k.constraint_schema = c.constraint_schema AND k.constraint_name = c.constraint_name \
          JOIN information_schema.key_column_usage AS r \
            ON r.constraint_schema = c.unique_constraint_schema AND r.constraint_name = c.unique_constraint_name \
           AND r.ordinal_position = k.position_in_unique_constraint \
-         WHERE k.table_schema = @p1 AND k.table_name = @p2 ORDER BY k.constraint_name, k.ordinal_position",
+         WHERE (k.table_schema = @p1 AND k.table_name = @p2) OR (r.table_schema = @p1 AND r.table_name = @p2) \
+         ORDER BY k.table_schema, k.table_name, k.constraint_name, k.ordinal_position",
         &[schema, table],
     )?;
-    let mut keys: Vec<TableForeignKey> = Vec::new();
-    for row in &found {
-        let cell = |at: usize| text(row, at).unwrap_or_default().to_owned();
-        let name = cell(0);
-        if keys.last().is_none_or(|key| key.name != name) {
-            let other = cell(2);
-            // GoogleSQL's default schema has no name to write.
-            let referenced_table = match other.as_str() == schema || other.is_empty() {
-                true => cell(3),
-                false => format!("{other}.{}", cell(3)),
-            };
-            keys.push(TableForeignKey {
-                name,
-                table: table.to_owned(),
-                columns: Vec::new(),
-                referenced_table,
-                referenced_columns: Vec::new(),
-                on_update: text(row, 5).map(str::to_owned),
-                on_delete: text(row, 6).map(str::to_owned),
-                definition: None,
-            });
-        }
-        if let Some(key) = keys.last_mut() {
-            key.columns.push(cell(1));
-            key.referenced_columns.push(cell(4));
-        }
-    }
-    Ok(keys)
+    Ok(sides(connection.dialect, schema, table, &found))
 }
 
 fn table(connection: &Connection, schema: &str, name: &str) -> Result<TableProperties, BackendError> {
@@ -327,12 +352,13 @@ fn table(connection: &Connection, schema: &str, name: &str) -> Result<TablePrope
             definition: Some(definition),
         });
     }
+    let (foreign_keys, references) = foreign_keys(connection, schema, name)?;
     Ok(TableProperties {
         columns,
         keys: Some(keys),
-        foreign_keys: Some(foreign_keys(connection, schema, name)?),
+        foreign_keys: Some(foreign_keys),
         indexes: Some(indexes(connection, schema, name, &statements)?),
-        references: None,
+        references: Some(references),
         triggers: None,
         ddl,
     })
@@ -398,5 +424,49 @@ mod tests {
         }
         assert_eq!(index_method("SEARCH").as_deref(), Some("SEARCH"));
         assert_eq!(index_method("VECTOR").as_deref(), Some("VECTOR"));
+    }
+
+    #[test]
+    fn a_key_names_its_tables_so_that_the_default_schema_is_told_from_the_readers_own() {
+        let google = |from: &str, schema: &str| reference_name(Dialect::Google, from, schema, "P");
+        assert_eq!(google("", ""), "P");
+        assert_eq!(google("app", "app"), "P");
+        assert_eq!(google("", "app"), "app.P");
+        assert_eq!(google("app", ""), ".P", "not the `P` of `app`");
+        assert_eq!(reference_name(Dialect::Postgres, "public", "public", "p"), "public.p");
+        assert_eq!(reference_name(Dialect::Postgres, "public", "app", "p"), "app.p");
+    }
+
+    #[test]
+    fn one_answer_of_the_catalog_is_split_into_the_keys_of_the_table_and_the_keys_onto_it() {
+        let row = |schema: &str, table: &str, name: &str, column: &str, onto: (&str, &str, &str)| -> Vec<Value> {
+            [schema, table, name, column, onto.0, onto.1, onto.2, "NO ACTION", "CASCADE"].iter().map(|cell| Value::from(*cell)).collect()
+        };
+        let rows = [
+            // Two keys of one name in two schemas, both composite, onto the described table.
+            row("", "C", "fk", "a1", ("", "T", "a")),
+            row("", "C", "fk", "b1", ("", "T", "b")),
+            row("app", "C", "fk", "a2", ("", "T", "a")),
+            row("app", "C", "fk", "b2", ("", "T", "b")),
+            row("", "T", "fk_out", "x", ("app", "P", "id")),
+            row("", "T", "fk_self", "up", ("", "T", "a")),
+        ];
+        let (own, references) = sides(Dialect::Google, "", "T", &rows);
+        let shown = |keys: &[TableForeignKey]| -> Vec<(String, String, String, String, String)> {
+            keys.iter()
+                .map(|key| {
+                    (key.name.clone(), key.table.clone(), key.columns.join(","), key.referenced_table.clone(), key.referenced_columns.join(","))
+                })
+                .collect()
+        };
+        let key = |name: &str, table: &str, columns: &str, onto: &str, there: &str| {
+            (name.to_owned(), table.to_owned(), columns.to_owned(), onto.to_owned(), there.to_owned())
+        };
+        assert_eq!(shown(&own), [key("fk_out", "T", "x", "app.P", "id"), key("fk_self", "T", "up", "T", "a")]);
+        assert_eq!(
+            shown(&references),
+            [key("fk", "C", "a1,b1", "T", "a,b"), key("fk", "app.C", "a2,b2", "T", "a,b"), key("fk_self", "T", "up", "T", "a")]
+        );
+        assert_eq!(own[0].on_delete.as_deref(), Some("CASCADE"));
     }
 }
