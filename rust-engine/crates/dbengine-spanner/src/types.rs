@@ -51,6 +51,10 @@ impl Ty {
     /// From the `Type` object of the REST API.
     pub(crate) fn parse(ty: &Value) -> Ty {
         let fqn = || ty["protoTypeFqn"].as_str().unwrap_or_default().to_owned();
+        // A code newer than the server's JSON mapping is written as its number.
+        if let Some(number) = ty["code"].as_u64() {
+            return Ty::Other(number.to_string());
+        }
         match ty["code"].as_str().unwrap_or_default() {
             "BOOL" => Ty::Bool,
             "INT64" if ty["typeAnnotation"] == "PG_OID" => Ty::Oid,

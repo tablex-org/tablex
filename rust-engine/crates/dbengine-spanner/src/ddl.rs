@@ -3,7 +3,7 @@
 //! One statement is one operation, so that what a script's error says about each of its statements is
 //! true. A cancel only ends the wait: the change goes on on the server.
 
-use crate::api::{server_error, Api, ApiError, Area, SHORT};
+use crate::api::{is_resource_name, server_error, Api, ApiError, Area, SHORT};
 use crate::http::POLL;
 use engine_driver_kit::BackendError;
 use serde_json::{json, Value};
@@ -31,7 +31,7 @@ pub(crate) fn apply(api: &Api, statement: &str, cancelled: &dyn Fn() -> bool) ->
         })?;
     let name = operation["name"]
         .as_str()
-        .filter(|name| name.starts_with(&format!("{}/operations/", api.database)))
+        .filter(|name| is_resource_name(name, "operations"))
         .ok_or_else(|| unknown("the schema change may have been started: the server named no operation".into()))?
         .to_owned();
     let started = |how: &str| format!("{how}; the schema change goes on on the server (operation {name})");

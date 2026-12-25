@@ -146,6 +146,10 @@ fn collect(
 ) -> Result<Rows, Stop> {
     let mut rows: Option<Rows> = None;
     while let Some(values) = stream.next(cancelled)? {
+        // A part that holds only a token may come before the one that names the columns.
+        if rows.is_none() && values.is_empty() && stream.summary().metadata.is_null() {
+            continue;
+        }
         let rows = rows.get_or_insert_with(|| Rows::new(&stream.summary().metadata, skip, keep));
         rows.push(&values).map_err(Stop::Refused)?;
         if stop_full && rows.full() {

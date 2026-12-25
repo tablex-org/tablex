@@ -26,6 +26,14 @@ impl Dialect {
         }
     }
 
+    /// From the database resource's `databaseDialect` field.
+    pub(crate) fn read(field: &serde_json::Value) -> Option<Self> {
+        match field {
+            serde_json::Value::Null => Self::of(None),
+            field => Self::of(Some(field.as_str()?)),
+        }
+    }
+
     pub(crate) fn info(self) -> SqlDialectInfo {
         let google = self == Self::Google;
         SqlDialectInfo {
@@ -549,5 +557,12 @@ mod tests {
             let script = split(sql, Dialect::Google).unwrap();
             assert_eq!((script.statements.len(), script.danger), (1, None), "{sql}: {script:?}");
         }
+    }
+
+    #[test]
+    fn a_dialect_the_server_names_by_a_number_is_not_taken_for_googlesql() {
+        assert_eq!(Dialect::read(&serde_json::Value::Null), Some(Dialect::Google));
+        assert_eq!(Dialect::read(&serde_json::json!("POSTGRESQL")), Some(Dialect::Postgres));
+        assert_eq!(Dialect::read(&serde_json::json!(7)), None);
     }
 }

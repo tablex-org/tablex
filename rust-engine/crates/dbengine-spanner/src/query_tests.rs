@@ -568,3 +568,52 @@ fn a_change_without_a_row_count_is_not_committed() {
     let (kit, _, _server) = transactional(|_, _| stream(vec![json!({ "metadata": { "rowType": {} } })]), |_, _| committed());
     assert_eq!(kit.query("CALL cancel_query('1')").expect("call").page["total_count"], 0);
 }
+
+/// What the emulator never does and the REST reference allows: fields left out when they are the
+/// default, parts that hold nothing but a token or the statistics, and fields this build does not know.
+#[test]
+fn a_reply_with_parts_and_fields_left_out_or_added_is_read_whole() {
+    let (kit, _, _server) = connect(|_, _, _| {
+        stream(vec![
+            json!({ "resumeToken": "a", "somethingNew": 1 }),
+            json!({ "metadata": { "rowType": { "fields": [{ "type": { "code": "INT64" } }, { "name": "b", "type": { "code": 99 } }] }, "transaction": {} } }),
+            json!({ "values": ["1"] }),
+            json!({ "values": [], "chunkedValue": false }),
+            json!({ "values": ["x"], "last": true }),
+            json!({ "stats": { "queryStats": {} }, "precommitToken": {} }),
+        ])
+    });
+    let grid = kit.query("SELECT a, b FROM t").expect("whole");
+    assert_eq!((grid.names(), grid.types()), (vec!["$col1", "b"], vec!["INT64", "99 (read-only)"]));
+    assert_eq!(grid.rows, vec![vec![Some("1".into()), Some("x".into())]]);
+}
+
+#[test]
+fn a_server_may_name_sessions_and_operations_in_its_own_way() {
+    // The project written as its number, which is not how the address wrote it.
+    let server = serve(|request| {
+        let base = "projects/123456/instances/dev/databases/db";
+        if request.method == "GET" && request.path.ends_with("/databases/db") {
+            return Response::json(200, json!({ "name": base }));
+        }
+        if request.path.ends_with("/sessions") {
+            return Response::json(200, json!({ "name": format!("{base}/sessions/s1") }));
+        }
+        if request.path.ends_with("/ddl") {
+            return Response::json(200, json!({ "name": format!("{base}/operations/o1"), "done": true }));
+        }
+        Response::json(404, json!({}))
+    });
+    let kit = Kit::connect(&format!("spanner://tablex-test/dev/db?endpoint={}", server.url)).expect("connect");
+    kit.query("CREATE TABLE t (a INT64) PRIMARY KEY (a)").expect("done");
+    // A name that would leave the API's path is not used.
+    for name in ["https://example.com/x", "projects/p/sessions/s?x=1", "projects/p/../../v2/sessions/s", "v1/sessions/s"] {
+        let server = serve(move |request| {
+            if request.method == "GET" {
+                return Response::json(200, json!({}));
+            }
+            Response::json(200, json!({ "name": name }))
+        });
+        assert!(Kit::connect(&format!("spanner://p/i/db?endpoint={}", server.url)).is_err(), "{name}");
+    }
+}

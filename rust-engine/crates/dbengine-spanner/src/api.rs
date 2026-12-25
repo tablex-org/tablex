@@ -247,6 +247,15 @@ impl Area {
     }
 }
 
+/// Whether a resource name the server gave may follow `/v1/` in a request: it need not spell the
+/// project as the address did, but it cannot leave the API's path.
+pub(crate) fn is_resource_name(name: &str, collection: &str) -> bool {
+    name.starts_with("projects/")
+        && name.contains(&format!("/{collection}/"))
+        && name.bytes().all(|byte| byte.is_ascii_graphic() && !matches!(byte, b'?' | b'#' | b'%' | b'\\'))
+        && name.split('/').all(|segment| !matches!(segment, "" | "." | ".."))
+}
+
 pub(crate) struct Api {
     http: Http,
     /// `scheme://host[:port]/v1/`.
@@ -351,7 +360,7 @@ impl Api {
         let reply = self.call("POST", &path, Some(&json!({ "session": { "multiplexed": true } })), SHORT, cancelled)?;
         let name = reply["name"]
             .as_str()
-            .filter(|name| name.starts_with(&format!("{path}/")))
+            .filter(|name| is_resource_name(name, "sessions"))
             .ok_or_else(|| ApiError::Protocol("the server made no session".into()))?;
         let session: Arc<str> = name.into();
         *self.session.lock().unwrap_or_else(PoisonError::into_inner) = Some(Arc::clone(&session));

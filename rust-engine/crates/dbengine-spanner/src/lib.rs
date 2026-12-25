@@ -65,7 +65,7 @@ impl Connection {
             };
             failed(format!("{what}{account}"))
         })?;
-        let dialect = Dialect::of(database["databaseDialect"].as_str())
+        let dialect = Dialect::read(&database["databaseDialect"])
             .ok_or_else(|| failed("this database has a SQL dialect tablex does not know".into()))?;
         api.open_session().map_err(|error| failed(error.message()))?;
         Ok(Self { api, database: config.database, dialect, gate: Mutex::new(()), closed: AtomicBool::new(false) })
