@@ -1,0 +1,11 @@
+    Changes since drivers-v2026.12.24:
+    - New drivers:
+        - Spanner 0.1.0: Added the Google Cloud Spanner driver (for tablex 0.1.27), tested with Google's emulator so far
+    - AI Assistant / MCP (tablex-mcp 0.1.22):
+        - Added Spanner connections
+        - Added "unconfirmed" to the status filter of query_history
+        - Fixed a DROP or TRUNCATE behind an invisible space passing as an ordinary change on several SQL databases
+    - Databases:
+        - MongoDB 0.2.11: Added a limit on what a preview feeds to $group and $bucket; Fixed the last digit of some decimal numbers
+        - Elasticsearch 0.1.1: Fixed the last digit of some decimal numbers
+        - Other drivers: Unchanged; install and update them in Driver Manager

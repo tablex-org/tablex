@@ -44,7 +44,7 @@ A fast, native, cross-platform database client written in Rust with [GPUI](https
 <a href="https://tablex-org.github.io/docs/introduction.html#databases"><img src="https://img.shields.io/badge/and%20more-555555" alt="and more" /></a>
 </p>
 
-Each database has its own driver, installed from **Driver Manager** inside the app. Google Cloud Spanner (GoogleSQL and PostgreSQL dialects) is one of them. [The full list](https://tablex-org.github.io/docs/introduction.html#databases) includes the servers and cloud services that speak one of these protocols.
+Each database has its own driver, installed from **Driver Manager** inside the app. [The full list](https://tablex-org.github.io/docs/introduction.html#databases) includes the servers and cloud services that speak one of these protocols.
 
 ## Features
 
