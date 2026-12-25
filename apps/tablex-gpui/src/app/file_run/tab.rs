@@ -126,12 +126,17 @@ impl std::fmt::Display for SampleError {
 
 impl std::error::Error for SampleError {}
 
-/// The size and the first statements of the file, as the run will read it. Blocking.
-pub(super) fn read_sample(path: &Path, encoding: Encoding, kind: ConnectionKind) -> Result<Sample, SampleError> {
+/// The size and the first statements of the file, as the run will read it: cut as `dialect` (the connection's, when it said one)
+/// reads them. Without `cut` (the database's dialect is not known yet, see `AppRoot::dialect_unknown`) its first lines are shown
+/// as they are. Blocking.
+pub(super) fn read_sample(path: &Path, encoding: Encoding, kind: ConnectionKind, dialect: Option<&engine_driver_api::SqlDialectInfo>, cut: bool) -> Result<Sample, SampleError> {
     let file = std::fs::File::open(path).map_err(|source| SampleError::Open { path: path.to_owned(), source })?;
     let size = file.metadata().map_err(|source| SampleError::Read { path: path.to_owned(), source })?.len();
     let text = encoding.decode(file).map_err(|source| SampleError::Read { path: path.to_owned(), source })?;
-    let mut reader = ScriptReader::with_limits(text, order::session_lex_options(kind, None, None), syntax_for(kind), crate::sql_script::CHUNK, SAMPLE_STATEMENT_LIMIT);
+    if !cut {
+        return Ok(uncut_sample(size, text).map_err(|source| SampleError::Read { path: path.to_owned(), source })?);
+    }
+    let mut reader = ScriptReader::with_limits(text, order::session_lex_options(kind, dialect, None), syntax_for(kind), crate::sql_script::CHUNK, SAMPLE_STATEMENT_LIMIT);
     let mut first = Vec::new();
     let mut more = false;
     loop {
@@ -154,6 +159,25 @@ pub(super) fn read_sample(path: &Path, encoding: Encoding, kind: ConnectionKind)
         }
     }
     Ok(Sample { size, first, more })
+}
+
+/// The first lines of a file, each as it is written.
+fn uncut_sample(size: u64, text: impl std::io::BufRead) -> std::io::Result<Sample> {
+    use std::io::BufRead as _;
+    // No more of the file than the run's largest statement, whatever its lines are.
+    let mut lines = std::io::BufReader::new(text.take(SAMPLE_STATEMENT_LIMIT as u64)).lines();
+    let first = lines.by_ref().take(SAMPLE_STATEMENTS).map(|line| line.map(|line| excerpt(line.as_bytes()))).collect::<std::io::Result<Vec<_>>>()?;
+    let more = lines.next().is_some();
+    Ok(Sample { size, first, more })
+}
+
+#[cfg(test)]
+mod uncut_tests {
+    #[test]
+    fn a_file_is_not_cut_into_statements_while_the_dialect_is_unknown() {
+        let sample = super::uncut_sample(20, std::io::Cursor::new(b"select 'a\\'; delete from t;\nb".to_vec())).unwrap();
+        assert_eq!((sample.first, sample.more), (vec!["select 'a\\'; delete from t;".to_owned(), "b".to_owned()], false));
+    }
 }
 
 /// Why no SQL file can be run on a connection.

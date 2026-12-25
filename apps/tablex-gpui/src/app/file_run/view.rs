@@ -269,8 +269,12 @@ impl FileRunView {
         let generation = self.reading;
         self.sample = SampleState::Reading;
         cx.notify();
-        let (encoding, kind) = (self.encoding(cx), self.kind);
-        let work = cx.background_executor().spawn(async move { smol::unblock(move || super::tab::read_sample(&path, encoding, kind)).await });
+        let (encoding, kind, connection) = (self.encoding(cx), self.kind, self.target.connection.clone());
+        let (dialect, unknown) = self
+            .root
+            .read_with(cx, |root, _| (root.driver_capabilities(&connection, kind.driver_id()).and_then(|capabilities| capabilities.sql_dialect.clone()), root.dialect_unknown(&connection)))
+            .unwrap_or((None, true));
+        let work = cx.background_executor().spawn(async move { smol::unblock(move || super::tab::read_sample(&path, encoding, kind, dialect.as_ref(), !unknown)).await });
         cx.spawn_in(window, async move |this, cx| {
             let result = work.await;
             let _ = this.update(cx, |this, cx| {
