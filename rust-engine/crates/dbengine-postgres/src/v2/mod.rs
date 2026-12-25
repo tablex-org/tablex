@@ -53,6 +53,7 @@ mod describe;
 mod mutation;
 mod navigator;
 mod query;
+mod replication;
 mod runtime;
 mod schema_objects;
 pub(crate) mod tls;
@@ -114,6 +115,11 @@ impl DriverBackend for PostgresBackend {
                 Capability::MetadataSchemaProperties,
                 Capability::QueryReadOnly,
                 Capability::QueryRunToEnd,
+                // The read-only health checks and the discovery scan are served by
+                // `dbengine_postgres_replication_health` and
+                // `dbengine_postgres_replication_discover` (v2/replication.rs).
+                Capability::ReplicationHealth,
+                Capability::ReplicationDiscovery,
             ]
             .map(|capability| capability.as_str().to_owned())
             .into(),

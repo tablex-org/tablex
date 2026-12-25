@@ -242,6 +242,11 @@ pub mod arrow {
     }
 }
 
+pub mod replication;
+
+#[cfg(not(feature = "abi-v2"))]
+mod abi_v1_replication;
+
 pub mod db {
     use arrow_array::RecordBatch;
     use async_trait::async_trait;
@@ -324,6 +329,9 @@ pub mod db {
         // the shared source keeps the per-database client pool private.
         #[cfg(feature = "abi-v2")]
         include!("v2/postgres_ext.rs");
+        // The abi-v1 build extends it the same way, for the flat replication exports.
+        #[cfg(not(feature = "abi-v2"))]
+        include!("abi_v1_postgres_ext.rs");
     }
 }
 
@@ -435,7 +443,11 @@ pub fn capabilities_json() -> String {
             "sql_completion",
             "ddl_preview",
             "table_metadata",
-            "arrow_results"
+            "arrow_results",
+            // The replication read-only operations, named as the v2 capability tokens
+            // so a host shares the strings across the two abis.
+            "replication.health",
+            "replication.discovery"
         ],
         "dependencies": [
             {
