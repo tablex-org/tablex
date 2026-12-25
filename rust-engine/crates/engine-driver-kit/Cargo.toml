@@ -14,4 +14,5 @@ base64 = "0.22"
 engine-driver-api = { path = "../engine-driver-api" }
 engine-ffi-util = { path = "../engine-ffi-util" }
 serde = { version = "1.0", features = ["derive"] }
-serde_json = "1.0"
+# float_roundtrip: without it the last digit of about one double in ten is read wrong.
+serde_json = { version = "1.0", features = ["float_roundtrip"] }

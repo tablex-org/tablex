@@ -497,6 +497,14 @@ mod tests {
     use arrow_array::types::{Int64Type, TimestampMicrosecondType, TimestampNanosecondType};
     use serde_json::json;
 
+    /// A double the fast parser of `serde_json` reads one unit off (its `float_roundtrip` feature is needed).
+    #[test]
+    fn a_double_in_json_text_keeps_its_last_digit() {
+        let value: Value = serde_json::from_str("907.3038322028689").unwrap();
+        assert_eq!(float(&value), Some(907.3038322028689));
+        assert_eq!(text(&value), "907.3038322028689");
+    }
+
     fn one(ty: &str, values: &[Value]) -> (RecordBatch, Vec<Column>) {
         let rows: Vec<Vec<Value>> = values.iter().map(|v| vec![v.clone()]).collect();
         build(vec![Column::new("c", ty)], &rows).unwrap()
