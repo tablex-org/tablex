@@ -599,7 +599,7 @@ impl ColumnMenu {
                 t!("grid.generate_value"),
                 window,
                 cx,
-                super::grid::generate_value_submenu(self.root.clone(), tab_id, None),
+                super::grid::generate_value_submenu(self.root.clone(), tab_id, None, true),
             )
         };
         let menu = menu.item(entry(

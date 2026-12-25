@@ -55,6 +55,8 @@ pub(in crate::app) fn generate_value_submenu(
     tab_id: u64,
     // The cell menu's target; `None` for the header menu, which acts on the picked columns as they are.
     target: Option<std::rc::Rc<MenuTarget>>,
+    // The NULL entry is the cell menu's Set NULL under another name: where that cannot run, neither can this.
+    null_allowed: bool,
 ) -> impl Fn(gpui_component::menu::PopupMenu, &mut Window, &mut Context<gpui_component::menu::PopupMenu>) -> gpui_component::menu::PopupMenu + 'static {
     move |submenu, _, _| {
         let generate_root = root.clone();
@@ -68,7 +70,8 @@ pub(in crate::app) fn generate_value_submenu(
         ].into_iter().fold(submenu, |submenu, (selector, label, kind, icon)| {
             let root = generate_root.clone();
             let target = target.clone();
-            submenu.item(named_item(selector, label, icon).on_click(move |_, _, app| {
+            let disabled = !null_allowed && matches!(kind, crate::app::results::context_menu::GenerateKind::Null);
+            submenu.item(named_item(selector, label, icon).disabled(disabled).on_click(move |_, _, app| {
                 let _ = root.update(app, |this, cx| {
                     if !still_holds(this, tab_id, target.as_deref(), cx) {
                         return;
@@ -1108,7 +1111,7 @@ impl AppRoot {
                             generate,
                             window,
                             cx,
-                            generate_value_submenu(generate_root.clone(), tab_id, Some(state.target.clone())),
+                            generate_value_submenu(generate_root.clone(), tab_id, Some(state.target.clone()), edit.set_null),
                         )
                     } else {
                         menu.item(PopupMenuItem::new(generate).icon(cell_menu_icon("icons/wand-sparkles.svg")).disabled(true))

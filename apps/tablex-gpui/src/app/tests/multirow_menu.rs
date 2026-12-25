@@ -737,3 +737,25 @@ fn a_change_under_the_open_menu_generates_nothing(cx: &mut TestAppContext) {
     mr_click(rig.visual, "grid-generate-empty");
     mr_nothing_staged(&app, rig.visual, "Generate Value");
 }
+
+#[gpui::test]
+fn generate_null_is_disabled_where_set_null_is(cx: &mut TestAppContext) {
+    let db = SqliteDb::new(MR_ITEMS);
+    let rig = mr_rig(cx, &db, "items");
+    let app = rig.app.clone();
+    let tab = rig.tab;
+    mr_select_rows(&app, rig.visual, 0, 2);
+    mr_right_click(rig.visual, 1, MR_PRICE);
+    // Set NULL is disabled and skipped: Copy, Export, Screenshot, Bulk Edit, Generate Value.
+    mr_into_submenu(rig.visual, 5);
+    mr_click(rig.visual, "grid-generate-null");
+    assert!(mr_edits(&app, rig.visual).is_empty());
+    assert_eq!(app.read_with(rig.visual, |this, _| this.view(tab).detail_ui.error.clone()), None, "a disabled entry does nothing");
+    rig.visual.simulate_keystrokes("escape escape");
+    settle(rig.visual);
+    mr_select_rows(&app, rig.visual, 0, 2);
+    mr_right_click(rig.visual, 1, MR_NOTE);
+    mr_into_submenu(rig.visual, 6);
+    mr_click(rig.visual, "grid-generate-null");
+    assert_eq!(mr_edits(&app, rig.visual), [(0, MR_NOTE), (1, MR_NOTE), (2, MR_NOTE)]);
+}
