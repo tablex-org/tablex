@@ -156,7 +156,13 @@ fn collect(
             break;
         }
     }
-    let rows = rows.ok_or_else(|| Stop::Api(ApiError::Protocol("the server sent no result".into())))?;
+    let summary = stream.summary();
+    let rows = match rows {
+        Some(rows) => rows,
+        // DML that returns no rows, answered with its count alone.
+        None if !summary.stats["rowCountExact"].is_null() => Rows::new(&summary.metadata, skip, keep),
+        None => return Err(Stop::Api(ApiError::Protocol("the server sent no result".into()))),
+    };
     // Checked here, inside a write's transaction, so that nothing is committed with it.
     if rows.at != 0 {
         return Err(Stop::Api(ApiError::Protocol("the result stopped before its end: inside a row".into())));

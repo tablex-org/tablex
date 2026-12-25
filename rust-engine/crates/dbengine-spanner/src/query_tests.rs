@@ -200,6 +200,13 @@ fn dml_commits_with_the_precommit_token_and_again_when_asked() {
 }
 
 #[test]
+fn dml_answered_with_its_row_count_alone_is_committed() {
+    let (kit, calls, _server) = transactional(|_, _| stream(vec![json!({ "stats": { "rowCountExact": "3" } })]), |_, _| committed());
+    assert_eq!(kit.query("UPDATE t SET a = 1 WHERE b").expect("update").page["total_count"], 3);
+    assert_eq!(verbs(&calls).last().unwrap(), "commit");
+}
+
+#[test]
 fn an_aborted_transaction_is_run_again_whole() {
     let aborted = || error_reply(409, "ABORTED", "Transaction was aborted.");
     for abort_commit in [false, true] {
