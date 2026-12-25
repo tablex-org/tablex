@@ -443,6 +443,15 @@ macro_rules! execute_query_dynamodb_text {
     };
 }
 
+macro_rules! execute_query_spanner_text {
+    () => {
+        " On a Spanner connection write the dialect its database has (GoogleSQL or PostgreSQL; get_schema_context \
+        says which): one database, each statement commits by itself, `schema` may be left out for the default one. A WHERE that is always \
+        true is dangerous like a missing one. A result `query.commit_unknown` may or may not be saved: read the data \
+        before anything is sent again."
+    };
+}
+
 macro_rules! execute_batch_text {
     () => {
         concat!("Run several SQL statements in order on one connection, in one call. Needs access `read` or \
@@ -758,11 +767,12 @@ fn spec_for(tool: ToolName, transactions: bool) -> ToolSpec {
                         execute_query_text!(),
                         execute_query_mongo_text!(),
                         execute_query_dynamodb_text!(),
+                        execute_query_spanner_text!(),
                         " With `transaction_id` the statement runs inside that transaction: a change is \
                         approved one statement at a time and is NOT committed until commit_transaction."
                     )
                 } else {
-                    concat!(execute_query_text!(), execute_query_mongo_text!(), execute_query_dynamodb_text!())
+                    concat!(execute_query_text!(), execute_query_mongo_text!(), execute_query_dynamodb_text!(), execute_query_spanner_text!())
                 },
                 input_schema: object(properties, &["connection_id", "statement"]),
                 output_schema: statement_output(),
@@ -855,7 +865,7 @@ fn spec_for(tool: ToolName, transactions: bool) -> ToolSpec {
             description: "Show the execution plan of one SQL statement (EXPLAIN, never ANALYZE; the statement \
                 is not executed). Needs access `read` or more. Pass the statement without EXPLAIN. On Oracle the server \
                 writes the plan into PLAN_TABLE, so there it needs access `read_write` and the user's approval; \
-                SQL Server, Db2, Firebird, Elasticsearch, Kafka and DynamoDB have no plan statement an agent may run (the call is refused).",
+                SQL Server, Db2, Firebird, Elasticsearch, Kafka and DynamoDB have no plan statement an agent may run (the call is refused). Spanner plans queries only, not changes.",
             input_schema: object(
                 vec![
                     connection.clone(),
@@ -1222,6 +1232,8 @@ fn spec_for(tool: ToolName, transactions: bool) -> ToolSpec {
                 when connecting). SSH tunnels, proxies and certificate files cannot be set up here. \
                 DynamoDB takes a `uri` only, dynamodb://ACCESS_KEY_ID@region, with the secret access key as \
                 `password`; an AWS profile, another endpoint and temporary keys are set up in the app. \
+                Spanner: only the emulator, as `uri` spanner://PROJECT/INSTANCE/DATABASE?endpoint=http://localhost:9020; \
+                a connection that signs in to Google is set up in the app. \
                 `connection_type` is the id or name of one of the user's connection types (default \
                 development). The new connection has no access setting of its own: what you may do on \
                 it is what the user's settings give its type (see `agent_access` in the answer, often \
