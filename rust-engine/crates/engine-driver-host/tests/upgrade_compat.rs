@@ -10,14 +10,17 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 /// The releases whose fixture sets are checked. Append the version when its fixtures are added.
-const VERSIONS: &[&str] = &["v0.1.10", "v0.1.11", "v0.1.12", "v0.1.13", "v0.1.14", "v0.1.15", "v0.1.16", "v0.1.17", "v0.1.18", "v0.1.19", "v0.1.20", "v0.1.21", "v0.1.22", "v0.1.23", "v0.1.24", "v0.1.25", "v0.1.26"];
+const VERSIONS: &[&str] = &["v0.1.10", "v0.1.11", "v0.1.12", "v0.1.13", "v0.1.14", "v0.1.15", "v0.1.16", "v0.1.17", "v0.1.18", "v0.1.19", "v0.1.20", "v0.1.21", "v0.1.22", "v0.1.23", "v0.1.24", "v0.1.25", "v0.1.26", "v0.1.27"];
 
 /// The releases whose records say how the install was accepted (`source`, `previousSource`).
-const WRITES_SOURCE: &[&str] = &["v0.1.12", "v0.1.13", "v0.1.14", "v0.1.15", "v0.1.16", "v0.1.17", "v0.1.18", "v0.1.19", "v0.1.20", "v0.1.21", "v0.1.22", "v0.1.23", "v0.1.24", "v0.1.25", "v0.1.26"];
+const WRITES_SOURCE: &[&str] = &["v0.1.12", "v0.1.13", "v0.1.14", "v0.1.15", "v0.1.16", "v0.1.17", "v0.1.18", "v0.1.19", "v0.1.20", "v0.1.21", "v0.1.22", "v0.1.23", "v0.1.24", "v0.1.25", "v0.1.26", "v0.1.27"];
 
 /// The MongoDB record of a set: `(version, previous version, previous source)`. The v0.1.18 to v0.1.21 sets hold 0.2.8, a catalog install over
 /// 0.2.0 (a catalog install too); the sets before hold 0.2.0 over a developer-installed 0.1.0.
 fn mongodb_of(version: &str) -> (&'static str, &'static str, InstallSource) {
+    if version == "v0.1.27" {
+        return ("0.2.11", "0.2.8", InstallSource::Catalog);
+    }
     if matches!(version, "v0.1.18" | "v0.1.19" | "v0.1.20" | "v0.1.21" | "v0.1.22" | "v0.1.23" | "v0.1.24" | "v0.1.25" | "v0.1.26") {
         ("0.2.8", "0.2.0", InstallSource::Catalog)
     } else {
@@ -699,6 +702,39 @@ fn the_dynamodb_driver_and_the_mcp_tool_of_v0_1_26_are_read_as_installed_and_the
     assert!(store.set_disabled("sqlite", true).unwrap());
     assert_eq!(store.load_all().unwrap()["dynamodb"], records["dynamodb"]);
     assert_marker_and_tool("v0.1.26", &base, "0.1.21", "2026-12-24T09:20:00Z");
+}
+
+/// What the v0.1.27 set holds beside the v0.1.26 one: the Spanner driver 0.1.0, the MongoDB driver at 0.2.11 and the Elasticsearch
+/// one at 0.1.1 (each keeping what it replaced), and `tablex-mcp` 0.1.22 as the installed tool. The update-check marker says
+/// `0.1.27`.
+#[test]
+fn the_spanner_driver_and_the_driver_updates_of_v0_1_27_are_read_as_installed_and_the_rest_is_the_v0_1_26_set() {
+    let (_temp, base, _old) = rig("v0.1.27", |temp| temp.join("tablex"));
+    let store = InstalledDriverStore::new(&base);
+    let records = store.load_all().unwrap();
+    let (_old_temp, old_base, _) = rig("v0.1.26", |temp| temp.join("tablex"));
+    let before = InstalledDriverStore::new(&old_base).load_all().unwrap();
+    assert_eq!(records.keys().filter(|id| !before.contains_key(*id)).map(String::as_str).collect::<Vec<_>>(), ["spanner"]);
+    let record = &records["spanner"];
+    assert_eq!((record.version.as_str(), record.previous_version.as_deref(), record.source, record.disabled, record.app_abi_version), ("0.1.0", None, Some(InstallSource::Catalog), false, 2));
+    assert_eq!(record.uri_schemes, ["spanner"]);
+    assert!(record.path.starts_with(&base) && record.path.is_file());
+    for (id, old) in &before {
+        let new = &records[id];
+        let updated = match id.as_str() {
+            "mongodb" => Some("0.2.11"),
+            "elasticsearch" => Some("0.1.1"),
+            _ => None,
+        };
+        match updated {
+            Some(version) => assert_eq!((new.version.as_str(), new.previous_version.as_deref(), new.disabled, &new.uri_schemes), (version, Some(old.version.as_str()), old.disabled, &old.uri_schemes), "{id}"),
+            None => assert_eq!((&new.version, &new.previous_version, new.source, new.previous_source, new.disabled, &new.uri_schemes), (&old.version, &old.previous_version, old.source, old.previous_source, old.disabled, &old.uri_schemes), "{id}"),
+        }
+    }
+    assert!(store.set_disabled("sqlite", false).unwrap());
+    assert!(store.set_disabled("sqlite", true).unwrap());
+    assert_eq!(store.load_all().unwrap()["spanner"], records["spanner"]);
+    assert_marker_and_tool("v0.1.27", &base, "0.1.22", "2026-12-26T09:20:00Z");
 }
 
 /// The update-check marker of the app and the installed `tablex-mcp` of a set.

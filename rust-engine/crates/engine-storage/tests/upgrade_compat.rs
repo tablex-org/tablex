@@ -12,7 +12,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 /// The releases whose fixture sets are checked. Append the version when its fixtures are added.
-const VERSIONS: &[&str] = &["v0.1.10", "v0.1.11", "v0.1.12", "v0.1.13", "v0.1.14", "v0.1.15", "v0.1.16", "v0.1.17", "v0.1.18", "v0.1.19", "v0.1.20", "v0.1.21", "v0.1.22", "v0.1.23", "v0.1.24", "v0.1.25", "v0.1.26"];
+const VERSIONS: &[&str] = &["v0.1.10", "v0.1.11", "v0.1.12", "v0.1.13", "v0.1.14", "v0.1.15", "v0.1.16", "v0.1.17", "v0.1.18", "v0.1.19", "v0.1.20", "v0.1.21", "v0.1.22", "v0.1.23", "v0.1.24", "v0.1.25", "v0.1.26", "v0.1.27"];
 
 /// Whether a set was written by `first` or later.
 fn since(version: &str, first: &str) -> bool {
@@ -271,28 +271,33 @@ fn the_query_history_of_an_earlier_release_loads_and_is_searched_after_the_migra
         assert_eq!(all.len() as i64, total, "{version}: every row loads");
         // v0.1.12 on wrote the status, the duration and the kind itself (a failed run keeps its error).
         let writes_status = VERSIONS.iter().position(|known| known == version) >= VERSIONS.iter().position(|known| *known == "v0.1.12");
-        // v0.1.15 on keeps the name of the connection with a run (three runs in its set).
+        // v0.1.15 on keeps the name of the connection with a run (three runs in its set, two more from v0.1.27 on).
         let named_rows = VERSIONS.iter().position(|known| known == version) >= VERSIONS.iter().position(|known| *known == "v0.1.15");
-        assert_eq!(all.iter().filter(|entry| entry.conn_name.is_some()).count(), if named_rows { 3 } else { 0 }, "{version}");
+        assert_eq!(all.iter().filter(|entry| entry.conn_name.is_some()).count(), if since(version, "v0.1.27") { 5 } else if named_rows { 3 } else { 0 }, "{version}");
         for entry in &all {
             if !named_rows {
                 assert_eq!(entry.conn_name, None, "{version}: no connection name is made up for an old row");
             }
             assert!(entry.kind.is_some(), "{version}: the kind is read from the statement");
             if writes_status {
-                assert!(matches!(entry.status.as_deref(), Some("ok" | "failed")), "{version}: {entry:?}");
-                assert_eq!(entry.failed(), entry.error.is_some(), "{version}: {entry:?}");
+                assert!(matches!(entry.status.as_deref(), Some("ok" | "failed" | "unconfirmed")), "{version}: {entry:?}");
+                assert_eq!(entry.failed() || entry.unconfirmed(), entry.error.is_some(), "{version}: {entry:?}");
                 continue;
             }
             assert_eq!(entry.status, None, "{version}: an old row has no status made up");
             assert_eq!((entry.error.as_deref(), entry.duration_ms), (None, None), "{version}");
             assert!(!entry.failed(), "{version}");
         }
-        // An old row counts as a run that worked; a failed run of a later release does not.
+        // An old row counts as a run that worked; a failed run of a later release does not, nor one the server never confirmed
+        // (v0.1.27 on), which has a filter of its own.
+        let unconfirmed_rows = all.iter().filter(|entry| entry.unconfirmed()).count() as i64;
+        assert_eq!(unconfirmed_rows, i64::from(since(version, "v0.1.27")), "{version}");
+        let unconfirmed = HistoryFilter { status: StatusFilter::Unconfirmed, ..Default::default() };
+        assert_eq!(history::search_in(&conn, &unconfirmed, None, 1000).unwrap().len() as i64, unconfirmed_rows, "{version}");
         let failed_rows = all.iter().filter(|entry| entry.failed()).count() as i64;
         assert_eq!(failed_rows > 0, writes_status, "{version}");
         let ok = HistoryFilter { status: StatusFilter::Ok, ..Default::default() };
-        assert_eq!(history::search_in(&conn, &ok, None, 1000).unwrap().len() as i64, total - failed_rows, "{version}");
+        assert_eq!(history::search_in(&conn, &ok, None, 1000).unwrap().len() as i64, total - failed_rows - unconfirmed_rows, "{version}");
         let failed = HistoryFilter { status: StatusFilter::Failed, ..Default::default() };
         assert_eq!(history::search_in(&conn, &failed, None, 1000).unwrap().len() as i64, failed_rows, "{version}");
         // The text search works on the old statements, and a new run lands beside them.
@@ -814,4 +819,12 @@ fn the_v0_1_25_set_is_at_the_schema_of_v0_1_24_and_only_holds_more_rows() {
 fn the_v0_1_26_set_is_at_the_schema_of_v0_1_25_and_only_holds_more_rows() {
     let rows = assert_only_more_rows("v0.1.25", "v0.1.26", &[("saved_connections", 4), ("secrets", 4), ("assistant_conversations", 1)]);
     assert_eq!(connections_of(&rows, "dynamodb"), 4);
+}
+
+/// 0.1.27: three more connections (Cloud Spanner, which has no secret), two more history runs (one with the status
+/// `unconfirmed`, a value of a column of 0.1.12) and one more saved pipeline.
+#[test]
+fn the_v0_1_27_set_is_at_the_schema_of_v0_1_26_and_only_holds_more_rows() {
+    let rows = assert_only_more_rows("v0.1.26", "v0.1.27", &[("saved_connections", 3), ("query_history", 2), ("saved_aggregates", 1)]);
+    assert_eq!(connections_of(&rows, "spanner"), 3);
 }

@@ -157,6 +157,17 @@ DynamoDB table tab of the session with the filter modes `is-missing` and `is-not
 nor did the sidebar preferences. An older tablex does not read every new value: it lists a DynamoDB connection as disabled, cannot
 open the second conversation, and sets a session with one of the two filter modes aside.
 
+From v0.1.27 on: in `tablex.db` three Cloud Spanner connections (`db_type` `spanner`, `spanner://PROJECT/INSTANCE/DATABASE` with no
+user, password or secret and `save_password` off): a service account key file (`credentials=`, its path only), the gcloud login of the
+computer (no option) and an emulator (`endpoint=`); two history runs with the name of their connection, one of them a write with the
+new status `unconfirmed` (its error the driver's `query.commit_unknown`); a saved pipeline whose `options_json` has
+`preview_input_limit` 5,000 (left out while it is the default, 100,000); in the session a Cloud Spanner table tab with its schema, filter,
+order and filter rule, and an Aggregate tab with that preview input limit; in `audit.jsonl` an MCP call ending in
+`query.commit_unknown`; in the driver store the Spanner 0.1.0 driver, MongoDB 0.2.11 over 0.2.8 and Elasticsearch 0.1.1 over 0.1.0,
+`tablex-mcp` 0.1.22 as the installed tool and the marker saying `0.1.27`. No migration (the schema is still 11, `min_reader_version` 5),
+and `settings.json` and the sidebar preferences did not change. An older tablex lists a Spanner connection as disabled and keeps the others,
+shows an `unconfirmed` run as one that worked, and drops the preview input limit when it writes that tab or pipeline again.
+
 The session of a MongoDB find tab (0.1.22): `mongo-find-query/` is not a release's data dir but the two forms of the part of the session that
 changed. `session-v0.1.21.json` is what 0.1.21 wrote (a find tab with no query of its own), `session-v0.1.22.json` what 0.1.22 writes for a
 find tab with a filter, sort, projection and the query builder's rules (`tabs[].mongo_query`, left out of the file while the tab is what a new
@@ -394,6 +405,18 @@ would write. The vault has a random salt and nonce: do not generate the set a se
 `the_v0_1_26_set_is_at_the_schema_of_v0_1_25_and_only_holds_more_rows` (`engine-storage`), `assert_connections` and
 `assert_dynamodb_secrets_of_0_1_26` (`engine-connect`), `the_dynamodb_driver_and_the_mcp_tool_of_v0_1_26_...` (`engine-driver-host`),
 and in `tablex-gpui` the settings, the skill, the conversation, the DynamoDB tab and the edit form (the `..._v0_1_26_...` tests).
+
+### v0.1.27 was generated from the 0.1.27 tree, before its tag
+
+The two generators (with the data added for 0.1.27, above) were run on the Linux box on the tree that became 0.1.27, so `tablex.db`,
+the settings, the sidebar preferences, the session, the audit log, `master.vault` and the documents are what that build writes. The
+vault has a random salt and nonce: do not generate the set a second time, edit the files that need it. By hand: `Drivers/v2/` is the
+v0.1.26 one with the Spanner 0.1.0 record added, the MongoDB and Elasticsearch records moved to 0.2.11 and 0.1.1 as a catalog update
+writes them (made-up digests), the two markers kept and `last-update-check-app` saying `0.1.27`; `tools/tablex-mcp/installed.json` is
+the v0.1.26 one at version 0.1.22. What the set checks: `the_v0_1_27_set_is_at_the_schema_of_v0_1_26_and_only_holds_more_rows`
+(`engine-storage`), `assert_connections` (`engine-connect`, the connections and the two runs),
+`the_spanner_driver_and_the_driver_updates_of_v0_1_27_...` (`engine-driver-host`), and in `tablex-gpui` the Spanner tab and the preview
+input limit, the unconfirmed runs of the history and the audit log, and the edit form (the `..._v0_1_27_...` tests).
 
 ### v0.1.22 was generated from the 0.1.22 tree, before its tag
 

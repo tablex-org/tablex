@@ -23,7 +23,7 @@ use std::sync::{Mutex, MutexGuard};
 /// The releases whose fixture sets are checked. Append the version when its fixtures are added.
 /// The data of a release only grows: change no value below once a fixture set holds it, add new
 /// rows (the checks look each expected row up, so a later set may hold more).
-const VERSIONS: &[&str] = &["v0.1.10", "v0.1.11", "v0.1.12", "v0.1.13", "v0.1.14", "v0.1.15", "v0.1.16", "v0.1.17", "v0.1.18", "v0.1.19", "v0.1.20", "v0.1.21", "v0.1.22", "v0.1.23", "v0.1.24", "v0.1.25", "v0.1.26"];
+const VERSIONS: &[&str] = &["v0.1.10", "v0.1.11", "v0.1.12", "v0.1.13", "v0.1.14", "v0.1.15", "v0.1.16", "v0.1.17", "v0.1.18", "v0.1.19", "v0.1.20", "v0.1.21", "v0.1.22", "v0.1.23", "v0.1.24", "v0.1.25", "v0.1.26", "v0.1.27"];
 
 /// The master key of the fixtures' secrets: made up, used only here (base64 of 32 bytes `0x24`).
 const FIXTURE_KEY: &str = "JCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQ=";
@@ -491,6 +491,31 @@ fn secrets_v0_1_26() -> Vec<(SecretKind, String, &'static str)> {
     ]
 }
 
+/// What v0.1.27 saves that the releases before did not. Expected in the sets from v0.1.27 on.
+const SPANNER_KEY_FILE: &str = "AAAAAAAA-0000-4000-8000-000000000040";
+const SPANNER_GCLOUD: &str = "AAAAAAAA-0000-4000-8000-000000000041";
+const SPANNER_EMULATOR: &str = "AAAAAAAA-0000-4000-8000-000000000042";
+
+/// Cloud Spanner connections of v0.1.27 (`spanner://PROJECT/INSTANCE/DATABASE`, no user and no secret; the password switch is off):
+/// a service account key file, of which only the path is saved, the gcloud login of the computer, and an emulator (`endpoint=`).
+fn connections_v0_1_27() -> Vec<SavedConnectionRecord> {
+    let spanner = |id, name, uri, color, connection_type| SavedConnectionRecord { save_password: false, ..record(id, name, uri, "spanner", color, false, connection_type, "", "{}") };
+    vec![
+        spanner(SPANNER_KEY_FILE, "Orders Spanner (service account)", "spanner://example-project/main/orders?credentials=%2Fhome%2Fexample%2Fkeys%2Forders-service-account.json", "#1A73E8", "production"),
+        spanner(SPANNER_GCLOUD, "Analytics Spanner (gcloud)", "spanner://example-project/main/analytics", "", "test"),
+        spanner(SPANNER_EMULATOR, "Local Spanner emulator", "spanner://test-project/test-instance/shop?endpoint=http%3A%2F%2Flocalhost%3A9010", "", "development"),
+    ]
+}
+
+/// `(connection, name, database, statement, error, unconfirmed, kind, rows, at)`.
+type NamedRun = (&'static str, &'static str, &'static str, &'static str, Option<&'static str>, bool, &'static str, i64, f64);
+
+/// The runs of v0.1.27: a write whose answer never came has the status `unconfirmed`, one that worked is beside it.
+const RUNS_V0_1_27: &[NamedRun] = &[
+    (SPANNER_KEY_FILE, "Orders Spanner (service account)", "orders", "UPDATE Orders SET Status = 'paid' WHERE OrderId = 7", Some("driver rejected the request: query.commit_unknown: the answer never came: the change may or may not have been applied"), true, "data_change", 0, 1_700_001_400.0),
+    (SPANNER_EMULATOR, "Local Spanner emulator", "shop", "SELECT COUNT(*) FROM Orders", None, false, "query", 1, 1_700_001_500.0),
+];
+
 /// The secrets a set of `version` holds.
 fn secrets_of(version: &str) -> Vec<(SecretKind, String, &'static str)> {
     let mut all = secrets();
@@ -746,6 +771,27 @@ fn generate_fixture_set() {
         };
         history::record_in(&history_conn, &run, *at).unwrap();
     }
+    // Since v0.1.27: a run the server never confirmed, and one of the same connection kind that worked.
+    for (conn_uuid, name, database, filter, error, unconfirmed, kind, rows, at) in RUNS_V0_1_27 {
+        let run = history::Record {
+            conn_uuid,
+            database,
+            collection: "",
+            filter,
+            project: "",
+            sort: "",
+            skip: 0,
+            limit: 0,
+            max_time_ms: 0,
+            result_count: *rows,
+            error: *error,
+            unconfirmed: *unconfirmed,
+            duration_ms: Some(20),
+            kind,
+            conn_name: Some(name),
+        };
+        history::record_in(&history_conn, &run, *at).unwrap();
+    }
     drop(history_conn);
     // Since v0.1.16: the SSH profile (saved before the connection links to it, as the app does), the connections with
     // a preset, time zone overrides and the link, and the virtual keys.
@@ -788,6 +834,8 @@ fn generate_fixture_set() {
     connection::upsert_connections_batch(&connections_v0_1_25()).unwrap();
     // Since v0.1.26: DynamoDB with an access key, temporary keys, a profile and another endpoint.
     connection::upsert_connections_batch(&connections_v0_1_26()).unwrap();
+    // Since v0.1.27: Cloud Spanner with a key file, the gcloud login and an emulator.
+    connection::upsert_connections_batch(&connections_v0_1_27()).unwrap();
     for (conn, state) in VIEW_STATE {
         view_state::save_state(conn, state).unwrap();
     }
@@ -799,7 +847,7 @@ fn generate_fixture_set() {
         pinned_nodes::pin(&db, conn, node).unwrap();
     }
     let store = secret_store(&db);
-    for (kind, account, value) in secrets_of("v0.1.26") {
+    for (kind, account, value) in secrets_of("v0.1.27") {
         store.write(kind, &account, value).unwrap();
     }
     // Since v0.1.11 (Linux without a keyring): the key in a file of the data dir, chosen once.
@@ -1059,6 +1107,21 @@ fn assert_connections(version: &str) {
         assert_eq!(servers(DYNAMODB_KEY), [("dynamodb.eu-west-1.amazonaws.com".to_owned(), 443)], "{version}");
         assert_eq!(servers(DYNAMODB_ENDPOINT), [("dynamodb.example.com".to_owned(), 8000)], "{version}");
     }
+    if since(version, "v0.1.27") {
+        let store = secret_store(&app_db::default_path());
+        for expected in connections_v0_1_27() {
+            let found = loaded.iter().find(|record| record.id == expected.id);
+            assert_eq!(found, Some(&expected), "{version}: saved connection {}", expected.name);
+            assert!(records::validate_uri(ConnectionKind::Spanner, &expected.uri).is_ok(), "{version}: {}", expected.uri);
+            assert_eq!(records::sanitized_uri(&expected.uri).unwrap(), expected.uri, "{version}: {}", expected.uri);
+            assert_eq!(records::public_connection_uri(&expected.uri).unwrap(), expected.uri, "{version}: a shared URL keeps the key's path and the address on this computer");
+            let saved = &by_id[expected.id.as_str()];
+            assert_eq!((saved.kind, saved.disabled, saved.save_password, saved.expects_password()), (ConnectionKind::Spanner, false, false, false), "{version}: {}", expected.name);
+            for kind in [SecretKind::Database, SecretKind::SessionToken] {
+                assert_eq!(store.load(kind, &expected.id).unwrap(), None, "{version}: {} has no secret", expected.name);
+            }
+        }
+    }
     // A connection of an earlier release states neither a level nor a production database: Default, and none.
     for older in loaded.iter().filter(|record| record.id != GUARDED) {
         let overrides = engine_connect::profile::Overrides::from_json(&older.overrides_json);
@@ -1131,11 +1194,27 @@ fn assert_other_stores(version: &str, db: &Path) {
                     "{version}: named run {filter}"
                 );
             }
-            assert_eq!(named, RUNS_V0_1_15.len(), "{version}");
+            assert_eq!(named, RUNS_V0_1_15.len() + if since(version, "v0.1.27") { RUNS_V0_1_27.len() } else { 0 }, "{version}");
             assert_eq!(history::stored_connection_name_in(&conn, RETIRED).unwrap().as_deref(), Some("Retired staging"), "{version}");
             assert!(connection::get_connection(RETIRED).unwrap().is_none(), "{version}: the connection of that run is gone");
         } else {
             assert_eq!(named, 0, "{version}");
+        }
+        if since(version, "v0.1.27") {
+            for (conn_uuid, name, database, filter, error, unconfirmed, kind, rows, at) in RUNS_V0_1_27 {
+                let found = all
+                    .iter()
+                    .find(|entry| entry.conn_uuid == *conn_uuid && entry.database == *database && entry.filter == *filter)
+                    .unwrap_or_else(|| panic!("{version}: run {filter}"));
+                assert_eq!(
+                    (found.conn_name.as_deref(), found.status.as_deref(), found.error.as_deref(), found.kind.as_deref(), found.result_count, found.timestamp),
+                    (Some(*name), Some(if *unconfirmed { "unconfirmed" } else { "ok" }), *error, Some(*kind), *rows, *at),
+                    "{version}: run {filter}"
+                );
+                assert_eq!((found.unconfirmed(), found.failed()), (*unconfirmed, false), "{version}: {filter}");
+            }
+        } else {
+            assert!(all.iter().all(|entry| !entry.unconfirmed()), "{version}");
         }
     }
     for (conn, state) in VIEW_STATE {

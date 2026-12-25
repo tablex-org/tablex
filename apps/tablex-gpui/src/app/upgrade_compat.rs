@@ -31,7 +31,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 
 /// The releases whose fixture sets are checked. Append the version when its fixtures are added.
-const VERSIONS: &[&str] = &["v0.1.10", "v0.1.11", "v0.1.12", "v0.1.13", "v0.1.14", "v0.1.15", "v0.1.16", "v0.1.17", "v0.1.18", "v0.1.19", "v0.1.20", "v0.1.21", "v0.1.22", "v0.1.23", "v0.1.24", "v0.1.25", "v0.1.26"];
+const VERSIONS: &[&str] = &["v0.1.10", "v0.1.11", "v0.1.12", "v0.1.13", "v0.1.14", "v0.1.15", "v0.1.16", "v0.1.17", "v0.1.18", "v0.1.19", "v0.1.20", "v0.1.21", "v0.1.22", "v0.1.23", "v0.1.24", "v0.1.25", "v0.1.26", "v0.1.27"];
 
 /// `(version, json path)` of values a later migration rewrites on purpose (a settings migration, say):
 /// the survival checks skip them. Settings migration 7 moves `schema_version` of every release that wrote
@@ -46,6 +46,7 @@ const ANALYTICS: &str = "aaaaaaaa-0000-4000-8000-000000000003";
 const ORDERS: &str = "aaaaaaaa-0000-4000-8000-000000000004";
 const CACHE: &str = "aaaaaaaa-0000-4000-8000-000000000005";
 const DYNAMODB: &str = "aaaaaaaa-0000-4000-8000-000000000036";
+const SPANNER: &str = "aaaaaaaa-0000-4000-8000-000000000040";
 
 /// Whether a set was written by `first` or a later release: the data of a release is only expected of the sets from it on.
 fn since(version: &str, first: &str) -> bool {
@@ -377,6 +378,9 @@ fn populated_session() -> GpuiSession {
         },
         // Since v0.1.26: a DynamoDB table (the database is its region) filtered by the two modes of a missing attribute.
         dynamodb_table_tab(),
+        // Since v0.1.27: a Cloud Spanner table with a filter and an order, and a pipeline whose preview input limit is not the default.
+        spanner_table_tab(),
+        limited_aggregate_tab(),
     ];
     GpuiSession {
         tabs,
@@ -394,7 +398,7 @@ fn populated_session() -> GpuiSession {
                         collapsed: vec![TabGroupKey { connection_id: SHOP.into(), database: String::new() }],
                         strip: Some(StripSettings { group_by: TabGroupBy::Connection, rows: true }),
                     },
-                    PaneNodeSpec::Pane { tabs: vec![4, 5, 6, 7, 8, 9, 10], active: Some(5), collapsed: Vec::new(), strip: None },
+                    PaneNodeSpec::Pane { tabs: vec![4, 5, 6, 7, 8, 9, 10, 11, 12], active: Some(5), collapsed: Vec::new(), strip: None },
                 ],
             },
             focused: 0,
@@ -432,6 +436,57 @@ fn dynamodb_table_tab() -> SessionTab {
         table_filter_where: Some(r#""deleted_at" IS MISSING AND "payload" IS NOT MISSING"#.into()),
         ..Default::default()
     }
+}
+
+/// The Cloud Spanner table tab of the v0.1.27 set.
+fn spanner_table_tab() -> SessionTab {
+    SessionTab {
+        kind: "query".into(),
+        title: "Orders".into(),
+        connection_id: SPANNER.into(),
+        database: "orders".into(),
+        schema: Some("sales".into()),
+        collection: "Orders".into(),
+        query_mode: Some(QueryMode::SqlTable),
+        table_where: "`Status` = 'paid'".into(),
+        table_order_by: "`CreatedAt` DESC".into(),
+        table_filter_rules: vec![SqlFilterRule { id: 1, column: "Status".into(), mode: SqlFilterMode::Equals, value: "paid".into(), ..SqlFilterRule::default() }],
+        table_filter_where: Some("`Status` = 'paid'".into()),
+        ..Default::default()
+    }
+}
+
+const LIMITED_PIPELINE: &str = r#"[{"$group":{"_id":"$kind","n":{"$sum":1}}}]"#;
+const LIMITED_PIPELINE_ID: &str = "agg-3";
+const PREVIEW_INPUT_LIMIT: u64 = 5_000;
+
+/// The Aggregate tab of the v0.1.27 set: its preview feeds `$group` 5,000 documents, not the 100,000 of the default.
+fn limited_aggregate_tab() -> SessionTab {
+    SessionTab {
+        kind: "query".into(),
+        title: "Events by kind".into(),
+        connection_id: ORDERS.into(),
+        database: "orders".into(),
+        collection: "events".into(),
+        query_mode: Some(QueryMode::MongoAggregate),
+        aggregate: Some(SessionAggregate {
+            mode: EditorMode::Stages,
+            preview: true,
+            text: LIMITED_PIPELINE.into(),
+            options: AggregateOptions { preview_input_limit: PREVIEW_INPUT_LIMIT, ..Default::default() },
+            name: Some("Events by kind".into()),
+            saved_id: Some(LIMITED_PIPELINE_ID.into()),
+        }),
+        ..Default::default()
+    }
+}
+
+/// The same pipeline saved, written as the Aggregate tab saves one.
+fn generate_limited_pipeline(db: &Path) {
+    let options = AggregateOptions { preview_input_limit: PREVIEW_INPUT_LIMIT, ..Default::default() };
+    let draft = crate::aggregate::AggregateDraft::restore(LIMITED_PIPELINE, options, EditorMode::Stages, true, Some("Events by kind".into()), Some(LIMITED_PIPELINE_ID.into()));
+    let saved = draft.to_saved(LIMITED_PIPELINE_ID, &ORDERS.to_uppercase(), "orders", "events", "Events by kind", 1_700_000_000.0, 1_700_000_000.0);
+    engine_storage::aggregate::AggregateStore::open(db).unwrap().upsert(&saved).unwrap();
 }
 
 /// What a MongoDB find tab keeps since v0.1.22: an "any of" over a range rule and an array match with a rule of its own, a sort key, a
@@ -545,6 +600,7 @@ fn generate_fixture_set() {
     generate_named_diagram(&tablex);
     generate_column_times(&db);
     generate_tasks(&db);
+    generate_limited_pipeline(&db);
     generate_audit_log(&tablex.join("audit.jsonl"));
     // Since v0.1.18: the user's snippets and the custom code template, written by the app's own savers.
     crate::snippets::save(&tablex.join("snippets.json"), &user_snippets()).unwrap();
@@ -598,6 +654,8 @@ fn audit_entries() -> Vec<engine_agent::audit::AuditEntry> {
         entry("2026-11-20T09:03:00.000Z", "mcp", Some(SHOP), "execute_query", Some("UPDATE orders SET status = 'open' WHERE id = 7"), "agent.app_unavailable", None, None),
         entry("2026-11-20T09:04:00.000Z", "mcp", None, "list_connections", None, "ok", Some(8), None),
         entry("2026-11-20T09:05:00.000Z", "app", Some(SHOP), "execute_query", Some("SELECT 1"), "ok", Some(1), None),
+        // Since v0.1.27: a Cloud Spanner write whose answer never came.
+        entry("2026-11-20T09:06:00.000Z", "mcp", Some(SPANNER), "execute_query", Some("UPDATE Orders SET Status = 'paid' WHERE OrderId = 7"), "query.commit_unknown", None, None),
     ]
 }
 
@@ -1076,7 +1134,7 @@ fn named_diagrams_are_added_to_the_database_of_every_release_without_touching_it
         let tablex = dir.path().join("tablex");
         let store = LayoutStore::new(tablex.clone());
         let before = store.list_named().unwrap();
-        assert_eq!(before.is_empty(), !["v0.1.16", "v0.1.17", "v0.1.18", "v0.1.19", "v0.1.20", "v0.1.21", "v0.1.22", "v0.1.23", "v0.1.24", "v0.1.25", "v0.1.26"].contains(version), "{version}: only a release from 0.1.16 on wrote a named diagram");
+        assert_eq!(before.is_empty(), !["v0.1.16", "v0.1.17", "v0.1.18", "v0.1.19", "v0.1.20", "v0.1.21", "v0.1.22", "v0.1.23", "v0.1.24", "v0.1.25", "v0.1.26", "v0.1.27"].contains(version), "{version}: only a release from 0.1.16 on wrote a named diagram");
         let layouts = super::results::diagram::store::stored_diagrams(&tablex);
         assert!(layouts > 0, "{version}");
         let mut diagram = NamedDiagram::new(SHOP, "Orders and customers", Some(Home { database: "shop".into(), schema: Some("public".into()) }));
@@ -1943,7 +2001,7 @@ fn the_column_time_documents_of_v0_1_16_read_back_and_an_earlier_set_gains_one_w
         let dir = copy_of(version);
         let tablex = dir.path().join("tablex");
         let db = tablex.join(engine_storage::app_db::FILE_NAME);
-        let has = ["v0.1.16", "v0.1.17", "v0.1.18", "v0.1.19", "v0.1.20", "v0.1.21", "v0.1.22", "v0.1.23", "v0.1.24", "v0.1.25", "v0.1.26"].contains(version);
+        let has = ["v0.1.16", "v0.1.17", "v0.1.18", "v0.1.19", "v0.1.20", "v0.1.21", "v0.1.22", "v0.1.23", "v0.1.24", "v0.1.25", "v0.1.26", "v0.1.27"].contains(version);
         assert_eq!(documents::count(&db, COLUMN_TIME).unwrap(), if has { 2 } else { 0 }, "{version}");
         let layouts = super::results::diagram::store::stored_diagrams(&tablex);
         if has {
@@ -1992,7 +2050,7 @@ fn the_task_of_v0_1_16_reads_with_its_schedule_and_body_and_keeps_the_keys_it_do
         let dir = copy_of(version);
         let db = dir.path().join("tablex").join(engine_storage::app_db::FILE_NAME);
         let tasks = engine_storage::tasks::list(&db).unwrap();
-        if !["v0.1.16", "v0.1.17", "v0.1.18", "v0.1.19", "v0.1.20", "v0.1.21", "v0.1.22", "v0.1.23", "v0.1.24", "v0.1.25", "v0.1.26"].contains(version) {
+        if !["v0.1.16", "v0.1.17", "v0.1.18", "v0.1.19", "v0.1.20", "v0.1.21", "v0.1.22", "v0.1.23", "v0.1.24", "v0.1.25", "v0.1.26", "v0.1.27"].contains(version) {
             assert!(tasks.is_empty(), "{version}");
             continue;
         }
@@ -2411,6 +2469,81 @@ fn the_dynamodb_connections_of_v0_1_26_open_in_the_edit_form_and_save_as_they_we
             assert_eq!((form.host.as_str(), form.username.as_str(), form.aws_profile.as_str(), form.aws_endpoint.as_str()), (region, user, profile, endpoint), "{version}: {}", record.name);
             assert_eq!((form.aws_temporary, form.aws_session_token.as_str()), (temporary, ""), "{version}: {}", record.name);
             form.password = secret.into();
+            assert_eq!(form.to_record_saving(record.updated_at, Some(&record), true).unwrap(), record, "{version}: saved as it was");
+        }
+    }
+}
+
+/// The Cloud Spanner table tab and the pipeline with its own preview input limit of the v0.1.27 set, in the session and saved; the
+/// sets before have neither, and every pipeline of theirs reads the default limit.
+#[test]
+fn the_spanner_tab_and_the_preview_input_limit_of_v0_1_27_are_kept() {
+    for version in VERSIONS {
+        let dir = copy_of(version);
+        let db = dir.path().join("tablex").join(engine_storage::app_db::FILE_NAME);
+        let LoadOutcome::Loaded(session) = gpui_session::load(&db) else { panic!("{version}: the session did not load") };
+        let spanner = session.tabs.iter().find(|tab| tab.connection_id == SPANNER);
+        assert_eq!(spanner.cloned(), since(version, "v0.1.27").then(spanner_table_tab), "{version}");
+        let limited: Vec<_> = session.tabs.iter().filter(|tab| tab.aggregate.as_ref().is_some_and(|draft| draft.options.preview_input_limit != crate::aggregate::DEFAULT_PREVIEW_INPUT_LIMIT)).cloned().collect();
+        assert_eq!(limited, since(version, "v0.1.27").then(limited_aggregate_tab).into_iter().collect::<Vec<_>>(), "{version}");
+        let store = engine_storage::aggregate::AggregateStore::open(&db).unwrap();
+        let saved = store.get(LIMITED_PIPELINE_ID).unwrap();
+        assert_eq!(saved.is_some(), since(version, "v0.1.27"), "{version}");
+        if let Some(saved) = saved {
+            let draft = crate::aggregate::AggregateDraft::from_saved(&saved);
+            assert_eq!(draft.options.preview_input_limit, PREVIEW_INPUT_LIMIT, "{version}: {:?}", saved.options_json);
+            let again = draft.to_saved(&saved.id, &saved.conn_uuid, &saved.database, &saved.collection, &saved.name, saved.created_at, saved.updated_at);
+            assert_eq!((again.options_json, again.pipeline_json), (saved.options_json, saved.pipeline_json), "{version}: saved again as it was");
+        }
+    }
+}
+
+/// The Query History of the v0.1.27 set: the run the server never confirmed, from the app and from an MCP client, reads as that and
+/// not as a failed run.
+#[test]
+fn the_unconfirmed_runs_of_v0_1_27_read_as_not_confirmed() {
+    for version in VERSIONS {
+        let dir = copy_of(version);
+        let db = dir.path().join("tablex").join(engine_storage::app_db::FILE_NAME);
+        let conn = engine_storage::app_db::open(&db).unwrap();
+        let filter = engine_storage::history::HistoryFilter { status: engine_storage::history::StatusFilter::Unconfirmed, ..Default::default() };
+        let runs = engine_storage::history::search_in(&conn, &filter, None, 1000).unwrap();
+        assert_eq!(runs.len(), usize::from(since(version, "v0.1.27")), "{version}");
+        for run in runs {
+            let view = super::history::row_view_for_test(run, &HashMap::new());
+            assert!(!view.failed && view.result.contains("the answer never came"), "{version}: {}", view.result);
+        }
+        let audit = dir.path().join("tablex").join("audit.jsonl");
+        if !audit.is_file() {
+            continue;
+        }
+        let (calls, _) = super::history::read_mcp_for_test(&audit).unwrap();
+        let unanswered: Vec<_> = calls.iter().filter(|call| call.unconfirmed()).map(|call| (call.outcome.as_str(), call.connection_id.as_deref())).collect();
+        let expected: Vec<_> = since(version, "v0.1.27").then_some(("query.commit_unknown", Some(SPANNER))).into_iter().collect();
+        assert_eq!(unanswered, expected, "{version}");
+    }
+}
+
+/// Cloud Spanner (0.1.27): the edit form reads the project, instance and database, the key file's path and the emulator's address,
+/// and a save without a change writes the record as it was.
+#[test]
+fn the_spanner_connections_of_v0_1_27_open_in_the_edit_form_and_save_as_they_were() {
+    use crate::connection_form::ConnectionFormState;
+    use engine_connect::records::SavedConnection;
+    for version in VERSIONS.iter().filter(|version| since(version, "v0.1.27")) {
+        let dir = copy_of(version);
+        let db = engine_storage::app_db::open(&dir.path().join("tablex").join(engine_storage::app_db::FILE_NAME)).unwrap();
+        // (suffix, project, instance, database, key file, endpoint)
+        for (suffix, project, instance, database, key, endpoint) in [
+            ("40", "example-project", "main", "orders", "/home/example/keys/orders-service-account.json", ""),
+            ("41", "example-project", "main", "analytics", "", ""),
+            ("42", "test-project", "test-instance", "shop", "", "http://localhost:9010"),
+        ] {
+            let record = saved_record(&db, &format!("AAAAAAAA-0000-4000-8000-0000000000{suffix}"));
+            let mut form = ConnectionFormState::from_saved(&SavedConnection::from_record(&record));
+            assert!(!form.use_uri, "{version}: {} is read into the fields", record.name);
+            assert_eq!((form.host.as_str(), form.spanner_instance.as_str(), form.database.as_str()), (project, instance, database), "{version}: {}", record.name);
+            assert_eq!((form.spanner_key_file, form.spanner_key_path.as_str(), form.spanner_endpoint.as_str()), (!key.is_empty(), key, endpoint), "{version}: {}", record.name);
             assert_eq!(form.to_record_saving(record.updated_at, Some(&record), true).unwrap(), record, "{version}: saved as it was");
         }
     }
