@@ -6,6 +6,7 @@ Performance-first native macOS database client with multi-DB extensibility. Perf
 
 - **Performance first** — analyze perf trade-offs before every coding decision. Prefer zero-copy, lazy evaluation, async patterns, and minimal allocations.
 - **Multi-DB extensibility** — every feature should support adding new database types (PostgreSQL, MySQL, SQLite, Redis, etc.), not just MongoDB. Design abstractions and interfaces to be database-agnostic.
+- **A new database** goes through every point of `CONTRIBUTING-databases.md`; a new per-database feature adds its point there.
 - No unnecessary abstractions that add overhead.
 
 ## Language-Specific
