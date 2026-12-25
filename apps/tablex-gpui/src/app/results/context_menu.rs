@@ -1517,7 +1517,7 @@ impl AppRoot {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let input = cx.new(|cx| InputState::new(window, cx).default_value(""));
+        let input = cx.new(|cx| InputState::new(window, cx).placeholder(t!("grid.bulk_edit_empty_is_null")));
         let root = cx.entity().downgrade();
         let error = std::rc::Rc::new(std::cell::RefCell::new(None::<String>));
         let target = self.dialog_target(tab_id);

@@ -588,6 +588,10 @@ grid:
     en: Cannot set NULL
     vi: Không thể đặt NULL
     zh-CN: 无法设为 NULL
+  bulk_edit_empty_is_null:
+    en: Leave empty to set NULL
+    vi: Để trống để đặt NULL
+    zh-CN: 留空则设为 NULL
   bulk_edit_selected_cells:
     en: Bulk edit selected cells
     vi: Sửa hàng loạt các ô đã chọn
