@@ -41,13 +41,56 @@ pub struct DetectedNode {
     pub members: Vec<NodeId>,
 }
 
+/// A saved connection a discovery can read, as the front end knows it: the app's
+/// identity of the node and what its URI names. No server read goes into matching.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Candidate {
+    pub node: NodeId,
+    pub host: Option<String>,
+    pub port: Option<u16>,
+    pub user: Option<String>,
+}
+
+/// A server the scan saw only through another node's eyes: no saved connection
+/// reached it, but the wire recovered what it could — the host, port, database and
+/// user a subscription's upstream conninfo named, or the address a publisher's
+/// sender row reported. First-class in a found mesh: the map draws it and the
+/// listings name it, until a connection is bound to it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct UnknownNode {
+    /// A stable id of the recovered identity, `host:port/database` with `?` for the
+    /// parts no sighting named.
+    pub id: String,
+    pub host: Option<String>,
+    pub port: Option<u16>,
+    pub database: Option<String>,
+    pub user: Option<String>,
+    /// Every sighting that named this server, in the words of the scan.
+    pub sightings: Vec<String>,
+}
+
+/// A link the scan knows but cannot draw between two connections: a subscription
+/// whose upstream is an unknown node.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PendingLink {
+    /// The [`UnknownNode::id`] of the upstream.
+    pub unknown_id: String,
+    pub subscriber: NodeId,
+    pub subscription: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Detection {
     pub edges: Vec<Edge>,
     /// The logical servers of the scan, one per server however many connections reached it.
     pub nodes: Vec<DetectedNode>,
-    /// Subscriptions whose upstream matched no snapshotted node.
+    /// Subscriptions whose upstream matched no snapshotted node and named no
+    /// recoverable identity (the conninfo read was denied, say).
     pub unmatched: Vec<(NodeId, String)>,
+    /// Servers seen only through another node's eyes, with what the wire recovered.
+    pub unknown: Vec<UnknownNode>,
+    /// Subscriptions pointing at an unknown upstream.
+    pub pending: Vec<PendingLink>,
     /// The derived topology; `None` when there are no edges to derive it from.
     pub topology: Option<Topology>,
     pub warnings: Vec<String>,
@@ -74,6 +117,116 @@ fn conninfo_match(upstream: &Conninfo, publisher: &NodeSnapshot) -> Option<Match
         (None, _) => true,
     };
     Some(if port_ok { MatchVia::ConninfoExact } else { MatchVia::ConninfoHostDb })
+}
+
+/// An upstream conninfo against one saved connection: host, database and port, the
+/// same signals `conninfo_match` uses against a snapshot. The user is not matched:
+/// credentials vary between connections to one server.
+fn conninfo_matches_candidate(upstream: &Conninfo, candidate: &Candidate) -> bool {
+    let Some(host) = upstream.host.as_deref() else {
+        return false;
+    };
+    if !candidate.host.as_deref().is_some_and(|h| same_host(host, h)) {
+        return false;
+    }
+    if upstream.dbname.as_deref().is_some_and(|db| db != candidate.node.database) {
+        return false;
+    }
+    match (upstream.port, candidate.port) {
+        (Some(upstream_port), Some(candidate_port)) => upstream_port == candidate_port,
+        (Some(upstream_port), None) => upstream_port == 5432,
+        (None, _) => true,
+    }
+}
+
+/// The saved connections a snapshot points at: the upstreams its subscriptions name
+/// and the downstreams its senders connect from, matched against what the saved
+/// connections name. Pure URI matching — no server reads; only the returned
+/// candidates are worth reading. The snapshot's own node is never returned.
+pub fn candidates(snapshot: &NodeSnapshot, saved: &[Candidate]) -> Vec<NodeId> {
+    let mut out: Vec<NodeId> = Vec::new();
+    for sub in &snapshot.subscriptions {
+        let Some(upstream) = &sub.upstream else {
+            continue;
+        };
+        for candidate in saved {
+            if conninfo_matches_candidate(upstream, candidate) && candidate.node != snapshot.node && !out.contains(&candidate.node) {
+                out.push(candidate.node.clone());
+            }
+        }
+    }
+    for sender in &snapshot.senders {
+        let Some(addr) = &sender.client_addr else {
+            continue;
+        };
+        for candidate in saved {
+            if candidate.host.as_deref().is_some_and(|h| same_host(addr, h)) && candidate.node != snapshot.node && !out.contains(&candidate.node) {
+                out.push(candidate.node.clone());
+            }
+        }
+    }
+    out
+}
+
+/// The id of a recovered identity: `host:port/database`, `?` for what no sighting named.
+fn unknown_id(host: &Option<String>, port: Option<u16>, database: &Option<String>) -> String {
+    format!(
+        "{}:{}/{}",
+        host.as_deref().unwrap_or("?"),
+        port.map(|p| p.to_string()).unwrap_or_else(|| "?".into()),
+        database.as_deref().unwrap_or("?")
+    )
+}
+
+/// Record one sighting of a server no saved connection reached, merging sightings
+/// that name the same server (localhost aliases fold, a missing part never
+/// contradicts). Answers the id of the unknown node the sighting belongs to.
+fn unknown_sighting(
+    unknown: &mut Vec<UnknownNode>,
+    host: Option<String>,
+    port: Option<u16>,
+    database: Option<String>,
+    user: Option<String>,
+    sighting: String,
+) -> String {
+    let found = unknown.iter_mut().find(|u| {
+        let host_ok = match (&u.host, &host) {
+            (Some(a), Some(b)) => same_host(a, b),
+            _ => true,
+        };
+        let port_ok = match (u.port, port) {
+            (Some(a), Some(b)) => a == b,
+            _ => true,
+        };
+        let db_ok = match (&u.database, &database) {
+            (Some(a), Some(b)) => a == b,
+            _ => true,
+        };
+        host_ok && port_ok && db_ok
+    });
+    match found {
+        Some(u) => {
+            if u.host.is_none() {
+                u.host = host;
+            }
+            if u.port.is_none() {
+                u.port = port;
+            }
+            if u.database.is_none() {
+                u.database = database;
+            }
+            if u.user.is_none() {
+                u.user = user;
+            }
+            u.sightings.push(sighting);
+            u.id.clone()
+        }
+        None => {
+            let id = unknown_id(&host, port, &database);
+            unknown.push(UnknownNode { id: id.clone(), host, port, database, user, sightings: vec![sighting] });
+            id
+        }
+    }
 }
 
 /// Two snapshots are the same server when they name the same database on the same
@@ -226,15 +379,60 @@ pub fn detect(snapshots: &[NodeSnapshot]) -> Detection {
                         variants,
                     });
                 }
-                None => detection.unmatched.push((subscriber.node.clone(), sub.name.clone())),
+                None => match &sub.upstream {
+                    // The upstream named an identity no scanned connection answers:
+                    // recover what the conninfo knows as an unknown node, and keep
+                    // the link as pending until a connection is bound to it.
+                    Some(upstream) => {
+                        let id = unknown_sighting(
+                            &mut detection.unknown,
+                            upstream.host.clone(),
+                            upstream.port,
+                            upstream.dbname.clone(),
+                            upstream.user.clone(),
+                            format!("subscription {} on {}", sub.name, label(&subscriber.node)),
+                        );
+                        detection.pending.push(PendingLink {
+                            unknown_id: id,
+                            subscriber: subscriber.node.clone(),
+                            subscription: sub.name.clone(),
+                        });
+                    }
+                    None => detection.unmatched.push((subscriber.node.clone(), sub.name.clone())),
+                },
             }
         }
     }
+    // The downstream direction: a sender no scanned node answers is an unknown
+    // subscriber, recovered from its address alone.
+    for publisher in &merged {
+        for sender in &publisher.senders {
+            let Some(addr) = &sender.client_addr else {
+                continue;
+            };
+            let seen = merged.iter().any(|node| {
+                node.server_addr.as_deref().is_some_and(|a| same_host(a, addr))
+                    || node.configured_host.as_deref().is_some_and(|h| same_host(h, addr))
+            });
+            if seen {
+                continue;
+            }
+            unknown_sighting(
+                &mut detection.unknown,
+                Some(addr.clone()),
+                None,
+                None,
+                None,
+                format!("sender {} on {}", sender.slot_name.as_deref().unwrap_or("?"), label(&publisher.node)),
+            );
+        }
+    }
     if detection.edges.is_empty() {
-        if !detection.unmatched.is_empty() {
+        let pointing = detection.unmatched.len() + detection.pending.len();
+        if pointing > 0 {
             detection.warnings.push(format!(
                 "{} subscription(s) point at a server that is not among the scanned connections",
-                detection.unmatched.len()
+                pointing
             ));
         }
         return detection;
@@ -326,10 +524,11 @@ fn warn(detection: &mut Detection, snapshots: &[NodeSnapshot]) {
             }
         }
     }
-    if !detection.unmatched.is_empty() {
+    let pointing = detection.unmatched.len() + detection.pending.len();
+    if pointing > 0 {
         detection.warnings.push(format!(
             "{} subscription(s) point at a server that is not among the scanned connections",
-            detection.unmatched.len()
+            pointing
         ));
     }
 }

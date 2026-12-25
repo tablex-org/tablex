@@ -17,7 +17,7 @@
 use crate::model::{NodeId, Topology};
 
 pub use engine_driver_api::replication::discover::{same_host, Conninfo, DiscoverReply, DiscoverRequest, NodeSnapshot, SenderSnapshot, SubSnapshot};
-pub use crate::detect::{detect, DetectedNode, Detection, Edge, MatchVia};
+pub use crate::detect::{candidates, detect, Candidate, DetectedNode, Detection, Edge, MatchVia, PendingLink, UnknownNode};
 
 #[cfg(test)]
 mod tests {
@@ -138,12 +138,17 @@ mod tests {
     }
 
     #[test]
-    fn an_upstream_outside_the_scanned_nodes_is_unmatched() {
+    fn an_upstream_outside_the_scanned_nodes_is_an_unknown_node() {
+        // The mesh keeps the outside server as an unknown node with a pending link,
+        // not a text row: the two-state node model.
         let mut snapshots = mesh();
         snapshots[0].subscriptions[0].upstream.as_mut().unwrap().host = Some("unknown.example.com".into());
         let detection = detect(&snapshots);
-        assert_eq!(detection.unmatched.len(), 1);
-        assert_eq!(detection.unmatched[0].1, "sub_b");
+        assert!(detection.unmatched.is_empty(), "the conninfo named an identity: {:?}", detection.unmatched);
+        assert_eq!(detection.unknown.len(), 1, "{:?}", detection.unknown);
+        assert_eq!(detection.unknown[0].host.as_deref(), Some("unknown.example.com"));
+        assert_eq!(detection.pending.len(), 1, "{:?}", detection.pending);
+        assert_eq!(detection.pending[0].subscription, "sub_b");
         assert!(detection.warnings.iter().any(|warning| warning.contains("not among the scanned")));
         assert_eq!(detection.edges.len(), 5);
     }
@@ -222,5 +227,125 @@ mod tests {
         assert_eq!(parsed, request);
         let empty: DiscoverRequest = serde_json::from_value(serde_json::json!({})).expect("{} parses");
         assert_eq!(empty, DiscoverRequest::default());
+    }
+
+    fn candidate(connection: &str, host: &str) -> Candidate {
+        Candidate {
+            node: NodeId { connection_id: connection.into(), database: "shop".into() },
+            host: Some(host.into()),
+            port: Some(5432),
+            user: Some("repl".into()),
+        }
+    }
+
+    #[test]
+    fn the_candidates_are_the_connections_a_snapshot_points_at() {
+        // The efficient peer search: a snapshot's subscription conninfos and sender
+        // addresses, matched against what the saved connections name — no reads.
+        let mut snap = node("a", "h1.example.com");
+        snap.subscriptions = vec![sub("sub_b", "h2.example.com", "none"), sub("sub_x", "unknown.example.com", "none")];
+        snap.senders.push(SenderSnapshot {
+            slot_name: Some("slot_c".into()),
+            application_name: None,
+            client_addr: Some("h3.example.com".into()),
+            client_port: Some(5432),
+            state: "streaming".into(),
+        });
+        let saved = vec![
+            candidate("a", "h1.example.com"),
+            candidate("b", "h2.example.com"),
+            candidate("c", "h3.example.com"),
+            candidate("d", "h4.example.com"),
+        ];
+        let found = candidates(&snap, &saved);
+        assert_eq!(found.len(), 2, "{found:?}");
+        assert!(found.iter().any(|id| id.connection_id == "b"), "the conninfo upstream: {found:?}");
+        assert!(found.iter().any(|id| id.connection_id == "c"), "the sender address: {found:?}");
+        assert!(!found.iter().any(|id| id.connection_id == "a"), "never its own node: {found:?}");
+        assert!(!found.iter().any(|id| id.connection_id == "d"), "unrelated connections stay unread: {found:?}");
+    }
+
+    #[test]
+    fn localhost_aliases_match_in_the_candidate_search() {
+        let mut snap = node("a", "h1.example.com");
+        snap.subscriptions = vec![sub("sub_b", "localhost", "none")];
+        let saved = vec![candidate("a", "h1.example.com"), candidate("b", "127.0.0.1")];
+        let found = candidates(&snap, &saved);
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert_eq!(found[0].connection_id, "b");
+    }
+
+    #[test]
+    fn an_upstream_no_connection_answers_is_an_unknown_node_with_a_pending_link() {
+        // The two-state node model: the mesh keeps the server as unknown, with what
+        // the conninfo recovered, instead of dropping it into a text warning.
+        let mut a = node("a", "h1.example.com");
+        a.subscriptions = vec![sub("sub_x", "external.example.com", "none")];
+        let detection = detect(&[a]);
+        assert!(detection.edges.is_empty());
+        assert!(detection.unmatched.is_empty(), "the identity was recoverable: {:?}", detection.unmatched);
+        assert_eq!(detection.unknown.len(), 1, "{:?}", detection.unknown);
+        let unknown = &detection.unknown[0];
+        assert_eq!(unknown.host.as_deref(), Some("external.example.com"));
+        assert_eq!(unknown.port, Some(5432));
+        assert_eq!(unknown.database.as_deref(), Some("shop"));
+        assert_eq!(unknown.user.as_deref(), Some("repl"));
+        assert_eq!(unknown.sightings.len(), 1);
+        assert_eq!(detection.pending.len(), 1, "{:?}", detection.pending);
+        assert_eq!(detection.pending[0].unknown_id, unknown.id);
+        assert_eq!(detection.pending[0].subscriber.connection_id, "a");
+        assert_eq!(detection.pending[0].subscription, "sub_x");
+        assert!(detection.warnings.iter().any(|w| w.contains("1 subscription(s)")), "{:?}", detection.warnings);
+    }
+
+    #[test]
+    fn sightings_of_one_unknown_server_merge() {
+        // Two subscriptions naming one server through localhost aliases are one
+        // unknown node with both sightings, not two.
+        let mut a = node("a", "h1.example.com");
+        let mut b = node("b", "h2.example.com");
+        a.subscriptions = vec![sub("sub_x", "localhost", "none")];
+        b.subscriptions = vec![sub("sub_y", "127.0.0.1", "none")];
+        let detection = detect(&[a, b]);
+        assert_eq!(detection.unknown.len(), 1, "{:?}", detection.unknown);
+        assert_eq!(detection.unknown[0].sightings.len(), 2, "{:?}", detection.unknown[0].sightings);
+        assert_eq!(detection.pending.len(), 2);
+    }
+
+    #[test]
+    fn a_sender_no_scanned_node_answers_is_an_unknown_downstream() {
+        // The reverse direction: a publisher's sender row recovers the address of a
+        // subscriber no saved connection reached.
+        let mut a = node("a", "h1.example.com");
+        a.senders.push(SenderSnapshot {
+            slot_name: Some("slot_ext".into()),
+            application_name: None,
+            client_addr: Some("10.9.9.9".into()),
+            client_port: Some(51432),
+            state: "streaming".into(),
+        });
+        let detection = detect(&[a]);
+        assert_eq!(detection.unknown.len(), 1, "{:?}", detection.unknown);
+        assert_eq!(detection.unknown[0].host.as_deref(), Some("10.9.9.9"));
+        assert!(detection.unknown[0].sightings[0].contains("slot_ext"), "{:?}", detection.unknown[0].sightings);
+        assert!(detection.pending.is_empty(), "a sender names no subscription: {:?}", detection.pending);
+    }
+
+    #[test]
+    fn a_denied_conninfo_stays_a_plain_unmatched_without_identity() {
+        // No upstream read, no slot or sender match: nothing to recover, so the
+        // subscription stays a plain unmatched row.
+        let mut a = node("a", "h1.example.com");
+        a.subscriptions = vec![SubSnapshot {
+            name: "sub_x".into(),
+            enabled: true,
+            origin: "none".into(),
+            slot_name: Some("slot_x".into()),
+            upstream: None,
+        }];
+        let detection = detect(&[a]);
+        assert_eq!(detection.unmatched.len(), 1, "{:?}", detection.unmatched);
+        assert!(detection.unknown.is_empty(), "{:?}", detection.unknown);
+        assert!(detection.pending.is_empty(), "{:?}", detection.pending);
     }
 }
