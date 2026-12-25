@@ -177,6 +177,10 @@ const ORACLE: &[Pattern] = &["bfilename", "httpuritype", "xdburitype", "dburityp
 /// modules that reach files and the network are judged by the module name, see [`package_blocked`].
 const DB2: &[Pattern] = &["admin_cmd"];
 
+/// Spanner: the PostgreSQL dialect's `spanner.ml_predict_row` sends what a query gives it to the model endpoint its first
+/// argument names, whoever's that is.
+const SPANNER: &[Pattern] = &["ml_predict_row"];
+
 /// Firebird: `GEN_ID` advances a generator for everybody, whatever the transaction does (`GEN_ID(g, 0)` only reads it, and
 /// is as good as refused: a script that needs the value reads `RDB$GENERATORS` / `RDB$GET_CONTEXT`'s catalog instead), and
 /// `RDB$SET_CONTEXT` writes the session's context variables, which is session state an agent may not set. `NEXT VALUE FOR`
@@ -237,6 +241,7 @@ fn table(kind: ConnectionKind) -> &'static [Pattern] {
         ConnectionKind::Nats => &[],
         // PartiQL has no function that reaches anything but the item it is applied to (`dynamodb` judges the text).
         ConnectionKind::Dynamodb => &[],
+        ConnectionKind::Spanner => SPANNER,
         ConnectionKind::ClickHouse => CLICKHOUSE,
         ConnectionKind::PostgreSql => POSTGRESQL,
         ConnectionKind::MySql | ConnectionKind::MariaDb => MYSQL,

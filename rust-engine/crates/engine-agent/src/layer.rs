@@ -2651,6 +2651,9 @@ impl ToolLayer {
         if slot.info.kind == ConnectionKind::Dynamodb {
             crate::dynamodb::check(&request.statement, &classified)?;
         }
+        if slot.info.kind == ConnectionKind::Spanner {
+            crate::spanner::check(&request.statement, &lex)?;
+        }
         if let Some(token) = &request.next_token {
             if slot.info.kind != ConnectionKind::Dynamodb {
                 return Err(AgentError::invalid("`next_token` is for DynamoDB connections; leave it out"));
@@ -3251,6 +3254,9 @@ impl ToolLayer {
         };
         let text = format!("{prefix}{inner}");
         trace.statement = Some(text.clone());
+        if slot.info.kind == ConnectionKind::Spanner {
+            crate::spanner::check(&text, &lex)?;
+        }
         // The final text goes through the same classifier as any statement, so
         // `EXPLAIN` of a script or a smuggled `ANALYZE` is caught by the policy.
         let classified = classify_sql(&text, slot.info.kind, &lex);
@@ -4829,6 +4835,18 @@ impl ToolLayer {
         query: &str,
     ) -> Result<(), AgentError> {
         let classified = match kind.language() {
+            // There is no session here to say which dialect the database is: it must be one read both ways.
+            Language::Sql if kind == ConnectionKind::Spanner => {
+                let [google, postgres] = [SqlLexOptions::googlesql(), SqlLexOptions::postgres()];
+                crate::spanner::check(query, &google)?;
+                check_statement(access, &classify_sql(query, kind, &postgres), false, "query").and_then(|need| match need {
+                    Need::Nothing => Ok(()),
+                    Need::Approval { .. } => Err(AgentError::WriteRefused(
+                        "this query is not one read in both Spanner dialects, so it is not run from here; call with run false to put it in the editor and let the user run it, or use execute_query".into(),
+                    )),
+                })?;
+                Some(classify_sql(query, kind, &google))
+            }
             Language::Sql => {
                 let lex = kind.lex_options();
                 // MySQL and MariaDB: a function that is not a known built-in may be a stored one

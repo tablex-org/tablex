@@ -71,13 +71,13 @@ impl DriverSessionAdapter {
                 capabilities.driver
             ))
         })?;
-        let lex = session_lex(
-            kind,
-            session
-                .connection_dialect()
-                .or(capabilities.sql_dialect.as_ref()),
-            session.server_version(),
-        );
+        // A Spanner database is GoogleSQL or PostgreSQL, and only the connect reply says which: the dialect the driver
+        // declares for all of its connections is no answer.
+        let declared = capabilities.sql_dialect.as_ref().filter(|_| kind != ConnectionKind::Spanner);
+        let lex = session_lex(kind, session.connection_dialect().or(declared), session.server_version());
+        if kind == ConnectionKind::Spanner && lex.is_none() {
+            return Err(AgentError::Unsupported(crate::spanner::NO_DIALECT.into()));
+        }
         let connection_id = session.connection_id();
         let file_access_locked = kind == ConnectionKind::DuckDb && session.file_access_locked();
         Ok(Self {
@@ -375,6 +375,9 @@ fn session_lex(
     dialect: Option<&SqlDialectInfo>,
     server_version: Option<u32>,
 ) -> Option<SqlLexOptions> {
+    if kind == ConnectionKind::Spanner {
+        return dialect.and_then(crate::spanner::lex_options);
+    }
     let mut lex = kind.lex_options()?;
     if let Some(dialect) = dialect {
         lex = lex.with_session_dialect(dialect);

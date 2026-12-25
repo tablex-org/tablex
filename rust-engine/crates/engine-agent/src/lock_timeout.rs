@@ -102,7 +102,7 @@ impl LockTimeout {
             | ConnectionKind::Trino
             | ConnectionKind::Cassandra
             | ConnectionKind::Elasticsearch
-            | ConnectionKind::Kafka | ConnectionKind::Nats | ConnectionKind::Dynamodb => {
+            | ConnectionKind::Kafka | ConnectionKind::Nats | ConnectionKind::Dynamodb | ConnectionKind::Spanner => {
                 return Err(AgentError::Unsupported(format!(
                     "`lock_timeout_secs` is supported on PostgreSQL, MySQL and MariaDB connections only; this connection is {}. Send the call without it",
                     kind.driver_id()

@@ -259,7 +259,8 @@ fn catalog_sql(kind: ConnectionKind, database: &str, schema: Option<&str>, table
         | ConnectionKind::Elasticsearch
         | ConnectionKind::Kafka
         | ConnectionKind::Nats
-        | ConnectionKind::Dynamodb => return None,
+        | ConnectionKind::Dynamodb
+        | ConnectionKind::Spanner => return None,
     })
 }
 

@@ -178,7 +178,8 @@ pub fn classify_sql(sql: &str, kind: ConnectionKind, options: &SqlLexOptions) ->
     let danger = danger
         .or_else(|| routines::danger(sql, kind, options))
         .or_else(|| routines::verb_danger(sql, kind, options))
-        .or_else(|| crate::server_sql::danger(sql, kind, options));
+        .or_else(|| crate::server_sql::danger(sql, kind, options))
+        .or_else(|| (kind == ConnectionKind::Spanner).then(|| crate::spanner::danger(sql, options)).flatten());
     let first_word = functions::first_word(sql, options);
     // T-SQL's `EXECUTE` calls a stored procedure (the same as `EXEC`), not a prepared statement, and Firebird's `EXECUTE BLOCK` is
     // an anonymous block of statements that runs now: it is judged by what it holds ([`routines::danger`]), like any other write.

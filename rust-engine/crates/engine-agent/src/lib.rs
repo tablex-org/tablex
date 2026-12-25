@@ -60,6 +60,7 @@ mod server_sql;
 pub mod processes;
 pub mod stats;
 mod session_sql;
+mod spanner;
 #[allow(dead_code)]
 #[path = "../../engine-mongo-script/src/shell_value.rs"]
 mod shell_value;

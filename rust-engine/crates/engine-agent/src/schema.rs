@@ -91,7 +91,7 @@ const DDL_KINDS: [&str; 12] = [
     "index",
     "collection",
 ];
-const KINDS: [&str; 18] = [
+const KINDS: [&str; 19] = [
     "postgresql",
     "mysql",
     "mariadb",
@@ -110,6 +110,7 @@ const KINDS: [&str; 18] = [
     "kafka",
     "nats",
     "dynamodb",
+    "spanner",
 ];
 
 fn name_item() -> Value {
