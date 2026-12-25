@@ -132,7 +132,7 @@ INSERT INTO items (id, name, price, data, tags, made, score) VALUES
     // 2. The navigator. GoogleSQL's default schema has no name.
     let (schema_name, schema_label) = if postgres { ("public", "public") } else { ("", "(default)") };
     rig.expand(&connection_node(&key));
-    assert_eq!(rig.tree_children(&connection_node(&key)), [db.clone()]);
+    assert_eq!(rig.tree_children(&connection_node(&key)), std::slice::from_ref(&db));
     rig.expand(&database_node(&key, &db));
     assert!(rig.tree_children(&database_node(&key, &db)).iter().any(|label| label == schema_label), "{:?}", rig.tree_children(&database_node(&key, &db)));
     let schema = schema_node(&key, &db, schema_name);
