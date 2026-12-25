@@ -7,7 +7,7 @@
 
 use std::sync::Arc;
 
-use engine_driver_api::sql::{codes, SqlRowOp, SqlTableIdentity};
+use engine_driver_api::sql::{codes, SqlRowOp, SqlTableIdentity, TableProperties};
 use engine_driver_api::{CancelRequest, MutationRequest, QueryRequest};
 use engine_driver_host::{DriverHandle, DriverSession, LoaderError};
 use serde_json::{Map, Value};
@@ -33,6 +33,8 @@ pub(in crate::app) struct DriverWriter {
     kind: ConnectionKind,
     /// The bytes of cells one batch may hold, when the server's packet limit says (MySQL and MariaDB): half of it.
     packet_cap: Option<usize>,
+    /// The rows one batch may hold, when the server limits what one commit changes (Spanner).
+    row_cap: Option<usize>,
     /// This session's own SSH tunnel, when the connection has one. Declared last: it goes after the session
     /// has disconnected through it.
     _tunnel: Option<engine_connect::connect::LiveTunnel>,
@@ -43,7 +45,9 @@ impl DriverWriter {
     pub(in crate::app) fn open(spec: SessionSpec, table: TargetTable, kind: ConnectionKind, control: Arc<ApplyControl>) -> Result<Self, String> {
         let handle = Arc::clone(&spec.handle);
         let (session, tunnel) = spec.open()?;
-        Ok(Self { session, handle, control, table, kind, packet_cap: None, _tunnel: tunnel })
+        let mut writer = Self { session, handle, control, table, kind, packet_cap: None, row_cap: None, _tunnel: tunnel };
+        writer.learn_mutation_limit();
+        Ok(writer)
     }
 
     /// A transfer writes timestamps as text that must mean the same instant on every server: the session works in UTC (a MySQL
@@ -80,6 +84,22 @@ impl DriverWriter {
     /// The next rows go to `table` (a transfer reuses its session for the tables it writes one after the other).
     pub(in crate::app) fn aim(&mut self, table: TargetTable) {
         self.table = table;
+        self.learn_mutation_limit();
+    }
+
+    /// Spanner refuses a commit of more than [`SPANNER_COMMIT_MUTATIONS`], and a batch is one commit: the rows of one are
+    /// counted from the table as it is, so that a load stays under the limit whatever batch size was asked for.
+    fn learn_mutation_limit(&mut self) {
+        if self.kind != ConnectionKind::Spanner {
+            return;
+        }
+        let object = serde_json::json!({ "database": self.table.database, "schema": self.table.schema, "object": self.table.object });
+        let described = self.session.describe_object(&object).ok().and_then(|reply| serde_json::from_value::<TableProperties>(reply).ok());
+        // A table that cannot be described is written in batches small enough for any table of a usual width.
+        self.row_cap = Some(described.map_or(20, |table| {
+            let indexes = table.indexes.iter().flatten().filter(|index| !index.primary).count();
+            spanner_rows_per_commit(table.columns.len(), indexes, table.foreign_keys.as_ref().map_or(0, Vec::len))
+        }));
     }
 
     /// `rows` is how many rows the failed request carried (a partly applied batch the driver's report cannot be read
@@ -234,7 +254,22 @@ fn each_database_gets_a_begin_it_understands() {
     assert_eq!(begin_statement(ConnectionKind::Oracle), "SET TRANSACTION READ WRITE");
 }
 
+/// Spanner's quota "mutations per commit (including indexes)": one for each column written to each row, and more for each index
+/// the row is put into (<https://cloud.google.com/spanner/quotas#limits-for-creating-reading-updating-and-deleting-data>).
+const SPANNER_COMMIT_MUTATIONS: usize = 80_000;
+
+/// The rows of one batch of a table of `columns` columns. An index entry is counted as a whole row (more than it is: its key,
+/// stored and primary key columns), a foreign key as an index (Spanner backs one with an index), and half of the limit is left
+/// for what the app cannot see, such as change streams.
+fn spanner_rows_per_commit(columns: usize, indexes: usize, foreign_keys: usize) -> usize {
+    (SPANNER_COMMIT_MUTATIONS / 2 / (columns.max(1) * (1 + indexes + foreign_keys))).max(1)
+}
+
 impl BatchWriter for DriverWriter {
+    fn batch_rows_cap(&self) -> usize {
+        self.row_cap.unwrap_or(usize::MAX)
+    }
+
     fn batch_bytes_cap(&self) -> usize {
         self.packet_cap.unwrap_or(super::run::BATCH_BYTES_CAP)
     }
@@ -310,4 +345,17 @@ pub(in crate::app) fn insert_supported(capabilities: &engine_driver_api::DriverC
         return Err(tstatic!("data_import.this_driver_cannot_insert_rows"));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod spanner_tests {
+    use super::*;
+
+    #[test]
+    fn a_batch_stays_under_the_mutations_a_commit_may_hold() {
+        for (columns, indexes, keys, rows) in [(1, 0, 0, 40_000), (16, 0, 0, 2_500), (16, 3, 1, 500), (1024, 32, 0, 1), (0, 0, 0, 40_000)] {
+            assert_eq!(spanner_rows_per_commit(columns, indexes, keys), rows, "{columns} columns, {indexes} indexes, {keys} keys");
+            assert!(rows * columns * (1 + indexes + keys) <= SPANNER_COMMIT_MUTATIONS / 2 || rows == 1);
+        }
+    }
 }

@@ -112,6 +112,11 @@ pub(in crate::app) trait BatchWriter {
         BATCH_BYTES_CAP
     }
 
+    /// How many rows a batch may hold, whatever batch size was asked for.
+    fn batch_rows_cap(&self) -> usize {
+        usize::MAX
+    }
+
     /// Opens the transaction of a whole-load import.
     fn begin(&mut self) -> Result<(), WriteFailure>;
     /// Inserts `rows` (column name to value) in one step: all of them or none. Gives the rows back (the writer
@@ -468,7 +473,7 @@ impl<W: BatchWriter> Runner<'_, W> {
                             self.rows.push(values);
                             self.origins.push((row.number, row.line));
                             self.batch_bytes += row.cells.iter().flatten().map(String::len).sum::<usize>();
-                            if self.rows.len() >= self.load.settings.batch_size || self.batch_bytes >= self.writer.batch_bytes_cap() {
+                            if self.rows.len() >= self.load.settings.batch_size.min(self.writer.batch_rows_cap()) || self.batch_bytes >= self.writer.batch_bytes_cap() {
                                 self.flush()?;
                             }
                         }

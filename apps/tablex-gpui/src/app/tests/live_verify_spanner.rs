@@ -532,3 +532,237 @@ fn live_verify_spanner_transfers_a_new_table_across_dialects_both_ways(cx: &mut 
 fn spanner_same_values(rows: &str) -> String {
     rows.replace("\": ", "\":").replace(", ", ",")
 }
+
+/// Opens the table tab of `table` and waits for its keys (the grid's cell menu and related rows ask for them).
+fn spanner_open(rig: &mut SqlRig<'_>, database: &str, schema: &str, table: &str) {
+    rig.open_table_in(database, Some(schema), table);
+    let (app, tab) = (rig.app.clone(), rig.tab);
+    wait_until(rig.visual, "the table's keys", |visual| app.read_with(visual, |this, _| this.workspace.runtime(tab).unwrap().columns_panel.props.data.is_some()));
+}
+
+fn spanner_edits_beside_server_columns(cx: &mut TestAppContext, postgres: bool) {
+    let Some(endpoint) = vc_uri("TABLEX_TEST_SPANNER_ENDPOINT") else { return };
+    let database = SpannerDb::new(&endpoint, postgres);
+    let mut rig = spanner_rig(cx, &database.uri());
+    let schema = if postgres { "public" } else { "" };
+    if postgres {
+        raw_sql(&rig, "CREATE TABLE g (id bigint PRIMARY KEY, name text, doubled bigint GENERATED ALWAYS AS (id * 2) STORED, updated spanner.commit_timestamp)");
+        raw_sql(&rig, "INSERT INTO g (id, name, updated) VALUES (1, 'a', SPANNER.PENDING_COMMIT_TIMESTAMP())");
+        raw_sql(&rig, "INSERT INTO g (id, name, updated) VALUES (2, 'b', '2024-01-01T00:00:00Z')");
+    } else {
+        raw_sql(&rig, "CREATE TABLE g (id INT64 NOT NULL, name STRING(MAX), doubled INT64 AS (id * 2) STORED, updated TIMESTAMP OPTIONS (allow_commit_timestamp = true)) PRIMARY KEY (id)");
+        raw_sql(&rig, "INSERT INTO g (id, name, updated) VALUES (1, 'a', PENDING_COMMIT_TIMESTAMP())");
+        raw_sql(&rig, "INSERT INTO g (id, name, updated) VALUES (2, 'b', '2024-01-01T00:00:00Z')");
+    }
+    let db = database.name.clone();
+    spanner_open(&mut rig, &db, schema, "g");
+    rig.rerun_table("", "id");
+    let columns = ["id", "name", "doubled", "updated"];
+    let before = spanner_cells(&rig, &columns);
+    assert_eq!((before[0][2].as_str(), before[1][2].as_str()), ("2", "4"));
+    let (name, doubled, updated) = (ca_column(&mut rig, "name"), ca_column(&mut rig, "doubled"), ca_column(&mut rig, "updated"));
+
+    // An edit of another column leaves what the server filled as it was.
+    rig.edit_cell(0, name, "renamed");
+    ddb_apply(&mut rig);
+    assert_eq!((rig.detail_error(), rig.staged()), (None, (0, 0)), "{:?}", rig.log_text());
+    rig.rerun_table("", "id");
+    let after = spanner_cells(&rig, &columns);
+    assert_eq!(after[0], ["1", "renamed", "2", before[0][3].as_str()]);
+
+    // A commit-timestamp column takes a written time.
+    rig.edit_cell(1, updated, "2024-05-05T06:07:08Z");
+    ddb_apply(&mut rig);
+    assert_eq!((rig.detail_error(), rig.staged()), (None, (0, 0)), "{:?}", rig.log_text());
+    rig.rerun_table("", "id");
+    assert!(spanner_cells(&rig, &columns)[1][3].starts_with("2024-05-05"), "{:?}", spanner_cells(&rig, &columns));
+
+    // A new row leaves the generated column to the server.
+    rig.stage_insert(r#"{"id":3,"name":"c"}"#);
+    ddb_apply(&mut rig);
+    assert_eq!((rig.detail_error(), rig.staged()), (None, (0, 0)), "{:?}", rig.log_text());
+    rig.rerun_table("", "id");
+    assert_eq!(spanner_cells(&rig, &columns)[2][2], "6");
+
+    // A generated column is not written: refused in the grid, or by the server with nothing changed.
+    let tab = rig.tab;
+    if rig.app.read_with(rig.visual, |this, _| this.sql_column_read_only_reason(tab, doubled)).is_none() {
+        rig.edit_cell(0, doubled, "99");
+        ddb_apply(&mut rig);
+        let error = rig.detail_error().unwrap_or_default();
+        eprintln!("generated column: {error}");
+        assert!(error.to_ascii_lowercase().contains("generated"), "{error}; {:?}", rig.log_text());
+        assert_eq!(rig.staged().0, 1, "still staged");
+        ddb_discard(&mut rig);
+    }
+    assert_eq!(dt_select(&rig.session, "SELECT doubled FROM g WHERE id = 1"), "2");
+}
+
+#[gpui::test]
+#[ignore = "needs TABLEX_SPANNER_ENDPOINT (a Cloud Spanner emulator of its own that may create databases)"]
+fn live_verify_spanner_edits_beside_server_columns_googlesql(cx: &mut TestAppContext) {
+    spanner_edits_beside_server_columns(cx, false);
+}
+
+#[gpui::test]
+#[ignore = "needs TABLEX_SPANNER_ENDPOINT (a Cloud Spanner emulator of its own that may create databases)"]
+fn live_verify_spanner_edits_beside_server_columns_postgresql(cx: &mut TestAppContext) {
+    spanner_edits_beside_server_columns(cx, true);
+}
+
+/// Follows the one link of the cell at `row` of `column` in one direction: checks its label, opens it and returns the ids of
+/// the rows it leads to.
+fn spanner_follow(rig: &mut SqlRig<'_>, row: usize, column: &str, referencing: bool, label: &str) -> Vec<String> {
+    let column = ca_column(rig, column);
+    let tab = rig.tab;
+    let (shown, jump) = rig.app.read_with(rig.visual, |this, _| {
+        let menu = this.fk_menu(tab, CellPosition { row, column }).expect("a key on the column");
+        let mut entries = if referencing { menu.referencing } else { menu.referenced };
+        assert_eq!(entries.len(), 1);
+        let entry = entries.remove(0);
+        (entry.label, entry.jump.unwrap_or_else(|blocked| panic!("{blocked:?}")))
+    });
+    assert!(shown.contains(label) && !shown.contains(" .") && !shown.starts_with('.'), "{shown} does not name {label}");
+    rig.app.update_in(rig.visual, |this, window, cx| this.open_found_row(&jump.namespace, &jump.table, &jump.filter, window, cx));
+    settle(rig.visual);
+    rig.tab = rig.app.read_with(rig.visual, |this, _| this.workspace.active_tab().expect("a tab").id);
+    let (app, tab, table) = (rig.app.clone(), rig.tab, jump.table.clone());
+    wait_until(rig.visual, "the followed rows and their keys", |visual| {
+        app.read_with(visual, |this, _| {
+            let runtime = this.workspace.runtime(tab).unwrap();
+            this.workspace.tab(tab).is_some_and(|tab| tab.collection == table) && matches!(runtime.query.status(), crate::query::QueryStatus::Ready { .. }) && runtime.columns_panel.props.data.is_some()
+        })
+    });
+    settle(rig.visual);
+    let mut ids = search_cells(rig, "id");
+    ids.sort();
+    ids
+}
+
+fn spanner_related_rows(cx: &mut TestAppContext, postgres: bool) {
+    let Some(endpoint) = vc_uri("TABLEX_TEST_SPANNER_ENDPOINT") else { return };
+    let database = SpannerDb::new(&endpoint, postgres);
+    let mut rig = spanner_rig(cx, &database.uri());
+    let (default, named) = if postgres { ("public.", "public.") } else { ("", "(default).") };
+    let primary = |columns: &str| if postgres { format!("({columns}, PRIMARY KEY (id))") } else { format!("({columns}) PRIMARY KEY (id)") };
+    let integer = if postgres { "bigint" } else { "INT64" };
+    raw_sql(&rig, "CREATE SCHEMA app");
+    raw_sql(&rig, &format!("CREATE TABLE p {}", primary(&format!("id {integer} NOT NULL"))));
+    // A table of the same name beside the referencing one: the key does not point at it.
+    raw_sql(&rig, &format!("CREATE TABLE app.p {}", primary(&format!("id {integer} NOT NULL"))));
+    raw_sql(&rig, &format!("CREATE TABLE app.c {}", primary(&format!("id {integer} NOT NULL, p_id {integer}, CONSTRAINT fk_c_p FOREIGN KEY (p_id) REFERENCES {default}p (id)"))));
+    raw_sql(&rig, &format!("CREATE TABLE d {}", primary(&format!("id {integer} NOT NULL, c_id {integer}, CONSTRAINT fk_d_c FOREIGN KEY (c_id) REFERENCES app.c (id)"))));
+    raw_sql(&rig, "INSERT INTO p (id) VALUES (7), (8)");
+    raw_sql(&rig, "INSERT INTO app.c (id, p_id) VALUES (1, 7), (2, 7), (3, 8)");
+    raw_sql(&rig, "INSERT INTO d (id, c_id) VALUES (10, 1), (11, 1), (12, 3)");
+    let db = database.name.clone();
+    spanner_open(&mut rig, &db, "app", "c");
+    rig.rerun_table("", "id");
+
+    // From the named schema into the default one and back.
+    let to_p = if postgres { "public.p" } else { "(default).p" };
+    assert_eq!(spanner_follow(&mut rig, 0, "p_id", false, to_p), ["7"], "the row of the default schema's table");
+    assert_eq!(spanner_follow(&mut rig, 0, "id", true, "app.c"), ["1", "2"], "the rows that reference it from the named schema");
+    // Rows of the default schema that reference a row of the named one, and the way back.
+    let to_d = if postgres { "public.d" } else { "(default).d" };
+    let _ = named;
+    assert_eq!(spanner_follow(&mut rig, 0, "id", true, to_d), ["10", "11"]);
+    assert_eq!(spanner_follow(&mut rig, 0, "c_id", false, "app.c"), ["1"]);
+}
+
+#[gpui::test]
+#[ignore = "needs TABLEX_SPANNER_ENDPOINT (a Cloud Spanner emulator of its own that may create databases)"]
+fn live_verify_spanner_follows_keys_across_schemas_googlesql(cx: &mut TestAppContext) {
+    spanner_related_rows(cx, false);
+}
+
+#[gpui::test]
+#[ignore = "needs TABLEX_SPANNER_ENDPOINT (a Cloud Spanner emulator of its own that may create databases)"]
+fn live_verify_spanner_follows_keys_across_schemas_postgresql(cx: &mut TestAppContext) {
+    spanner_related_rows(cx, true);
+}
+
+#[gpui::test]
+#[ignore = "needs TABLEX_SPANNER_ENDPOINT (a Cloud Spanner emulator of its own that may create databases)"]
+fn live_verify_spanner_cancels_a_running_query_in_both_dialects(cx: &mut TestAppContext) {
+    let Some(endpoint) = vc_uri("TABLEX_TEST_SPANNER_ENDPOINT") else { return };
+    let (google, pg) = (SpannerDb::new(&endpoint, false), SpannerDb::new(&endpoint, true));
+    let mut rig = spanner_rig(cx, &google.uri());
+    let (pg_key, pg_session) = spanner_add(&mut rig, &pg.uri(), "the postgres one");
+    raw_sql(&rig, "CREATE TABLE n (id INT64 NOT NULL) PRIMARY KEY (id)");
+    exec_confirmed(&pg_session, "CREATE TABLE n (id bigint PRIMARY KEY)");
+    let values = (0..400).map(|n| format!("({n})")).collect::<Vec<_>>().join(",");
+    raw_sql(&rig, &format!("INSERT INTO n (id) VALUES {values}"));
+    exec_confirmed(&pg_session, &format!("INSERT INTO n (id) VALUES {values}"));
+    let google_tab = rig.tab;
+    let pg_tab = rig.app.update(rig.visual, |this, _| this.workspace.open_query_tab_with_metadata("pg", TabMetadata { connection_id: pg_key.clone(), ..Default::default() }));
+    for tab in [google_tab, pg_tab] {
+        ddb_use(&mut rig, tab);
+        // Some 14 seconds on the emulator.
+        rig.run("SELECT count(*) FROM n a CROSS JOIN n b CROSS JOIN n c");
+        rig.wait_status("the query to run", |status| matches!(status, crate::query::QueryStatus::Running { .. }));
+        let app = rig.app.clone();
+        wait_until(rig.visual, "the driver to have the query", |visual| app.read_with(visual, |this, _| this.driver_runtime.query_operations.contains_key(&tab)));
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        let started = std::time::Instant::now();
+        rig.app.update(rig.visual, |this, cx| this.cancel_tab_query(tab, cx));
+        rig.wait_status("the cancel", |status| !matches!(status, crate::query::QueryStatus::Running { .. }));
+        assert_eq!(rig.status(), crate::query::QueryStatus::Cancelled, "{:?}", rig.log_text());
+        rig.wait_driver_idle();
+        assert!(started.elapsed() < std::time::Duration::from_secs(5), "the driver let go after {:?}", started.elapsed());
+        // The session goes on.
+        rig.run("SELECT count(*) FROM n");
+        rig.wait_status("the next query", |status| matches!(status, crate::query::QueryStatus::Ready { .. } | crate::query::QueryStatus::Failed(_)));
+        assert_eq!(search_cells_first(&rig), "400", "{:?}", rig.log_text());
+    }
+}
+
+fn search_cells_first(rig: &SqlRig<'_>) -> String {
+    rig.grid_rows()[0][0].clone()
+}
+
+/// 2,000 rows of 51 columns are 102,000 mutations: over what one commit may change, so the load cuts its batches.
+#[gpui::test]
+#[ignore = "needs TABLEX_SPANNER_ENDPOINT (a Cloud Spanner emulator of its own that may create databases)"]
+fn live_verify_spanner_transfer_keeps_each_commit_under_the_mutation_limit(cx: &mut TestAppContext) {
+    let Some(endpoint) = vc_uri("TABLEX_TEST_SPANNER_ENDPOINT") else { return };
+    let (source, target) = (SpannerDb::new(&endpoint, false), SpannerDb::new(&endpoint, false));
+    let mut rig = spanner_rig(cx, &source.uri());
+    let (target_key, target_session) = spanner_add(&mut rig, &target.uri(), "the target");
+    let names: Vec<String> = (0..49).map(|n| format!("c{n}")).collect();
+    let columns = names.iter().map(|name| format!("{name} INT64")).collect::<Vec<_>>().join(", ");
+    raw_sql(&rig, &format!("CREATE TABLE wide (id INT64 NOT NULL, {columns}) PRIMARY KEY (id)"));
+    raw_sql(&rig, &format!("INSERT INTO wide (id, {}) SELECT i, {} FROM UNNEST(GENERATE_ARRAY(1, 2000)) AS i", names.join(", "), vec!["i"; 49].join(", ")));
+    // The target stamps each row with its commit's time, which tells the batches apart.
+    exec_confirmed(&target_session, &format!("CREATE TABLE wide (id INT64 NOT NULL, {columns}, stamped TIMESTAMP DEFAULT (PENDING_COMMIT_TIMESTAMP()) OPTIONS (allow_commit_timestamp = true)) PRIMARY KEY (id)"));
+    exec_confirmed(&target_session, "CREATE INDEX wide_c0 ON wide (c0)");
+
+    let (source_key, source_db) = (rig.key.clone(), source.name.clone());
+    for (key, database) in [(&source_key, &source.name), (&target_key, &target.name)] {
+        rig.expand(&connection_node(key));
+        rig.expand(&database_node(key, database));
+        rig.expand(&schema_node(key, database, ""));
+    }
+    spanner_transfer(&mut rig, &source_key, &source_db, "", "wide");
+    dt_choose_target(&mut rig, 1, &target.name);
+    dt_next(&mut rig);
+    dt_wait(&mut rig, "the target table", |s| s.jobs.len() == 1 && s.jobs[0].target_ready);
+    dt_next(&mut rig);
+    rig.wait_rendered("transfer-start");
+    rig.click("transfer-start");
+    // 100,000 values take the emulator longer than one of the rig's waits.
+    let begun = std::time::Instant::now();
+    while dt_snapshot(&rig.app, rig.visual).report.is_none() && begun.elapsed() < std::time::Duration::from_secs(150) {
+        settle(rig.visual);
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    let snapshot = dt_snapshot(&rig.app, rig.visual);
+    eprintln!("the transfer: {:?}, {:?} rows read, {:?} inserted", begun.elapsed(), snapshot.progress_rows, snapshot.progress_inserted);
+    let report = snapshot.report.unwrap_or_else(|| panic!("still running: {:?}", rig.log_text()));
+    assert_eq!((report.outcome.clone(), dt_rows(&report)), (DtTransfer::Completed, vec![(2000, 2000)]), "{:?}", rig.log_text());
+    let batches: Vec<u64> = dt_select(&target_session, "SELECT count(*) FROM wide GROUP BY stamped").lines().map(|line| line.parse().unwrap()).collect();
+    assert_eq!(batches.iter().sum::<u64>(), 2000);
+    // 51 columns and one index: at most 392 rows a commit, where the wizard's batch size is 2,000.
+    assert!(batches.len() >= 6 && batches.iter().all(|rows| *rows <= 392), "{batches:?}");
+    dt_close(&mut rig);
+}
