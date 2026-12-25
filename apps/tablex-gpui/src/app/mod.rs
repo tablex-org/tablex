@@ -1193,6 +1193,7 @@ mod tests {
     include!("tests/live_verify_elasticsearch.rs");
     include!("tests/live_verify_dynamodb.rs");
     include!("tests/dynamodb_draft.rs");
+    include!("tests/live_verify_spanner.rs");
     include!("tests/live_verify_kafka.rs");
     include!("tests/live_verify_nats.rs");
     include!("tests/sql_table.rs");
