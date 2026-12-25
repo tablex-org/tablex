@@ -1,5 +1,5 @@
 //! Ready-made fixtures for PostgreSQL, MySQL/MariaDB, SQLite, DuckDB, ClickHouse, SQL Server, Oracle, IBM Db2, Firebird, Trino,
-//! Cassandra, Elasticsearch and OpenSearch, and DynamoDB.
+//! Cassandra, Elasticsearch and OpenSearch, DynamoDB and Spanner.
 
 use crate::fixture::{MutationTarget, Scratch, SqlFixture};
 use engine_driver_api::sql::SqlObjectRef;
@@ -2161,6 +2161,166 @@ impl SqlFixture for DynamoDbFixture {
     }
     fn mutation_target(&self, scratch: &Scratch, table: &str) -> MutationTarget {
         MutationTarget { database: Some(scratch.database.clone()), object: table.to_owned(), identity: json!({}) }
+    }
+    fn drop_database(&self, _name: &str) -> Vec<String> {
+        Vec::new()
+    }
+}
+
+/// What of the suite Spanner cannot run; the live tests of `dbengine-spanner` cover what it has instead.
+pub(crate) const SPANNER_SKIPPED: [(&str, &str); 2] = [
+    ("navigator_default_and_cap", "a database holds at most 5000 tables, and one schema change makes one"),
+    ("mutation_cancelled", "no statement can be made to run for a set time inside a write"),
+];
+
+/// Google Cloud Spanner, one database of either dialect (the fixture is told which, and its name: no statement returns it). The
+/// host's static capabilities describe GoogleSQL, so `identifier_quote` is a backtick for both; a PostgreSQL database's own
+/// dialect comes with its connect reply. Every Spanner table has a primary key (an empty one holds one row), so there is no
+/// keyless table.
+#[derive(Debug, Clone)]
+pub struct SpannerFixture {
+    pub postgres: bool,
+    /// The database of the connection URI.
+    pub database: String,
+}
+
+impl SpannerFixture {
+    /// Rows `0..10` as a table `x`, `count` times over, and the number they spell (PostgreSQL has no series function here).
+    fn digits(count: u32) -> (String, String) {
+        let mut from = Vec::new();
+        let mut number = Vec::new();
+        for place in 0..count {
+            from.push(format!("(SELECT x FROM unnest(ARRAY[0,1,2,3,4,5,6,7,8,9]) AS x) AS d{place}"));
+            number.push(format!("d{place}.x * {}", 10_u64.pow(place)));
+        }
+        (from.join(", "), number.join(" + "))
+    }
+}
+
+impl SqlFixture for SpannerFixture {
+    fn label(&self) -> &str {
+        if self.postgres {
+            "spanner (PostgreSQL)"
+        } else {
+            "spanner (GoogleSQL)"
+        }
+    }
+    fn driver_id(&self) -> &str {
+        "spanner"
+    }
+    fn identifier_quote(&self) -> &str {
+        "`"
+    }
+    fn supports_schemas(&self) -> bool {
+        true
+    }
+    fn supports_create_database(&self) -> bool {
+        false
+    }
+    fn supports_transactions(&self) -> bool {
+        false
+    }
+    fn supports_external_interrupt(&self) -> bool {
+        false
+    }
+    fn supports_keyless_tables(&self) -> bool {
+        false
+    }
+    fn skip_scenario(&self, scenario: &str) -> Option<&'static str> {
+        SPANNER_SKIPPED.iter().find(|(name, _)| *name == scenario).map(|(_, why)| *why)
+    }
+    fn delete_all(&self, table: &str) -> String {
+        format!("DELETE FROM {table} WHERE true")
+    }
+    fn current_database_query(&self) -> String {
+        format!("SELECT '{}'", self.database)
+    }
+    fn create_scratch(&self, scratch: &Scratch) -> Vec<String> {
+        vec![format!("CREATE SCHEMA {}", scratch.name)]
+    }
+    fn drop_scratch(&self, scratch: &Scratch) -> Vec<String> {
+        let mut statements: Vec<String> =
+            ["refs", "items", "notes", "dups"].iter().map(|table| format!("DROP TABLE IF EXISTS {}.{table}", scratch.name)).collect();
+        statements.push(format!("DROP SCHEMA IF EXISTS {}", scratch.name));
+        statements
+    }
+    fn create_tables(&self, scratch: &Scratch) -> Vec<String> {
+        let s = &scratch.name;
+        if self.postgres {
+            return vec![
+                format!("CREATE TABLE {s}.items (tenant bigint NOT NULL, id bigint NOT NULL, name varchar(100), qty bigint, PRIMARY KEY (tenant, id))"),
+                format!("CREATE TABLE {s}.refs (id bigint NOT NULL, tenant bigint NOT NULL, item_id bigint NOT NULL, PRIMARY KEY (id), FOREIGN KEY (tenant, item_id) REFERENCES {s}.items (tenant, id))"),
+                format!("CREATE TABLE {s}.notes (owner varchar(20), body varchar(50), PRIMARY KEY (owner))"),
+                format!("CREATE TABLE {s}.dups (k bigint NOT NULL, v bigint, PRIMARY KEY (k))"),
+            ];
+        }
+        vec![
+            format!("CREATE TABLE {s}.items (tenant INT64 NOT NULL, id INT64 NOT NULL, name STRING(100), qty INT64) PRIMARY KEY (tenant, id)"),
+            format!("CREATE TABLE {s}.refs (id INT64 NOT NULL, tenant INT64 NOT NULL, item_id INT64 NOT NULL, FOREIGN KEY (tenant, item_id) REFERENCES {s}.items (tenant, id)) PRIMARY KEY (id)"),
+            format!("CREATE TABLE {s}.notes (owner STRING(20), body STRING(50)) PRIMARY KEY (owner)"),
+            format!("CREATE TABLE {s}.dups (k INT64, v INT64) PRIMARY KEY (k)"),
+        ]
+    }
+    fn table(&self, scratch: &Scratch, table: &str) -> String {
+        format!("{}.{table}", scratch.name)
+    }
+    fn numbers(&self, n: u64) -> String {
+        if self.postgres {
+            let (from, number) = Self::digits(n.saturating_sub(1).to_string().len() as u32);
+            return format!("SELECT {number} + 1 AS n FROM {from} WHERE {number} < {n} ORDER BY n");
+        }
+        // `GENERATE_ARRAY` makes at most 16000 elements.
+        format!(
+            "SELECT a * 10000 + b + 1 AS n FROM UNNEST(GENERATE_ARRAY(0, {})) AS a, UNNEST(GENERATE_ARRAY(0, 9999)) AS b              WHERE a * 10000 + b < {n} ORDER BY n",
+            n.saturating_sub(1) / 10_000
+        )
+    }
+    fn slow_query(&self, _seconds: u32) -> String {
+        if self.postgres {
+            let (from, _) = Self::digits(7);
+            return format!("SELECT count(*) FROM {from}");
+        }
+        "SELECT COUNT(*) FROM UNNEST(GENERATE_ARRAY(1, 6000)) AS a, UNNEST(GENERATE_ARRAY(1, 6000)) AS b".into()
+    }
+    fn backend_id_query(&self) -> String {
+        "SELECT 1".into()
+    }
+    fn interrupt_backend_statement(&self, _id: &str) -> String {
+        "SELECT 1".into()
+    }
+    fn write_statements(&self, scratch: &Scratch) -> Vec<String> {
+        (1..=3)
+            .map(|id| format!("INSERT INTO {}.items (tenant, id, name, qty) VALUES (9, {id}, 'w', 1)", scratch.name))
+            .collect()
+    }
+    fn write_returning_statements(&self, scratch: &Scratch) -> Vec<String> {
+        let returning = if self.postgres { "RETURNING" } else { "THEN RETURN" };
+        vec![format!("INSERT INTO {}.items (tenant, id, name, qty) VALUES (5, 1, 'r', 1) {returning} tenant, id", scratch.name)]
+    }
+    fn returning_write(&self, scratch: &Scratch, tenant: u32) -> Option<String> {
+        let returning = if self.postgres { "RETURNING" } else { "THEN RETURN" };
+        Some(format!(
+            "INSERT INTO {}.items (tenant, id) VALUES ({tenant}, 1), ({tenant}, 2), ({tenant}, 3) {returning} tenant, id",
+            scratch.name
+        ))
+    }
+    fn grant_statement(&self, scratch: &Scratch) -> String {
+        format!("GRANT SELECT ON TABLE {}.items TO ROLE nobody", scratch.name)
+    }
+    fn navigator_tables_request(&self, scratch: &Scratch) -> Value {
+        json!({
+            "parent": null,
+            "database": scratch.database,
+            "payload": {"database": scratch.database, "schema": scratch.name},
+            "cursor": null,
+            "limit": 0
+        })
+    }
+    fn object_ref(&self, scratch: &Scratch, table: &str) -> SqlObjectRef {
+        SqlObjectRef { database: Some(scratch.database.clone()), schema: Some(scratch.name.clone()), object: table.to_owned() }
+    }
+    fn mutation_target(&self, scratch: &Scratch, table: &str) -> MutationTarget {
+        MutationTarget { database: Some(scratch.database.clone()), object: table.to_owned(), identity: json!({"schema": scratch.name}) }
     }
     fn drop_database(&self, _name: &str) -> Vec<String> {
         Vec::new()
