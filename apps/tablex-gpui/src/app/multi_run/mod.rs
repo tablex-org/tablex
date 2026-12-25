@@ -358,7 +358,7 @@ impl AppRoot {
         let Some(run) = self.multi_run_controls.get(&tab_id).cloned() else { return };
         let results = run.snapshot();
         let failed: Vec<(usize, String)> = results.iter().enumerate().filter_map(|(at, result)| match &result.status {
-            runner::Status::Failed(message) => Some((at, message.clone())),
+            runner::Status::Failed(message) | runner::Status::Unconfirmed(message) => Some((at, message.clone())),
             _ => None,
         }).collect();
         if let Some((at, message)) = failed.first() {

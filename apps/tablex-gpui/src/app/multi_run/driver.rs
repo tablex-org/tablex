@@ -11,6 +11,7 @@ fn failure(failure: Failure) -> RunFailure {
     match failure {
         Failure::Cancelled => RunFailure::Cancelled,
         Failure::Rejected(message) | Failure::Lost(message) => RunFailure::Failed(message),
+        Failure::Unconfirmed(message) => RunFailure::Unconfirmed(message),
     }
 }
 

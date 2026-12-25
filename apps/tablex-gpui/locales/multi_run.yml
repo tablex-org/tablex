@@ -140,6 +140,10 @@ multi_run:
     en: Failed
     vi: Lỗi
     zh-CN: 失败
+  status_unconfirmed:
+    en: Not confirmed
+    vi: Chưa xác nhận
+    zh-CN: 未确认
   status_skipped:
     en: Skipped
     vi: Bỏ qua
@@ -184,6 +188,10 @@ multi_run:
     en: "%{failed} failed."
     vi: "%{failed} lỗi."
     zh-CN: "%{failed} 个失败。"
+  summary_unconfirmed:
+    en: "%{unconfirmed} not confirmed: look before running again."
+    vi: "%{unconfirmed} chưa xác nhận: hãy kiểm tra trước khi chạy lại."
+    zh-CN: "%{unconfirmed} 个未确认：再次运行前请检查。"
   summary_skipped:
     en: "%{skipped} skipped."
     vi: "%{skipped} bị bỏ qua."

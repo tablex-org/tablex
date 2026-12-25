@@ -567,6 +567,11 @@ pub trait DdlDialect: Send + Sync {
     }
     fn capabilities(&self) -> DdlCapabilities;
     fn object_capabilities(&self) -> ObjectCapabilities;
+
+    /// What the review of a truncate says besides, where emptying a table has a limit of its own.
+    fn truncate_limit(&self) -> Option<std::borrow::Cow<'static, str>> {
+        None
+    }
     /// The maintenance operations the dialect runs on `scope` (none: the menu hides Maintenance).
     fn maintenance_ops(&self, _scope: MaintenanceScope) -> &'static [MaintenanceOp] {
         &[]
@@ -1296,6 +1301,9 @@ pub fn warnings(dialect: &dyn DdlDialect, changes: &[Change]) -> Vec<Warning> {
                     );
                 } else if !dialect.transactional() {
                     warn(index, Severity::Caution, t!("ddl.warn_truncate_no_rollback", label = dialect.label()).into_owned());
+                }
+                if let Some(limit) = dialect.truncate_limit() {
+                    warn(index, Severity::Caution, limit.into_owned());
                 }
                 if *restart_identity {
                     warn(index, Severity::Caution, t!("ddl.warn_restart_identity", table = table).into_owned());

@@ -70,6 +70,7 @@ fn status_label(status: &Status) -> String {
         Status::Running => t!("multi_run.status_running"),
         Status::Done => t!("multi_run.status_done"),
         Status::Failed(_) => t!("multi_run.status_failed"),
+        Status::Unconfirmed(_) => t!("multi_run.status_unconfirmed"),
         Status::Skipped => t!("multi_run.status_skipped"),
         Status::Cancelled => t!("multi_run.status_cancelled"),
     }
@@ -81,7 +82,7 @@ fn status_color(status: &Status) -> gpui::Rgba {
         Status::Done => theme::success(),
         Status::Failed(_) => theme::danger(),
         Status::Running => theme::accent(),
-        Status::Cancelled | Status::Skipped => theme::warning(),
+        Status::Cancelled | Status::Skipped | Status::Unconfirmed(_) => theme::warning(),
         Status::Waiting => theme::text_faint(),
     }
 }
@@ -490,13 +491,15 @@ impl Render for MultiRunView {
                 let count = |wanted: fn(&Status) -> bool| self.results.iter().filter(|result| wanted(&result.status)).count();
                 let (done, failed, skipped, cancelled) = (count(|status| *status == Status::Done), count(|status| matches!(status, Status::Failed(_))), count(|status| *status == Status::Skipped), count(|status| *status == Status::Cancelled));
                 let mut text = t!("multi_run.summary_done", done = done, total = self.results.len()).into_owned();
-                for (number, key) in [(failed, 0), (skipped, 1), (cancelled, 2)] {
+                let unconfirmed = count(|status| matches!(status, Status::Unconfirmed(_)));
+                for (number, key) in [(failed, 0), (skipped, 1), (cancelled, 2), (unconfirmed, 3)] {
                     if number > 0 {
                         text.push(' ');
                         text.push_str(&match key {
                             0 => t!("multi_run.summary_failed", failed = number),
                             1 => t!("multi_run.summary_skipped", skipped = number),
-                            _ => t!("multi_run.summary_cancelled", cancelled = number),
+                            2 => t!("multi_run.summary_cancelled", cancelled = number),
+                            _ => t!("multi_run.summary_unconfirmed", unconfirmed = number),
                         });
                     }
                 }
@@ -516,7 +519,7 @@ impl Render for MultiRunView {
                         let result = &shown[index];
                         let (connection, label) = &names[index];
                         let failed = match &result.status {
-                            Status::Failed(message) => Some(message.clone()),
+                            Status::Failed(message) | Status::Unconfirmed(message) => Some(message.clone()),
                             _ => None,
                         };
                         let tail = failed.or_else(|| tx_text(&result.tx)).unwrap_or_default();
@@ -572,7 +575,7 @@ impl Render for MultiRunView {
                     .child(div().px(px(10.0)).py(px(3.0)).text_size(px(11.0)).text_color(theme::text_faint()).child(t!("multi_run.kept_rows", rows = KEPT_ROWS).into_owned()))
                     .child(div().debug_selector(|| "mr-grid".into()).flex_1().min_h_0().child(DataTable::new(grid).stripe(true)))
                     .into_any_element(),
-                (Status::Failed(message), _) => div().debug_selector(|| "mr-detail-error".into()).p(px(10.0)).text_size(px(12.0)).text_color(theme::danger()).child(message.clone()).into_any_element(),
+                (Status::Failed(message) | Status::Unconfirmed(message), _) => div().debug_selector(|| "mr-detail-error".into()).p(px(10.0)).text_size(px(12.0)).text_color(theme::danger()).child(message.clone()).into_any_element(),
                 (Status::Waiting | Status::Running, _) => div().debug_selector(|| "mr-detail-waiting".into()).p(px(10.0)).text_size(px(12.0)).text_color(theme::text_faint()).child(t!("multi_run.detail_waiting")).into_any_element(),
                 (Status::Skipped, _) => div().debug_selector(|| "mr-detail-skipped".into()).p(px(10.0)).text_size(px(12.0)).text_color(theme::text_faint()).child(t!("multi_run.detail_skipped")).into_any_element(),
                 (Status::Cancelled, _) => div().debug_selector(|| "mr-detail-cancelled".into()).p(px(10.0)).text_size(px(12.0)).text_color(theme::text_faint()).child(t!("multi_run.detail_cancelled")).into_any_element(),

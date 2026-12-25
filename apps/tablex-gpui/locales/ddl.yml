@@ -132,6 +132,10 @@ ddl:
     en: "%{label} has no TRUNCATE: the rows are deleted with DELETE FROM. That is slower on a big table, fires the DELETE triggers of %{table}, and deletes the child rows of ON DELETE CASCADE foreign keys when foreign keys are enforced."
     vi: "%{label} không có TRUNCATE: các dòng được xoá bằng DELETE FROM. Cách này chậm hơn trên bảng lớn, kích hoạt các trigger DELETE của %{table} và xoá cả các dòng con của khoá ngoại ON DELETE CASCADE khi khoá ngoại được áp dụng."
     zh-CN: "%{label} 没有 TRUNCATE：行会用 DELETE FROM 删除。这在大表上较慢，会触发 %{table} 的 DELETE 触发器，并且在强制外键时会删除 ON DELETE CASCADE 外键的子行。"
+  warn_truncate_limit:
+    en: "Spanner deletes every row in one transaction, which holds at most 80,000 changes (rows and their index entries): a larger table is refused as a whole. Delete it in parts with a WHERE instead."
+    vi: "Spanner xoá mọi dòng trong một giao dịch, chứa tối đa 80.000 thay đổi (dòng và mục chỉ mục của chúng): bảng lớn hơn bị từ chối toàn bộ. Khi đó hãy xoá từng phần bằng WHERE."
+    zh-CN: "Spanner 在一个事务中删除所有行，一个事务最多容纳 80,000 处更改（行及其索引项）：更大的表会被整体拒绝。请改用 WHERE 分批删除。"
   warn_truncate_no_rollback:
     en: "%{label} cannot roll TRUNCATE back."
     vi: "%{label} không thể roll back TRUNCATE."

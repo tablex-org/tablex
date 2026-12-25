@@ -48,6 +48,10 @@ script_run:
     en: " · %{failed} failed"
     vi: "· %{failed} lỗi"
     zh-CN: " · 失败 %{failed} 条"
+  unconfirmed:
+    en: " · %{unconfirmed} not confirmed"
+    vi: " · %{unconfirmed} chưa xác nhận"
+    zh-CN: " · %{unconfirmed} 条未确认"
   statements:
     en: "%{p1} statements"
     vi: "%{p1} câu lệnh"

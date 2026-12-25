@@ -106,6 +106,10 @@ impl DriverWriter {
     /// for is that many rows of unknown outcome).
     fn failure(&self, error: &LoaderError, rows: usize) -> WriteFailure {
         let text = crate::sessions::redact_secrets(&error.to_string());
+        // First of all: a commit with no answer may have written the batch, whatever else the words say or a cancel asked.
+        if matches!(error, LoaderError::DriverRejected { code, .. } if crate::sessions::is_commit_unknown_code(code)) {
+            return WriteFailure::Unconfirmed(text);
+        }
         // Before the cancel shortcut: a batch cut off by a cancel may still have written rows, and the report says which.
         if let LoaderError::DriverRejected { code, message, .. } = error {
             if code == codes::MUTATION_PARTIALLY_APPLIED {
@@ -125,7 +129,6 @@ impl DriverWriter {
             LoaderError::DriverRejected { code, message, .. } if crate::sessions::is_connection_lost_rejection(code, message) => WriteFailure::Lost(text),
             // The server (or the driver, for a value it cannot bind) refused this data.
             // Nobody knows whether a COMMIT that was cut off was applied: that is not a refusal.
-            LoaderError::DriverRejected { code, .. } if code == codes::MUTATION_COMMIT_UNKNOWN => WriteFailure::Lost(text),
             LoaderError::DriverRejected { code, .. } if code.starts_with("mutation.") || code == "query.failed" => WriteFailure::Rejected(message_of(&text)),
             _ => WriteFailure::Lost(text),
         }

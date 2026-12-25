@@ -84,13 +84,15 @@ pub(in crate::app) enum Failure {
     Rejected(String),
     /// The session cannot go on (the connection is gone, the driver refused the request).
     Lost(String),
+    /// The statement was sent, and whether it was applied is not known: the run stops, and never offers to send it again.
+    Unconfirmed(String),
 }
 
 impl std::fmt::Display for Failure {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Cancelled => f.write_str("cancelled"),
-            Self::Rejected(message) | Self::Lost(message) => f.write_str(message),
+            Self::Rejected(message) | Self::Lost(message) | Self::Unconfirmed(message) => f.write_str(message),
         }
     }
 }
@@ -128,6 +130,8 @@ pub(in crate::app) trait Executor {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(in crate::app) enum EntryKind {
     Failed,
+    /// Sent, and no answer said whether it was applied.
+    Unconfirmed,
     Skipped,
     /// A statement before the start that only changes the session, run again so the start runs where it would have.
     Replayed,
@@ -189,8 +193,10 @@ pub(in crate::app) struct Report {
     /// The first [`ERROR_LOG_CAP`] failures, skips and replays.
     pub(in crate::app) entries: Vec<Entry>,
     pub(in crate::app) entries_total: u64,
-    /// A COMMIT or ROLLBACK that was not confirmed: what the open transaction held may or may not have been kept.
+    /// A statement, a COMMIT or a ROLLBACK that was not confirmed: what it wrote may or may not have been kept.
     pub(in crate::app) uncertain: bool,
+    /// It was a statement itself (not the run's COMMIT or ROLLBACK) that was not confirmed: the run offers no place to resume.
+    pub(in crate::app) unconfirmed: bool,
     pub(in crate::app) bytes: u64,
     pub(in crate::app) elapsed: Duration,
 }
@@ -227,6 +233,7 @@ impl Report {
             entries: Vec::new(),
             entries_total: 0,
             uncertain: false,
+            unconfirmed: false,
             bytes: 0,
             elapsed,
         }
@@ -290,6 +297,8 @@ enum Ending {
     Stopped(String, u64),
     Cancelled(u64),
     Failed(String, u64),
+    /// A statement (or a COMMIT) was sent and its answer never said what became of it: no resume.
+    Unconfirmed(String),
 }
 
 struct State<'a> {
@@ -385,6 +394,7 @@ impl State<'_> {
                 None
             }
             Err(Failure::Cancelled) => Some(Ending::Cancelled(self.job.settings.start_at)),
+            Err(Failure::Unconfirmed(message)) => Some(self.unconfirmed(item.text, item.line, message)),
             Err(failure) => Some(Ending::Failed(t!("file_run.the_session_the_start_runs_in_could", p1 = self.number, p2 = excerpt(item.text), failure = failure).into_owned(), self.job.settings.start_at)),
         }
     }
@@ -446,7 +456,16 @@ impl State<'_> {
             }
             Err(Failure::Cancelled) => Some(Ending::Cancelled(self.number)),
             Err(Failure::Lost(message)) => Some(Ending::Failed(message, self.number)),
+            Err(Failure::Unconfirmed(message)) => Some(self.unconfirmed(text, line, message)),
         }
+    }
+
+    /// The server did not say whether statement `number` was applied: whatever the policy, the run stops here.
+    fn unconfirmed(&mut self, text: &[u8], line: u64, message: String) -> Ending {
+        self.report.uncertain = true;
+        self.report.unconfirmed = true;
+        self.log(EntryKind::Unconfirmed, text, line, message.clone());
+        Ending::Unconfirmed(t!("file_run.statement_not_confirmed", p1 = self.number, message = message).into_owned())
     }
 
     /// The file's own transaction statements in an autocommit run: if the run ends inside the transaction they open, it is rolled
@@ -497,6 +516,7 @@ impl State<'_> {
             CommandResult::Failed(Failure::Rejected(message)) => self.refuse(text, line, message),
             CommandResult::Failed(Failure::Cancelled) => Some(Ending::Cancelled(self.number)),
             CommandResult::Failed(Failure::Lost(message)) => Some(Ending::Failed(message, self.number)),
+            CommandResult::Failed(Failure::Unconfirmed(message)) => Some(self.unconfirmed(text, line, message)),
         }
     }
 
@@ -511,7 +531,7 @@ impl State<'_> {
             }
             Err(Failure::Cancelled) => Some(Ending::Cancelled(self.number)),
             Err(Failure::Rejected(message)) => Some(Ending::Failed(t!("file_run.the_transaction_could_not_be_opened", message = message).into_owned(), self.number)),
-            Err(Failure::Lost(message)) => Some(Ending::Failed(message, self.number)),
+            Err(Failure::Lost(message) | Failure::Unconfirmed(message)) => Some(Ending::Failed(message, self.number)),
         }
     }
 
@@ -542,6 +562,12 @@ impl State<'_> {
                 self.report.uncertain = true;
                 self.open = false;
                 Some(Ending::Failed(t!("file_run.the_commit_was_not_confirmed_the", message = message).into_owned(), self.tx_first))
+            }
+            // The commit itself may have been made: the transaction's statements are not offered again.
+            Err(Failure::Unconfirmed(message)) => {
+                self.report.uncertain = true;
+                self.open = false;
+                Some(Ending::Unconfirmed(t!("file_run.the_commit_was_not_confirmed_the", message = message).into_owned()))
             }
         }
     }
@@ -602,12 +628,13 @@ impl State<'_> {
         // What was committed before the transaction that was rolled back stands: a new run starts at that transaction's
         // first statement. Without one open, at the statement the run was at.
         let resume = match &ending {
-            Ending::Done => None,
+            // Running from that statement again could write twice.
+            Ending::Done | Ending::Unconfirmed(_) => None,
             Ending::Stopped(_, at) | Ending::Cancelled(at) | Ending::Failed(_, at) => Some(open_since.unwrap_or(*at)),
         };
         self.report.outcome = match ending {
             Ending::Done => Outcome::Completed,
-            Ending::Stopped(reason, _) => Outcome::Stopped(reason),
+            Ending::Stopped(reason, _) | Ending::Unconfirmed(reason) => Outcome::Stopped(reason),
             Ending::Cancelled(_) => Outcome::Cancelled,
             Ending::Failed(message, _) => Outcome::Failed(message),
         };
@@ -665,6 +692,7 @@ mod tests {
         /// Statements that cancel the run when they are reached (the user pressed Cancel while it ran).
         cancels_at: Option<&'static str>,
         lost_at: Option<&'static str>,
+        unconfirmed: Option<String>,
         commit_answers: VecDeque<Result<(), Failure>>,
         rollback_confirmed: bool,
         cancel_flag: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
@@ -682,6 +710,9 @@ mod tests {
             }
             if self.cancels_at == Some(sql) {
                 return Err(Failure::Cancelled);
+            }
+            if self.unconfirmed.as_deref() == Some(sql) {
+                return Err(Failure::Unconfirmed("the reply never came".into()));
             }
             if self.lost_at == Some(sql) {
                 return Err(Failure::Lost("connection lost".into()));
@@ -812,6 +843,16 @@ mod tests {
         let report = go("a; b; c; d; e", settings(Transactions::Every(2), OnError::Stop, 1), &mut server);
         assert_eq!(server.log, ["BEGIN", "a", "b", "COMMIT", "BEGIN", "c", "d", "ROLLBACK"]);
         assert_eq!((report.ok, report.rolled_back, report.resume_from), (3, 1, Some(3)), "a and b are committed; c was rolled back with d's batch");
+    }
+
+    #[test]
+    fn a_statement_with_no_answer_stops_the_run_even_with_continue_and_offers_no_resume() {
+        let mut server = Fake { unconfirmed: Some("b".into()), ..fake() };
+        let report = go("a;\nb;\nc;", settings(Transactions::Autocommit, OnError::Continue, 1), &mut server);
+        assert_eq!((report.ok, report.failed, report.resume_from, report.uncertain, report.unconfirmed), (1, 0, None, true, true), "{report:?}");
+        assert!(!server.log.iter().any(|sql| sql == "c"), "{:?}", server.log);
+        assert!(matches!(&report.outcome, Outcome::Stopped(reason) if reason.contains("not say whether")), "{:?}", report.outcome);
+        assert!(report.entries.iter().any(|entry| entry.kind == EntryKind::Unconfirmed));
     }
 
     #[test]

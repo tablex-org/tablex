@@ -19,6 +19,8 @@ use std::time::{Duration, Instant};
 pub enum StatementStatus {
     Ok,
     Error(String),
+    /// Sent, and no answer said whether it was applied: the script stops.
+    Unconfirmed(String),
     /// Not run: an earlier statement failed or the run was cancelled.
     Skipped,
     /// Stopped by Cancel while it ran.
@@ -30,6 +32,7 @@ impl StatementStatus {
         match self {
             Self::Ok => "ok",
             Self::Error(_) => "error",
+            Self::Unconfirmed(_) => "not confirmed",
             Self::Skipped => "skipped",
             Self::Cancelled => "cancelled",
         }
@@ -64,7 +67,7 @@ impl StatementReport {
     /// The "rows" cell: rows returned, rows affected, the reason it has none, or nothing.
     pub fn rows_text(&self) -> String {
         match (&self.status, self.rows, self.affected) {
-            (StatementStatus::Error(message), ..) => one_line(message, 80),
+            (StatementStatus::Error(message) | StatementStatus::Unconfirmed(message), ..) => one_line(message, 80),
             (_, Some(rows), _) if self.rows_not_kept => t!("script_run.rows_not_kept", rows = rows).into_owned(),
             (_, Some(rows), _) => rows.to_string(),
             (_, None, Some(affected)) => t!("script_run.affected", affected = affected).into_owned(),
@@ -82,10 +85,14 @@ fn summarize(reports: &[StatementReport]) -> String {
         .filter(|report| matches!(report.status, StatementStatus::Error(_) | StatementStatus::Cancelled))
         .count();
     let skipped = reports.iter().filter(|report| report.status == StatementStatus::Skipped).count();
+    let unconfirmed = reports.iter().filter(|report| matches!(report.status, StatementStatus::Unconfirmed(_))).count();
     let total: Duration = reports.iter().filter_map(|report| report.duration).sum();
     let mut summary = t!("script_run.statements", p1 = reports.len()).into_owned();
     if failed > 0 {
         summary.push_str(&t!("script_run.failed", failed = failed).into_owned());
+    }
+    if unconfirmed > 0 {
+        summary.push_str(&t!("script_run.unconfirmed", unconfirmed = unconfirmed).into_owned());
     }
     if skipped > 0 {
         summary.push_str(&t!("script_run.skipped", skipped = skipped).into_owned());
@@ -348,9 +355,16 @@ impl ScriptRun {
             }
             StatementOutcome::Command { affected } => report.affected = affected,
             StatementOutcome::Failed { message, cancelled, fatal } => {
-                report.status =
-                    if cancelled { StatementStatus::Cancelled } else { StatementStatus::Error(message) };
-                stop = cancelled || fatal || self.on_error == OnScriptError::Stop;
+                // Read before anything else: the statement may have been applied, so it is not an error, and nothing goes on after it.
+                let unconfirmed = crate::error_log::DriverRejection::parse(&message).is_some_and(|rejection| crate::sessions::is_commit_unknown_code(rejection.code));
+                report.status = if unconfirmed {
+                    StatementStatus::Unconfirmed(message)
+                } else if cancelled {
+                    StatementStatus::Cancelled
+                } else {
+                    StatementStatus::Error(message)
+                };
+                stop = unconfirmed || cancelled || fatal || self.on_error == OnScriptError::Stop;
             }
         }
         self.reports.push(report);
@@ -430,6 +444,16 @@ mod tests {
             source: ArrowGridSource::new(vec![Arc::new(batch)]),
             page: ResultPage::default(),
         }
+    }
+
+    #[test]
+    fn a_statement_with_no_answer_stops_the_script_and_is_not_an_error() {
+        let mut script = run(&["a", "b", "c"], OnScriptError::Continue, 4);
+        assert_eq!(script.record(StatementOutcome::Command { affected: Some(1) }), Flow::Next);
+        assert_eq!(script.record(failed("driver rejected the request: query.commit_unknown: Connection reset by peer (os error 104)")), Flow::Done);
+        let view = script.finish();
+        assert_eq!(view.reports.iter().map(|report| report.status.label()).collect::<Vec<_>>(), ["ok", "not confirmed", "skipped"]);
+        assert!(view.summary.contains("not confirmed") && !view.summary.contains("failed"), "{}", view.summary);
     }
 
     fn failed(message: &str) -> StatementOutcome {

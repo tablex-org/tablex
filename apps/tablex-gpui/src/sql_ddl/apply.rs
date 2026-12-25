@@ -174,7 +174,12 @@ impl Outcome {
             return format!("Cancelled. {ran}");
         }
         let sql = steps.get(failure.step).map_or("", |step| step.sql.as_str());
-        let head = format!("Statement {} of {total} failed: {}\n{sql}", failure.step + 1, failure.message);
+        // Sent, and no answer said whether it took effect: not a failure, and not "nothing was applied".
+        if let Some(message) = unconfirmed(&failure.message) {
+            let before = if self.applied.is_empty() { String::new() } else { format!("The {} statement(s) before it ran. ", self.applied.len()) };
+            return format!("Statement {} of {total} was sent, and the server did not say whether it was applied: {message}\n{sql}\n{before}Look at the database before you run anything again.", failure.step + 1);
+        }
+        let head = format!("Statement {} of {total} failed: {}\n{sql}", failure.step + 1, plain_message(&failure.message));
         if self.transactional {
             let tail = match (&self.rollback_error, self.rolled_back) {
                 (Some(error), _) => format!("The rollback failed too ({error}); check the connection for an open transaction."),
@@ -200,6 +205,40 @@ impl Outcome {
                 ran.join("\n")
             )
         }
+    }
+}
+
+/// The driver's words of an answer that leaves a write unknown (`<area>.commit_unknown`); `None` for any other message.
+fn unconfirmed(message: &str) -> Option<&str> {
+    let rejection = crate::error_log::DriverRejection::parse(message).filter(|rejection| crate::sessions::is_commit_unknown_code(rejection.code))?;
+    let code = rejection.code;
+    Some(message.split_once(code).map_or(message, |(_, after)| after.trim_start_matches([':', ' '])))
+}
+
+/// `message`, with what Spanner says of a commit too large put as what to do about it: it empties a table in one transaction.
+fn plain_message(message: &str) -> std::borrow::Cow<'_, str> {
+    if message.contains("too many mutations") {
+        return "Spanner runs a statement as one transaction, which holds at most 80,000 changes (rows and their index entries): nothing was changed. Delete the rows in parts, with a WHERE that keeps each part small.".into();
+    }
+    message.into()
+}
+
+#[cfg(test)]
+mod report_tests {
+    use super::*;
+
+    fn failed(message: &str) -> String {
+        let outcome = Outcome { applied: Vec::new(), failed: Some(Failure { step: 0, message: message.into() }), transactional: false, rolled_back: false, rollback_error: None, cancelled: false, short: Vec::new(), committed: 0 };
+        outcome.report(&[Step { change: 0, sql: "DELETE FROM `t` WHERE true".into() }])
+    }
+
+    #[test]
+    fn a_statement_with_no_answer_is_not_said_to_have_failed_and_a_commit_too_large_says_what_to_do() {
+        let unknown = failed("driver rejected the request: query.commit_unknown: Connection reset by peer (os error 104)");
+        assert!(unknown.contains("did not say whether") && unknown.contains("reset by peer") && !unknown.contains("failed") && !unknown.contains("Nothing was applied"), "{unknown}");
+        let large = failed("driver rejected the request: query.failed: The transaction contains too many mutations. Insert and update operations count with the multiplicity of the number of columns they affect.");
+        assert!(large.contains("80,000") && large.contains("WHERE"), "{large}");
+        assert!(failed("driver rejected the request: query.failed: no such table").contains("Statement 1 of 1 failed: "));
     }
 }
 

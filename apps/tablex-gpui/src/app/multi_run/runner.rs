@@ -49,6 +49,8 @@ pub(in crate::app) enum RunFailure {
     Cancelled,
     /// The server (or the session) refused it, in its own words.
     Failed(String),
+    /// Sent, and no answer said whether it was applied: the run stops, whatever the policy.
+    Unconfirmed(String),
 }
 
 /// What a statement did.
@@ -76,6 +78,8 @@ pub(in crate::app) enum Status {
     Running,
     Done,
     Failed(String),
+    /// A statement of it was sent, and whether it was applied is not known.
+    Unconfirmed(String),
     /// Not started: an earlier target failed and the run stops at the first error.
     Skipped,
     Cancelled,
@@ -298,8 +302,9 @@ fn run_target(run: &Run, at: usize, statements: &[String], settings: &Settings, 
             let status = match &failure {
                 RunFailure::Cancelled => Status::Cancelled,
                 RunFailure::Failed(message) => Status::Failed(message.clone()),
+                RunFailure::Unconfirmed(message) => Status::Unconfirmed(message.clone()),
             };
-            if matches!(failure, RunFailure::Failed(_)) && settings.on_error == OnError::Stop {
+            if matches!(failure, RunFailure::Unconfirmed(_)) || matches!(failure, RunFailure::Failed(_)) && settings.on_error == OnError::Stop {
                 run.stop.store(true, Ordering::SeqCst);
             }
             run.update(at, |result| {

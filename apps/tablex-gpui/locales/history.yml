@@ -400,6 +400,10 @@ history:
     en: Succeeded
     vi: Thành công
     zh-CN: 成功
+  status_unconfirmed:
+    en: Not confirmed
+    vi: Chưa xác nhận
+    zh-CN: 未确认
   status_failed:
     en: Failed
     vi: Thất bại

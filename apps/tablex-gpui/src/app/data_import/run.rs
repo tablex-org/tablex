@@ -94,13 +94,15 @@ pub(in crate::app) enum WriteFailure {
     Partial { applied: u64, unknown: u64, message: String },
     /// The session cannot go on (the connection is gone, the driver refused the request).
     Lost(String),
+    /// The batch was sent, and whether it was written is not known: its rows are counted as not confirmed.
+    Unconfirmed(String),
 }
 
 impl std::fmt::Display for WriteFailure {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Cancelled => f.write_str("cancelled"),
-            Self::Rejected(message) | Self::Lost(message) | Self::Partial { message, .. } => f.write_str(message),
+            Self::Rejected(message) | Self::Lost(message) | Self::Unconfirmed(message) | Self::Partial { message, .. } => f.write_str(message),
         }
     }
 }
@@ -320,7 +322,7 @@ impl From<WriteFailure> for Halt {
     fn from(failure: WriteFailure) -> Self {
         match failure {
             WriteFailure::Cancelled => Self::Cancelled,
-            WriteFailure::Rejected(message) | WriteFailure::Lost(message) => Self::Failed(message),
+            WriteFailure::Rejected(message) | WriteFailure::Lost(message) | WriteFailure::Unconfirmed(message) => Self::Failed(message),
             WriteFailure::Partial { message, .. } => Self::Partial(message),
         }
     }
@@ -402,6 +404,10 @@ impl<W: BatchWriter> Runner<'_, W> {
                 self.uncertain += unknown;
                 return Err(Halt::Partial(message));
             }
+            Err(WriteFailure::Unconfirmed(message)) => {
+                self.uncertain += origins.len() as u64;
+                return Err(Halt::Failed(message));
+            }
             Err(WriteFailure::Rejected(message)) => {
                 if self.load.settings.on_error == OnError::Stop {
                     let (first, last) = (origins[0].0, origins[origins.len() - 1].0);
@@ -429,6 +435,10 @@ impl<W: BatchWriter> Runner<'_, W> {
             match self.writer.insert(vec![row]).1 {
                 Ok(count) => self.landed(count),
                 Err(WriteFailure::Rejected(message)) => self.skip(RowError { row: number, line, message })?,
+                Err(WriteFailure::Unconfirmed(message)) => {
+                    self.uncertain += 1;
+                    return Err(Halt::Failed(message));
+                }
                 Err(WriteFailure::Partial { applied, unknown, message }) => {
                     self.landed(applied);
                     self.uncertain += unknown;
@@ -589,6 +599,8 @@ pub(in crate::app) mod tests {
         pub(in crate::app) commit_fails: Option<WriteFailure>,
         /// The insert call (1-based) that is partly applied: it writes `applied` rows, `unknown` are cut off.
         pub(in crate::app) partial_at: Option<(usize, u64, u64)>,
+        /// The insert call (1-based) whose commit gets no answer.
+        pub(in crate::app) unconfirmed_at: Option<usize>,
         inserts: usize,
     }
 
@@ -599,6 +611,9 @@ pub(in crate::app) mod tests {
         }
 
         fn write(&mut self, rows: &[Map<String, Value>]) -> Result<u64, WriteFailure> {
+            if self.unconfirmed_at == Some(self.inserts) {
+                return Err(WriteFailure::Unconfirmed("the reply never came".into()));
+            }
             if self.lose_after_inserts.is_some_and(|limit| self.inserts > limit) {
                 return Err(WriteFailure::Lost("connection lost".into()));
             }
@@ -777,6 +792,17 @@ pub(in crate::app) mod tests {
         let report = load_csv(&path, whole, &mut silent, NEVER);
         assert!(matches!(&report.outcome, Outcome::Failed(reason) if reason.contains("may or may not have been saved") && !reason.contains("rolled back")), "{:?}", report.outcome);
         assert_eq!((report.inserted, report.rolled_back, report.uncertain), (0, 0, 10));
+    }
+
+    #[test]
+    fn a_batch_with_no_answer_is_counted_as_not_confirmed_and_ends_the_load() {
+        let (_dir, path) = csv_file(20, 0);
+        for on_error in [OnError::Stop, OnError::SkipAndLog] {
+            let mut writer = FakeWriter { unconfirmed_at: Some(2), ..Default::default() };
+            let report = load_csv(&path, LoadSettings { on_error, ..PER_BATCH_STOP }, &mut writer, NEVER);
+            assert_eq!((report.inserted, report.uncertain, report.rolled_back), (4, 4, 0), "{:?}", report.outcome);
+            assert_eq!(writer.calls, ["insert 4", "insert 4"], "not sent again");
+        }
     }
 
     #[test]

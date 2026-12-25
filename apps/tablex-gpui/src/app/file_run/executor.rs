@@ -14,7 +14,6 @@
 
 use std::sync::Arc;
 
-use engine_driver_api::sql::codes;
 use engine_driver_api::{CancelRequest, Capability, OperationId, QueryPage, SqlDialectInfo};
 use engine_driver_host::{DriverHandle, DriverSession, LoaderError};
 use serde::Serialize;
@@ -141,15 +140,7 @@ impl DriverExecutor {
     }
 
     fn failure(&self, error: &LoaderError) -> Failure {
-        let text = crate::sessions::redact_secrets(&error.to_string());
-        match error {
-            LoaderError::DriverRejected { code, .. } if code.ends_with(".cancelled") => Failure::Cancelled,
-            _ if self.control.is_cancelled() => Failure::Cancelled,
-            LoaderError::DriverRejected { code, message, .. } if crate::sessions::is_connection_lost_rejection(code, message) || code == codes::MUTATION_COMMIT_UNKNOWN => Failure::Lost(text),
-            // The server (or the driver, for text it cannot take) refused this statement; the session is fine.
-            LoaderError::DriverRejected { .. } => Failure::Rejected(message_of(&text)),
-            _ => Failure::Lost(text),
-        }
+        classify(error, self.control.is_cancelled())
     }
 
     /// Sends `sql` as an operation the Cancel button can reach (`cancellable`; not COMMIT and ROLLBACK), and lets its page go.
@@ -345,5 +336,38 @@ mod tests {
         assert_eq!(first_schema("\"$user\", public").as_deref(), Some("$user"));
         assert_eq!(first_schema("public").as_deref(), Some("public"));
         assert_eq!(first_schema("\"my \"\"s\"\"\" , public").as_deref(), Some("my \"s\""));
+    }
+}
+
+/// What a driver's refusal means for a run (`cancelled`: Cancel was asked).
+fn classify(error: &LoaderError, cancelled: bool) -> Failure {
+    let text = crate::sessions::redact_secrets(&error.to_string());
+    match error {
+        // Before all else, a cancel and the words of a lost connection included: the write may have been made.
+        LoaderError::DriverRejected { code, .. } if crate::sessions::is_commit_unknown_code(code) => Failure::Unconfirmed(text),
+        LoaderError::DriverRejected { code, .. } if code.ends_with(".cancelled") => Failure::Cancelled,
+        _ if cancelled => Failure::Cancelled,
+        LoaderError::DriverRejected { code, message, .. } if crate::sessions::is_connection_lost_rejection(code, message) => Failure::Lost(text),
+        // The server (or the driver, for text it cannot take) refused this statement; the session is fine.
+        LoaderError::DriverRejected { .. } => Failure::Rejected(message_of(&text)),
+        _ => Failure::Lost(text),
+    }
+}
+
+#[cfg(test)]
+mod unconfirmed_tests {
+    use super::*;
+
+    #[test]
+    fn a_commit_with_no_answer_is_neither_refused_nor_lost() {
+        let rejected = |code: &str, message: &str| LoaderError::DriverRejected { code: code.into(), message: message.into(), retryable: false };
+        for cancelled in [false, true] {
+            for code in ["query.commit_unknown", "mutation.commit_unknown"] {
+                let failure = classify(&rejected(code, "Connection reset by peer (os error 104)"), cancelled);
+                assert!(matches!(failure, Failure::Unconfirmed(_)), "{code} {cancelled}: {failure:?}");
+            }
+        }
+        assert!(matches!(classify(&rejected("query.failed", "Connection reset by peer (os error 104)"), false), Failure::Lost(_)));
+        assert!(matches!(classify(&rejected("query.failed", "no such table"), false), Failure::Rejected(_)));
     }
 }

@@ -2484,15 +2484,16 @@ impl AppRoot {
 /// else as the driver said it.
 pub(in crate::app) fn failed_query_text(error: &str) -> String {
     let error = crate::sessions::redact_secrets(error);
+    // The write was sent and no answer said what became of it: it is not known to have failed, and must not be said to have. Read
+    // first: such a message often says the connection was reset, and "run it again" would write twice.
+    if let Some(rejection) = crate::error_log::DriverRejection::parse(&error).filter(|rejection| crate::sessions::is_commit_unknown_code(rejection.code)) {
+        return t!("grid.commit_unknown", detail = rejection.message_if_leading.unwrap_or(&error)).into_owned();
+    }
     if crate::sessions::is_connection_lost_error(&error) {
         let detail = crate::error_log::DriverRejection::parse(&error)
             .and_then(|rejection| rejection.message_if_leading)
             .unwrap_or(&error);
         return t!("grid.connection_lost", detail = detail).into_owned();
-    }
-    // The write was sent and its answer never came (Spanner): it is not known to have failed, and must not be said to have.
-    if let Some(rejection) = crate::error_log::DriverRejection::parse(&error).filter(|rejection| rejection.code == "query.commit_unknown") {
-        return t!("grid.commit_unknown", detail = rejection.message_if_leading.unwrap_or(&error)).into_owned();
     }
     let failed = t!("grid.query_failed", error = error);
     if crate::error_log::is_server_out_of_memory(&error) {
@@ -2509,6 +2510,9 @@ mod commit_unknown_tests {
         assert!(text.contains("the reply never came") && text.contains("Reload"), "{text}");
         assert!(!text.to_ascii_lowercase().contains("failed"), "{text}");
         assert!(super::failed_query_text("driver rejected the request: query.failed: no such table").contains("failed"));
+        // A reply cut by the network: the words of a lost connection do not come before the code.
+        let cut = super::failed_query_text("driver rejected the request: query.commit_unknown: Connection reset by peer (os error 104)");
+        assert!(cut.starts_with("The server did not say whether") && cut.contains("Reload the table") && cut.contains("before you run it again"), "{cut}");
     }
 }
 

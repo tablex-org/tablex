@@ -592,7 +592,7 @@ impl AppRoot {
                 status: report.status.label().into(),
                 tone: match report.status {
                     StatementStatus::Ok => Tone::Normal,
-                    StatementStatus::Error(_) | StatementStatus::Cancelled => Tone::Bad,
+                    StatementStatus::Error(_) | StatementStatus::Cancelled | StatementStatus::Unconfirmed(_) => Tone::Bad,
                     StatementStatus::Skipped => Tone::Faint,
                 },
                 rows: report.rows_text().into(),

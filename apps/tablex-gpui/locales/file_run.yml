@@ -304,6 +304,10 @@ file_run:
     en: "the file ends inside the transaction begun at statement %{p1}, which was never committed: it is rolled back"
     vi: "tệp kết thúc bên trong giao dịch bắt đầu ở câu lệnh %{p1}, chưa bao giờ được commit: nó bị roll back"
     zh-CN: 文件在第 %{p1} 条语句开始的事务内结束，而该事务从未提交：它会被回滚
+  statement_not_confirmed:
+    en: "statement %{p1} was sent, and the server did not say whether it was applied: %{message}. Look at the database before you run anything again"
+    vi: "câu lệnh %{p1} đã được gửi, nhưng máy chủ không trả lời nó đã được áp dụng hay chưa: %{message}. Hãy xem cơ sở dữ liệu trước khi chạy lại bất cứ gì"
+    zh-CN: "第 %{p1} 条语句已发送，但服务器未说明是否已应用：%{message}。再次运行任何内容之前请先查看数据库"
   statement_was_refused:
     en: "statement %{p1} was refused: %{message}"
     vi: "câu lệnh %{p1} bị từ chối: %{message}"

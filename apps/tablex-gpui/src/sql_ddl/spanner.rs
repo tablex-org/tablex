@@ -75,6 +75,10 @@ impl DdlDialect for Spanner {
         "Spanner"
     }
 
+    fn truncate_limit(&self) -> Option<std::borrow::Cow<'static, str>> {
+        Some(t!("ddl.warn_truncate_limit"))
+    }
+
     fn quoting(&self) -> SqlDialect {
         if self.postgres {
             SqlDialect::SPANNER_POSTGRES

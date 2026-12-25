@@ -25,6 +25,13 @@ pub fn is_connection_lost_error(error: &str) -> bool {
         .is_some_and(|rejection| is_connection_lost_rejection(rejection.code, error))
 }
 
+/// Whether a driver error code says a write was sent and whether it took effect is not known (`<area>.commit_unknown`). Read this
+/// before the words of a lost connection, which such a message often holds: the statement must not be said to have failed, or be
+/// offered to run again.
+pub fn is_commit_unknown_code(code: &str) -> bool {
+    code.ends_with(".commit_unknown")
+}
+
 /// Whether a driver error code says the session is gone.
 pub fn is_connection_lost_code(code: &str) -> bool {
     code.ends_with(".not_connected")

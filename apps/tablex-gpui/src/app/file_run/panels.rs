@@ -289,7 +289,8 @@ impl FileRunView {
             .child(div().debug_selector(|| "filerun-headline".into()).text_size(px(13.0)).text_color(color).child(headline))
             .children((!kept.is_empty()).then(|| div().debug_selector(|| "filerun-kept".into()).text_size(px(12.0)).child(kept)))
             .child(div().debug_selector(|| "filerun-stats".into()).text_size(px(12.0)).text_color(theme::text_muted()).child(stats_line(report)))
-            .children(report.uncertain.then(|| {
+            // A statement that was not confirmed is said in the headline.
+            .children((report.uncertain && !report.unconfirmed).then(|| {
                 div().debug_selector(|| "filerun-uncertain".into()).text_size(px(12.0)).text_color(theme::warning()).child(
                     t!("file_run.a_commit_or_rollback_was_not"),
                 )
@@ -366,7 +367,11 @@ impl FileRunView {
 
 /// One line of the list of failed and skipped statements.
 fn entry_row(index: usize, entry: &Entry) -> AnyElement {
-    let color = if entry.kind == EntryKind::Failed { theme::danger() } else { theme::text_muted() };
+    let color = match entry.kind {
+        EntryKind::Failed => theme::danger(),
+        EntryKind::Unconfirmed => theme::warning(),
+        _ => theme::text_muted(),
+    };
     div()
         .id(("filerun-entry", index))
         .debug_selector(move || format!("filerun-entry-{index}"))
