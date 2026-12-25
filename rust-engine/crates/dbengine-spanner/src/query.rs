@@ -116,9 +116,6 @@ impl Rows {
 
     /// The first `take` kept rows, and whether there is one more.
     pub(crate) fn finish(mut self, dialect: Dialect, take: usize) -> Result<(RecordBatch, Vec<PageColumn>, bool), BackendError> {
-        if self.at != 0 {
-            return Err(Area::Query.error("failed", "the result stopped before its end: inside a row"));
-        }
         let fields: Vec<Field> =
             self.names.iter().zip(&self.types).map(|(name, ty)| Field::new(name, ty.arrow(), true)).collect();
         let arrays = self.columns.iter_mut().map(Column::finish).collect();
@@ -155,7 +152,12 @@ fn collect(
             break;
         }
     }
-    rows.ok_or_else(|| Stop::Api(ApiError::Protocol("the server sent no result".into())))
+    let rows = rows.ok_or_else(|| Stop::Api(ApiError::Protocol("the server sent no result".into())))?;
+    // Checked here, inside a write's transaction, so that nothing is committed with it.
+    if rows.at != 0 {
+        return Err(Stop::Api(ApiError::Protocol("the result stopped before its end: inside a row".into())));
+    }
+    Ok(rows)
 }
 
 /// The error of a read. An interruption nobody asked for is told apart from a failure.
@@ -247,7 +249,6 @@ fn write(connection: &Connection, statement: &Statement, take: usize, cancelled:
     if rows.width() == 0 {
         return Ok((Outcome::Changed, changed));
     }
-    // The change is committed: a row that cannot be shown must not read as a failed statement.
     let (batch, columns, _) = rows.finish(connection.dialect, take)?;
     Ok((Outcome::Rows { batch, columns, truncated: false }, changed))
 }

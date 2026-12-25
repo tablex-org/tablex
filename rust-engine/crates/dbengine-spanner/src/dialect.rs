@@ -329,7 +329,7 @@ mod tests {
         let script = split("EXPLAIN ANALYZE SELECT 1", Dialect::Postgres).unwrap();
         let Class::Explain { profile: true, statement } = &script.statements[0].class else { panic!("{script:?}") };
         assert_eq!((statement.sql.as_str(), statement.class.clone()), ("SELECT 1", Class::Query));
-        assert!(split("EXPLAIN DELETE FROM t WHERE true", Dialect::Google).unwrap().statements[0].reads_only() == false);
+        assert!(!split("EXPLAIN DELETE FROM t WHERE true", Dialect::Google).unwrap().statements[0].reads_only());
     }
 
     #[test]

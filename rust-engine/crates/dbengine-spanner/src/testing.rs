@@ -377,7 +377,6 @@ fn c_string(value: &Value) -> std::ffi::CString {
 /// A connection through the exported entry points, as the host makes it.
 pub(crate) struct Kit {
     pub id: u64,
-    pub connected: Value,
     next: AtomicU64,
 }
 
@@ -408,7 +407,7 @@ impl Kit {
         let request = c_string(&json!({ "uri": uri }));
         // SAFETY: a live NUL-terminated string.
         let connected = envelope(unsafe { crate::__ENGINE_DRIVER_KIT.connect(request.as_ptr()) })?;
-        Ok(Self { id: connected["connection_id"].as_u64().expect("id"), connected, next: AtomicU64::new(1) })
+        Ok(Self { id: connected["connection_id"].as_u64().expect("id"), next: AtomicU64::new(1) })
     }
 
     pub(crate) fn operation(&self) -> u64 {
@@ -452,10 +451,6 @@ impl Kit {
         self.request(self.operation(), json!({ "offset": offset, "limit": limit, "payload": { "sql": sql } }))
     }
 
-    pub(crate) fn confirmed(&self, sql: &str) -> Result<Grid, Value> {
-        self.request(self.operation(), json!({ "payload": { "sql": sql, "confirmed": true } }))
-    }
-
     pub(crate) fn cancel(&self, operation: u64) {
         let request = c_string(&json!({ "operation_id": operation }));
         // SAFETY: as above.
@@ -469,20 +464,6 @@ impl Kit {
         }));
         // SAFETY: as above.
         envelope(unsafe { crate::__ENGINE_DRIVER_KIT.mutate(self.id, request.as_ptr()) })
-    }
-
-    pub(crate) fn nav(&self, payload: Value, cursor: Option<&str>, limit: u64) -> Result<Value, Value> {
-        let database = payload["database"].clone();
-        let payload = if payload.is_null() { Value::Null } else { payload };
-        let request = c_string(&json!({ "parent": null, "database": database, "payload": payload, "cursor": cursor, "limit": limit }));
-        // SAFETY: as above.
-        envelope(unsafe { crate::__ENGINE_DRIVER_KIT.list_nav_nodes(self.id, request.as_ptr()) })
-    }
-
-    pub(crate) fn describe(&self, request: Value) -> Result<Value, Value> {
-        let request = c_string(&request);
-        // SAFETY: as above.
-        envelope(unsafe { crate::__ENGINE_DRIVER_KIT.describe_object(self.id, request.as_ptr()) })
     }
 }
 

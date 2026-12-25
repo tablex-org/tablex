@@ -23,6 +23,9 @@ pub(crate) fn apply(api: &Api, statement: &str, cancelled: &dyn Fn() -> bool) ->
     let mut operation = api
         .call("PATCH", &path, Some(&json!({ "statements": [statement] })), SHORT, cancelled)
         .map_err(|error| match error.outcome_unknown() {
+            true if error.cancelled() => {
+                Area::Query.error("cancelled", "stopped waiting; the schema change may have been started, and then goes on on the server")
+            }
             true => unknown(format!("the schema change may have been started: {}", error.message())),
             false => error.into_backend(Area::Query),
         })?;

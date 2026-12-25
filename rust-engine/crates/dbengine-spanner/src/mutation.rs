@@ -98,7 +98,11 @@ impl Dml {
         if table.key.is_empty() {
             return Err(BackendError::with_code(
                 codes::MUTATION_UNSUPPORTED,
-                format!("`{}` has an empty primary key, so a row cannot be named: change it with a statement", table.name),
+                format!(
+                    "`{}` has no primary key column (a view, or a table with an empty primary key), so a row cannot be named: \
+                     change it with a statement",
+                    table.name
+                ),
             ));
         }
         if let Some(missing) = table.key.iter().find(|column| !key.contains_key(*column)) {
@@ -241,10 +245,13 @@ fn target(connection: &Connection, schema: &str, name: &str, cancelled: &dyn Fn(
         .map_err(|error| error.into_backend(Area::Mutation))?;
     let key = catalog::primary_key(connection, Area::Mutation, schema, name)?;
     let described = catalog::columns(connection, Area::Mutation, schema, name, &key)?;
-    let columns = metadata["rowType"]["fields"]
-        .as_array()
-        .into_iter()
-        .flatten()
+    let fields: &[Value] = metadata["rowType"]["fields"].as_array().map_or(&[], Vec::as_slice);
+    // The statement found the table; the catalog matches names as it spells them.
+    if described.is_empty() && !fields.is_empty() {
+        return Err(bad_request(format!("name `{name}` exactly as the database spells it, with its schema")));
+    }
+    let columns = fields
+        .iter()
         .map(|field| {
             let column = field["name"].as_str().unwrap_or_default().to_owned();
             let generated = described.iter().any(|other| other.name == column && other.is_generated == Some(true));
@@ -415,7 +422,7 @@ mod tests {
         assert_eq!(code(json!({"op": "insert", "values": {}})), "mutation.unsupported");
         let keyless = table(Dialect::Google, &COLUMNS, &[]);
         let error = statement(Dialect::Google, &keyless, &change(json!({"op": "delete", "key": {"id": 1}}))).unwrap_err();
-        assert!(error.message.contains("empty primary key"), "{}", error.message);
+        assert!(error.message.contains("no primary key column"), "{}", error.message);
     }
 
     #[test]

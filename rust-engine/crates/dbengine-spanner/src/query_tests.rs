@@ -8,15 +8,17 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 type Script = dyn Fn(&str, &Value, usize) -> Response + Send + Sync;
+/// Every call made after connect: its verb and body.
+type Calls = Arc<Mutex<Vec<(String, Value)>>>;
 
 /// A fake database whose calls after connect are answered by `script(verb, body, n)`; `n` counts
 /// the calls of that verb from 0. Returns the connection and every call made.
-fn connect(script: impl Fn(&str, &Value, usize) -> Response + Send + Sync + 'static) -> (Kit, Arc<Mutex<Vec<(String, Value)>>>, Server) {
+fn connect(script: impl Fn(&str, &Value, usize) -> Response + Send + Sync + 'static) -> (Kit, Calls, Server) {
     connect_as("GOOGLE_STANDARD_SQL", Box::new(script))
 }
 
-fn connect_as(dialect: &'static str, script: Box<Script>) -> (Kit, Arc<Mutex<Vec<(String, Value)>>>, Server) {
-    let calls: Arc<Mutex<Vec<(String, Value)>>> = Arc::default();
+fn connect_as(dialect: &'static str, script: Box<Script>) -> (Kit, Calls, Server) {
+    let calls = Calls::default();
     let seen = Arc::clone(&calls);
     let base = fake_spanner(dialect);
     let server = serve(move |request| {
@@ -154,7 +156,7 @@ fn a_cancel_ends_the_wait_for_a_silent_server_at_once() {
 fn transactional(
     dml: impl Fn(&Value, usize) -> Response + Send + Sync + 'static,
     commit: impl Fn(&Value, usize) -> Response + Send + Sync + 'static,
-) -> (Kit, Arc<Mutex<Vec<(String, Value)>>>, Server) {
+) -> (Kit, Calls, Server) {
     connect(move |verb, body, number| match verb {
         "beginTransaction" => Response::json(200, json!({ "id": format!("t{}", number + 1) })),
         "executeStreamingSql" => dml(body, number),
@@ -173,7 +175,7 @@ fn committed() -> Response {
     Response::json(200, json!({ "commitTimestamp": "2026-12-25T00:00:00Z" }))
 }
 
-fn verbs(calls: &Arc<Mutex<Vec<(String, Value)>>>) -> Vec<String> {
+fn verbs(calls: &Calls) -> Vec<String> {
     calls.lock().unwrap().iter().map(|(verb, _)| verb.clone()).collect()
 }
 
@@ -360,7 +362,7 @@ fn explain_returns_the_plan_the_reply_carries() {
 
 /// A table `t (id INT64, name STRING) PRIMARY KEY (id)`, its catalog answered; batches and commits
 /// are the test's.
-fn editable(batch: impl Fn(&Value, usize) -> Response + Send + Sync + 'static) -> (Kit, Arc<Mutex<Vec<(String, Value)>>>, Server) {
+fn editable(batch: impl Fn(&Value, usize) -> Response + Send + Sync + 'static) -> (Kit, Calls, Server) {
     let strings = |columns: &[&str], rows: Value| {
         let fields: Vec<Value> = columns.iter().map(|name| json!({ "name": name, "type": { "code": "STRING" } })).collect();
         let values: Vec<Value> = rows.as_array().unwrap().iter().flat_map(|row| row.as_array().unwrap().clone()).collect();
@@ -475,4 +477,34 @@ fn a_cancel_while_the_commit_is_out_does_not_claim_that_nothing_happened() {
         kit.request(operation, json!({"payload": {"sql": "UPDATE t SET a = 1 WHERE b"}})).expect_err("cancelled")
     });
     assert_eq!(error["code"], "query.commit_unknown", "{error}");
+}
+
+#[test]
+fn a_cancel_before_the_schema_change_is_answered_says_it_may_be_running() {
+    let (kit, _, _server) = connect(|_, _, _| Response { status: 200, hang: true, ..Response::default() });
+    let operation = kit.operation();
+    let error = std::thread::scope(|scope| {
+        let kit = &kit;
+        scope.spawn(move || {
+            std::thread::sleep(Duration::from_millis(300));
+            kit.cancel(operation);
+        });
+        kit.request(operation, json!({"payload": {"sql": "CREATE INDEX i ON t(a)"}})).expect_err("cancelled")
+    });
+    assert_eq!(error["code"], "query.cancelled", "{error}");
+    assert!(error["message"].as_str().unwrap().contains("may have been started"), "{error}");
+}
+
+#[test]
+fn a_write_whose_returned_rows_are_not_whole_is_not_committed() {
+    let (kit, calls, _server) = transactional(
+        |_, _| {
+            stream(vec![json!({ "metadata": metadata(&[("a", "STRING"), ("b", "STRING")]), "values": ["only one"],
+                "stats": { "rowCountExact": "1" } })])
+        },
+        |_, _| panic!("committed"),
+    );
+    let error = kit.query("UPDATE t SET a = 'x' WHERE b THEN RETURN a, b").expect_err("half a row");
+    assert_eq!(error["code"], "query.failed", "{error}");
+    assert_eq!(verbs(&calls).last().unwrap(), "rollback");
 }
