@@ -862,3 +862,118 @@ fn the_menu_offers_only_the_sql_forms_cql_runs(cx: &mut TestAppContext) {
     mr_select_rows(&app, rig.visual, 1, 1);
     assert_eq!(hidden(rig.visual), [SqlInsertNoPk]);
 }
+
+/// Stages a copy of row 0 under it, through the menu.
+fn mr_stage_a_copy(rig: &mut SqlRig<'_>) {
+    mr_right_click(rig.visual, 0, MR_NAME);
+    mr_click(rig.visual, "grid-menu-clone");
+}
+
+/// The staged deletes, and the staged inserts left.
+fn mr_staged_rows(rig: &mut SqlRig<'_>) -> (usize, usize) {
+    let tab = rig.tab;
+    rig.app.read_with(rig.visual, |this, _| {
+        let runtime = this.workspace.runtime(tab).unwrap();
+        (runtime.pending_deleted_rows.len(), runtime.staged_inserts().count())
+    })
+}
+
+#[gpui::test]
+fn a_menu_opened_over_an_apply_deletes_nothing_once_part_of_it_lands(cx: &mut TestAppContext) {
+    use crate::app::results::editing::{PartialApply, SqlApplyError};
+    let db = SqliteDb::new(MR_ITEMS);
+    let mut rig = mr_rig(cx, &db, "items");
+    let tab = rig.tab;
+    // A copy under row 0, and an edit that stays staged so the page is not read again.
+    mr_stage_a_copy(&mut rig);
+    rig.edit_cell(4, MR_NAME, "kept");
+    rig.app.update(rig.visual, |this, cx| {
+        this.workspace.runtime_mut(tab).unwrap().sql_apply_running = true;
+        cx.notify();
+    });
+    mr_right_click(rig.visual, 2, MR_NAME);
+    // The insert lands, the edit does not: the rows under the insert move up.
+    rig.app.update(rig.visual, |this, cx| {
+        let runtime = this.workspace.runtime(tab).unwrap();
+        let (edits, rows) = (runtime.pending_edits.clone(), runtime.pending_sql_rows.clone());
+        let partial = PartialApply { message: "stopped".into(), applied: vec![1], failed: vec![0], unknown: Vec::new(), not_attempted: Vec::new() };
+        this.finish_sql_apply(tab, &edits, &rows, Err(SqlApplyError::PartiallyApplied(partial)), cx);
+    });
+    settle(rig.visual);
+    mr_click(rig.visual, "grid-menu-delete-row");
+    assert!(!mr_shows(rig.visual, "dialog-layer"), "no row is offered for deletion");
+    assert_eq!(mr_staged_rows(&mut rig), (0, 0));
+}
+
+#[gpui::test]
+fn a_staged_row_taken_away_under_the_menu_refuses_it(cx: &mut TestAppContext) {
+    let db = SqliteDb::new(MR_ITEMS);
+    let mut rig = mr_rig(cx, &db, "items");
+    let tab = rig.tab;
+    mr_stage_a_copy(&mut rig);
+    mr_right_click(rig.visual, 2, MR_NAME);
+    // The rows under the copy move up: display row 2 is another row now, on the same page.
+    rig.app.update(rig.visual, |this, cx| {
+        this.workspace.runtime_mut(tab).unwrap().remove_staged_insert(0);
+        cx.notify();
+    });
+    settle(rig.visual);
+    mr_click(rig.visual, "grid-menu-delete-row");
+    assert!(!mr_shows(rig.visual, "dialog-layer"), "no row is offered for deletion");
+    assert_eq!(mr_staged_rows(&mut rig), (0, 0));
+    assert!(rig.detail_error().is_some(), "the refusal is said");
+}
+
+#[gpui::test]
+fn a_delete_confirmed_over_changed_staged_rows_does_nothing(cx: &mut TestAppContext) {
+    let db = SqliteDb::new(MR_ITEMS);
+    let mut rig = mr_rig(cx, &db, "items");
+    let (app, tab) = (rig.app.clone(), rig.tab);
+    mr_stage_a_copy(&mut rig);
+    mr_select_rows(&app, rig.visual, 0, 2);
+    mr_right_click(rig.visual, 0, MR_NAME);
+    mr_click(rig.visual, "grid-menu-delete-row");
+    assert!(mr_shows(rig.visual, "dialog-layer"), "asked first");
+    // Another new row takes the copy's place: the stored rows stay where they were.
+    app.update(rig.visual, |this, cx| {
+        let runtime = this.workspace.runtime_mut(tab).unwrap();
+        let mut other = runtime.remove_staged_insert(0).expect("the copy");
+        other.values.retain(|(name, _)| name == "price");
+        runtime.stage_inserts(vec![other], Some(0));
+        cx.notify();
+    });
+    rig.visual.simulate_keystrokes("enter");
+    settle(rig.visual);
+    assert_eq!(mr_staged_rows(&mut rig), (0, 1), "neither a deletion nor the discard of the new row");
+    assert!(rig.detail_error().is_some(), "the refusal is said");
+}
+
+#[gpui::test]
+fn a_mongo_delete_confirmed_over_a_reloaded_page_does_nothing(cx: &mut TestAppContext) {
+    let (app, visual) = mr_mongo(cx);
+    let name = mr_column(&app, visual, "name");
+    mr_select_rows(&app, visual, 0, 1);
+    mr_right_click(visual, 0, name);
+    mr_click(visual, "grid-menu-delete-row");
+    app.update(visual, |this, cx| {
+        this.run_scenario_query_for_tab(this.active_id());
+        cx.notify();
+    });
+    settle(visual);
+    mr_click(visual, "mongo-delete-confirm");
+    assert!(mr_mutations(&app, visual).is_empty());
+}
+
+#[gpui::test]
+fn delete_is_disabled_while_an_apply_runs(cx: &mut TestAppContext) {
+    let db = SqliteDb::new(MR_ITEMS);
+    let rig = mr_rig(cx, &db, "items");
+    let tab = rig.tab;
+    rig.app.update(rig.visual, |this, cx| {
+        this.workspace.runtime_mut(tab).unwrap().sql_apply_running = true;
+        cx.notify();
+    });
+    mr_right_click(rig.visual, 1, MR_NAME);
+    mr_click(rig.visual, "grid-menu-delete-row");
+    assert!(!mr_shows(rig.visual, "dialog-layer"));
+}

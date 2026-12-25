@@ -87,10 +87,17 @@ pub(in crate::app) const fn unsaid_columns(kind: ConnectionKind) -> (Unsaid, Uns
     }
 }
 
-/// What a row menu was built for. Its items act on exactly this or refuse: a reload (or any other change) that lands
-/// while the menu, or a dialog it opened, is up never moves them to other cells or rows.
+/// What a row menu was built on: everything that says which row and column a display position is, and what was selected.
+/// Its items, and the dialogs they open, act on exactly this or refuse, whatever changed it.
 pub(in crate::app) struct MenuTarget {
+    /// The loaded rows and their order. It does not see rows staged among them, which `staged` does.
     page: crate::grid::PageKey<crate::grid_source::GridContentSource>,
+    /// The column shown at each display position.
+    columns: Vec<usize>,
+    /// The rows staged for insert, which move the loaded rows under them, and the deletions.
+    staged: Vec<crate::workspace::PendingSqlRow>,
+    /// Counts the changes of the MongoDB staged list (undo, redo, a Commit).
+    documents: u64,
     cell: Option<CellPosition>,
     /// What Set NULL, Bulk Edit and Generate Value act on.
     blocks: Vec<CellRange>,
@@ -242,8 +249,12 @@ impl AppRoot {
     }
 
     pub(in crate::app) fn menu_target(&self, tab_id: u64) -> MenuTarget {
+        let runtime = self.workspace.runtime(tab_id);
         MenuTarget {
             page: self.grid(tab_id).page_key(),
+            columns: self.view(tab_id).grid_ui.visible_columns.clone(),
+            staged: runtime.map_or_else(Vec::new, |runtime| runtime.pending_sql_rows.clone()),
+            documents: runtime.map_or(0, |runtime| runtime.mongo.mutations.revision()),
             cell: self.view(tab_id).grid_ui.context_cell,
             blocks: self.edit_blocks(tab_id),
             rows: self.rows_to_delete(tab_id),
@@ -251,10 +262,14 @@ impl AppRoot {
     }
 
     pub(in crate::app) fn target_holds(&self, tab_id: u64, target: &MenuTarget) -> bool {
+        let now = self.menu_target(tab_id);
         target.page.is(self.grid(tab_id))
-            && target.cell == self.view(tab_id).grid_ui.context_cell
-            && target.blocks == self.edit_blocks(tab_id)
-            && target.rows == self.rows_to_delete(tab_id)
+            && target.columns == now.columns
+            && target.staged == now.staged
+            && target.documents == now.documents
+            && target.cell == now.cell
+            && target.blocks == now.blocks
+            && target.rows == now.rows
     }
 
     /// Whether a menu item may still act; says why in the status row when it may not.
@@ -311,7 +326,9 @@ impl AppRoot {
                 } else {
                     1
                 };
-                (rows, !self.mongo_commit_running(tab_id))
+                // Nothing is deleted while a Commit or an Apply is changing the rows.
+                let applying = self.workspace.runtime(tab_id).is_some_and(|runtime| runtime.sql_apply_running);
+                (rows, !applying && !self.mongo_commit_running(tab_id))
             }),
         })
     }

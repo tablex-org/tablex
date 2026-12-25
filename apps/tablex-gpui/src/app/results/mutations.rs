@@ -935,8 +935,11 @@ impl AppRoot {
             _ => (t!("grid.stage_deletion_other", count = stored.len()), t!("grid.stage_deletion_note_other")),
         };
         let root = cx.entity().downgrade();
+        // The dialog is about these rows where they are now: a result that lands under it moves or replaces them.
+        let asked = std::rc::Rc::new(self.menu_target(tab_id));
         window.open_alert_dialog(cx, move |dialog, _, _| {
             let root = root.clone();
+            let asked = asked.clone();
             let (deletes, new) = (deletes.clone(), new.clone());
             dialog
                 .title(title.clone())
@@ -949,7 +952,7 @@ impl AppRoot {
                     let deletes = deletes.clone();
                     let _ = root.update(cx, |this, cx| {
                         // The new rows go last: taking one back moves the rows under it.
-                        if this.stage_sql_deletes(deletes, tab_id, cx) {
+                        if this.menu_still_holds(tab_id, &asked, cx) && this.stage_sql_deletes(deletes, tab_id, cx) {
                             this.discard_new_rows(tab_id, &new, cx);
                         }
                     });
@@ -996,8 +999,10 @@ impl AppRoot {
             [row] => (t!("grid.delete_document_one", row = row + 1), t!("grid.delete_document_note_one")),
             _ => (t!("grid.delete_document_other", count = rows.len()), t!("grid.delete_document_note_other")),
         };
+        let asked = std::rc::Rc::new(self.menu_target(tab.id));
         window.open_alert_dialog(cx, move |dialog, _, _| {
             let root = root.clone();
+            let asked = asked.clone();
             let database = database.clone();
             let collection = collection.clone();
             let deletes = deletes.clone();
@@ -1039,7 +1044,11 @@ impl AppRoot {
                         })
                         .collect();
                     // One undo step for all of them.
-                    let _ = root.update(cx, |this, cx| this.stage_mongo_mutations(tab.id, mutations, cx));
+                    let _ = root.update(cx, |this, cx| {
+                        if this.menu_still_holds(tab.id, &asked, cx) {
+                            this.stage_mongo_mutations(tab.id, mutations, cx);
+                        }
+                    });
                     true
                 })
         });
