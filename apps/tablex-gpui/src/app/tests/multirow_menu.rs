@@ -600,3 +600,71 @@ fn several_rows_of_one_document_keep_the_duplicate_editor(cx: &mut TestAppContex
     assert!(mr_shows(visual, "document-editor"));
     assert!(mr_mutations(&app, visual).is_empty());
 }
+
+/// Column metadata as the Cassandra, ScyllaDB and Trino drivers report it: nothing about generated or auto-incremented.
+fn mr_unsaid(rig: &mut SqlRig<'_>) {
+    let tab = rig.tab;
+    rig.app.update(rig.visual, |this, _| {
+        for column in &mut this.workspace.runtime_mut(tab).unwrap().structure_columns {
+            column.is_generated = None;
+            column.auto_increment = None;
+        }
+    });
+}
+
+/// Why the open menu's Clone cannot run, and whether it offers a driver update.
+fn mr_clone_blocked(app: &gpui::Entity<AppRoot>, visual: &mut gpui::VisualTestContext) -> Option<(String, bool)> {
+    app.read_with(visual, |this, _| {
+        let menu = this.cell_menu(this.active_id()).expect("a menu");
+        menu.clone.expect("a Clone item").blocked.map(|(reason, update)| (reason.into_owned(), update))
+    })
+}
+
+#[gpui::test]
+fn a_kind_without_server_filled_columns_clones_though_its_driver_says_nothing(cx: &mut TestAppContext) {
+    let db = SqliteDb::new(MR_KEYED);
+    let mut rig = mr_rig(cx, &db, "codes");
+    let app = rig.app.clone();
+    for kind in [ConnectionKind::Cassandra, ConnectionKind::Clickhouse, ConnectionKind::Duckdb, ConnectionKind::Elasticsearch] {
+        mr_as_kind(&mut rig, kind);
+        mr_unsaid(&mut rig);
+        let tab = rig.tab;
+        app.read_with(rig.visual, |this, _| {
+            assert_eq!(this.sql_clone_blocker(tab), None, "{kind:?}");
+            assert!(this.prepare_sql_clone(tab, 0).is_ok(), "{kind:?}: {:?}", this.prepare_sql_clone(tab, 0).err());
+        });
+    }
+    mr_as_kind(&mut rig, ConnectionKind::Cassandra);
+    mr_select_rows(&app, rig.visual, 0, 1);
+    mr_right_click(rig.visual, 0, 1);
+    let (reason, update) = mr_clone_blocked(&app, rig.visual).expect("several rows need keys typed");
+    assert!(reason.contains("needs its own code") && !update, "{reason}");
+    rig.visual.simulate_keystrokes("escape");
+    settle(rig.visual);
+    mr_select_rows(&app, rig.visual, 2, 2);
+    mr_right_click(rig.visual, 2, 1);
+    mr_click(rig.visual, "grid-menu-clone");
+    assert!(mr_shows(rig.visual, "document-editor"), "one row asks for its key");
+    // The draft is confirmed with a key typed: a column the driver says nothing about is a column like any other.
+    assert!(ddb_type_first(&mut rig, "\"code\": \"d\""), "the draft stages the copy");
+    assert_eq!(rig.staged_inserts().len(), 1);
+}
+
+#[gpui::test]
+fn a_kind_that_cannot_tell_says_so_and_offers_no_update(cx: &mut TestAppContext) {
+    let db = SqliteDb::new(MR_ITEMS);
+    let mut rig = mr_rig(cx, &db, "items");
+    let app = rig.app.clone();
+    mr_as_kind(&mut rig, ConnectionKind::Trino);
+    mr_unsaid(&mut rig);
+    mr_right_click(rig.visual, 0, MR_NAME);
+    let (reason, update) = mr_clone_blocked(&app, rig.visual).expect("Trino cannot say what it fills");
+    assert!(!update && !reason.contains("driver") && !reason.contains("out of date"), "{reason}");
+    rig.visual.simulate_keystrokes("escape");
+    settle(rig.visual);
+    // A kind whose newer driver does answer still offers it.
+    mr_as_kind(&mut rig, ConnectionKind::Sqlite);
+    mr_right_click(rig.visual, 0, MR_NAME);
+    let (reason, update) = mr_clone_blocked(&app, rig.visual).expect("an older driver");
+    assert!(update && reason.contains("out of date"), "{reason}");
+}

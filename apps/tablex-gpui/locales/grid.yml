@@ -316,6 +316,10 @@ grid:
     en: Discard New Row
     vi: Bỏ dòng mới
     zh-CN: 放弃新行
+  clone_blocked_not_told:
+    en: "This database does not say which columns it fills in, so a row cannot be copied safely."
+    vi: "Cơ sở dữ liệu này không cho biết cột nào được tự điền, nên không thể sao chép dòng an toàn."
+    zh-CN: "此数据库不说明哪些列由它自动填充，因此无法安全复制行。"
   clone_blocked_applying:
     en: Wait for the staged changes to finish applying.
     vi: Chờ các thay đổi đã chuẩn bị áp dụng xong.

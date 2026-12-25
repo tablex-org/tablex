@@ -43,10 +43,9 @@ fn check_clone_draft(
             .iter()
             .find(|column| &column.name == name)
             .ok_or("Clone column is not in the table")?;
-        if column.is_generated != Some(false) || column.auto_increment != Some(false) {
-            return Err(format!(
-                "{name} is generated or has unknown insert metadata"
-            ));
+        // A draft is only opened on a table whose silent columns are known to be filled by nobody (`untold_columns`).
+        if column.is_generated == Some(true) || column.auto_increment == Some(true) {
+            return Err(format!("{name} is filled in by the database"));
         }
     }
     for (name, _) in &request.values {
@@ -282,8 +281,10 @@ pub(in crate::app) enum CloneBlocker {
     Loading,
     /// Reading the table's columns failed.
     StructureFailed,
-    /// The driver does not say which columns the server fills (generated, auto-increment).
+    /// The driver does not say which columns the server fills (generated, auto-increment): a newer one does.
     NoMetadata,
+    /// Nothing says which columns the server fills on this kind of database.
+    NotTold,
     Applying,
     /// The tab's statement is not a plain `SELECT` of the table.
     NotPlainSelect,
@@ -295,6 +296,7 @@ impl CloneBlocker {
             Self::Loading => t!("grid.clone_blocked_loading"),
             Self::StructureFailed => t!("grid.clone_blocked_structure"),
             Self::NoMetadata => t!("grid.clone_blocked_metadata"),
+            Self::NotTold => t!("grid.clone_blocked_not_told"),
             Self::Applying => t!("grid.clone_blocked_applying"),
             Self::NotPlainSelect => t!("grid.clone_blocked_query"),
         }
@@ -329,12 +331,8 @@ impl AppRoot {
                 CloneBlocker::StructureFailed
             });
         }
-        if runtime
-            .structure_columns
-            .iter()
-            .any(|column| column.is_generated.is_none() || column.auto_increment.is_none())
-        {
-            return Some(CloneBlocker::NoMetadata);
+        if let Some(untold) = self.untold_columns(tab_id) {
+            return Some(untold);
         }
         let plain_select = runtime.grid.column_name(0).is_some_and(|column| {
             super::context_menu::sorted_sql_query(
@@ -514,12 +512,7 @@ impl AppRoot {
         if runtime.sql_apply_running {
             return Err("Wait for SQL Apply to finish".into());
         }
-        if runtime.structure_columns.is_empty()
-            || runtime
-                .structure_columns
-                .iter()
-                .any(|column| column.is_generated.is_none() || column.auto_increment.is_none())
-        {
+        if runtime.structure_columns.is_empty() || self.untold_columns(tab_id).is_some() {
             return Err(
                 "Cannot safely clone SQL rows: catalog generated/default metadata is unavailable"
                     .into(),

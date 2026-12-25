@@ -49,6 +49,44 @@ pub(in crate::app) const fn kind_rows(kind: ConnectionKind) -> KindRows {
     }
 }
 
+/// What a column is when the driver does not say whether the server fills it (`is_generated` / `auto_increment`
+/// absent from its metadata).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(in crate::app) enum Unsaid {
+    /// Not filled: the kind has no such column, or its driver marks every one it has.
+    No,
+    /// The driver answers yes or no for each column: silence is an older driver's, and updating it helps.
+    OldDriver,
+    /// The kind can have such columns and no driver names them.
+    Unknown,
+}
+
+/// `(generated, auto-increment)`. Every kind is named: a row is only copied on a kind that is known to say, or to have
+/// nothing to say, which columns to leave to the server.
+pub(in crate::app) const fn unsaid_columns(kind: ConnectionKind) -> (Unsaid, Unsaid) {
+    match kind {
+        ConnectionKind::Postgres
+        | ConnectionKind::Sqlite
+        | ConnectionKind::Mysql
+        | ConnectionKind::Mariadb
+        | ConnectionKind::Mssql
+        | ConnectionKind::Oracle
+        | ConnectionKind::Db2
+        | ConnectionKind::Firebird
+        | ConnectionKind::Dynamodb
+        | ConnectionKind::Spanner => (Unsaid::OldDriver, Unsaid::OldDriver),
+        // ClickHouse (`MATERIALIZED`, `ALIAS`, `EPHEMERAL`), DuckDB and Elasticsearch (multi-fields) mark each generated
+        // column and have no auto-increment; CQL has neither.
+        ConnectionKind::Clickhouse | ConnectionKind::Duckdb | ConnectionKind::Elasticsearch | ConnectionKind::Cassandra => {
+            (Unsaid::No, Unsaid::No)
+        }
+        // A connector's table can have both, and Trino names neither.
+        ConnectionKind::Trino => (Unsaid::Unknown, Unsaid::Unknown),
+        // No table columns a row is copied from.
+        ConnectionKind::Mongodb | ConnectionKind::Redis | ConnectionKind::Kafka | ConnectionKind::Nats => (Unsaid::No, Unsaid::No),
+    }
+}
+
 /// The cell menu of a right-clicked cell, as the builder draws it. Made from metadata and the selection alone: no
 /// cell of the selected rows is read.
 pub(in crate::app) struct CellMenu {
@@ -98,6 +136,26 @@ impl AppRoot {
     /// The kind's answer; a tab of no saved connection (a scenario's) is not held back.
     pub(in crate::app) fn kind_changes_rows(&self, tab_id: u64) -> bool {
         self.tab_connection_kind(tab_id).is_none_or(|kind| kind_rows(kind).change)
+    }
+
+    /// Why the table's columns do not tell which of them a copy leaves to the server, if they do not.
+    pub(in crate::app) fn untold_columns(&self, tab_id: u64) -> Option<super::mutations::CloneBlocker> {
+        use super::mutations::CloneBlocker;
+        let columns = &self.workspace.runtime(tab_id)?.structure_columns;
+        // A tab of no saved connection (a scenario's) is read as a driver that answers.
+        let (generated, auto_increment) = self
+            .tab_connection_kind(tab_id)
+            .map_or((Unsaid::OldDriver, Unsaid::OldDriver), unsaid_columns);
+        let unsaid = [
+            (generated, columns.iter().any(|column| column.is_generated.is_none())),
+            (auto_increment, columns.iter().any(|column| column.auto_increment.is_none())),
+        ];
+        let silent = |answer: Unsaid| unsaid.iter().any(|(kind, silent)| *silent && *kind == answer);
+        if silent(Unsaid::Unknown) {
+            Some(CloneBlocker::NotTold)
+        } else {
+            silent(Unsaid::OldDriver).then_some(CloneBlocker::NoMetadata)
+        }
     }
 
     /// Rows of a table on an open connection that can be changed: SQL Clone and Delete act on these.
@@ -262,6 +320,22 @@ mod tests {
         let clipped = clip_column(&long);
         assert_eq!(clipped.chars().count(), TARGET_COLUMN_CHARS);
         assert!(clipped.ends_with('\u{2026}'));
+    }
+
+    /// What a silent column means on every kind. A new kind has to be added here and in [`unsaid_columns`].
+    #[test]
+    fn every_kind_states_what_a_silent_column_is() {
+        use ConnectionKind::*;
+        use Unsaid::{No, OldDriver, Unknown};
+        let expected = [
+            (Postgres, OldDriver), (Sqlite, OldDriver), (Mongodb, No), (Mysql, OldDriver), (Mariadb, OldDriver), (Redis, No),
+            (Clickhouse, No), (Duckdb, No), (Mssql, OldDriver), (Oracle, OldDriver), (Db2, OldDriver), (Firebird, OldDriver),
+            (Trino, Unknown), (Cassandra, No), (Elasticsearch, No), (Kafka, No), (Nats, No), (Dynamodb, OldDriver), (Spanner, OldDriver),
+        ];
+        assert_eq!(expected.map(|(kind, _)| kind), ConnectionKind::ALL);
+        for (kind, unsaid) in expected {
+            assert_eq!(unsaid_columns(kind), (unsaid, unsaid), "{kind:?}");
+        }
     }
 
     /// Which items every kind's table results get. A new kind has to be added here and in [`kind_rows`].
