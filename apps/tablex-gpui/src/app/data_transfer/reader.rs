@@ -70,8 +70,7 @@ pub(in crate::app) struct Keyset {
     pub(in crate::app) columns: Vec<KeyColumn>,
     /// The dialect the key values are written in (until the session that reads says its own).
     pub(in crate::app) target: SqlTarget,
-    /// MySQL and MariaDB do not use an index for a row comparison, and Oracle has no `>` between rows: `(a, b) > (x, y)` is written
-    /// `a > x OR (a = x AND b > y)`.
+    /// See [`expands_rows`].
     pub(in crate::app) expand_rows: bool,
 }
 
@@ -80,6 +79,12 @@ pub(in crate::app) struct KeyColumn {
     pub(in crate::app) name: String,
     pub(in crate::app) quoted: String,
     pub(in crate::app) data_type: String,
+}
+
+/// MySQL and MariaDB do not use an index for a row comparison, Oracle has no `>` between rows, and Spanner refuses one in both of
+/// its dialects: on these `(a, b) > (x, y)` is written `a > x OR (a = x AND b > y)`.
+pub(in crate::app) fn expands_rows(kind: ConnectionKind) -> bool {
+    matches!(kind, ConnectionKind::Mysql | ConnectionKind::Mariadb | ConnectionKind::Oracle | ConnectionKind::Spanner)
 }
 
 /// Whether a key column of `data_type` can be compared to a literal the way the server orders it. An explicit list per dialect:
@@ -137,7 +142,7 @@ impl Keyset {
             .iter()
             .map(|(name, data_type)| Some(KeyColumn { name: name.clone(), quoted: target.quote(name).ok()?, data_type: data_type.clone() }))
             .collect::<Option<Vec<_>>>()?;
-        Some(Self { select: select.to_owned(), columns, target, expand_rows: matches!(kind, ConnectionKind::Mysql | ConnectionKind::Mariadb | ConnectionKind::Oracle) })
+        Some(Self { select: select.to_owned(), columns, target, expand_rows: expands_rows(kind) })
     }
 
     fn order(&self) -> String {
@@ -376,7 +381,8 @@ impl Cursor {
             (None, _) => feed.fetch(&self.query, self.read, self.limit)?,
         };
         let rows = page.batch.num_rows();
-        if let (Some(keyset), true) = (&keyset, rows > 0) {
+        // The last row's key is needed only for a page that follows.
+        if let (Some(keyset), true) = (&keyset, rows > 0 && page.more) {
             if keyset.arrives_as_bytes(&page.batch, &page.columns) {
                 // Text the driver could not give as text (invalid UTF-8) would be written as `0x…` and compared as a string: the
                 // key is the same, so the pages go on by offset in its order.
@@ -967,6 +973,22 @@ mod tests {
     }
 
     #[test]
+    fn spanner_takes_no_row_comparison_so_a_composite_key_is_written_as_ranges() {
+        let keyset = keyset(ConnectionKind::Spanner, &[("a", "INT64"), ("b", "STRING(MAX)")]).expect("a keyset");
+        let sql = keyset.after(&["1".to_owned(), "x".to_owned()], mysql()).unwrap();
+        assert!(sql.contains("`a` > 1 OR (`a` = 1 AND `b` > 'x')") && !sql.contains("(`a`, `b`)"), "{sql}");
+    }
+
+    #[test]
+    fn a_last_page_needs_no_key_after_it() {
+        let mut feed = MemoryFeed::new(100);
+        feed.null_every = 1;
+        let keyset = keyset(ConnectionKind::Postgres, &[("name", "text")]).unwrap();
+        let mut rows = QueryRows::new(&mut feed, Query { database: None, sql: "SELECT * FROM t".into(), keyset: Some(keyset), order: RowOrder::Key }, Arc::default());
+        assert_eq!(drain(&mut rows).len(), 100);
+    }
+
+    #[test]
     fn mysql_expands_a_row_comparison_into_ranges_of_its_index() {
         let composite = keyset(ConnectionKind::Mysql, &[("b", "int"), ("a", "varchar(10)"), ("c", "bigint")]).expect("a keyset");
         assert_eq!(
@@ -1011,7 +1033,8 @@ mod tests {
 
     #[test]
     fn a_null_key_ends_a_keyset_read_with_why() {
-        let mut feed = MemoryFeed::new(100);
+        // More rows than one page: the last row's key is what the next page would start after.
+        let mut feed = MemoryFeed::new(5_000);
         feed.null_every = 1; // the name is NULL in every row: a key on it is
         let keyset = keyset(ConnectionKind::Postgres, &[("name", "text")]).unwrap();
         let mut rows = QueryRows::new(&mut feed, Query { database: None, sql: "SELECT * FROM t".into(), keyset: Some(keyset), order: RowOrder::Key }, Arc::default());

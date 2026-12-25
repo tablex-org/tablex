@@ -278,7 +278,8 @@ impl JobJson {
                 select: keyset.select.clone(),
                 columns: keyset.columns.iter().map(|(name, quoted, data_type)| KeyColumn { name: name.clone(), quoted: quoted.clone(), data_type: data_type.clone() }).collect(),
                 target: target_of(kind),
-                expand_rows: keyset.expand_rows,
+                // By the engine, whatever an earlier build saved: a row comparison the engine refuses would stop the read.
+                expand_rows: keyset.expand_rows || crate::app::data_transfer::reader::expands_rows(kind),
             })
         });
         let sink = if self.sink.kind == "table" {

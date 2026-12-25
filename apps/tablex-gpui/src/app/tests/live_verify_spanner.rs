@@ -766,3 +766,66 @@ fn live_verify_spanner_transfer_keeps_each_commit_under_the_mutation_limit(cx: &
     assert!(batches.len() >= 6 && batches.iter().all(|rows| *rows <= 392), "{batches:?}");
     dt_close(&mut rig);
 }
+
+/// A table keyed by two columns, more rows than a transfer's first page: the second page is read after the first one's last key.
+fn spanner_composite_key(cx: &mut TestAppContext, postgres: bool) {
+    let Some(endpoint) = vc_uri("TABLEX_TEST_SPANNER_ENDPOINT") else { return };
+    let database = SpannerDb::new(&endpoint, postgres);
+    let mut rig = spanner_rig(cx, &database.uri());
+    let (key, db, schema) = (rig.key.clone(), database.name.clone(), if postgres { "public" } else { "" });
+    if postgres {
+        raw_sql(&rig, "CREATE TABLE pairs (a bigint NOT NULL, b text NOT NULL, c bigint, PRIMARY KEY (a, b))");
+    } else {
+        raw_sql(&rig, "CREATE TABLE pairs (a INT64 NOT NULL, b STRING(MAX) NOT NULL, c INT64) PRIMARY KEY (a, b)");
+    }
+    // Keys with a quote in them: they are written back as literals in the next page's statement.
+    let quote = if postgres { "''" } else { "\\'" };
+    let values: Vec<String> = (0..2500).map(|n| format!("({}, 'k{quote}{n:05}', {n})", n / 900)).collect();
+    for chunk in values.chunks(500) {
+        raw_sql(&rig, &format!("INSERT INTO pairs (a, b, c) VALUES {}", chunk.join(",")));
+    }
+    rig.expand(&connection_node(&key));
+    rig.expand(&database_node(&key, &db));
+    rig.expand(&schema_node(&key, &db, schema));
+
+    // Into a new table of the same database.
+    spanner_transfer(&mut rig, &key, &db, schema, "pairs");
+    dt_next(&mut rig);
+    dt_next(&mut rig);
+    dt_wait(&mut rig, "the columns", |s| s.jobs.len() == 1 && s.jobs[0].columns.is_some());
+    oa_type(rig.visual, "transfer-job-name", "pairs_copy");
+    rig.visual.simulate_keystrokes("enter");
+    dt_wait(&mut rig, "the table to be looked for", |s| s.jobs[0].action == "create" && s.jobs[0].exists == Some(false));
+    dt_next(&mut rig);
+    let report = dt_run(&mut rig);
+    assert_eq!((report.outcome.clone(), dt_rows(&report)), (DtTransfer::Completed, vec![(2500, 2500)]), "{:?}", rig.log_text());
+    assert_eq!(dt_select(&rig.session, "SELECT count(*), sum(c) FROM pairs_copy"), "2500|3123750");
+    dt_close(&mut rig);
+
+    // Into a file.
+    let folder = tempfile::tempdir().unwrap();
+    let source = crate::app::structure_edit::apply::TableOrigin { connection: key.clone(), database: db.clone(), schema: schema.into(), object: "pairs".into() };
+    dt_live_open(&mut rig, source, true);
+    dt_next(&mut rig);
+    oa_type(rig.visual, "transfer-folder", &folder.path().display().to_string());
+    rig.visual.simulate_keystrokes("enter");
+    settle(rig.visual);
+    dt_wait(&mut rig, "the columns", |s| s.step == "mapping" && s.jobs.len() == 1 && s.jobs[0].columns.is_some());
+    dt_next(&mut rig);
+    let report = dt_run(&mut rig);
+    assert_eq!((report.outcome.clone(), dt_rows(&report)), (DtTransfer::Completed, vec![(2500, 2500)]), "{:?}", rig.log_text());
+    let written = std::fs::read_to_string(folder.path().join("pairs.csv")).expect("the file");
+    assert_eq!(written.lines().count(), 2501);
+}
+
+#[gpui::test]
+#[ignore = "needs TABLEX_SPANNER_ENDPOINT (a Cloud Spanner emulator of its own that may create databases)"]
+fn live_verify_spanner_reads_a_composite_key_past_one_page_googlesql(cx: &mut TestAppContext) {
+    spanner_composite_key(cx, false);
+}
+
+#[gpui::test]
+#[ignore = "needs TABLEX_SPANNER_ENDPOINT (a Cloud Spanner emulator of its own that may create databases)"]
+fn live_verify_spanner_reads_a_composite_key_past_one_page_postgresql(cx: &mut TestAppContext) {
+    spanner_composite_key(cx, true);
+}
