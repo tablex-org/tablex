@@ -133,6 +133,9 @@ pub(crate) struct Script {
 const RENAME_REASON: &str = "RENAME changes the name every query uses";
 const EVERY_ROW_REASON: &str = "the WHERE names no column: it may change every row of the table";
 
+/// The statements of `sql`. What is sent is what was judged: only ASCII blanks are cut from a statement, which the lexer
+/// skips in both dialects. `str::trim` would cut more (U+2028, or U+00A0 in PostgreSQL), and leave the server with a
+/// `true` where the judged text had a word of its own.
 pub(crate) fn split(sql: &str, dialect: Dialect) -> Result<Script, &'static str> {
     let options = dialect.lex();
     if tokens(sql, &options).unterminated {
@@ -150,7 +153,7 @@ pub(crate) fn split(sql: &str, dialect: Dialect) -> Result<Script, &'static str>
             .filter(|token| token.kind == SqlTokenKind::Word)
             .map(|token| token.range);
         let Some(first) = words.next() else {
-            statements.push(statement(text.trim(), Class::Query, dialect));
+            statements.push(statement(text.trim_ascii(), Class::Query, dialect));
             continue;
         };
         let word = text[first.clone()].to_ascii_uppercase();
@@ -163,7 +166,7 @@ pub(crate) fn split(sql: &str, dialect: Dialect) -> Result<Script, &'static str>
                 return Err("EXPLAIN takes one statement");
             };
             let class = Class::Explain { profile: second.is_some(), statement: Box::new(inner) };
-            statements.push(Statement { sql: text.trim().to_owned(), verb: word, class, takes_limit: false });
+            statements.push(Statement { sql: text.trim_ascii().to_owned(), verb: word, class, takes_limit: false });
             continue;
         }
         let class = match word.as_str() {
@@ -182,7 +185,7 @@ pub(crate) fn split(sql: &str, dialect: Dialect) -> Result<Script, &'static str>
         if where_changes_every_row(text, &options) {
             danger = danger.or(Some(EVERY_ROW_REASON));
         }
-        statements.push(Statement { verb: word, ..statement(text.trim(), class, dialect) });
+        statements.push(Statement { verb: word, ..statement(text.trim_ascii(), class, dialect) });
     }
     Ok(Script { statements, danger })
 }
@@ -325,6 +328,32 @@ mod tests {
         assert!(google.identifier_quote == "`" && google.string_backslash_escapes && !google.double_quote_identifiers);
         let postgres = Dialect::Postgres.info();
         assert!(postgres.identifier_quote == "\"" && !postgres.string_backslash_escapes && postgres.double_quote_identifiers);
+    }
+
+    #[test]
+    fn the_statement_sent_is_the_one_judged() {
+        for (dialect, blanks) in [
+            (Dialect::Google, ['\u{85}', '\u{1680}', '\u{2028}', '\u{2029}', '\u{a0}']),
+            (Dialect::Postgres, ['\u{a0}', '\u{85}', '\u{2003}', '\u{3000}', '\u{2028}']),
+        ] {
+            for blank in blanks {
+                for (sql, sent) in [
+                    (format!("DELETE FROM t WHERE true{blank}"), format!("DELETE FROM t WHERE true{blank}")),
+                    (format!(" DELETE FROM t WHERE true{blank};\n"), format!("DELETE FROM t WHERE true{blank}")),
+                    (format!("DELETE FROM t WHERE id = 1 OR true{blank} "), format!("DELETE FROM t WHERE id = 1 OR true{blank}")),
+                    (format!("{blank}SELECT 1"), format!("{blank}SELECT 1")),
+                    (format!("EXPLAIN SELECT 1{blank}"), format!("EXPLAIN SELECT 1{blank}")),
+                ] {
+                    let script = split(&sql, dialect).unwrap();
+                    assert_eq!(script.statements[0].sql, sent, "{sql:?}");
+                    if let Class::Explain { statement, .. } = &script.statements[0].class {
+                        assert_eq!(statement.sql, format!("SELECT 1{blank}"), "{sql:?}");
+                    }
+                    // What keeps the blank is judged with it: no column is called that.
+                    assert_eq!(script.danger.is_some(), sql.contains("DELETE"), "{sql:?}");
+                }
+            }
+        }
     }
 
     #[test]
