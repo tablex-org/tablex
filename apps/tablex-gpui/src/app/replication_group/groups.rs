@@ -13,11 +13,12 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{AnyElement, Context, Entity, Task, WeakEntity, Window};
-use gpui_component::button::Button;
+use gpui_component::button::{Button, DropdownButton};
 use gpui_component::input::InputState;
+use gpui_component::menu::PopupMenuItem;
 
 use super::checks::read_error_text;
-use super::discover::{self, Detection, NodeSnapshot};
+use super::discover::{self, Candidate, Detection, NodeSnapshot};
 use super::map::{self, RunStatus};
 use super::model::{body_json, ConflictPolicy, GroupBody, NodeId, NodeRef, Pair, PendingAction, Target, Topology};
 use super::super::dashboard::{cancel_off_thread, release, with_session, Cancel, SessionSource, Slot};
@@ -39,7 +40,7 @@ impl AppRoot {
         // The targets are built here, before the view exists or reloads: the view must
         // not read the root while the app is being updated. The map names its boxes
         // from them, so they are fresh on every open, not only on the setup click.
-        let targets = self.replication_targets("");
+        let targets = self.replication_targets();
         if self.replication_groups.view.is_none() {
             let (root, db) = (cx.entity().downgrade(), engine_storage::app_db::default_path());
             self.replication_groups.view = Some(cx.new(|cx| GroupsView::new(root, db, targets, window, cx)));
@@ -109,15 +110,24 @@ pub(in crate::app) struct GroupsView {
     /// An action asked for while its connections were closed: the action and the
     /// connections still missing. Run by `connection_came_up` once none are missing.
     pub(in crate::app) pending: Option<(PendingAction, std::collections::BTreeSet<String>)>,
-    /// The last detection run; `Err` carries the server's words when a read failed.
-    pub(in crate::app) detection: Option<Result<Detection, String>>,
-    /// The snapshots the last detection derived its edges from; the nodes a saved group gets.
-    snapshots: Vec<NodeSnapshot>,
-    /// What the reads could not tell (a denied `subconninfo`, ...): notes, never failures.
-    pub(in crate::app) notes: Vec<String>,
+    /// The live discovery view: a found mesh around one seeded connection, re-derived
+    /// on each seed and never persisted until saved as a named group.
+    pub(in crate::app) live: Option<LiveMesh>,
     pub(in crate::app) group_name: Entity<InputState>,
-    /// The id of the group the last save wrote, when it did.
-    pub(in crate::app) saved_group_id: Option<String>,
+}
+
+/// The live discovery view of one seeded connection: the snapshots read so far (the
+/// seed first, then the candidates its snapshot pointed at), the detection over them
+/// when the scan completed, and the notes of the reads that failed.
+pub(in crate::app) struct LiveMesh {
+    /// The seeded connection and its saved-connection name.
+    pub(in crate::app) seed: String,
+    pub(in crate::app) seed_name: String,
+    pub(in crate::app) snapshots: Vec<NodeSnapshot>,
+    /// The candidate connections the seed's snapshot pointed at (after the seed read).
+    pub(in crate::app) candidates: Vec<String>,
+    pub(in crate::app) detection: Option<Detection>,
+    pub(in crate::app) notes: Vec<String>,
 }
 
 impl GroupsView {
@@ -140,11 +150,8 @@ impl GroupsView {
             panel_size: Rc::new(Cell::new((0.0, 0.0))),
             window_landscape: true,
             pending: None,
-            detection: None,
-            snapshots: Vec::new(),
-            notes: Vec::new(),
+            live: None,
             group_name: cx.new(|cx| InputState::new(window, cx).placeholder(tstatic!("replication.group_name_placeholder"))),
-            saved_group_id: None,
         };
         view.reload(cx);
         view
@@ -297,7 +304,7 @@ impl GroupsView {
         self.notice = None;
         match action {
             PendingAction::CheckNow => self.check_now(cx),
-            PendingAction::Detect => self.run_detect(cx),
+            PendingAction::Discover => self.discover_step(cx),
         }
     }
 
@@ -321,84 +328,191 @@ impl GroupsView {
         self.rows.iter().find(|row| Some(&row.id) == self.selected.as_ref())
     }
 
-    pub(in crate::app) fn toggle_target(&mut self, index: usize, checked: bool, cx: &mut Context<Self>) {
-        if let Some(target) = self.targets.get_mut(index) {
-            target.checked = checked;
-        }
-        cx.notify();
-    }
-
-    /// Seeds the detection from a connection the person picked in the sidebar: its
-    /// targets are rebuilt with it checked, the connections that share a saved group
-    /// with it are checked too, and the scan runs when that makes two. A first contact
-    /// (no saved group yet) leaves the peers for the person to tick. Runs deferred from
-    /// the opener: this reads the root back and the page's own store.
-    pub(in crate::app) fn seed_detect(&mut self, connection: &str, cx: &mut Context<Self>) {
-        let mut targets = self.root.read_with(cx, |root, _| root.replication_targets(connection)).unwrap_or_default();
-        // The peers of every saved group the connection belongs to.
-        let mut peers: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
-        if let Ok(records) = engine_storage::replication::list(&self.db) {
-            for record in records {
-                let Some(group) = engine_replication::model::Group::from_record(record) else {
-                    continue;
-                };
-                let nodes = &group.body.nodes;
-                if nodes.iter().any(|node| node.connection_id == connection) {
-                    peers.extend(nodes.iter().map(|node| node.connection_id.clone()));
+    /// The header's Discover button: the button half re-seeds the live view (or the
+    /// first saved PostgreSQL connection on a fresh page), the caret menu lists every
+    /// saved PostgreSQL connection, each seeding the live view the way the
+    /// connection's own menu item does.
+    fn discover_button(&self, cx: &mut Context<Self>) -> AnyElement {
+        let root = self.root.clone();
+        let targets = self.targets.clone();
+        let live_seed = self.live.as_ref().map(|live| live.seed.clone());
+        let button_root = self.root.clone();
+        let button_seed = live_seed.or_else(|| targets.first().map(|t| t.connection_id.clone()));
+        DropdownButton::new(("replication-discover", 0u64))
+            .small()
+            .button(
+                Button::new(("replication-discover-action", 0u64))
+                    .small()
+                    .debug_selector(|| "replication-discover".into())
+                    .label(t!("replication.discover"))
+                    .compact()
+                    .ghost()
+                    .disabled(button_seed.is_none())
+                    .on_click(cx.listener(move |_, _, window, cx| {
+                        if let Some(seed) = &button_seed {
+                            let seed = seed.clone();
+                            let _ = button_root.update(cx, |root, cx| root.open_replication(&seed, window, cx));
+                        }
+                    })),
+            )
+            .ghost()
+            .dropdown_menu(move |menu, _, _| {
+                let mut menu = menu;
+                if targets.is_empty() {
+                    return menu.item(PopupMenuItem::new(t!("replication.groups_empty")).disabled(true));
                 }
-            }
-        }
-        for target in &mut targets {
-            if peers.contains(&target.connection_id) {
-                target.checked = true;
-            }
-        }
-        self.targets = targets;
-        // A new seed retires the previous proposal.
-        self.detection = None;
-        self.snapshots = Vec::new();
-        self.notes = Vec::new();
-        self.saved_group_id = None;
-        if self.targets.iter().filter(|target| target.checked).count() >= 2 {
-            self.run_detect(cx);
-        } else {
-            cx.notify();
-        }
+                for target in &targets {
+                    let root = root.clone();
+                    let id = target.connection_id.clone();
+                    menu = menu.item(PopupMenuItem::new(target.name.clone()).on_click(move |_, window, app| {
+                        let _ = root.update(app, |this, cx| this.open_replication(&id, window, cx));
+                    }));
+                }
+                menu
+            })
+            .into_any_element()
     }
 
-    /// The discovery scan on every checked connection, then the pure matching over the
-    /// snapshots. Each connection gets its own second session, let go when its reads
-    /// end; the scan itself comes from the driver's `replication.discovery` export
-    /// when the session's driver serves it, else from the constant SELECTs.
-    pub(in crate::app) fn run_detect(&mut self, cx: &mut Context<Self>) {
+    /// Seeds the live discovery from a connection: the mesh around it is re-derived
+    /// now — the seed's snapshot first, then the candidates its upstreams and senders
+    /// point at, matched against the saved connections without reading them all.
+    /// Runs deferred from the opener: this reads the root back for the targets.
+    pub(in crate::app) fn seed_detect(&mut self, connection: &str, cx: &mut Context<Self>) {
+        self.targets = self.root.read_with(cx, |root, _| root.replication_targets()).unwrap_or_default();
+        let seed_name = self
+            .targets
+            .iter()
+            .find(|t| t.connection_id == connection)
+            .map(|t| t.name.clone())
+            .unwrap_or_else(|| connection.to_owned());
+        self.live = Some(LiveMesh {
+            seed: connection.to_owned(),
+            seed_name,
+            snapshots: Vec::new(),
+            candidates: Vec::new(),
+            detection: None,
+            notes: Vec::new(),
+        });
+        self.notice = None;
+        self.discover_step(cx);
+    }
+
+    /// One step of the live discovery: read the seed, then the candidates its
+    /// snapshot pointed at, then match over every snapshot read. Re-entered when a
+    /// waited connection answers (`PendingAction::Discover`) and when a read ends.
+    pub(in crate::app) fn discover_step(&mut self, cx: &mut Context<Self>) {
         if self.busy.is_some() {
             return;
         }
-        let checked: Vec<Target> = self.targets.iter().filter(|target| target.checked).cloned().collect();
-        if checked.len() < 2 {
-            self.notice = Some(t!("replication.detect_needs_two").into_owned());
+        let Some(live) = &self.live else {
+            return;
+        };
+        if live.detection.is_some() {
+            return;
+        }
+        if live.snapshots.is_empty() {
+            // Phase 1: the seed's own snapshot, then the candidate search over it.
+            let seed = live.seed.clone();
+            if !self.ensure_open(vec![seed.clone()], PendingAction::Discover, cx) {
+                return;
+            }
+            let Some(target) = self.targets.iter().find(|t| t.connection_id == seed).cloned() else {
+                self.live = None;
+                return;
+            };
+            let source = self.source_for(&seed, cx);
+            let saved: Vec<Candidate> = self
+                .targets
+                .iter()
+                .map(|t| Candidate {
+                    node: NodeId { connection_id: t.connection_id.clone(), database: t.database.clone() },
+                    host: t.host.clone(),
+                    port: t.port,
+                    user: if t.user.is_empty() { None } else { Some(t.user.clone()) },
+                })
+                .collect();
+            self.busy = Some("discover");
+            self.notice = None;
+            cx.notify();
+            let cancel = Arc::clone(&self.cancel);
+            self.task = Some(cx.spawn(async move |this, cx| {
+                let work = cx.background_executor().spawn(async move {
+                    smol::unblock(move || {
+                        let mut slot = Slot::default();
+                        let node = NodeId { connection_id: target.connection_id.clone(), database: target.database.clone() };
+                        let mut notes = Vec::new();
+                        let snapshot = with_session(&slot, source, &cancel, |live| {
+                            let (session, _) = live.session();
+                            discover::snapshot_of(session, node, target.host.clone(), target.port, &mut notes)
+                        });
+                        release(&mut slot);
+                        let found = snapshot.as_ref().ok().map(|snap| discover::candidates(snap, &saved)).unwrap_or_default();
+                        (snapshot, found, notes)
+                    })
+                    .await
+                });
+                let (snapshot, found, notes) = work.await;
+                let _ = this.update(cx, |this, cx| {
+                    this.busy = None;
+                    match snapshot {
+                        Ok(snap) => {
+                            for note in &notes {
+                                this.report_note(note.clone(), cx);
+                            }
+                            if let Some(live) = &mut this.live {
+                                live.snapshots.push(snap);
+                                live.candidates = found.into_iter().map(|node| node.connection_id).collect();
+                                live.notes.extend(notes);
+                            }
+                        }
+                        Err(error) => {
+                            let message = read_error_text(error);
+                            this.live = None;
+                            this.notice = Some(message.clone());
+                            this.report_failure(message, cx);
+                        }
+                    }
+                    this.discover_step(cx);
+                });
+            }));
+            return;
+        }
+        // Phase 2: the candidates the seed pointed at, then the matching.
+        let (candidates, seed_snapshots) = {
+            let live = self.live.as_ref().expect("the live view");
+            (live.candidates.clone(), live.snapshots.clone())
+        };
+        if candidates.is_empty() {
+            // No peer answered the candidate search: the mesh is the seed alone, with
+            // the unknown servers its subscriptions and senders recovered.
+            let detection = discover::detect(&seed_snapshots);
+            if let Some(live) = &mut self.live {
+                live.detection = Some(detection);
+            }
             cx.notify();
             return;
         }
-        if !self.ensure_open(checked.iter().map(|target| target.connection_id.clone()).collect(), PendingAction::Detect, cx) {
+        if !self.ensure_open(candidates.clone(), PendingAction::Discover, cx) {
             return;
         }
-        self.busy = Some("detect");
+        let mut reads = Vec::new();
+        for id in &candidates {
+            let Some(target) = self.targets.iter().find(|t| &t.connection_id == id).cloned() else {
+                continue;
+            };
+            let source = self.source_for(id, cx);
+            reads.push((target, source));
+        }
+        self.busy = Some("discover");
         self.notice = None;
         cx.notify();
-        // The sources are built on the UI thread: `AppRoot` is not `Send`.
-        let mut sources = Vec::with_capacity(checked.len());
-        for target in checked {
-            let source = self.source_for(&target.connection_id, cx);
-            sources.push((target, source));
-        }
         let cancel = Arc::clone(&self.cancel);
         self.task = Some(cx.spawn(async move |this, cx| {
             let work = cx.background_executor().spawn(async move {
                 smol::unblock(move || {
-                    let mut snapshots = Vec::new();
+                    let mut snapshots = seed_snapshots;
                     let mut notes = Vec::new();
-                    for (target, source) in sources {
+                    for (target, source) in reads {
                         let mut slot = Slot::default();
                         let node = NodeId { connection_id: target.connection_id.clone(), database: target.database.clone() };
                         let snapshot = with_session(&slot, source, &cancel, |live| {
@@ -406,7 +520,7 @@ impl GroupsView {
                             discover::snapshot_of(session, node, target.host.clone(), target.port, &mut notes)
                         });
                         match snapshot {
-                            Ok(snapshot) => snapshots.push(snapshot),
+                            Ok(snap) => snapshots.push(snap),
                             Err(error) => notes.push(format!("{}: {}", target.name, read_error_text(error))),
                         }
                         release(&mut slot);
@@ -419,58 +533,52 @@ impl GroupsView {
             let detection = discover::detect(&snapshots);
             let _ = this.update(cx, |this, cx| {
                 this.busy = None;
-                this.detection = Some(Ok(detection));
-                this.snapshots = snapshots;
                 for note in &notes {
                     this.report_note(note.clone(), cx);
                 }
-                this.notes = notes;
+                if let Some(live) = &mut this.live {
+                    live.snapshots = snapshots;
+                    live.detection = Some(detection);
+                    live.notes.extend(notes);
+                }
                 cx.notify();
             });
         }));
     }
 
-    /// The degraded-read notes a detection collects (a denied `subconninfo`, ...):
+    /// The degraded-read notes a discovery collects (a denied `subconninfo`, ...):
     /// warnings, not failures, but worth keeping copyable in the Error Log.
     fn report_note(&self, message: impl AsRef<str>, cx: &mut Context<Self>) {
         let message = message.as_ref().to_string();
         let _ = self.root.update(cx, |root, _| root.report_warning(crate::error_log::Area::Replication, None, &message));
     }
 
-    /// The group body the current detection proposes; the same construction `save_group`
-    /// stores: the detected nodes and links, with the topology the detection found.
-    pub(in crate::app) fn group_body(&self, _cx: &gpui::App) -> Option<GroupBody> {
-        let Some(Ok(detection)) = self.detection.clone() else {
-            return None;
-        };
-        let nodes: Vec<NodeRef> = detection
-            .nodes
-            .iter()
-            .map(|node| NodeRef {
-                connection_id: node.node.connection_id.clone(),
-                database: node.node.database.clone(),
-                admin_connection_id: None,
-                advertised: None,
-                initialize: false,
-            })
-            .collect();
-        let topology = detection.topology.unwrap_or(Topology::Custom);
-        let pairs: Vec<Pair> = if topology == Topology::Custom {
-            detection.edges.iter().map(|edge| Pair { publisher: edge.publisher.clone(), subscriber: edge.subscriber.clone() }).collect()
-        } else {
-            Vec::new()
-        };
-        Some(GroupBody { nodes, topology, pairs, conflict_policy: ConflictPolicy::Unspecified })
+    /// Dismisses the live discovery view, back to the saved groups.
+    pub(in crate::app) fn dismiss_live(&mut self, cx: &mut Context<Self>) {
+        self.live = None;
+        self.notice = None;
+        cx.notify();
     }
 
-    /// Saves the detected links as a group, once the person names it and confirms: the
-    /// detection proposed, this disposes. A custom topology keeps the detected pairs.
-    pub(in crate::app) fn save_group(&mut self, cx: &mut Context<Self>) {
-        let Some(body) = self.group_body(cx) else {
+    /// Saves the live mesh as a named group — the monitoring unit: the Tasks tab
+    /// watches it and its checks record history. Blocked while any node is still
+    /// unknown: those nodes need a connection bound to them first.
+    pub(in crate::app) fn save_live(&mut self, cx: &mut Context<Self>) {
+        let Some(live) = &self.live else {
+            return;
+        };
+        let Some(detection) = live.detection.clone() else {
             self.notice = Some(t!("replication.save_needs_detection").into_owned());
             cx.notify();
             return;
         };
+        if !detection.unknown.is_empty() {
+            let names = detection.unknown.iter().map(|u| u.id.clone()).collect::<Vec<_>>().join(", ");
+            self.notice = Some(format!("{}: {names}", t!("replication.save_blocked_unknown")));
+            cx.notify();
+            return;
+        }
+        let body = body_of(&detection);
         let name = self.group_name.read(cx).value().trim().to_owned();
         if name.is_empty() {
             self.notice = Some(t!("replication.save_needs_name").into_owned());
@@ -496,8 +604,9 @@ impl GroupsView {
         };
         match engine_storage::replication::save(&self.db, &record) {
             Ok(()) => {
-                self.saved_group_id = Some(record.id.clone());
                 self.notice = Some(t!("replication.group_saved").into_owned());
+                self.live = None;
+                self.selected = Some(record.id.clone());
                 self.reload(cx);
             }
             Err(error) => {
@@ -509,26 +618,24 @@ impl GroupsView {
         cx.notify();
     }
 
-    /// Saves a `replication_health` task for the saved group: the Tasks tab runs it on
-    /// its schedule (every 5 minutes) and the run lands in the group's history. The
-    /// group must be saved first — the task names it by id. Read-only, like the page.
-    pub(in crate::app) fn monitor_group(&mut self, cx: &mut Context<Self>) {
-        let Some(group_id) = self.saved_group_id.clone() else {
-            self.notice = Some(t!("replication.monitor_needs_save").into_owned());
+    /// Saves a `replication_health` task for the selected named group: the Tasks tab
+    /// runs it on its schedule (every 5 minutes) and the run lands in the group's
+    /// history. Read-only, like the page.
+    pub(in crate::app) fn monitor_selected(&mut self, cx: &mut Context<Self>) {
+        let Some((id, name, body)) = self.selected_row().map(|row| (row.id.clone(), row.name.clone(), row.body.clone())) else {
+            self.notice = Some(t!("replication.monitor_needs_group").into_owned());
             cx.notify();
             return;
         };
-        let name = self.group_name.read(cx).value().trim().to_owned();
         let db = self.root.read_with(cx, |root, _| root.tasks_db()).unwrap_or_else(|_| engine_storage::app_db::default_path());
-        // The task names the group by id; its connection is the group's first node.
-        let connection_id = self.group_body(cx).and_then(|body| body.nodes.first().map(|node| node.connection_id.clone())).unwrap_or_default();
+        let connection_id = body.nodes.first().map(|node| node.connection_id.clone()).unwrap_or_default();
         let now = now();
         let record = engine_storage::tasks::TaskRecord {
             id: uuid::Uuid::new_v4().to_string(),
-            name: if name.is_empty() { t!("replication.monitor_default_name").into_owned() } else { name },
+            name,
             kind: crate::app::tasks::spec::TaskKind::ReplicationHealth.id().to_string(),
             connection_id,
-            settings_json: crate::app::tasks::spec::settings_json(None, &crate::app::tasks::spec::ReplicationHealthBody { group_id }, false),
+            settings_json: crate::app::tasks::spec::settings_json(None, &crate::app::tasks::spec::ReplicationHealthBody { group_id: id }, false),
             schedule_json: crate::app::tasks::schedule::Schedule::Every { minutes: 5 }.to_json(None),
             enabled: true,
             run_missed: false,
@@ -629,6 +736,7 @@ impl Render for GroupsView {
                     .border_b_1()
                     .border_color(theme::border())
                     .child(div().flex_1().text_size(px(13.0)).child(t!("replication.groups_title")))
+                    .child(self.discover_button(cx))
                     .child(
                         ui::action_button("replication-groups-refresh", 0u64, t!("replication.groups_refresh"))
                             .debug_selector(|| "replication-groups-refresh".into())
@@ -676,8 +784,7 @@ impl Render for GroupsView {
                             .gap(px(6.0))
                             .overflow_y_scroll()
                             .children(rows)
-                            .children(self.confirm_delete_row(cx))
-                            .children((!self.targets.is_empty()).then(|| self.detect_card(cx))),
+                            .children(self.confirm_delete_row(cx)),
                     )
                     .child(self.map_card(cx)),
             )
@@ -692,6 +799,29 @@ impl Drop for GroupsView {
 
 pub(in crate::app) fn now() -> f64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|elapsed| elapsed.as_secs_f64()).unwrap_or(0.0)
+}
+
+/// The group body a detection proposes: the detected nodes and links, with the
+/// topology the detection found. A custom topology keeps the detected pairs.
+fn body_of(detection: &Detection) -> GroupBody {
+    let nodes: Vec<NodeRef> = detection
+        .nodes
+        .iter()
+        .map(|node| NodeRef {
+            connection_id: node.node.connection_id.clone(),
+            database: node.node.database.clone(),
+            admin_connection_id: None,
+            advertised: None,
+            initialize: false,
+        })
+        .collect();
+    let topology = detection.topology.unwrap_or(Topology::Custom);
+    let pairs: Vec<Pair> = if topology == Topology::Custom {
+        detection.edges.iter().map(|edge| Pair { publisher: edge.publisher.clone(), subscriber: edge.subscriber.clone() }).collect()
+    } else {
+        Vec::new()
+    };
+    GroupBody { nodes, topology, pairs, conflict_policy: ConflictPolicy::Unspecified }
 }
 
 pub(in crate::app) fn topology_label(topology: Topology) -> &'static str {

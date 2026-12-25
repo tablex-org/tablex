@@ -3,7 +3,7 @@
 
 pub(in crate::app) use engine_replication::model::*;
 
-/// One saved PostgreSQL connection a detection can scan.
+/// One saved PostgreSQL connection a discovery can read.
 #[derive(Debug, Clone)]
 pub(in crate::app) struct Target {
     pub(in crate::app) connection_id: String,
@@ -16,13 +16,13 @@ pub(in crate::app) struct Target {
     /// own report decides).
     pub(in crate::app) host: Option<String>,
     pub(in crate::app) port: Option<u16>,
-    pub(in crate::app) checked: bool,
 }
 
 /// An action asked for while its connections were closed: run when they all answer.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub(in crate::app) enum PendingAction {
-    Detect,
+    /// Continue the live discovery (the next read or the matching).
+    Discover,
     /// The central page's Check now (the map slice).
     CheckNow,
 }

@@ -8,10 +8,12 @@
 //! * `discover`: auto-detection of the replication links between saved connections, as
 //!   constant SQL and pure matching. A detection proposes; a person confirms.
 //! * `groups`: the central Replication groups page — every saved group, its status map
-//!   and its health history, and the detection card that proposes a new group.
-//! * `panels`: the looks of the detection card.
-//! * `map`: the polygon status map of the selected group — node boxes on a circle, one
-//!   bowed arc per directed pair, colored from the last recorded check.
+//!   and its health history, and the live discovery view that finds a mesh around a
+//!   seeded connection and saves it as a named group.
+//! * `panels`: the looks shared by the page's cards.
+//! * `map`: the polygon status map — node boxes on a circle, one bowed arc per directed
+//!   pair, colored from the last recorded check (a saved group) or drawn muted from the
+//!   live detection (the discovery view).
 //! * `monitor`: the scheduled health run of a saved group, recorded in its history.
 //!
 //! Later branches add the setup plan, its execution and the scheduled compares, each
@@ -37,9 +39,9 @@ pub(in crate::app) use groups::ReplicationGroupsUi;
 pub(in crate::app) use model::Target;
 
 impl AppRoot {
-    /// The saved PostgreSQL connections a detection can scan, this tab's own checked.
-    /// A connection whose URI does not name a database cannot be a node and is left out.
-    pub(in crate::app) fn replication_targets(&self, connection: &str) -> Vec<Target> {
+    /// The saved PostgreSQL connections a discovery can read. A connection whose URI
+    /// does not name a database cannot be a node and is left out.
+    pub(in crate::app) fn replication_targets(&self) -> Vec<Target> {
         self.saved_connections
             .iter()
             .filter(|saved| saved.kind == ConnectionKind::Postgres && !saved.disabled)
@@ -52,7 +54,6 @@ impl AppRoot {
                     database: endpoint.database,
                     host: if endpoint.host.is_empty() { None } else { Some(endpoint.host) },
                     port: endpoint.port,
-                    checked: saved.matches_id(connection),
                 })
             })
             .collect()
@@ -63,9 +64,9 @@ impl AppRoot {
         self.saved_connections.iter().any(|saved| saved.matches_id(connection) && saved.kind == ConnectionKind::Postgres && !saved.disabled)
     }
 
-    /// "Replication" of a connection: the central groups page, with the detection
-    /// seeded from this connection — the connections that share a saved group with it
-    /// pre-ticked, and the scan running when that makes two. Read-only, like the page.
+    /// "Replication" of a connection: the central groups page, with the live discovery
+    /// seeded from this connection — its snapshot read first, then the candidates its
+    /// upstreams and senders name among the saved connections. Read-only, like the page.
     /// A closed connection no longer refuses the page: the scan opens what it needs
     /// through the root and waits for the connections to answer. Only a real refusal
     /// (gone, wrong driver, tunnel down) still does.

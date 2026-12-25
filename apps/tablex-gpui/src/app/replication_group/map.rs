@@ -26,6 +26,7 @@ use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 
 use gpui::{AnyElement, Rgba, Window};
+use gpui_component::input::Input;
 use gpui_component::{Icon, IconName};
 
 use super::super::dashboard::replication::Level;
@@ -76,21 +77,21 @@ pub(super) struct DiagramNode {
     pub(super) id: NodeId,
     pub(super) name: String,
     pub(super) color: Rgba,
+    /// Clicking the box opens its connection; unknown nodes have none to open.
+    pub(super) openable: bool,
 }
 
 /// The data one diagram renders: the size cell its canvas measures into, the boxes,
 /// and the directed arcs as (from index, to index, color). The saved-group map builds
-/// this from the selected row and its last run; the new-group preview builds it from
-/// the checked nodes with every color muted — nothing has run yet, so the strokes are
-/// grey.
+/// this from the selected row and its last run; the live discovery view builds it
+/// from the detection — known nodes and their edges, unknown nodes and the pending
+/// links to them, every stroke muted because no health run has colored them yet.
 pub(super) struct DiagramData {
     pub(super) size: Rc<Cell<(f32, f32)>>,
     pub(super) nodes: Vec<DiagramNode>,
     pub(super) arcs: Vec<(usize, usize, Rgba)>,
-    /// The debug-selector prefix of the boxes ("replication-map-node-" / "replication-preview-node-").
+    /// The debug-selector prefix of the boxes ("replication-map-node-").
     pub(super) selector: &'static str,
-    /// Clicking a box opens its connection (the saved map) or does nothing (the preview).
-    pub(super) openable: bool,
 }
 
 /// The table area under the diagram: the problems log or the objects listing. The
@@ -493,18 +494,27 @@ impl MapScene {
 }
 
 impl GroupsView {
-    /// The status map card of the selected group, right of the list: the polygon of
-    /// node boxes and arcs, a footer reading the last run with the color legend, and
-    /// the Check now button that records a fresh run.
+
+    /// The status map card, right of the list: the selected group's polygon of node
+    /// boxes and arcs colored from its last run, with Check now and Monitor — or the
+    /// live discovery view when one is seeded: the found mesh drawn from memory, with
+    /// the name and Save that promote it to a named group, and Dismiss.
     pub(in crate::app) fn map_card(&self, cx: &mut Context<Self>) -> AnyElement {
         let measure = Rc::clone(&self.panel_size);
         let entity = cx.entity_id();
         let row = self.selected_row();
-        let title = match &row {
-            Some(row) => format!("{} · {}", row.name, topology_label(row.topology)),
-            None => t!("replication.map_title").into_owned(),
-        };
+        let live = self.live.as_ref();
+        let live_ready = live.is_some_and(|live| live.detection.is_some());
+        let scanning = self.busy == Some("discover");
         let checking = self.busy == Some("check");
+        let title = if let Some(live) = live {
+            format!("{} · {}", t!("replication.live_title"), live.seed_name)
+        } else {
+            match &row {
+                Some(row) => format!("{} · {}", row.name, topology_label(row.topology)),
+                None => t!("replication.map_title").into_owned(),
+            }
+        };
         let header = div()
             .flex_shrink_0()
             .flex()
@@ -515,52 +525,124 @@ impl GroupsView {
             .border_b_1()
             .border_color(theme::border())
             .child(div().flex_1().min_w_0().truncate().text_size(px(12.0)).child(title))
-            .child(
+            .children(live.is_some().then(|| {
+                ui::action_button("replication-live-dismiss", 0u64, t!("replication.live_dismiss"))
+                    .debug_selector(|| "replication-live-dismiss".into())
+                    .on_click(cx.listener(|this, _, _, cx| this.dismiss_live(cx)))
+                    .into_any_element()
+            }))
+            .children(live.is_none().then(|| {
+                ui::action_button("replication-map-monitor", 0u64, t!("replication.monitor"))
+                    .debug_selector(|| "replication-map-monitor".into())
+                    .disabled(self.busy.is_some() || row.is_none())
+                    .on_click(cx.listener(|this, _, _, cx| this.monitor_selected(cx)))
+                    .into_any_element()
+            }))
+            .children(live.is_none().then(|| {
                 ui::action_button("replication-map-check", 0u64, if checking { t!("replication.running") } else { t!("replication.map_check") })
                     .debug_selector(|| "replication-map-check".into())
                     .disabled(self.busy.is_some() || row.is_none())
-                    .on_click(cx.listener(|this, _, _, cx| this.check_now(cx))),
-            );
-        let body = match &row {
-            Some(row) if !row.body.nodes.is_empty() => self.map_area(cx),
-            _ => div()
-                .flex_1()
-                .min_h_0()
-                .flex()
-                .items_center()
-                .justify_center()
-                .text_size(px(11.5))
-                .text_color(theme::text_muted())
-                .child(t!("replication.map_empty"))
-                .into_any_element(),
+                    .on_click(cx.listener(|this, _, _, cx| this.check_now(cx)))
+                    .into_any_element()
+            }));
+        let body = if live.is_some() {
+            if live_ready {
+                self.map_area(cx)
+            } else {
+                div()
+                    .debug_selector(|| "replication-live-scanning".into())
+                    .flex_1()
+                    .min_h_0()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .text_size(px(11.5))
+                    .text_color(theme::text_muted())
+                    .child(if scanning { t!("replication.live_scanning").into_owned() } else { t!("replication.opening_connections").into_owned() })
+                    .into_any_element()
+            }
+        } else {
+            match &row {
+                Some(row) if !row.body.nodes.is_empty() => self.map_area(cx),
+                _ => div()
+                    .flex_1()
+                    .min_h_0()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .text_size(px(11.5))
+                    .text_color(theme::text_muted())
+                    .child(t!("replication.map_empty"))
+                    .into_any_element(),
+            }
         };
-        let footer = row.map(|row| {
-            let status = match self.runs.get(&row.id) {
-                Some(run) => t!("replication.map_last_run", message = run.message.clone(), by = run.started_by.clone()),
-                None => t!("replication.map_never_run"),
+        let footer: Option<AnyElement> = if let Some(live) = live {
+            let status = match &live.detection {
+                Some(detection) => t!(
+                    "replication.live_found",
+                    nodes = detection.nodes.len() + detection.unknown.len(),
+                    links = detection.edges.len() + detection.pending.len()
+                )
+                .into_owned(),
+                None => {
+                    if scanning {
+                        t!("replication.live_scanning").into_owned()
+                    } else {
+                        t!("replication.opening_connections").into_owned()
+                    }
+                }
             };
-            div()
-                .debug_selector(|| "replication-map-status".into())
-                .flex_shrink_0()
-                .flex()
-                .items_center()
-                .gap(px(8.0))
-                .px(px(12.0))
-                .py(px(6.0))
-                .border_t_1()
-                .border_color(theme::border())
-                .child(div().flex_1().min_w_0().truncate().text_size(px(10.5)).text_color(theme::text_muted()).child(status))
-                .child(legend())
-                .into_any_element()
-        });
+            Some(
+                div()
+                    .debug_selector(|| "replication-live-footer".into())
+                    .flex_shrink_0()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.0))
+                    .px(px(12.0))
+                    .py(px(6.0))
+                    .border_t_1()
+                    .border_color(theme::border())
+                    .child(div().debug_selector(|| "replication-group-name".into()).w(px(180.0)).child(Input::new(&self.group_name).small()))
+                    .child(
+                        ui::action_button("replication-save", 0u64, t!("replication.save_group"))
+                            .debug_selector(|| "replication-save".into())
+                            .disabled(self.busy.is_some() || !live_ready)
+                            .on_click(cx.listener(|this, _, _, cx| this.save_live(cx))),
+                    )
+                    .child(div().flex_1().min_w_0().truncate().text_size(px(10.5)).text_color(theme::text_muted()).child(status))
+                    .into_any_element(),
+            )
+        } else {
+            row.map(|row| {
+                let status = match self.runs.get(&row.id) {
+                    Some(run) => t!("replication.map_last_run", message = run.message.clone(), by = run.started_by.clone()),
+                    None => t!("replication.map_never_run"),
+                };
+                div()
+                    .debug_selector(|| "replication-map-status".into())
+                    .flex_shrink_0()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.0))
+                    .px(px(12.0))
+                    .py(px(6.0))
+                    .border_t_1()
+                    .border_color(theme::border())
+                    .child(div().flex_1().min_w_0().truncate().text_size(px(10.5)).text_color(theme::text_muted()).child(status))
+                    .child(legend())
+                    .into_any_element()
+            })
+        };
         // Landscape windows put the diagram and the tabbed table area in two columns;
         // the table column keeps a fixed width, so switching tabs never resizes either
         // column. Portrait windows and boxes too narrow for both columns stack the
         // tabbed area below the diagram. Unmeasured reads as wide: the common desktop.
         let (box_width, _) = self.panel_size.get();
         let wide_enough = box_width < 2.0 || box_width >= TWO_COL_MIN_W;
-        let two_columns = self.window_landscape && wide_enough && row.is_some();
-        let tabs = row.map(|_| self.box_tabs(cx, two_columns));
+        let has_content = row.is_some() || live.is_some();
+        let two_columns = self.window_landscape && wide_enough && has_content;
+        let tabs = has_content.then(|| self.box_tabs(cx, two_columns));
         let content = if two_columns {
             div()
                 .flex()
@@ -642,9 +724,152 @@ impl GroupsView {
             .into_any_element()
     }
 
-    /// The map area of the selected group: its diagram, colored from the last run.
+    /// The live discovery view's diagram: the detection's known nodes and edges, the
+    /// unknown nodes and the pending links to them — known strokes in the accent,
+    /// unknown ones muted, because no health run has colored them yet.
+    fn live_diagram(&self) -> Option<DiagramData> {
+        let live = self.live.as_ref()?;
+        let detection = live.detection.as_ref()?;
+        let mut nodes: Vec<DiagramNode> = Vec::new();
+        for detected in &detection.nodes {
+            let id = detected.node.clone();
+            let name = self.node_name(&id.connection_id);
+            nodes.push(DiagramNode { id, name, color: theme::accent(), openable: true });
+        }
+        for unknown in &detection.unknown {
+            let id = NodeId { connection_id: unknown.id.clone(), database: unknown.database.clone().unwrap_or_else(|| "?".into()) };
+            nodes.push(DiagramNode { id, name: unknown.id.clone(), color: theme::text_muted(), openable: false });
+        }
+        let index = |id: &NodeId| nodes.iter().position(|node| node.id == *id);
+        let mut arcs: Vec<(usize, usize, Rgba)> = Vec::new();
+        for edge in &detection.edges {
+            if let (Some(from), Some(to)) = (index(&edge.publisher), index(&edge.subscriber)) {
+                arcs.push((from, to, theme::accent()));
+            }
+        }
+        for pending in &detection.pending {
+            let from = nodes.iter().position(|node| node.id.connection_id == pending.unknown_id);
+            if let (Some(from), Some(to)) = (from, index(&pending.subscriber)) {
+                arcs.push((from, to, theme::text_muted()));
+            }
+        }
+        Some(DiagramData { size: Rc::clone(&self.map_size), nodes, arcs, selector: "replication-map-node-" })
+    }
+
+    /// The live view's Log tab: the detection's warnings, the pending links to
+    /// unknown nodes, the unmatched subscriptions and the notes of the reads.
+    fn live_log(&self, fill: bool) -> AnyElement {
+        let mut rows: Vec<AnyElement> = Vec::new();
+        if let Some(live) = &self.live {
+            if let Some(detection) = &live.detection {
+                for edge in &detection.edges {
+                    rows.push(
+                        div()
+                            .debug_selector(|| "replication-edge".into())
+                            .text_size(px(11.5))
+                            .child(format!(
+                                "{} → {} · {} · {}",
+                                self.node_name(&edge.publisher.connection_id),
+                                self.node_name(&edge.subscriber.connection_id),
+                                edge.subscription,
+                                super::panels::via_text(edge.via)
+                            ))
+                            .into_any_element(),
+                    );
+                }
+                if let Some(topology) = detection.topology {
+                    rows.push(
+                        div()
+                            .debug_selector(|| "replication-topology".into())
+                            .text_size(px(11.5))
+                            .child(format!("{}: {}", t!("replication.topology"), super::panels::topology_text(topology)))
+                            .into_any_element(),
+                    );
+                }
+                for warning in &detection.warnings {
+                    rows.push(super::panels::alert_row(theme::warning(), warning.clone(), None));
+                }
+                for pending in &detection.pending {
+                    rows.push(
+                        div()
+                            .debug_selector(|| "replication-pending".into())
+                            .text_size(px(11.5))
+                            .text_color(theme::text_muted())
+                            .child(format!(
+                                "{} → {} · {}",
+                                pending.subscription,
+                                self.node_name(&pending.subscriber.connection_id),
+                                pending.unknown_id
+                            ))
+                            .into_any_element(),
+                    );
+                }
+                for (node, subscription) in &detection.unmatched {
+                    rows.push(super::panels::alert_row(
+                        theme::warning(),
+                        format!("{}: {} · {}", t!("replication.unmatched"), self.node_name(&node.connection_id), subscription),
+                        None,
+                    ));
+                }
+            }
+            for note in &live.notes {
+                rows.push(div().text_size(px(11.0)).text_color(theme::text_muted()).child(note.clone()).into_any_element());
+            }
+        }
+        if rows.is_empty() {
+            return tab_empty(t!("replication.problems_empty").into_owned(), "replication-problems-empty", fill);
+        }
+        div().flex().flex_col().gap(px(2.0)).children(rows).into_any_element()
+    }
+
+    /// The live view's Listing tab: what each read snapshot holds — the node's
+    /// publications and subscriptions, from the discovery reads themselves.
+    fn live_listing(&self, fill: bool) -> AnyElement {
+        let mut blocks: Vec<AnyElement> = Vec::new();
+        if let Some(live) = &self.live {
+            for snap in &live.snapshots {
+                let mut rows: Vec<AnyElement> = Vec::new();
+                rows.push(
+                    div()
+                        .text_size(px(11.0))
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .text_color(theme::text_muted())
+                        .child(format!("{} · {}", self.node_name(&snap.node.connection_id), snap.node.database))
+                        .into_any_element(),
+                );
+                for publication in &snap.publications {
+                    let mut line = publication.name.clone();
+                    if publication.all_tables {
+                        line.push_str(&format!(" · {}", t!("replication.publication_all_tables")));
+                    } else {
+                        line.push_str(&format!(" · {}", t!("replication.publication_tables", count = publication.tables.unwrap_or(0))));
+                    }
+                    rows.push(div().debug_selector(|| "replication-object-publication".into()).text_size(px(11.5)).child(line).into_any_element());
+                }
+                for subscription in &snap.subscriptions {
+                    let status = if subscription.enabled { t!("replication.enabled") } else { t!("replication.disabled") };
+                    let mut line = format!("{} · {} · {}", subscription.name, status, t!("replication.origin", origin = subscription.origin.as_str()));
+                    if let Some(slot) = &subscription.slot_name {
+                        line.push_str(&format!(" · {}", t!("replication.slot", name = slot.as_str())));
+                    }
+                    if let Some(upstream) = &subscription.upstream {
+                        line.push_str(&format!(" · {}", upstream.host.as_deref().unwrap_or("?")));
+                    }
+                    rows.push(div().debug_selector(|| "replication-subscription".into()).text_size(px(11.5)).child(line).into_any_element());
+                }
+                blocks.push(super::panels::card(rows).into_any_element());
+            }
+        }
+        if blocks.is_empty() {
+            return tab_empty(t!("replication.objects_empty").into_owned(), "replication-objects-empty", fill);
+        }
+        div().flex().flex_col().gap(px(8.0)).children(blocks).into_any_element()
+    }
+
+    /// The map area: the live discovery view's diagram when one is seeded, else the
+    /// selected group's, colored from its last run.
     fn map_area(&self, cx: &mut Context<Self>) -> AnyElement {
-        match self.saved_diagram() {
+        match self.live_diagram().or_else(|| self.saved_diagram()) {
             Some(data) => {
                 let diagram = self.diagram_area(&data, cx);
                 div()
@@ -683,7 +908,7 @@ impl GroupsView {
             .map(|node| {
                 let id = node.id();
                 let name = self.node_name(&id.connection_id);
-                DiagramNode { color: level_color(node_level(run, &id)), id, name }
+                DiagramNode { color: level_color(node_level(run, &id)), id, name, openable: true }
             })
             .collect();
         let index = |id: &NodeId| row.body.nodes.iter().position(|node| node.id() == *id);
@@ -693,7 +918,7 @@ impl GroupsView {
             .iter()
             .filter_map(|pair| Some((index(&pair.publisher)?, index(&pair.subscriber)?, level_color(node_level(run, &pair.subscriber)))))
             .collect();
-        Some(DiagramData { size: Rc::clone(&self.map_size), nodes, arcs, selector: "replication-map-node-", openable: true })
+        Some(DiagramData { size: Rc::clone(&self.map_size), nodes, arcs, selector: "replication-map-node-" })
     }
 
     /// The problems of the last run as a table, in the error log's row idiom: one row
@@ -835,6 +1060,9 @@ impl GroupsView {
     /// The Log tab's area: the problems table, or the empty message when the last run
     /// recorded none. `fill` lets the table use the full column height in landscape.
     fn problems_area(&self, fill: bool) -> AnyElement {
+        if self.live.is_some() {
+            return self.live_log(fill);
+        }
         match self.problems_table(fill) {
             Some(table) => table,
             None => tab_empty(t!("replication.problems_empty").into_owned(), "replication-problems-empty", fill),
@@ -844,6 +1072,9 @@ impl GroupsView {
     /// The Listing tab's area: the objects tables, or the empty message when the last
     /// run recorded none.
     fn objects_area(&self, cx: &mut Context<Self>, fill: bool) -> AnyElement {
+        if self.live.is_some() {
+            return self.live_listing(fill);
+        }
         match self.objects_section(cx, fill) {
             Some(section) => section,
             None => tab_empty(t!("replication.objects_empty").into_owned(), "replication-objects-empty", fill),
@@ -1139,7 +1370,7 @@ impl GroupsView {
                             .child(div().truncate().text_size(px(11.5)).child(node.name.clone())),
                     )
                     .child(div().truncate().max_w_full().text_size(px(10.5)).text_color(theme::text_muted()).child(node.id.database.clone()));
-                if data.openable {
+                if node.openable {
                     let connection = node.id.connection_id.clone();
                     content = content.on_click(cx.listener(move |this, _, window, cx| this.open_node(&connection, window, cx)));
                 }

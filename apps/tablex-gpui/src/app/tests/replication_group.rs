@@ -132,24 +132,27 @@ fn menu_has(app: &gpui::Entity<AppRoot>, visual: &mut gpui::VisualTestContext, i
 
 
 #[gpui::test]
-fn the_menu_opens_the_central_page_with_the_detection_seeded(cx: &mut TestAppContext) {
-    // One spare node keeps the rig's session factory total if anything ever asks:
-    // opening the page reads only the store, and one checked target does not scan.
+fn the_menu_opens_the_central_page_with_the_live_discovery_seeded(cx: &mut TestAppContext) {
+    // One spare node keeps the rig's session factory total: the seeded scan reads the
+    // seed's snapshot once, and no candidate answers.
     let (app, visual) = rig(cx, vec![mesh_node()]);
     let connection = NavigatorNodeId::Connection { connection: OA_PG.into() };
     assert!(menu_has(&app, visual, &connection, "connection-menu-replication"));
     oa_menu_on(&app, visual, &connection, "connection-menu-replication");
     settle(visual);
-    // The central page opens, one singleton tab, its detection card seeded from the
-    // connection: the target pre-ticked, no scan while it is the only one.
+    // The central page opens, one singleton tab, its live discovery seeded from the
+    // connection and running on its own — no detect click anywhere.
     assert_eq!(app.read_with(visual, |this, _| this.workspace.tabs().iter().filter(|tab| tab.kind == TabKind::ReplicationGroups).count()), 1);
     let view = app.read_with(visual, |this, _| this.replication_groups.view.clone().expect("the central page opened"));
     assert!(
-        view.read_with(visual, |view, _| view.targets.iter().find(|target| target.connection_id == OA_PG).is_some_and(|target| target.checked)),
-        "the seeded connection is pre-ticked"
+        view.read_with(visual, |view, _| view.live.as_ref().is_some_and(|live| live.seed == OA_PG)),
+        "the live view is seeded from the connection"
     );
-    assert!(view.read_with(visual, |view, _| view.detection.is_none()), "one checked target does not scan");
-    for selector in ["replication-run-detect", "replication-target-0", "replication-group-name", "replication-save"] {
+    wait_until(visual, "the seeded scan to finish", |visual| {
+        view.read_with(visual, |view, _| view.live.as_ref().is_some_and(|live| live.detection.is_some()))
+    });
+    wait_until(visual, "the live map to render", |visual| visual.debug_bounds("replication-map-node-0").is_some());
+    for selector in ["replication-discover", "replication-live-dismiss", "replication-group-name", "replication-save"] {
         assert!(visual.debug_bounds(selector).is_some(), "{selector}");
     }
     // Asking again shows the same page, never a second tab.
@@ -167,7 +170,7 @@ fn the_menu_opens_the_central_page_with_the_detection_seeded(cx: &mut TestAppCon
 }
 
 #[gpui::test]
-fn the_detection_finds_the_mesh_between_two_connections_and_saves_the_group(cx: &mut TestAppContext) {
+fn the_discovery_finds_the_mesh_between_two_connections_and_saves_the_group(cx: &mut TestAppContext) {
     // The seeded connection (the Postgres fixture, database `warehouse`) and a second
     // fixture connection, each subscribing to the other with the other's conninfo.
     let second_id = uuid::Uuid::new_v4();
@@ -189,11 +192,10 @@ fn the_detection_finds_the_mesh_between_two_connections_and_saves_the_group(cx: 
         ("subconninfo", vec![row(&["b_from_a", "host=fixture.invalid port=5432 dbname=warehouse user=db_owner"])]),
         ("pg_stat_replication", vec![]),
     ]);
-    // The scan opens one session per checked connection, in target order.
+    // The scan reads the seed first, then the candidate its conninfo named.
     let (app, visual) = rig(cx, vec![a.clone(), b.clone()]);
     push_second(&app, visual, second_id);
-    // The page opens on a temp store (never the user's database): the seeding reads it
-    // for the group peers, and the save writes it.
+    // The page on a temp store (never the user's database): the save writes it.
     let dir = std::env::temp_dir().join(format!("tablex-replication-test-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(&dir).unwrap();
     let db = dir.join("app.db");
@@ -205,28 +207,23 @@ fn the_detection_finds_the_mesh_between_two_connections_and_saves_the_group(cx: 
         view.reload(cx);
     });
     settle(visual);
-    // The menu seeds the detection from the fixture connection: pre-ticked, no peers in
-    // the empty store, so no scan yet.
+    // The menu seeds the live discovery: the seed's snapshot names the second
+    // connection in its subscription conninfo, so the scan reads it and matches.
     let connection = NavigatorNodeId::Connection { connection: OA_PG.into() };
     oa_menu_on(&app, visual, &connection, "connection-menu-replication");
-    settle(visual);
-    assert!(view.read_with(visual, |view, _| view.detection.is_none()), "one checked target does not scan");
-    // Check the second connection, then detect.
-    let index = view.read_with(visual, |view, _| {
-        view.targets.iter().position(|target| target.connection_id == second_id.to_string()).expect("the second connection is a target")
+    wait_until(visual, "the discovery to finish", |visual| {
+        view.read_with(visual, |view, _| view.live.as_ref().is_some_and(|live| live.detection.is_some()))
     });
-    view.update(visual, |view, cx| view.toggle_target(index, true, cx));
-    oa_click(visual, "replication-run-detect");
-    wait_until(visual, "the detection to finish", |visual| view.read_with(visual, |view, _| view.detection.is_some()));
     settle(visual);
-    let detection = view.read_with(visual, |view, _| view.detection.clone().expect("a run").expect("the reads answered"));
+    let detection = view.read_with(visual, |view, _| view.live.as_ref().and_then(|live| live.detection.clone()).expect("a run"));
     assert_eq!(detection.edges.len(), 2, "{detection:?}");
     assert_eq!(detection.topology, Some(Topology::FullMesh));
     assert!(detection.unmatched.is_empty(), "{:?}", detection.unmatched);
-    for selector in ["replication-edge", "replication-topology"] {
+    assert!(detection.unknown.is_empty(), "{:?}", detection.unknown);
+    for selector in ["replication-edge", "replication-topology", "replication-map-node-0", "replication-map-node-1"] {
         assert!(visual.debug_bounds(selector).is_some(), "{selector}");
     }
-    // Name the group and save it: the page reloads around it.
+    // Name the mesh and save it: it becomes the named group, listed and selected.
     visual.update(|window, cx| {
         view.update(cx, |view, cx| view.group_name.update(cx, |state, cx| state.set_value("warehouse mesh", window, cx)));
     });
@@ -240,6 +237,8 @@ fn the_detection_finds_the_mesh_between_two_connections_and_saves_the_group(cx: 
     assert_eq!(group.body.topology, Topology::FullMesh);
     assert_eq!(group.body.pairs().len(), 2);
     assert_eq!(view.read_with(visual, |view, _| view.rows.len()), 1, "the saved group lists");
+    assert!(view.read_with(visual, |view, _| view.live.is_none()), "the live view gives way to the named group");
+    assert!(view.read_with(visual, |view, _| view.selected.is_some()), "the new group is selected");
     let notice = view.read_with(visual, |view, _| view.notice.clone());
     assert!(notice.as_deref().is_some_and(|text| text.contains("saved")), "{notice:?}");
     std::fs::remove_dir_all(&dir).unwrap();
@@ -247,8 +246,8 @@ fn the_detection_finds_the_mesh_between_two_connections_and_saves_the_group(cx: 
 
 #[gpui::test]
 fn the_monitor_button_saves_a_health_task_for_the_saved_group(cx: &mut TestAppContext) {
-    // A page with a detected mesh, built as the detection test builds it: the Postgres
-    // fixture and a second fixture connection, each subscribing to the other.
+    // A page with a discovered mesh, built as the discovery test builds it: the
+    // Postgres fixture and a second fixture connection, each subscribing to the other.
     let second_id = uuid::Uuid::new_v4();
     let a = scripted(vec![
         ("pg_publication", vec![]),
@@ -284,25 +283,21 @@ fn the_monitor_button_saves_a_health_task_for_the_saved_group(cx: &mut TestAppCo
     });
     app.update(visual, |this, _| this.tasks.db = Some(tasks_db.clone()));
     settle(visual);
-    // The menu seeds the detection; check the second connection, then detect.
+    // The menu seeds the live discovery; the scan finds the mesh on its own.
     let connection = NavigatorNodeId::Connection { connection: OA_PG.into() };
     oa_menu_on(&app, visual, &connection, "connection-menu-replication");
-    settle(visual);
-    let index = view.read_with(visual, |view, _| {
-        view.targets.iter().position(|target| target.connection_id == second_id.to_string()).expect("the second connection is a target")
+    wait_until(visual, "the discovery to finish", |visual| {
+        view.read_with(visual, |view, _| view.live.as_ref().is_some_and(|live| live.detection.is_some()))
     });
-    view.update(visual, |view, cx| view.toggle_target(index, true, cx));
-    oa_click(visual, "replication-run-detect");
-    wait_until(visual, "the detection to finish", |visual| view.read_with(visual, |view, _| view.detection.is_some()));
     settle(visual);
-    // Name the group, save it, then monitor it.
+    // Name the mesh, save it as the named group, then monitor it from the map card.
     visual.update(|window, cx| {
         view.update(cx, |view, cx| view.group_name.update(cx, |state, cx| state.set_value("warehouse mesh", window, cx)));
     });
     oa_click(visual, "replication-save");
     settle(visual);
-    assert!(view.read_with(visual, |view, _| view.saved_group_id.is_some()), "the group saved");
-    oa_click(visual, "replication-monitor");
+    assert!(view.read_with(visual, |view, _| view.selected.is_some()), "the group saved and selected");
+    oa_click(visual, "replication-map-monitor");
     settle(visual);
     let tasks = engine_storage::tasks::list(&tasks_db).expect("the tasks store reads");
     assert_eq!(tasks.len(), 1, "{tasks:?}");
@@ -840,6 +835,23 @@ fn auto_open_node(host: &str, port: &str, system: &str) -> NodeState {
     ])
 }
 
+/// A node whose subscription names an upstream, for the candidate search: the
+/// conninfo the scan matches against the saved connections' URIs.
+fn with_upstream(node: NodeState, sub: &str, conninfo: &str) -> NodeState {
+    {
+        let mut state = node.lock().unwrap();
+        for (needle, answer) in state.answers.iter_mut() {
+            if *needle == "subslotname FROM" {
+                *answer = Ok(vec![row(&[sub, "t", "none", "slot_sub"])]);
+            }
+            if *needle == "subconninfo" {
+                *answer = Ok(vec![row(&[sub, conninfo])]);
+            }
+        }
+    }
+    node
+}
+
 /// The test double that decides whether every connection reads as open.
 fn set_connected(app: &gpui::Entity<AppRoot>, visual: &mut gpui::VisualTestContext, connected: bool) {
     app.update(visual, |this, _| {
@@ -868,166 +880,96 @@ fn push_second(app: &gpui::Entity<AppRoot>, visual: &mut gpui::VisualTestContext
 
 
 #[gpui::test]
-fn a_seeded_detect_pre_ticks_the_group_peers_and_waits_for_closed_connections(cx: &mut TestAppContext) {
-    let second_id = uuid::Uuid::new_v4();
-    // Spares keep the rig's session factory total whatever opens first; the test
-    // asserts the wait and the run, not the edges.
-    let (app, visual) = rig(
-        cx,
-        vec![
-            auto_open_node("10.0.0.1", "5432", "111"),
-            auto_open_node("10.0.0.1", "5432", "111"),
-            auto_open_node("10.0.0.2", "5433", "222"),
-            auto_open_node("10.0.0.2", "5433", "222"),
-        ],
-    );
-    push_second(&app, visual, second_id);
-    // A temp store with a saved group of the two connections: the seeding pre-ticks the
-    // peers, so the scan runs without a manual tick.
-    let dir = std::env::temp_dir().join(format!("tablex-seed-test-{}", uuid::Uuid::new_v4()));
-    std::fs::create_dir_all(&dir).unwrap();
-    let db = dir.join("app.db");
-    let body = GroupBody {
-        nodes: vec![
-            NodeRef { connection_id: OA_PG.to_string(), database: "warehouse".into(), admin_connection_id: None, advertised: None, initialize: false },
-            NodeRef { connection_id: second_id.to_string(), database: "warehouse".into(), admin_connection_id: None, advertised: None, initialize: false },
-        ],
-        topology: Topology::FullMesh,
-        pairs: Vec::new(),
-        conflict_policy: ConflictPolicy::DisjointOwnership,
-    };
-    engine_storage::replication::save(
-        &db,
-        &engine_storage::replication::GroupRecord {
-            id: "g1".into(),
-            name: "warehouse mesh".into(),
-            family: ConnectionKind::Postgres.driver_id().to_owned(),
-            body_json: body_json(None, &body),
-            created_at: 0.0,
-            updated_at: 0.0,
-        },
-    )
-    .expect("the group saves");
-    visual.update(|window, cx| app.update(cx, |this, cx| this.open_replication_groups(window, cx)));
-    settle(visual);
-    let view = app.read_with(visual, |this, _| this.replication_groups.view.clone().expect("the central page opened"));
-    view.update(visual, |view, cx| {
-        view.db = db.clone();
-        view.reload(cx);
-    });
-    settle(visual);
-    // Every connection reads as closed: the menu still offers Replication, and the page
-    // opens instead of refusing — the seeded scan waits for the connections.
+fn a_closed_seed_connection_opens_for_the_live_discovery(cx: &mut TestAppContext) {
+    let (app, visual) = rig(cx, vec![auto_open_node("10.0.0.1", "5432", "111"), auto_open_node("10.0.0.1", "5432", "111")]);
+    // Every connection reads as closed: the menu still offers Replication, and the
+    // page opens instead of refusing — the seeded scan waits for the connection.
     set_connected(&app, visual, false);
     let connection = NavigatorNodeId::Connection { connection: OA_PG.into() };
     oa_menu_on(&app, visual, &connection, "connection-menu-replication");
-    settle(visual);
+    let view = app.read_with(visual, |this, _| this.replication_groups.view.clone().expect("the central page opened"));
+    wait_until(visual, "the page waits for the connection", |visual| view.read_with(visual, |view, _| view.pending.is_some()));
     assert!(
-        view.read_with(visual, |view, _| view.targets.iter().filter(|target| target.checked).count() >= 2),
-        "the group peers are pre-ticked"
+        view.read_with(visual, |view, _| view.live.as_ref().is_some_and(|live| live.detection.is_none())),
+        "nothing read while closed"
     );
-    wait_until(visual, "the page waits for the connections", |visual| view.read_with(visual, |view, _| view.pending.is_some()));
-    assert!(view.read_with(visual, |view, _| view.detection.is_none()), "nothing read while closed");
     let notice = view.read_with(visual, |view, _| view.notice.clone());
     assert!(notice.as_deref().is_some_and(|text| text.contains("Opening")), "{notice:?}");
-    // The connections answer: the root's fan-out runs the deferred scan.
+    // The connection answers: the root's fan-out runs the deferred scan.
     set_connected(&app, visual, true);
     app.update(visual, |this, cx| this.replication_connection_came_up(OA_PG, cx));
-    app.update(visual, |this, cx| this.replication_connection_came_up(&second_id.to_string(), cx));
     settle(visual);
-    wait_until(visual, "the deferred detect", |visual| view.read_with(visual, |view, _| view.detection.is_some()));
+    wait_until(visual, "the deferred scan", |visual| {
+        view.read_with(visual, |view, _| view.live.as_ref().is_some_and(|live| live.detection.is_some()))
+    });
     assert!(view.read_with(visual, |view, _| view.pending.is_none()), "nothing waits any more");
-    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 #[gpui::test]
-fn a_detect_waits_for_every_closed_connection_and_runs_when_they_answer(cx: &mut TestAppContext) {
+fn a_discovery_waits_for_its_candidate_connections(cx: &mut TestAppContext) {
     let second_id = uuid::Uuid::new_v4();
-    let (app, visual) = rig(
-        cx,
-        vec![
-            auto_open_node("10.0.0.1", "5432", "111"),
-            auto_open_node("10.0.0.1", "5432", "111"),
-            auto_open_node("10.0.0.2", "5433", "222"),
-            auto_open_node("10.0.0.2", "5433", "222"),
-        ],
+    // The seed's subscription names the second connection in its conninfo, so the
+    // candidate search reads it — and waits while it is closed.
+    let seed = with_upstream(
+        auto_open_node("10.0.0.1", "5432", "111"),
+        "sub_b",
+        "host=127.0.0.1 port=5433 dbname=warehouse user=db_owner",
     );
+    let (app, visual) = rig(cx, vec![seed, auto_open_node("10.0.0.2", "5433", "222"), auto_open_node("10.0.0.2", "5433", "222")]);
     push_second(&app, visual, second_id);
-    // The page on a temp store, then the menu seeds the detection from the fixture.
-    let dir = std::env::temp_dir().join(format!("tablex-detect-wait-test-{}", uuid::Uuid::new_v4()));
-    std::fs::create_dir_all(&dir).unwrap();
-    let db = dir.join("app.db");
-    visual.update(|window, cx| app.update(cx, |this, cx| this.open_replication_groups(window, cx)));
-    settle(visual);
-    let view = app.read_with(visual, |this, _| this.replication_groups.view.clone().expect("the central page opened"));
-    view.update(visual, |view, cx| {
-        view.db = db.clone();
-        view.reload(cx);
+    // The seed reads as open, the candidate as closed.
+    app.update(visual, |this, _| {
+        this.connected_override = Some(std::sync::Arc::new(move |connection: &str| connection == OA_PG));
     });
-    settle(visual);
     let connection = NavigatorNodeId::Connection { connection: OA_PG.into() };
     oa_menu_on(&app, visual, &connection, "connection-menu-replication");
-    settle(visual);
-    // Check the second connection: two checked targets scan.
-    let index = view.read_with(visual, |view, _| {
-        view.targets.iter().position(|target| target.connection_id == second_id.to_string()).expect("the second connection is a target")
+    let view = app.read_with(visual, |this, _| this.replication_groups.view.clone().expect("the central page opened"));
+    wait_until(visual, "the scan waits for the candidate", |visual| view.read_with(visual, |view, _| view.pending.is_some()));
+    assert!(
+        view.read_with(visual, |view, _| view.live.as_ref().is_some_and(|live| live.detection.is_none())),
+        "nothing matched while closed"
+    );
+    // The candidate answers: the scan reads it and matches over both snapshots.
+    app.update(visual, |this, _| {
+        this.connected_override = Some(std::sync::Arc::new(move |_| true));
     });
-    view.update(visual, |view, cx| view.toggle_target(index, true, cx));
-    // Both connections read as closed: the detect waits for the two of them.
-    set_connected(&app, visual, false);
-    oa_click(visual, "replication-run-detect");
-    settle(visual);
-    assert!(view.read_with(visual, |view, _| view.detection.is_none()), "nothing read while closed");
-    assert!(view.read_with(visual, |view, _| view.pending.is_some()), "the detect waits");
-    // One answers: the other is still missing, so nothing runs yet.
-    set_connected(&app, visual, true);
-    app.update(visual, |this, cx| this.replication_connection_came_up(OA_PG, cx));
-    settle(visual);
-    assert!(view.read_with(visual, |view, _| view.detection.is_none()), "the second connection is still missing");
-    assert!(view.read_with(visual, |view, _| view.pending.is_some()), "it still waits");
-    // The second answers: the detect runs on both.
     app.update(visual, |this, cx| this.replication_connection_came_up(&second_id.to_string(), cx));
     settle(visual);
-    wait_until(visual, "the deferred detect", |visual| view.read_with(visual, |view, _| view.detection.is_some()));
+    wait_until(visual, "the deferred scan", |visual| {
+        view.read_with(visual, |view, _| view.live.as_ref().is_some_and(|live| live.detection.is_some()))
+    });
+    let detection = view.read_with(visual, |view, _| view.live.as_ref().and_then(|live| live.detection.clone()).expect("a run"));
+    assert_eq!(detection.edges.len(), 1, "{detection:?}");
     assert!(view.read_with(visual, |view, _| view.pending.is_none()), "nothing waits any more");
-    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 #[gpui::test]
-fn a_failed_open_tells_the_waiting_action_why(cx: &mut TestAppContext) {
+fn a_failed_open_tells_the_waiting_discovery_why(cx: &mut TestAppContext) {
     let second_id = uuid::Uuid::new_v4();
-    let (app, visual) = rig(cx, vec![auto_open_node("10.0.0.1", "5432", "111"), auto_open_node("10.0.0.1", "5432", "111")]);
+    let seed = with_upstream(
+        auto_open_node("10.0.0.1", "5432", "111"),
+        "sub_b",
+        "host=127.0.0.1 port=5433 dbname=warehouse user=db_owner",
+    );
+    let (app, visual) = rig(cx, vec![seed, auto_open_node("10.0.0.2", "5433", "222")]);
     push_second(&app, visual, second_id);
-    let dir = std::env::temp_dir().join(format!("tablex-failed-open-test-{}", uuid::Uuid::new_v4()));
-    std::fs::create_dir_all(&dir).unwrap();
-    let db = dir.join("app.db");
-    visual.update(|window, cx| app.update(cx, |this, cx| this.open_replication_groups(window, cx)));
-    settle(visual);
-    let view = app.read_with(visual, |this, _| this.replication_groups.view.clone().expect("the central page opened"));
-    view.update(visual, |view, cx| {
-        view.db = db.clone();
-        view.reload(cx);
+    app.update(visual, |this, _| {
+        this.connected_override = Some(std::sync::Arc::new(move |connection: &str| connection == OA_PG));
     });
-    settle(visual);
     let connection = NavigatorNodeId::Connection { connection: OA_PG.into() };
     oa_menu_on(&app, visual, &connection, "connection-menu-replication");
-    settle(visual);
-    let index = view.read_with(visual, |view, _| {
-        view.targets.iter().position(|target| target.connection_id == second_id.to_string()).expect("the second connection is a target")
-    });
-    view.update(visual, |view, cx| view.toggle_target(index, true, cx));
-    set_connected(&app, visual, false);
-    oa_click(visual, "replication-run-detect");
-    settle(visual);
-    assert!(view.read_with(visual, |view, _| view.pending.is_some()), "the detect waits");
-    // The connect fails terminally: the waiting action stops and says why.
-    app.update(visual, |this, cx| this.replication_connect_failed(OA_PG, "the server refused the password", cx));
+    let view = app.read_with(visual, |this, _| this.replication_groups.view.clone().expect("the central page opened"));
+    wait_until(visual, "the scan waits for the candidate", |visual| view.read_with(visual, |view, _| view.pending.is_some()));
+    // The connect fails terminally: the waiting scan stops and says why.
+    app.update(visual, |this, cx| this.replication_connect_failed(&second_id.to_string(), "the server refused the password", cx));
     settle(visual);
     assert!(view.read_with(visual, |view, _| view.pending.is_none()), "it stops waiting");
-    assert!(view.read_with(visual, |view, _| view.detection.is_none()), "nothing ran");
+    assert!(
+        view.read_with(visual, |view, _| view.live.as_ref().is_some_and(|live| live.detection.is_none())),
+        "nothing ran"
+    );
     let notice = view.read_with(visual, |view, _| view.notice.clone());
     assert!(notice.as_deref().is_some_and(|text| text.contains("refused the password")), "{notice:?}");
-    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 #[gpui::test]

@@ -525,10 +525,6 @@ replication:
     en: "The window is closing."
     vi: "Cửa sổ đang đóng."
     zh-CN: 窗口正在关闭。
-  detect_needs_two:
-    en: "Check at least two connections to detect links between them."
-    vi: "Chọn ít nhất hai kết nối để phát hiện liên kết giữa chúng."
-    zh-CN: 至少勾选两个连接才能检测它们之间的复制链接。
   opening_connections:
     en: "Opening the closed connections — the action runs once they answer."
     vi: "Đang mở các kết nối đã đóng — thao tác chạy khi chúng sẵn sàng."
@@ -553,18 +549,6 @@ replication:
     en: "Running…"
     vi: "Đang chạy…"
     zh-CN: 正在运行…
-  not_run:
-    en: "Not run yet."
-    vi: "Chưa chạy."
-    zh-CN: 尚未运行。
-  detection:
-    en: "Link detection"
-    vi: "Phát hiện liên kết"
-    zh-CN: 链接检测
-  detect_links:
-    en: "Detect links"
-    vi: "Phát hiện liên kết"
-    zh-CN: 检测链接
   save_group:
     en: "Save as group"
     vi: "Lưu thành nhóm"
@@ -577,10 +561,6 @@ replication:
     en: "disabled"
     vi: "đã tắt"
     zh-CN: 已禁用
-  no_links:
-    en: "No links detected between the checked connections."
-    vi: "Không phát hiện liên kết nào giữa các kết nối đã chọn."
-    zh-CN: 所选连接之间未检测到复制链接。
   topology:
     en: "Topology"
     vi: "Tô pô"
@@ -665,14 +645,6 @@ replication:
     en: "Monitor every 5 min"
     vi: "Giám sát mỗi 5 phút"
     zh-CN: 每 5 分钟监控
-  monitor_needs_save:
-    en: "Save the group first: the monitor names it by id."
-    vi: "Hãy lưu nhóm trước: trình giám sát gọi nhóm theo id."
-    zh-CN: 请先保存组：监控任务按 id 引用组。
-  monitor_default_name:
-    en: "Replication health"
-    vi: "Sức khỏe sao chép"
-    zh-CN: 复制健康检查
   monitoring:
     en: "Monitoring saved: the Tasks tab runs the health checks every 5 minutes."
     vi: "Đã lưu giám sát: tab Tác vụ chạy kiểm tra sức khỏe mỗi 5 phút."
@@ -794,3 +766,39 @@ replication:
     en: "%{count} active senders"
     vi: "%{count} luồng gửi đang hoạt động"
     zh-CN: "%{count} 个活动发送方"
+  live_title:
+    en: "Live discovery"
+    vi: "Khám phá trực tiếp"
+    zh-CN: "实时发现"
+  live_scanning:
+    en: "Discovering…"
+    vi: "Đang khám phá…"
+    zh-CN: "正在发现…"
+  live_dismiss:
+    en: "Dismiss"
+    vi: "Bỏ qua"
+    zh-CN: "关闭"
+  live_found:
+    en: "%{nodes} nodes · %{links} links"
+    vi: "%{nodes} nút · %{links} liên kết"
+    zh-CN: "%{nodes} 个节点 · %{links} 条链路"
+  discover:
+    en: "Discover…"
+    vi: "Khám phá…"
+    zh-CN: "发现…"
+  save_blocked_unknown:
+    en: "Bind these unknown nodes to a connection first"
+    vi: "Hãy gán các nút chưa biết vào một kết nối trước"
+    zh-CN: "请先将未知节点绑定到连接"
+  monitor_needs_group:
+    en: "Select a group to monitor"
+    vi: "Chọn một nhóm để giám sát"
+    zh-CN: "选择要监控的组"
+  origin:
+    en: "origin %{origin}"
+    vi: "origin %{origin}"
+    zh-CN: "origin %{origin}"
+  slot:
+    en: "slot %{name}"
+    vi: "slot %{name}"
+    zh-CN: "slot %{name}"
