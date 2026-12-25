@@ -35,6 +35,7 @@ members = [
     "crates/dbengine-cassandra",
     "crates/dbengine-elasticsearch",
     "crates/dbengine-dynamodb",
+    "crates/dbengine-spanner",
     "crates/dbengine-kafka",
     "crates/dbengine-nats",
     "crates/dbengine",
@@ -81,6 +82,13 @@ opt-level = 3
 opt-level = 3
 # The master password vault derives its key with Argon2id over 64 MiB: unoptimised, one derivation takes a second, and the
 # upgrade test makes several for each release it knows (it reached the CI time limit).
+# The Spanner driver's sign-in tests generate RSA keys: unoptimised, one 2048-bit key takes many seconds.
+[profile.dev.package.rsa]
+opt-level = 3
+[profile.dev.package.crypto-bigint]
+opt-level = 3
+[profile.dev.package.crypto-primes]
+opt-level = 3
 [profile.dev.package.argon2]
 opt-level = 3
 [profile.dev.package.blake2]

@@ -1986,6 +1986,29 @@ dependencies = [
 ]
 
 [[package]]
+name = "dbengine-spanner"
+version = "0.1.0"
+dependencies = [
+ "arrow-array",
+ "arrow-schema",
+ "base64 0.22.1",
+ "chrono",
+ "dirs",
+ "engine-driver-api",
+ "engine-driver-conformance",
+ "engine-driver-host",
+ "engine-driver-kit",
+ "percent-encoding",
+ "rand 0.10.4",
+ "ring",
+ "rsa",
+ "serde",
+ "serde_json",
+ "ureq",
+ "url",
+]
+
+[[package]]
 name = "dbengine-sqlite"
 version = "0.1.4"
 dependencies = [

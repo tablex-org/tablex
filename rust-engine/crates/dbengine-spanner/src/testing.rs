@@ -1,0 +1,364 @@
+//! The offline rig: a scripted HTTP server, keys made when the test runs, and a sign-in server that
+//! checks what it is sent before it gives a short-lived token, in front of a fake (or, for the live
+//! tests, the emulator's) Spanner that refuses requests without a current one.
+
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use base64::Engine as _;
+use rsa::pkcs1::EncodeRsaPublicKey;
+use rsa::pkcs8::{EncodePrivateKey, LineEnding};
+use serde_json::{json, Value};
+use std::collections::HashMap;
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::{TcpListener, TcpStream};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+#[derive(Debug, Clone)]
+pub(crate) struct Request {
+    pub method: String,
+    pub path: String,
+    /// Names in lower case.
+    pub headers: HashMap<String, String>,
+    pub body: Vec<u8>,
+}
+
+impl Request {
+    pub(crate) fn json(&self) -> Value {
+        serde_json::from_slice(&self.body).unwrap_or(Value::Null)
+    }
+
+    pub(crate) fn form(&self) -> HashMap<String, String> {
+        url::form_urlencoded::parse(&self.body).into_owned().collect()
+    }
+}
+
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Response {
+    pub status: u16,
+    pub headers: Vec<(String, String)>,
+    /// Sent one by one, each flushed as a chunk of its own.
+    pub pieces: Vec<Vec<u8>>,
+    /// The reply stops after its pieces without ending, and the connection stays open.
+    pub hang: bool,
+    /// The connection is closed after the pieces, before the reply's end.
+    pub cut: bool,
+}
+
+impl Response {
+    pub(crate) fn json(status: u16, value: Value) -> Self {
+        Self { status, pieces: vec![value.to_string().into_bytes()], ..Self::default() }
+    }
+
+    pub(crate) fn pieces(pieces: Vec<Vec<u8>>) -> Self {
+        Self { status: 200, pieces, ..Self::default() }
+    }
+}
+
+type Handler = dyn Fn(&Request) -> Response + Send + Sync;
+
+/// An HTTP/1.1 server on loopback: `handler` answers each request.
+pub(crate) struct Server {
+    pub url: String,
+}
+
+fn serve_one(stream: TcpStream, handler: &Handler) -> std::io::Result<()> {
+    let mut reader = BufReader::new(stream.try_clone()?);
+    let mut stream = stream;
+    loop {
+        let mut line = String::new();
+        if reader.read_line(&mut line)? == 0 {
+            return Ok(());
+        }
+        let mut words = line.split_whitespace();
+        let method = words.next().unwrap_or_default().to_owned();
+        let path = words.next().unwrap_or_default().to_owned();
+        let mut headers = HashMap::new();
+        loop {
+            line.clear();
+            reader.read_line(&mut line)?;
+            let line = line.trim_end();
+            if line.is_empty() {
+                break;
+            }
+            if let Some((name, value)) = line.split_once(':') {
+                headers.insert(name.to_ascii_lowercase(), value.trim().to_owned());
+            }
+        }
+        let length = headers.get("content-length").and_then(|value| value.parse().ok()).unwrap_or(0);
+        let mut body = vec![0; length];
+        reader.read_exact(&mut body)?;
+        let response = handler(&Request { method, path, headers, body });
+        write!(stream, "HTTP/1.1 {} X\r\ncontent-type: application/json\r\ntransfer-encoding: chunked\r\n", response.status)?;
+        for (name, value) in &response.headers {
+            write!(stream, "{name}: {value}\r\n")?;
+        }
+        write!(stream, "\r\n")?;
+        for piece in response.pieces.iter().filter(|piece| !piece.is_empty()) {
+            write!(stream, "{:x}\r\n", piece.len())?;
+            stream.write_all(piece)?;
+            write!(stream, "\r\n")?;
+            stream.flush()?;
+        }
+        if response.hang {
+            // Until the client gives the connection up.
+            let mut byte = [0];
+            let _ = reader.read(&mut byte);
+            return Ok(());
+        }
+        if response.cut {
+            return Ok(());
+        }
+        write!(stream, "0\r\n\r\n")?;
+        stream.flush()?;
+    }
+}
+
+pub(crate) fn serve(handler: impl Fn(&Request) -> Response + Send + Sync + 'static) -> Server {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+    let url = format!("http://{}", listener.local_addr().expect("address"));
+    let handler: Arc<Handler> = Arc::new(handler);
+    std::thread::spawn(move || {
+        for stream in listener.incoming().flatten() {
+            let handler = Arc::clone(&handler);
+            std::thread::spawn(move || serve_one(stream, handler.as_ref()));
+        }
+    });
+    Server { url }
+}
+
+/// An RSA key pair made for this run: PKCS#8 PEM and the public key as PKCS#1 DER.
+pub(crate) struct Key {
+    pub private_pem: String,
+    pub public_der: Vec<u8>,
+}
+
+fn generate() -> Key {
+    let key = rsa::RsaPrivateKey::new(&mut rand::rng(), 2048).expect("generate");
+    Key {
+        private_pem: key.to_pkcs8_pem(LineEnding::LF).expect("pem").to_string(),
+        public_der: key.to_public_key().to_pkcs1_der().expect("der").as_bytes().to_vec(),
+    }
+}
+
+/// The key the sign-in server knows.
+pub(crate) fn key() -> &'static Key {
+    static KEY: OnceLock<Key> = OnceLock::new();
+    KEY.get_or_init(generate)
+}
+
+/// A key it does not know.
+pub(crate) fn other_key() -> &'static Key {
+    static KEY: OnceLock<Key> = OnceLock::new();
+    KEY.get_or_init(generate)
+}
+
+pub(crate) const EMAIL: &str = "tester@tablex-test.iam.gserviceaccount.com";
+pub(crate) const CLIENT_ID: &str = "123-abc.apps.googleusercontent.com";
+pub(crate) const CLIENT_SECRET: &str = "client-secret-for-tests-only";
+pub(crate) const REFRESH_TOKEN: &str = "1//refresh-token-for-tests-only";
+
+/// A file that is removed when the test is done with it.
+pub(crate) struct TempFile(pub PathBuf);
+
+impl TempFile {
+    pub(crate) fn new(content: &str) -> Self {
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        let path = std::env::temp_dir()
+            .join(format!("tablex-spanner-{}-{}.json", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
+        std::fs::write(&path, content).expect("write");
+        Self(path)
+    }
+
+    pub(crate) fn path(&self) -> &str {
+        self.0.to_str().expect("utf-8 path")
+    }
+}
+
+impl Drop for TempFile {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+/// What the sign-in server saw and how it behaves; the tests change it while it runs.
+#[derive(Default)]
+pub(crate) struct SignInState {
+    /// Every request to the token endpoint.
+    pub token_requests: Vec<Request>,
+    /// Every request to Spanner.
+    pub spanner_requests: Vec<Request>,
+    /// Access token to the moment it ends.
+    pub live: HashMap<String, Instant>,
+    /// Seconds a new token lives (0: 3600).
+    pub lifetime: u64,
+    /// The refresh token or the key is revoked.
+    pub revoked: bool,
+    /// The server's clock, seconds from this computer's.
+    pub skew: i64,
+    /// What the token server answers instead.
+    pub answer: Option<(u16, Value)>,
+    /// How long the token server takes.
+    pub delay: Duration,
+}
+
+pub(crate) type Backend = dyn Fn(&Request) -> Response + Send + Sync;
+
+pub(crate) struct Rig {
+    pub server: Server,
+    pub state: Arc<Mutex<SignInState>>,
+}
+
+fn now() -> i64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).expect("clock").as_secs() as i64
+}
+
+/// Checks the JWT of a service account grant as Google does.
+fn check_assertion(jwt: &str, token_uri: &str, clock: i64) -> Result<(), String> {
+    let parts: Vec<&str> = jwt.split('.').collect();
+    let [header, claims, signature] = parts.as_slice() else {
+        return Err("not a JWT".into());
+    };
+    let decode = |part: &str| URL_SAFE_NO_PAD.decode(part).map_err(|_| "not base64url".to_owned());
+    ring::signature::UnparsedPublicKey::new(&ring::signature::RSA_PKCS1_2048_8192_SHA256, &key().public_der)
+        .verify(format!("{header}.{claims}").as_bytes(), &decode(signature)?)
+        .map_err(|_| "Invalid JWT Signature.".to_owned())?;
+    let header: Value = serde_json::from_slice(&decode(header)?).map_err(|_| "bad header")?;
+    if header["alg"] != "RS256" || header["typ"] != "JWT" {
+        return Err("bad header".into());
+    }
+    let claims: Value = serde_json::from_slice(&decode(claims)?).map_err(|_| "bad claims")?;
+    if claims["iss"] != EMAIL {
+        return Err("Invalid grant: account not found".into());
+    }
+    if claims["aud"] != token_uri {
+        return Err("Invalid JWT audience.".into());
+    }
+    if claims["scope"] != crate::auth::SCOPES {
+        return Err("Invalid OAuth scope.".into());
+    }
+    let (iat, exp) = (claims["iat"].as_i64().unwrap_or(0), claims["exp"].as_i64().unwrap_or(0));
+    if (iat - clock).abs() > 300 || exp <= clock || exp - iat > 3600 {
+        return Err("Invalid JWT: Token must be a short-lived token (60 minutes) and in a reasonable timeframe. Check your iat and exp values in the JWT claim.".into());
+    }
+    Ok(())
+}
+
+impl Rig {
+    /// `backend` answers the Spanner requests that carry a current token.
+    pub(crate) fn new(backend: impl Fn(&Request) -> Response + Send + Sync + 'static) -> Self {
+        let state = Arc::new(Mutex::new(SignInState::default()));
+        let shared = Arc::clone(&state);
+        let issued = AtomicU64::new(0);
+        let url = Arc::new(OnceLock::<String>::new());
+        let own = Arc::clone(&url);
+        let server = serve(move |request| {
+            let mut state = shared.lock().expect("state");
+            if request.path == "/token" {
+                state.token_requests.push(request.clone());
+                let delay = state.delay;
+                drop(state);
+                std::thread::sleep(delay);
+                let mut state = shared.lock().expect("state");
+                let token_uri = format!("{}/token", own.get().expect("url"));
+                let clock = now() + state.skew;
+                let date = chrono::DateTime::from_timestamp(clock, 0).expect("date").to_rfc2822();
+                let refuse = |status: u16, error: &str, description: &str| {
+                    let mut response = Response::json(status, json!({ "error": error, "error_description": description }));
+                    response.headers.push(("date".into(), date.clone()));
+                    response
+                };
+                if let Some((status, body)) = state.answer.clone() {
+                    let mut response = Response::json(status, body);
+                    response.headers.push(("date".into(), date));
+                    return response;
+                }
+                let form = request.form();
+                match form.get("grant_type").map(String::as_str) {
+                    Some("urn:ietf:params:oauth:grant-type:jwt-bearer") => {
+                        if let Err(description) = check_assertion(form.get("assertion").map_or("", String::as_str), &token_uri, clock) {
+                            return refuse(400, "invalid_grant", &description);
+                        }
+                        if state.revoked {
+                            return refuse(400, "invalid_grant", "Invalid grant: account not found");
+                        }
+                    }
+                    Some("refresh_token") => {
+                        if form.get("client_id").map(String::as_str) != Some(CLIENT_ID)
+                            || form.get("client_secret").map(String::as_str) != Some(CLIENT_SECRET)
+                        {
+                            return refuse(401, "invalid_client", "The OAuth client was not found.");
+                        }
+                        if state.revoked || form.get("refresh_token").map(String::as_str) != Some(REFRESH_TOKEN) {
+                            return refuse(400, "invalid_grant", "Token has been expired or revoked.");
+                        }
+                    }
+                    _ => return refuse(400, "unsupported_grant_type", "Invalid grant_type"),
+                }
+                let token = format!("ya29.test-token-{}", issued.fetch_add(1, Ordering::Relaxed) + 1);
+                let lifetime = if state.lifetime == 0 { 3600 } else { state.lifetime };
+                state.live.insert(token.clone(), Instant::now() + Duration::from_secs(lifetime));
+                return Response::json(200, json!({ "access_token": token, "expires_in": lifetime, "token_type": "Bearer" }));
+            }
+            state.spanner_requests.push(request.clone());
+            let current = request
+                .headers
+                .get("authorization")
+                .and_then(|value| value.strip_prefix("Bearer "))
+                .is_some_and(|token| state.live.get(token).is_some_and(|end| Instant::now() < *end));
+            drop(state);
+            if !current {
+                return Response::json(
+                    401,
+                    json!({ "error": { "code": 401, "status": "UNAUTHENTICATED", "message": "Request had invalid authentication credentials." } }),
+                );
+            }
+            backend(request)
+        });
+        url.set(server.url.clone()).expect("once");
+        Self { server, state }
+    }
+
+    pub(crate) fn token_uri(&self) -> String {
+        format!("{}/token", self.server.url)
+    }
+
+    pub(crate) fn service_account(&self, private_pem: &str) -> Value {
+        json!({
+            "type": "service_account", "project_id": "tablex-test", "private_key_id": "kid-1",
+            "private_key": private_pem, "client_email": EMAIL, "client_id": "1",
+            "token_uri": self.token_uri(),
+        })
+    }
+
+    pub(crate) fn authorized_user(&self) -> Value {
+        json!({
+            "type": "authorized_user", "client_id": CLIENT_ID, "client_secret": CLIENT_SECRET,
+            "refresh_token": REFRESH_TOKEN, "token_uri": self.token_uri(),
+        })
+    }
+
+    /// The connection URI of this rig for `database`, signing in with `file`.
+    pub(crate) fn uri(&self, database: &str, file: &TempFile) -> String {
+        let mut url = url::Url::parse(&format!("spanner://tablex-test/dev/{database}")).expect("url");
+        url.query_pairs_mut().append_pair("endpoint", &self.server.url).append_pair("credentials", file.path());
+        url.into()
+    }
+}
+
+/// A Spanner that knows one database and makes sessions, numbered from 1.
+pub(crate) fn fake_spanner(dialect: &'static str) -> impl Fn(&Request) -> Response + Send + Sync + 'static {
+    let sessions = AtomicU64::new(0);
+    move |request| {
+        let database = "/v1/projects/tablex-test/instances/dev/databases/db";
+        if request.method == "GET" && request.path == database {
+            return Response::json(200, json!({ "name": &database[4..], "state": "READY", "databaseDialect": dialect }));
+        }
+        if request.method == "POST" && request.path == format!("{database}/sessions") {
+            let number = sessions.fetch_add(1, Ordering::Relaxed) + 1;
+            return Response::json(200, json!({ "name": format!("{}/sessions/s{number}", &database[4..]), "multiplexed": true }));
+        }
+        Response::json(404, json!({ "error": { "code": 404, "status": "NOT_FOUND", "message": format!("Database not found: {}", request.path) } }))
+    }
+}

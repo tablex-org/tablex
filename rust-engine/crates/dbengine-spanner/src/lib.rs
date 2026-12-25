@@ -1,0 +1,158 @@
+//! Google Cloud Spanner on the shared driver kit (ABI v2), over its REST API (no Google SDK).
+
+mod api;
+mod auth;
+mod config;
+mod dialect;
+mod http;
+#[cfg(test)]
+mod signin_tests;
+#[cfg(test)]
+mod testing;
+
+use api::{Api, Area, SHORT};
+use auth::TokenSource;
+use config::{Config, SignIn};
+use dialect::Dialect;
+use engine_driver_kit::api::{Capability, DriverCapabilities, NavigatorPage, NavigatorRequest, QueryRequest, SqlDialectInfo};
+use engine_driver_kit::{BackendError, ConnectRequest, DriverBackend, OperationGuard, QueryOutput};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Mutex, MutexGuard, PoisonError, TryLockError};
+use std::time::{Duration, Instant};
+
+const DRIVER: &str = "spanner";
+/// How long a call waits for the connection while another call still holds it.
+const GATE_WAIT: Duration = Duration::from_secs(30);
+
+/// One kit connection: one database.
+pub struct Connection {
+    pub(crate) api: Api,
+    pub(crate) database: String,
+    pub(crate) dialect: Dialect,
+    /// Held for the whole of a query or a mutation, so those of one connection never interleave.
+    gate: Mutex<()>,
+    closed: AtomicBool,
+}
+
+impl Connection {
+    fn open(config: Config) -> Result<Self, BackendError> {
+        let failed = |message: String| BackendError::with_code("connect.failed", message);
+        let tokens = match &config.sign_in {
+            SignIn::None => None,
+            SignIn::File(path) => Some(TokenSource::new(auth::load(path).map_err(failed)?)),
+        };
+        let account = tokens.as_ref().and_then(TokenSource::account).map(str::to_owned);
+        let api = Api::new(&config.endpoint, config.database_path, tokens);
+        // The database resource says the dialect, and refuses a wrong name or account.
+        let database = api.call("GET", &api.database, None, SHORT, &|| false).map_err(|error| {
+            let account = account.map(|account| format!(" (signed in as {account})")).unwrap_or_default();
+            let what = match error.status() {
+                "NOT_FOUND" => format!("no such database: {}. {}", api.database, error.message()),
+                _ => error.message(),
+            };
+            failed(format!("{what}{account}"))
+        })?;
+        let dialect = Dialect::of(database["databaseDialect"].as_str())
+            .ok_or_else(|| failed("this database has a SQL dialect tablex does not know".into()))?;
+        api.open_session().map_err(|error| failed(error.message()))?;
+        Ok(Self { api, database: config.database, dialect, gate: Mutex::new(()), closed: AtomicBool::new(false) })
+    }
+
+    pub(crate) fn is_closed(&self) -> bool {
+        self.closed.load(Ordering::Acquire)
+    }
+
+    /// Calls fail with `<area>.not_connected` after a disconnect.
+    pub(crate) fn check_open(&self, area: Area) -> Result<(), BackendError> {
+        if self.is_closed() {
+            return Err(area.error("not_connected", "connection closed"));
+        }
+        Ok(())
+    }
+
+    /// The connection, exclusively, for one operation; `<area>.busy` after [`GATE_WAIT`].
+    pub(crate) fn lock(&self, area: Area) -> Result<MutexGuard<'_, ()>, BackendError> {
+        let deadline = Instant::now() + GATE_WAIT;
+        let mut pause = Duration::from_millis(1);
+        loop {
+            match self.gate.try_lock() {
+                Ok(guard) => return Ok(guard),
+                // The gate guards no data of its own.
+                Err(TryLockError::Poisoned(poisoned)) => return Ok(PoisonError::into_inner(poisoned)),
+                Err(TryLockError::WouldBlock) if Instant::now() < deadline => {
+                    std::thread::sleep(pause);
+                    pause = (pause * 2).min(Duration::from_millis(50));
+                }
+                Err(TryLockError::WouldBlock) => {
+                    return Err(area
+                        .error("busy", "the connection is busy with another statement that has not finished; try again")
+                        .retryable())
+                }
+            }
+        }
+    }
+}
+
+/// The capabilities the driver advertises: exactly what it implements.
+fn capabilities() -> DriverCapabilities {
+    let mut capabilities = DriverCapabilities::new(
+        DRIVER,
+        "Google Cloud Spanner",
+        [Capability::Navigator, Capability::QuerySql, Capability::QueryArrowCData, Capability::OperationCancel]
+            .map(|capability| capability.as_str().to_owned())
+            .into(),
+    );
+    capabilities.uri_schemes = vec![DRIVER.into()];
+    capabilities.editors = vec!["sql".into()];
+    // Until the connection has read the database's dialect: GoogleSQL, Spanner's own.
+    capabilities.sql_dialect = Some(Dialect::Google.info());
+    capabilities
+}
+
+/// The Spanner backend.
+struct Spanner;
+
+impl DriverBackend for Spanner {
+    type Connection = Connection;
+    type PageContext = ();
+    /// A cancel is what the kit records: the waiting request looks at it.
+    type Canceller = ();
+
+    fn capabilities() -> DriverCapabilities {
+        capabilities()
+    }
+
+    fn connect(request: &ConnectRequest) -> Result<Connection, BackendError> {
+        Connection::open(Config::parse(&request.uri)?)
+    }
+
+    fn connection_dialect(connection: &Connection) -> Option<SqlDialectInfo> {
+        Some(connection.dialect.info())
+    }
+
+    fn shutdown() {
+        http::join_workers();
+    }
+
+    fn disconnect(connection: &Connection) {
+        connection.closed.store(true, Ordering::Release);
+    }
+
+    fn list_nav_nodes(_connection: &Connection, _request: &NavigatorRequest) -> Result<NavigatorPage, BackendError> {
+        Err(BackendError::new("not written yet"))
+    }
+
+    fn open_query(
+        _connection: &Connection,
+        _request: &QueryRequest,
+        _operation: &mut OperationGuard<'_>,
+    ) -> Result<QueryOutput, BackendError> {
+        Err(BackendError::new("not written yet"))
+    }
+
+    fn canceller(_connection: &Connection) -> Result<(), BackendError> {
+        Ok(())
+    }
+}
+
+engine_driver_kit::export_driver!(Spanner; cancel_operation);
