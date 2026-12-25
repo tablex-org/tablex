@@ -1938,6 +1938,7 @@ dependencies = [
  "async-trait",
  "bytes",
  "chrono",
+ "engine-driver-api",
  "engine-driver-host",
  "engine-driver-kit",
  "engine-export",
@@ -2586,6 +2587,17 @@ dependencies = [
  "engine-driver-kit",
  "serde_json",
  "thiserror 2.0.18",
+]
+
+[[package]]
+name = "engine-replication"
+version = "0.1.0"
+dependencies = [
+ "engine-connect",
+ "engine-driver-api",
+ "engine-storage",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
