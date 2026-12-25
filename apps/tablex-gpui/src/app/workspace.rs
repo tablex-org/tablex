@@ -1059,6 +1059,7 @@ impl AppRoot {
         self.query_tasks.started_at.remove(&tab_id);
         self.query_tasks.stages.remove(&tab_id);
         self.query_tasks.tickers.remove(&tab_id);
+        self.query_tasks.unstarted.remove(&tab_id);
         if self
             .shell
             .tab_bar
@@ -1237,6 +1238,7 @@ impl AppRoot {
         if self.query_tasks.registry.clear(tab_id, run) {
             self.query_tasks.tasks.remove(&tab_id);
             self.query_tasks.tickers.remove(&tab_id);
+            self.query_tasks.unstarted.remove(&tab_id);
             self.driver_runtime.query_operations.remove(&tab_id);
         }
     }
