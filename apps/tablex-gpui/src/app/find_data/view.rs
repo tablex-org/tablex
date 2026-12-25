@@ -425,7 +425,7 @@ impl FindDataView {
         let (Some(namespace), Some(connection)) = (self.current_namespace().cloned(), self.connections.get(self.connection).cloned()) else { return };
         let Tables::Ready { names, checked } = &self.tables else { return };
         let tables: Vec<String> = names.iter().zip(checked).filter(|(_, on)| **on).map(|(name, _)| name.to_string()).collect();
-        let options = SearchOptions { text: self.text.read(cx).value().to_string(), mode: self.mode, case_sensitive: self.case_sensitive, json: self.json, legacy_regex: false };
+        let options = SearchOptions { text: self.text.read(cx).value().to_string(), mode: self.mode, case_sensitive: self.case_sensitive, json: self.json, legacy_regex: false, spanner_postgres: self.root.read_with(cx, |root, _| root.spanner_postgres(&connection.id)).unwrap_or(false) };
         let production = self.root.read_with(cx, |root, _| root.find_data_gate(&connection.id).production).unwrap_or(true);
         // A Production connection is searched one table at a time.
         let lanes = if production { 1 } else { run::LANES }.min(tables.len().max(1));

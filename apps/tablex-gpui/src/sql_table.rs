@@ -1531,3 +1531,35 @@ mod tests {
         assert_eq!(SqlDialect::for_kind(ConnectionKind::Elasticsearch), search);
     }
 }
+
+#[cfg(test)]
+mod spanner_tests {
+    use super::*;
+
+    #[test]
+    fn names_and_bytes_are_written_as_each_of_spanners_dialects_reads_them() {
+        let (google, pg) = (SqlDialect::SPANNER, SqlDialect::SPANNER_POSTGRES);
+        assert_eq!(google.quote("a`b\\c"), "`a\\`b\\\\c`");
+        assert_eq!(pg.quote("a\"b\\c"), "\"a\"\"b\\c\"");
+        // GoogleSQL's default schema has no name; PostgreSQL's is written.
+        assert_eq!(qualified_table(google, Some(""), "Orders").unwrap(), "`Orders`");
+        assert_eq!(qualified_table(google, Some("app"), "Orders").unwrap(), "`app`.`Orders`");
+        assert_eq!(qualified_table(pg, Some("public"), "orders").unwrap(), "\"public\".\"orders\"");
+        assert_eq!(BinaryLiteral::of(ConnectionKind::Spanner, google).literal("0AFF"), "FROM_HEX('0AFF')");
+        assert_eq!(BinaryLiteral::of(ConnectionKind::Spanner, pg).literal("0AFF"), "'\\x0AFF'::bytea");
+        assert_eq!(SqlDialect::for_kind(ConnectionKind::Spanner), google, "a database that is not read yet fails closed");
+    }
+
+    #[test]
+    fn a_typed_fragment_is_read_as_the_database_reads_it() {
+        let (google, pg) = (SqlDialect::SPANNER, SqlDialect::SPANNER_POSTGRES);
+        for fine in [r"a = 'it\'s; -- /* \\'", "a = \"x\\\"; y\"", "`a\\`;b` = 1", "a = '' AND b = \"\""] {
+            assert!(validate_fragment(google, "WHERE", fine).is_ok(), "{fine}");
+        }
+        for refused in ["a = '''x'''", "a = \"\"\"x\"\"\"", "a = 1 # c", "a = 1; DELETE FROM t", "a = 'x\\'"] {
+            assert!(validate_fragment(google, "WHERE", refused).is_err(), "{refused}");
+        }
+        assert!(validate_fragment(pg, "WHERE", r"a = 'x\' AND b = $$;$$").is_ok());
+        assert!(validate_fragment(pg, "WHERE", r"a = 'it\'s; DROP'").is_err());
+    }
+}

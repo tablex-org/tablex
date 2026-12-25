@@ -638,9 +638,9 @@ pub(crate) fn google_number(text: &str) -> String {
     if exact { format!("NUMERIC '{text}'") } else { text.to_string() }
 }
 
-/// `NaN` or an infinity, as the grid shows a float that holds one.
-pub(crate) fn is_non_finite(text: &str) -> bool {
-    matches!(text.trim(), "NaN" | "Infinity" | "-Infinity")
+/// `NaN` or an infinity, as a user types it or the grid shows a float that holds one.
+fn is_non_finite(text: &str) -> bool {
+    matches!(text.trim(), "NaN" | "Infinity" | "-Infinity" | "inf" | "-inf")
 }
 
 /// A date or a timestamp as the RFC 3339 instant in UTC that Spanner takes (`2024-01-31T10:00:00.500Z`): one with no zone is in
@@ -797,7 +797,8 @@ fn like_condition(
     let escape = cast.like_escape();
     let pattern = format!("{prefix}{}{suffix}", escape_like_with(&unwrap_quotes(value), escape));
     // ClickHouse has no ESCAPE clause: its backslash is the escape of every pattern.
-    let clause = if cast == TextCast::ClickHouse {
+    // Spanner has none either: GoogleSQL has no clause, and the PostgreSQL dialect takes a backslash only, its default.
+    let clause = if matches!(cast, TextCast::ClickHouse | TextCast::GoogleSql | TextCast::SpannerPostgres) {
         String::new()
     } else {
         format!(" ESCAPE {}", sql_string_literal(dialect, &escape.to_string()))
@@ -820,8 +821,8 @@ fn contains_condition(
     value: &str,
 ) -> String {
     if let SqlFilterColumnKind::Array { numeric } = kind {
-        // PostgreSQL takes an untyped literal for any element type; ClickHouse and Trino need the element's.
-        let element = if numeric && matches!(cast, TextCast::ClickHouse | TextCast::Trino) {
+        // PostgreSQL takes an untyped literal for any element type; ClickHouse, Trino and GoogleSQL need the element's.
+        let element = if numeric && matches!(cast, TextCast::ClickHouse | TextCast::Trino | TextCast::GoogleSql) {
             literal(dialect, SqlFilterColumnKind::Number, value)
         } else {
             sql_string_literal(dialect, &unwrap_quotes(value))
@@ -1756,4 +1757,61 @@ mod tests {
         assert_eq!(SqlFilterMode::from_label("nope"), None);
     }
 
+}
+
+#[cfg(test)]
+mod spanner_tests {
+    use super::*;
+    use crate::sql_table::SqlDialect;
+    use SqlFilterColumnKind as Kind;
+
+    const GOOGLE: SqlDialect = SqlDialect::SPANNER;
+    const PG: SqlDialect = SqlDialect::SPANNER_POSTGRES;
+
+    fn condition(dialect: SqlDialect, kind: Kind, mode: SqlFilterMode, value: &str) -> String {
+        let rule = SqlFilterRule { column: "c".into(), mode, value: value.into(), end_value: value.into(), ..SqlFilterRule::default() };
+        rule_condition_with(dialect, TextCast::for_connection(ConnectionKind::Spanner, dialect), kind, &rule).expect("active")
+    }
+
+    #[test]
+    fn a_string_is_escaped_as_each_dialect_reads_it() {
+        let text = "it's \\ \"q\"\r\nline 🙂 %_";
+        assert_eq!(sql_string_literal(GOOGLE, text), "'it\\'s \\\\ \"q\"\\r\\nline 🙂 %_'");
+        assert_eq!(sql_string_literal(PG, text), "'it''s \\ \"q\"\r\nline 🙂 %_'");
+        assert_eq!((sql_string_literal(GOOGLE, ""), sql_string_literal(PG, "")), ("''".to_owned(), "''".to_owned()));
+    }
+
+    #[test]
+    fn a_like_has_no_escape_clause_and_casts_as_each_dialect_can() {
+        use SqlFilterMode::{BeginsWith, Like};
+        assert_eq!(condition(GOOGLE, Kind::Text, Like, "5%_'\\"), "`c` LIKE '%5\\\\%\\\\_\\'\\\\\\\\%'");
+        assert_eq!(condition(PG, Kind::Text, Like, "5%_'\\"), "\"c\" LIKE '%5\\%\\_''\\\\%'");
+        assert_eq!(condition(GOOGLE, Kind::Number, BeginsWith, "4"), "CAST(`c` AS STRING) LIKE '4%'");
+        assert_eq!(condition(PG, Kind::Number, BeginsWith, "4"), "\"c\"::text LIKE '4%'");
+        assert_eq!(condition(GOOGLE, Kind::Json, BeginsWith, "{"), "TO_JSON_STRING(`c`) LIKE '{%'");
+        // A date and a timestamp as they are shown, in UTC.
+        assert_eq!(condition(GOOGLE, Kind::Instant, BeginsWith, "2024"), "JSON_VALUE(TO_JSON(`c`)) LIKE '2024%'");
+        assert_eq!(condition(PG, Kind::Temporal, BeginsWith, "2024"), "REPLACE(TRIM(BOTH '\"' FROM to_jsonb(\"c\")::text), '+00:00', 'Z') LIKE '2024%'");
+        assert_eq!(condition(GOOGLE, Kind::Array { numeric: false }, Like, "a"), "'a' IN UNNEST(`c`)");
+        assert_eq!(condition(GOOGLE, Kind::Array { numeric: true }, Like, "7"), "7 IN UNNEST(`c`)");
+        assert_eq!(condition(PG, Kind::Array { numeric: true }, Like, "7"), "'7' = ANY(\"c\")");
+    }
+
+    #[test]
+    fn numbers_floats_and_instants_compare_exactly() {
+        use SqlFilterMode::{Equals, In, IsNull};
+        assert_eq!(condition(GOOGLE, Kind::Number, Equals, "9223372036854775807"), "`c` = 9223372036854775807");
+        assert_eq!(condition(GOOGLE, Kind::Number, Equals, "123456789012345678901234567.123456789"), "`c` = NUMERIC '123456789012345678901234567.123456789'");
+        assert_eq!(condition(PG, Kind::Number, Equals, "123456789012345678901234567.123456789"), "\"c\" = 123456789012345678901234567.123456789");
+        assert_eq!(condition(GOOGLE, Kind::Number, Equals, "1e300"), "`c` = 1e300");
+        assert_eq!(condition(GOOGLE, Kind::Number, Equals, "NaN"), "`c` = CAST('NaN' AS FLOAT64)");
+        assert_eq!(condition(PG, Kind::Number, Equals, "NaN"), "\"c\" = 'NaN'");
+        assert_eq!(condition(GOOGLE, Kind::Instant, Equals, "2024-01-31 10:00:00.5"), "`c` = '2024-01-31T10:00:00.500Z'");
+        assert_eq!(condition(PG, Kind::Instant, In, "2024-01-31, 2024-01-31T10:00:00+07:00"), "\"c\" IN ('2024-01-31T00:00:00Z', '2024-01-31T03:00:00Z')");
+        // A day of a DATE column stays a day.
+        assert_eq!(condition(GOOGLE, Kind::Temporal, Equals, "2024-01-31"), "`c` = '2024-01-31'");
+        assert_eq!(condition(GOOGLE, Kind::Text, IsNull, ""), "`c` IS NULL");
+        assert_eq!(condition(GOOGLE, Kind::Text, In, "null, 'NULL'"), "(`c` IS NULL OR `c` IN ('NULL'))");
+        assert_eq!(utc_timestamp("soon"), None);
+    }
 }

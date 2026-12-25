@@ -236,6 +236,10 @@ fn literal(name: &str, value: &Value, lex: &SqlLexOptions, national: bool) -> Re
             quoted.push('\'');
             for c in value.text.chars() {
                 match c {
+                    // GoogleSQL never doubles a quote, and a string cannot hold a line break as it is.
+                    '\'' if lex.googlesql => quoted.push_str("\\'"),
+                    '\n' if lex.googlesql => quoted.push_str("\\n"),
+                    '\r' if lex.googlesql => quoted.push_str("\\r"),
                     '\'' => quoted.push_str("''"),
                     // Where a backslash escapes inside a string it must be escaped itself, or it
                     // would eat the quote that ends the literal.
@@ -455,5 +459,17 @@ mod tests {
         let sql = "select 'a:b', x::int from \"t:1\" -- :c";
         assert!(find(sql, &lex).is_empty());
         assert_eq!(bound(sql, &lex, &[]).unwrap(), sql);
+    }
+}
+
+#[cfg(test)]
+mod spanner_tests {
+    use super::*;
+
+    #[test]
+    fn a_bound_text_is_escaped_as_googlesql_and_postgresql_read_it() {
+        let value = Value { kind: ValueKind::Text, text: "a'\\\nb".into() };
+        assert_eq!(literal("p", &value, &SqlLexOptions::googlesql(), false).unwrap(), r"'a\'\\\nb'");
+        assert_eq!(literal("p", &value, &SqlLexOptions::postgres(), false).unwrap(), "'a''\\\nb'");
     }
 }

@@ -1,6 +1,6 @@
 use super::super::*;
 use super::column_type::{array_element_type, base_type_head, value_kind, ValueKind};
-use crate::sql_filter::{google_number, is_non_finite, is_numeric_literal, sql_string_literal, utc_timestamp};
+use crate::sql_filter::{google_number, is_numeric_literal, sql_string_literal, utc_timestamp};
 use crate::sql_table::{BinaryLiteral, SqlDialect};
 
 pub(in crate::app) const COPY_MAX_BYTES: usize = 16 * 1024 * 1024;
@@ -238,6 +238,8 @@ enum SqlForm {
     TypedText(&'static str),
     /// A value CQL takes bare and the others as text (`NaN`, `Infinity` of a float). (A CQL `uuid` is `TypedText("UUID")`, bare there.)
     BareWord,
+    /// `inf` / `-inf` of a float: text, but `CAST('…' AS FLOAT64)` for GoogleSQL.
+    Infinity,
     /// A CQL `timestamp` shown as its UTC wall time: written with `+0000` in CQL (a bare one is read in the server's zone), text elsewhere.
     Timestamp,
     /// A type CQL cannot write back from text (a collection, a tuple, a user-defined type, a `duration`, a `counter`): refused for CQL,
@@ -309,7 +311,9 @@ impl CopyCell {
             },
             ValueKind::Decimal if is_numeric_literal(trimmed) => SqlForm::Exact,
             ValueKind::Integer | ValueKind::Float if is_numeric_literal(trimmed) => SqlForm::Number,
-            ValueKind::Float if is_non_finite(trimmed) => SqlForm::BareWord,
+            ValueKind::Float if matches!(trimmed, "NaN" | "Infinity" | "-Infinity") => SqlForm::BareWord,
+            // As a float that is not a number of the language is shown.
+            ValueKind::Float if matches!(trimmed, "inf" | "-inf") => SqlForm::Infinity,
             _ if data_type.trim_end().ends_with(" (read-only)") || cql_unwritable_type(data_type) => SqlForm::ReadOnlyText,
             _ if array_element_type(data_type).is_some_and(|element| !element.is_empty()) => {
                 SqlForm::Array(array_element_type(data_type).unwrap_or_default().to_owned())
@@ -420,7 +424,8 @@ fn form_literal(form: &SqlForm, raw: &str, target: SqlTarget) -> Result<String, 
         SqlForm::Array(_) => sql_string_literal(target.dialect, raw),
         SqlForm::Text => sql_string_literal(target.dialect, raw),
         // `'NaN'` and `JSON`/`uuid` text as Spanner's dialects type them.
-        SqlForm::BareWord if target.binary == BinaryLiteral::FromHex => format!("CAST({} AS FLOAT64)", sql_string_literal(target.dialect, raw.trim())),
+        SqlForm::BareWord | SqlForm::Infinity if target.binary == BinaryLiteral::FromHex => format!("CAST({} AS FLOAT64)", sql_string_literal(target.dialect, raw.trim())),
+        SqlForm::Infinity => sql_string_literal(target.dialect, raw),
         SqlForm::TypedText("JSON") if target.binary == BinaryLiteral::FromHex => format!("JSON {}", sql_string_literal(target.dialect, raw)),
         SqlForm::TypedText(_) if target.binary == crate::sql_table::BinaryLiteral::Cql => {
             let uuid = raw.trim();
@@ -2080,5 +2085,44 @@ mod tests {
             ..options
         };
         assert!(data.format_with_dsv(CopyFormat::Dsv, &invalid).is_err());
+    }
+}
+
+#[cfg(test)]
+mod spanner_tests {
+    use super::*;
+
+    const GOOGLE: SqlTarget = SqlTarget { dialect: SqlDialect::SPANNER, binary: BinaryLiteral::FromHex };
+    const PG: SqlTarget = SqlTarget { dialect: SqlDialect::SPANNER_POSTGRES, binary: BinaryLiteral::ByteaHex };
+
+    #[test]
+    fn every_value_is_written_as_a_literal_its_dialect_reads() {
+        for (value, google_type, google, pg_type, pg) in [
+            (None, "STRING", "NULL", "character varying", "NULL"),
+            (Some("NULL"), "STRING", "'NULL'", "character varying", "'NULL'"),
+            (Some(""), "STRING(MAX)", "''", "text", "''"),
+            (Some("a'\\\n🙂"), "STRING", "'a\\'\\\\\\n🙂'", "character varying", "'a''\\\n🙂'"),
+            (Some("true"), "BOOL", "TRUE", "boolean", "TRUE"),
+            (Some("-9223372036854775808"), "INT64", "-9223372036854775808", "bigint", "-9223372036854775808"),
+            (Some("1.5"), "NUMERIC", "NUMERIC '1.5'", "numeric", "1.5"),
+            (Some("7"), "NUMERIC", "7", "numeric", "7"),
+            (Some("NaN"), "FLOAT64", "CAST('NaN' AS FLOAT64)", "double precision", "'NaN'"),
+            (Some("-inf"), "FLOAT32", "CAST('-inf' AS FLOAT64)", "real", "'-inf'"),
+            (Some("2024-01-31T10:00:00.5Z"), "TIMESTAMP", "'2024-01-31T10:00:00.500Z'", "timestamp with time zone", "'2024-01-31T10:00:00.500Z'"),
+            (Some("2024-01-31 10:00:00"), "TIMESTAMP", "'2024-01-31T10:00:00Z'", "timestamp with time zone", "'2024-01-31T10:00:00Z'"),
+            (Some("2024-01-31"), "DATE", "'2024-01-31'", "date", "'2024-01-31'"),
+            (Some("{\"a\":\"'\"}"), "JSON", "JSON '{\"a\":\"\\'\"}'", "jsonb", "'{\"a\":\"''\"}'"),
+            (Some("0x00ff"), "BYTES(16)", "FROM_HEX('00ff')", "bytea", "'\\x00ff'::bytea"),
+            (Some("[\"a\",null,\"b'\"]"), "ARRAY<STRING(20)>", "ARRAY<STRING>['a', NULL, 'b\\'']", "character varying[]", "ARRAY['a', NULL, 'b''']"),
+            (Some("[1.5,null]"), "ARRAY<NUMERIC>", "ARRAY<NUMERIC>[NUMERIC '1.5', NULL]", "numeric[]", "ARRAY[1.5, NULL]"),
+            (Some("[\"NaN\",2.5]"), "ARRAY<FLOAT64>", "ARRAY<FLOAT64>[CAST('NaN' AS FLOAT64), 2.5]", "double precision[]", "ARRAY['NaN'::double precision, 2.5]"),
+            (Some("[\"2024-01-31T10:00:00Z\"]"), "ARRAY<TIMESTAMP>", "ARRAY<TIMESTAMP>['2024-01-31T10:00:00Z']", "timestamp with time zone[]", "ARRAY['2024-01-31T10:00:00Z'::timestamp with time zone]"),
+            (Some("[\"0x00ff\"]"), "ARRAY<BYTES(MAX)>", "ARRAY<BYTES>[FROM_HEX('00ff')]", "bytea[]", "ARRAY['\\x00ff'::bytea]"),
+            (Some("[]"), "ARRAY<DATE>", "ARRAY<DATE>[]", "date[]", "'{}'"),
+        ] {
+            assert_eq!(sql_literal(value, google_type, GOOGLE).as_deref(), Ok(google), "{value:?} {google_type}");
+            assert_eq!(sql_literal(value, pg_type, PG).as_deref(), Ok(pg), "{value:?} {pg_type}");
+        }
+        assert!(sql_literal(Some("not json"), "ARRAY<INT64>", GOOGLE).is_err());
     }
 }
