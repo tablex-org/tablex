@@ -170,6 +170,38 @@ struct FooterMenu {
     record_ok: bool,
 }
 
+/// "Duplicate Selected" of the footer's menus: with several rows selected it reads as the cell menu's Clone does, and it
+/// is refused for the same reasons.
+fn duplicate_entry(
+    menu: gpui_component::menu::PopupMenu,
+    root: &gpui::WeakEntity<AppRoot>,
+    tab_id: u64,
+    selector: &'static str,
+    enabled: bool,
+    cx: &gpui::App,
+) -> gpui_component::menu::PopupMenu {
+    let Ok((clone, target)) = root.read_with(cx, |this, _| (this.footer_clone(tab_id), std::rc::Rc::new(this.menu_target(tab_id)))) else {
+        return menu;
+    };
+    let label = match clone.rows {
+        1 => t!("grid.duplicate_selected"),
+        count => t!("grid.clone_rows", count = count),
+    };
+    let root = root.clone();
+    let menu = menu.item(
+        footer_entry(selector, label.into_owned())
+            .icon(menu_icon(Lucide::CopyPlus))
+            .disabled(!enabled || clone.blocked.is_some())
+            .on_click(move |_, window, app| {
+                let _ = root.update(app, |this, cx| this.footer_duplicate(tab_id, &target, window, cx));
+            }),
+    );
+    match clone.blocked {
+        Some((reason, _)) => menu.item(super::grid::blocked_reason_item(reason)),
+        None => menu,
+    }
+}
+
 /// A menu entry the tests can find by `selector`.
 fn footer_entry(selector: &'static str, label: impl Into<String>) -> PopupMenuItem {
     let label: String = label.into();
@@ -207,7 +239,7 @@ impl FooterMenu {
                         menu.submenu_with_icon(Some(menu_icon(Lucide::Timer)), label, window, cx, move |submenu, _, _| auto_refresh_menu(submenu, &root, tab_id, is_mongo, auto_refresh))
                     }
                 }
-                FooterPart::Rows => self.rows(menu),
+                FooterPart::Rows => self.rows(menu, cx),
                 FooterPart::History => {
                     let (undo, redo) = (root.clone(), root.clone());
                     menu.item(footer_entry("more-undo", t!("grid.undo").into_owned()).icon(menu_icon(Lucide::Undo2)).disabled(!self.can_undo || self.commit_running).on_click(
@@ -265,7 +297,7 @@ impl FooterMenu {
     }
 
     /// Add, edit and delete of the rows (a document, a Redis element).
-    fn rows(&self, menu: gpui_component::menu::PopupMenu) -> gpui_component::menu::PopupMenu {
+    fn rows(&self, menu: gpui_component::menu::PopupMenu, cx: &gpui::App) -> gpui_component::menu::PopupMenu {
         let (tab_id, root) = (self.tab_id, &self.root);
         let (edit, delete) = (root.clone(), root.clone());
         let busy = self.commit_running || self.sql_busy;
@@ -292,20 +324,13 @@ impl FooterMenu {
                 let _ = delete.update(app, |this, cx| this.confirm_delete_selected_row(tab_id, window, cx));
             });
         if self.is_mongo {
-            let (new, duplicate) = (root.clone(), root.clone());
-            menu.item(footer_entry("more-new-document", t!("grid.new_document").into_owned()).icon(menu_icon(Lucide::CirclePlus)).disabled(self.commit_running).on_click(
+            let new = root.clone();
+            let menu = menu.item(footer_entry("more-new-document", t!("grid.new_document").into_owned()).icon(menu_icon(Lucide::CirclePlus)).disabled(self.commit_running).on_click(
                 move |_, window, app| {
                     let _ = new.update(app, |this, cx| this.open_mongo_insert_row_editor_from_menu(tab_id, window, cx));
                 },
-            ))
-            .item(
-                footer_entry("more-duplicate", t!("grid.duplicate_selected").into_owned())
-                    .icon(menu_icon(Lucide::CopyPlus))
-                    .disabled(!self.has_selection || self.commit_running)
-                    .on_click(move |_, window, app| {
-                        let _ = duplicate.update(app, |this, cx| this.open_mongo_duplicate_row_editor(tab_id, window, cx));
-                    }),
-            )
+            ));
+            duplicate_entry(menu, root, tab_id, "more-duplicate", self.has_selection && !self.commit_running, cx)
             .item(edit_item)
             .item(delete_item)
         } else {
@@ -964,26 +989,16 @@ impl AppRoot {
                 .ghost()
                 .tooltip(t!("grid.add_row"))
                 .disabled(commit_running)
-                .dropdown_menu(move |menu, _, _| {
+                .dropdown_menu(move |menu, _, cx| {
                     let root_new = root_add.clone();
-                    let root_duplicate = root_add.clone();
-                    menu.item(
+                    let menu = menu.item(
                         PopupMenuItem::new(t!("grid.new_document")).icon(menu_icon(Lucide::CirclePlus)).on_click(move |_, window, app| {
                             let _ = root_new.update(app, |this, cx| {
                                 this.open_mongo_insert_row_editor_from_menu(tab_id, window, cx);
                             });
                         }),
-                    )
-                    .item(
-                        PopupMenuItem::new(t!("grid.duplicate_selected"))
-                            .icon(menu_icon(Lucide::CopyPlus))
-                            .disabled(!has_selection)
-                            .on_click(move |_, window, app| {
-                                let _ = root_duplicate.update(app, |this, cx| {
-                                    this.open_mongo_duplicate_row_editor(tab_id, window, cx);
-                                });
-                            }),
-                    )
+                    );
+                    duplicate_entry(menu, &root_add, tab_id, "mongo-duplicate", has_selection, cx)
                 });
             let delete = delete_rows_button("mongo-delete", tab_id, delete_rows, can_delete && !commit_running)
                 .debug_selector(|| "mongo-delete".into())

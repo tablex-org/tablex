@@ -377,6 +377,20 @@ fn database_sort_note(menu: PopupMenu, can_database_sort: bool) -> PopupMenu {
 /// Width of the line that says why Clone as New Row is unavailable: it wraps inside the menu.
 const CLONE_REASON_WIDTH: f32 = 240.0;
 
+/// Why the entry above cannot run. A label would stay on one line and be cut at the menu's edge: the reason wraps.
+pub(super) fn blocked_reason_item(reason: std::borrow::Cow<'static, str>) -> PopupMenuItem {
+    PopupMenuItem::element(move |_, _| {
+        div()
+            .debug_selector(|| "clone-blocked-reason".into())
+            .w(px(CLONE_REASON_WIDTH))
+            .py_1()
+            .text_xs()
+            .text_color(theme::text_muted())
+            .child(reason.clone())
+    })
+    .disabled(true)
+}
+
 /// Which row actions the grid's context menu offers for a tab's result.
 #[derive(Clone, Copy)]
 struct GridRowActions {
@@ -1326,19 +1340,7 @@ impl AppRoot {
                         return menu;
                     };
                     let driver_root = gate_root.clone();
-                    // A label would stay on one line and be cut at the menu's edge: the reason wraps.
-                    menu.item(
-                        PopupMenuItem::element(move |_, _| {
-                            div()
-                                .debug_selector(|| "clone-blocked-reason".into())
-                                .w(px(CLONE_REASON_WIDTH))
-                                .py_1()
-                                .text_xs()
-                                .text_color(theme::text_muted())
-                                .child(reason.clone())
-                        })
-                        .disabled(true),
-                    )
+                    menu.item(blocked_reason_item(reason))
                     .when(update_driver, |menu| {
                         menu.item(
                             PopupMenuItem::new(t!("grid.clone_update_driver"))

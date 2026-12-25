@@ -832,3 +832,13 @@ fn partial_documents_are_not_cloned_together_and_the_editor_says_so(cx: &mut Tes
     mr_right_click(visual, 0, name);
     assert_eq!(mr_clone_blocked(&app, visual), None);
 }
+
+#[gpui::test]
+fn the_footer_duplicates_every_selected_document(cx: &mut TestAppContext) {
+    let (app, visual) = mr_mongo(cx);
+    mr_select_rows(&app, visual, 0, 2);
+    mr_click(visual, "mongo-add-row");
+    mr_click(visual, "mongo-duplicate");
+    assert!(!mr_shows(visual, "document-editor"));
+    assert_eq!(mr_mutations(&app, visual).iter().map(|(kind, _)| kind.as_str()).collect::<Vec<_>>(), ["insert"; 3]);
+}

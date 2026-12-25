@@ -175,10 +175,14 @@ impl AppRoot {
         self.sql_table_connected(tab_id) && self.kind_changes_rows(tab_id)
     }
 
-    /// The rows of the selected cells when there are several and `cell` is one of them: a block of cells or whole rows,
-    /// never picked columns.
+    /// The rows of the selected cells when there are several and `cell` is one of them.
     pub(in crate::app) fn several_selected_rows(&self, tab_id: u64, cell: CellPosition) -> Option<RangeInclusive<usize>> {
-        if !self.selected_rows_include(tab_id, cell) {
+        self.selected_rows_include(tab_id, cell).then(|| self.selected_row_range(tab_id))?
+    }
+
+    /// The rows of the selected cells when there are several: a block of cells or whole rows, never picked columns.
+    fn selected_row_range(&self, tab_id: u64) -> Option<RangeInclusive<usize>> {
+        if self.view(tab_id).grid_ui.selection.borrow().columns.is_some() {
             return None;
         }
         let range = self.view(tab_id).grid_ui.selection.borrow().range?.normalized();
@@ -220,6 +224,21 @@ impl AppRoot {
             }
             .into_owned(),
         )
+    }
+
+    /// The footer's "Duplicate Selected": the cell menu's Clone over the selected rows, with its gates.
+    pub(in crate::app) fn footer_clone(&self, tab_id: u64) -> CloneItem {
+        self.clone_item(tab_id, self.selected_row_range(tab_id))
+    }
+
+    pub(in crate::app) fn footer_duplicate(&mut self, tab_id: u64, target: &MenuTarget, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.menu_still_holds(tab_id, target, cx) {
+            return;
+        }
+        match self.selected_row_range(tab_id) {
+            Some(rows) => self.clone_selected_rows(tab_id, rows, window, cx),
+            None => self.open_mongo_duplicate_row_editor(tab_id, window, cx),
+        }
     }
 
     pub(in crate::app) fn menu_target(&self, tab_id: u64) -> MenuTarget {
