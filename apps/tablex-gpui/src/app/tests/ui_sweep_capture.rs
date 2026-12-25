@@ -315,6 +315,10 @@ const SWEEP_SCRIPTS: &[(&str, &str, &str, SweepScript)] = &[
     ("grid-copy-menu-default", "result-grid", "populated", |c| sweep_copy_menu(c, &[("down", 7)])),
     ("grid-cell-menu-top", "result-grid", "populated", |c| sweep_cell_menu(c, false)),
     ("grid-cell-menu-bottom", "result-grid", "populated", |c| sweep_cell_menu(c, true)),
+    ("grid-rows-menu", "result-grid", "populated", |c| sweep_rows_menu(c, &[])),
+    ("grid-rows-menu-sort", "result-grid", "populated", |c| sweep_rows_menu(c, &[("down", 11), ("right", 1)])),
+    ("grid-rows-bulk-edit", "result-grid", "populated", |c| sweep_rows_menu(c, &[("down", 5), ("enter", 1)])),
+    ("grid-rows-menu-mongo", "mongo-grid", "populated", |c| sweep_rows_menu(c, &[])),
     ("grid-clone-staged", "result-grid", "populated", |c| sweep_clone_row(c, CloneSweep::Staged)),
     ("grid-clone-applied", "result-grid", "populated", |c| sweep_clone_row(c, CloneSweep::Applied)),
     ("grid-add-row-staged", "result-grid", "populated", |c| sweep_clone_row(c, CloneSweep::Added)),
@@ -1930,6 +1934,34 @@ fn sweep_cell_menu(c: &mut SweepCapture, bottom: bool) -> Result<(), String> {
         ys.reverse();
     }
     sweep_right_click_cell(c, &ys)?;
+    c.shot(&name, c.handle)
+}
+
+/// The cell menu with the first rows of the page selected whole, after pressing `steps` (key, times) in it.
+fn sweep_rows_menu(c: &mut SweepCapture, steps: &[(&str, usize)]) -> Result<(), String> {
+    let name = c.name.clone();
+    c.settle();
+    c.with_app(|this, _, cx| {
+        let tab_id = this.active_id();
+        for column in &mut this.workspace.runtime_mut(tab_id).unwrap().structure_columns {
+            column.is_generated = Some(false);
+            column.auto_increment = Some(column.primary_key);
+        }
+        let last = crate::grid::CellPosition { row: this.grid(tab_id).row_count().min(13) - 1, column: this.display_column_count(tab_id) - 1 };
+        let mut selection = this.view(tab_id).grid_ui.selection.borrow_mut();
+        selection.select(crate::grid::CellPosition { row: 0, column: 0 });
+        selection.extend_to(last);
+        drop(selection);
+        cx.notify();
+    });
+    c.settle();
+    // The first point hits a row of both fixtures: the SQL grid starts under an editor, and a click on its header selects the column.
+    sweep_right_click_cell(c, &[430.0])?;
+    for (key, times) in steps {
+        for _ in 0..*times {
+            c.key(key);
+        }
+    }
     c.shot(&name, c.handle)
 }
 
