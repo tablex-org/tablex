@@ -177,6 +177,9 @@ case "${DRIVER_ID}" in
     dynamodb)
         REQUIRED_FEATURES='["navigator", "query.sql", "query.arrow_c_data", "operation.cancel", "metadata.table_properties"]'
         ;;
+    spanner)
+        REQUIRED_FEATURES='["navigator", "query.sql", "query.arrow_c_data", "operation.cancel", "metadata.table_properties"]'
+        ;;
     redis)
         REQUIRED_FEATURES='["navigator", "query.redis_key", "query.redis_command"]'
         ;;
