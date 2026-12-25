@@ -33,9 +33,9 @@ file_run:
     vi: "Driver của kết nối này không chạy được một câu lệnh đúng như đã viết (nó không có query.run_to_end): hãy cập nhật nó trong Quản lý driver."
     zh-CN: 此连接的驱动无法原样运行语句（它没有 query.run_to_end）：请在驱动管理器中更新。
   schema_cannot_be_the_session_s:
-    en: "Spanner cannot make %{schema} the schema of a session: a bare name in the file would mean a table of the default schema. Choose the default schema and write the schema in front of the names."
-    vi: "Spanner không đặt được %{schema} làm schema của phiên: tên không kèm schema trong tệp sẽ là bảng của schema mặc định. Hãy chọn schema mặc định và ghi schema trước tên."
-    zh-CN: Spanner 无法将 %{schema} 设为会话的架构：文件中不带架构的名称指向默认架构中的表。请选择默认架构，并在名称前写上架构。
+    en: "Spanner cannot make %{schema} the schema of a session: a bare name would mean a table of the default schema. Choose the default schema and write the schema in front of the names."
+    vi: "Spanner không đặt được %{schema} làm schema của phiên: tên không kèm schema sẽ là bảng của schema mặc định. Hãy chọn schema mặc định và ghi schema trước tên."
+    zh-CN: Spanner 无法将 %{schema} 设为会话的架构：不带架构的名称指向默认架构中的表。请选择默认架构，并在名称前写上架构。
   stays_on:
     en: "stays on %{p1}"
     vi: "giữ nguyên %{p1}"

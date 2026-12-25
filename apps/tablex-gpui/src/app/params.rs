@@ -69,7 +69,7 @@ impl ParamDialog {
         let values = self.values(cx);
         // The statement was asked of one connection: it is not sent to another.
         if self.root.read_with(cx, |root, _| root.workspace.tab(self.tab_id).is_none_or(|tab| tab.connection_id != self.connection)).unwrap_or(true) {
-            self.error = Some(t!("app_dialogs.tab_changed_while_connecting").into_owned());
+            self.error = Some(t!("app_dialogs.tab_moved_while_asking").into_owned());
             cx.notify();
             return false;
         }
