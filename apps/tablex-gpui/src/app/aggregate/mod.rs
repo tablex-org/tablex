@@ -1219,10 +1219,11 @@ impl AppRoot {
     /// The connection state that stands in for the previews of `tab_id`: there is no session to ask and
     /// none on its way, so whatever the slots hold is not an answer to the pipeline on screen.
     pub(in crate::app) fn aggregate_preview_offline(&self, tab_id: u64) -> Option<(String, ResultConnectionState)> {
-        if self.scenario_ui.service.is_some() {
+        let tab = self.workspace.tab(tab_id)?;
+        // A fixture answers without a session, until its connection is disconnected.
+        if self.scenario_ui.service.is_some() && !self.sessions.was_dropped(&tab.connection_id) {
             return None;
         }
-        let tab = self.workspace.tab(tab_id)?;
         if self.driver_runtime.sessions.contains_key(&tab.connection_id) {
             return None;
         }
@@ -1313,8 +1314,10 @@ impl AppRoot {
             return;
         };
         let on_screen = self.aggregate_preview_on_screen(tab_id);
-        let no_session = self.scenario_ui.service.is_none()
-            && self.workspace.tab(tab_id).is_some_and(|tab| !self.driver_runtime.sessions.contains_key(&tab.connection_id));
+        let no_session = self.workspace.tab(tab_id).is_some_and(|tab| {
+            !self.driver_runtime.sessions.contains_key(&tab.connection_id)
+                && (self.scenario_ui.service.is_none() || self.sessions.was_dropped(&tab.connection_id))
+        });
         let Some(ui) = self.aggregate_ui.tabs.get_mut(&tab_id) else {
             return;
         };

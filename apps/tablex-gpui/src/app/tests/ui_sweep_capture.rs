@@ -433,6 +433,8 @@ const SWEEP_SCRIPTS: &[(&str, &str, &str, SweepScript)] = &[
     ("v019-script-open-in-aggregate", "mongo-grid", "sample", sweep_v019_script_open_in_aggregate),
     ("aggregate-text-preview", "mongo-grid", "sample", |c| sweep_aggregate_text(c, false)),
     ("aggregate-text-results", "mongo-grid", "sample", |c| sweep_aggregate_text(c, true)),
+    ("aggregate-text-lost", "mongo-grid", "sample", |c| sweep_aggregate_lost(c, crate::aggregate::EditorMode::Text)),
+    ("aggregate-stages-lost", "mongo-grid", "sample", |c| sweep_aggregate_lost(c, crate::aggregate::EditorMode::Stages)),
     ("v018-editor-menu", "connection-tree", "sample", |c| sweep_v018_editor_menu(c, false)),
     ("v018-editor-menu-text", "connection-tree", "sample", |c| sweep_v018_editor_menu(c, true)),
     ("v018-snippets-page", "connection-tree", "sample", |c| sweep_v018_snippets(c, false)),
@@ -4606,6 +4608,53 @@ fn sweep_aggregate_text(c: &mut SweepCapture, run: bool) -> Result<(), String> {
     c.settle();
     c.settle();
     c.shot(&format!("{name}-narrow"), c.handle)
+}
+
+/// An Aggregate tab whose connection is gone: the samples it has stay under a banner; a pipeline without one (opened
+/// after the disconnect) has the card with Reconnect. Each wide and narrow.
+fn sweep_aggregate_lost(c: &mut SweepCapture, mode: crate::aggregate::EditorMode) -> Result<(), String> {
+    let open = |c: &mut SweepCapture, pipeline: &str| {
+        let tab = c.with_app(|this, _, cx| {
+            let options = crate::aggregate::AggregateOptions::default();
+            let draft = crate::aggregate::AggregateDraft::restore(pipeline, options, mode, true, None, None);
+            let tab = this.open_aggregate_tab(crate::ui_fixture::MONGO_ID, "fixture_db_0", "fixture_collection_00", draft, cx);
+            this.set_results_place(tab, crate::app::results::placement::ResultsPlace::Right, cx);
+            tab
+        });
+        c.settle();
+        c.settle();
+        tab
+    };
+    let resize = |c: &mut SweepCapture, width: f32| {
+        c.cx
+            .update_window(c.handle, |_, window, app| {
+                window.resize(gpui::size(gpui::px(width), gpui::px(900.0)));
+                window.bounds_changed(app);
+            })
+            .expect("the window is open");
+        c.settle();
+        c.settle();
+    };
+    open(c, V019_PIPELINE);
+    c.with_app(|this, _, cx| {
+        let mongo = crate::ui_fixture::MONGO_ID;
+        let epoch = this.sessions.begin_connect(mongo).expect("not connected yet");
+        this.sessions.finish_connect(mongo, epoch, Ok(()));
+        this.disconnect_connection(mongo, cx);
+        assert!(this.sessions.was_dropped(mongo));
+    });
+    c.settle();
+    let name = c.name.clone();
+    for width in [1500.0, 860.0] {
+        resize(c, width);
+        c.shot(&format!("{name}-sample-{width}"), c.handle)?;
+    }
+    open(c, "[{ $match: { active: false } }, { $limit: 5 }]");
+    for width in [1500.0, 860.0] {
+        resize(c, width);
+        c.shot(&format!("{name}-bare-{width}"), c.handle)?;
+    }
+    Ok(())
 }
 
 /// A script that is one aggregate call: the toolbar offers "Open in Aggregation Builder".
