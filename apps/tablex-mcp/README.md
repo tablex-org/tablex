@@ -237,11 +237,13 @@ transaction: `execute_batch` runs statements one by one, and says which were app
 read-only transaction and is billed by the data it reads; a query in pipe syntax that starts with `FROM ... |>` and a
 `GRAPH` query are judged as changes, so they need more than read access. Dangerous changes are those of every SQL
 database, a `DELETE` or `UPDATE` whose `WHERE` (or an `OR` branch of it) names no column (`true`, `1<2`, `'t'`,
-`EXISTS (SELECT 1)`; what a subquery names counts for nothing, while `id IS NOT NULL` is an ordinary change), a row
+`EXISTS (SELECT 1)`; a subquery counts only when it is correlated with the changed table, while `id IS NOT NULL` is an
+ordinary change), a row
 deletion policy or TTL added to a table, `EXPORT DATA`, `CREATE MODEL`, a remote function and every `CALL`.
 `INSERT OR UPDATE` is a plain change although it overwrites the rows it meets. Calls that send rows to a model and are
-billed for it (`ML.PREDICT`, `AI.*`, `spanner.ml_predict_row`) are refused, and so is a `@` hint that is more than
-`@{name=value}` with words, numbers and plain strings. A result `query.commit_unknown` (a commit or a
+billed for it (`ML.PREDICT`, `AI.*`, `spanner.ml_predict_row`) are refused (a view you made that calls a model can
+still be read, and is billed), and so is a `@` hint that is more than `@{name=value}` with words, numbers, plain
+strings and names in backticks. A result `query.commit_unknown` (a commit or a
 schema change that got no answer, or a schema change that timed out) may or may not be saved: read before sending it again;
 nothing is retried. `explain_query` plans queries only, `object_dependencies`, routine, process list and statistics tools
 say why they do not apply. `add_connection` adds the emulator only

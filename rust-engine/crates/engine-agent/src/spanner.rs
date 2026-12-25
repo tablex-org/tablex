@@ -79,10 +79,10 @@ const MODEL: &str = "CREATE MODEL connects the database to a model endpoint that
 const REMOTE_FUNCTION: &str = "a remote function sends what a query gives it to a service outside the database";
 
 /// The hint the tools do not take, as a refusal of a clause says it.
-pub(crate) const UNREAD_HINT: &str = "`@` hint other than `@{name=value, ...}` with words, numbers and plain strings";
+pub(crate) const UNREAD_HINT: &str = "`@` hint other than `@{name=value, ...}` with words, numbers, plain strings and names in backticks (a name with a dot: `@{force_index=`schema.index`}`)";
 
-/// Whether `text` is one `[engine.]name=value, ...` hint in braces, the value a word, a number or a string with no quote,
-/// backslash or line break in it, and nothing but ASCII blanks between.
+/// Whether `text` is one `[engine.]name=value, ...` hint in braces, the value a word, a number, or a string or a name in
+/// backticks with no quote, backslash or line break in it, and nothing but ASCII blanks between.
 fn is_plain_hint(text: &str) -> bool {
     fn blank(text: &str) -> &str {
         text.trim_start_matches(|c: char| c.is_ascii_whitespace())
@@ -92,7 +92,7 @@ fn is_plain_hint(text: &str) -> bool {
         (rest.len() < text.len()).then_some(rest)
     }
     fn value(text: &str) -> Option<&str> {
-        let Some(quote) = text.chars().next().filter(|c| matches!(c, '\'' | '"')) else {
+        let Some(quote) = text.chars().next().filter(|c| matches!(c, '\'' | '"' | '`')) else {
             return word(text);
         };
         let body = &text[1..];
@@ -161,7 +161,14 @@ fn name_of<'a>(sql: &'a str, token: &SqlToken, options: &SqlLexOptions) -> Optio
 pub(crate) fn model_call(sql: &str, options: &SqlLexOptions) -> Option<String> {
     let tokens = tokens(sql, options).tokens;
     let symbol = |at: usize, symbol: &str| tokens.get(at).is_some_and(|token| token.kind == SqlTokenKind::Other && &sql[token.range.clone()] == symbol);
-    let first_is_create = words(sql, options, 1).first().is_some_and(|word| word == "CREATE");
+    let upper = |token: &SqlToken| sql[token.range.clone()].to_ascii_uppercase();
+    // Whether the statement that `at` is in creates an index: there `ON` names the table, elsewhere it starts a condition.
+    let indexes = |at: usize| {
+        let start = tokens[..at].iter().rposition(|token| token.kind == SqlTokenKind::Semicolon).map_or(0, |end| end + 1);
+        let mut words = tokens[start..at].iter().filter(|token| token.kind == SqlTokenKind::Word).map(upper);
+        words.next().as_deref() == Some("CREATE")
+            && words.find(|word| !matches!(word.as_str(), "UNIQUE" | "NULL_FILTERED" | "SEARCH" | "VECTOR")).as_deref() == Some("INDEX")
+    };
     for (open, _) in tokens.iter().enumerate().filter(|(_, token)| token.kind == SqlTokenKind::Open) {
         // The path `a.b.c` before the `(`.
         let (mut start, mut path) = (open, Vec::new());
@@ -184,8 +191,8 @@ pub(crate) fn model_call(sql: &str, options: &SqlLexOptions) -> Option<String> {
             return Some(shown);
         }
         // A table of a schema called `ai` or `ml`, before its column list, is no call.
-        let before = start.checked_sub(1).map(|at| sql[tokens[at].range.clone()].to_ascii_uppercase()).unwrap_or_default();
-        if matches!(before.as_str(), "INTO" | "INSERT" | "UPDATE" | "IGNORE" | "TABLE" | "VIEW" | "REFERENCES" | "EXISTS") || (before == "ON" && first_is_create) {
+        let before = start.checked_sub(1).map(|at| upper(&tokens[at])).unwrap_or_default();
+        if matches!(before.as_str(), "INTO" | "INSERT" | "UPDATE" | "IGNORE" | "TABLE" | "VIEW" | "REFERENCES" | "EXISTS") || (before == "ON" && indexes(start)) {
             continue;
         }
         let parts: Vec<String> = path.iter().flat_map(|name| name.split('.')).map(|part| part.trim().to_ascii_lowercase()).collect();
@@ -440,7 +447,6 @@ mod tests {
             "@{x.y=1 -- '}\n} DELETE FROM t WHERE true",
             "@{x.y=r'a\\'}'} DELETE FROM t WHERE true",
             "@{x.y=b'''}'''} DELETE FROM t WHERE true",
-            "@{x.y=`a}`} DELETE FROM t WHERE true",
             "@{x.y=@p} DELETE FROM t WHERE true",
             "@{x.y=(1)} DELETE FROM t WHERE true",
             "@{x.y=1+1} DELETE FROM t WHERE true",
@@ -454,6 +460,9 @@ mod tests {
             "DELETE FROM t @ {force_index=_BASE_TABLE} WHERE id = 1",
             "SELECT * FROM t @{a=1,}",
             "@{} SELECT 1",
+            "SELECT * FROM t@{FORCE_INDEX=sch.byb}",
+            "SELECT * FROM t@{FORCE_INDEX=`a\\`b`}",
+            "SELECT * FROM t@{FORCE_INDEX=`a``b`}",
         ] {
             let classified = judged(sql, &google);
             assert_eq!(classified.unsupported_clause.as_deref(), Some(UNREAD_HINT), "{sql}: {classified:?}");
@@ -464,11 +473,13 @@ mod tests {
             ("read", "@{USE_ADDITIONAL_PARALLELISM=TRUE} SELECT 1"),
             ("read", "@{ spanner.a = 1 , b='x y', c=\"}\" } SELECT 1"),
             ("read", "SELECT * FROM t@{FORCE_INDEX=i} WHERE id = 1"),
+            ("read", "SELECT * FROM sch.u@{FORCE_INDEX=`sch.byb`} WHERE id = 1"),
             ("read", "SELECT @p, @ q FROM t WHERE a = @p"),
             ("write", "@{PDML_MAX_PARALLELISM=8} DELETE FROM t WHERE id = 1"),
             ("write", "DELETE FROM t@{force_index=_BASE_TABLE} WHERE id = 1"),
             ("dangerous", "@{pdml_max_parallelism=1} DELETE FROM t WHERE true"),
             ("dangerous", "DELETE FROM t @{a=1} WHERE true"),
+            ("dangerous", "@{x.y=`a}`} DELETE FROM t WHERE true"),
         ] {
             assert_eq!(verdict(sql, &google), expected, "{sql}");
             assert!(check(sql, &google).is_ok(), "{sql}");
@@ -499,6 +510,8 @@ mod tests {
             "SELECT * FROM a JOIN b ON AI.IF(a.name)",
             "SELECT * FROM `M\\x4c`.PREDICT(MODEL m, TABLE t)",
             "EXPLAIN SELECT AI.IF('x')",
+            "CREATE VIEW v SQL SECURITY INVOKER AS SELECT * FROM a JOIN b y ON AI.IF(y.s)",
+            "CREATE MATERIALIZED VIEW v AS SELECT * FROM a JOIN b ON AI.IF(b.s)",
             "UPDATE t SET a = AI.GENERATE(b) WHERE id = 1",
         ] {
             assert!(judged(sql, &google).blocked_function.is_some(), "{sql}");
@@ -520,6 +533,8 @@ mod tests {
             "INSERT INTO ai.t (a) VALUES (1)",
             "CREATE TABLE ai.t (a INT64) PRIMARY KEY (a)",
             "CREATE INDEX i ON ai.t (a)",
+            "CREATE UNIQUE NULL_FILTERED INDEX i ON ai.t (a)",
+            "CREATE SEARCH INDEX i ON ai.t (a)",
         ] {
             assert_eq!(judged(sql, &google).blocked_function, None, "{sql}");
         }
