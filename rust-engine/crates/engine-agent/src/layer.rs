@@ -1889,6 +1889,9 @@ impl ToolLayer {
                 AgentAccess::Read,
             ) + " (a pinned session runs statements, so it needs `read`)"));
         }
+        if info.kind == ConnectionKind::Spanner {
+            return Err(AgentError::Unsupported(crate::spanner::NO_PINNED_SESSION.into()));
+        }
         let Some(_gate) = self.enter(&info.id, Some(cancel)) else {
             return Err(AgentError::Cancelled);
         };
@@ -2108,9 +2111,10 @@ impl ToolLayer {
                             .is_none_or(|allowed| allowed.contains(&n.name))
                 })
                 .map(|n| NameItem {
+                    comment: (slot.info.kind == ConnectionKind::Spanner && level == NodeLevel::Schemas && n.name.is_empty())
+                        .then(|| crate::spanner::DEFAULT_SCHEMA_NOTE.to_owned()),
                     name: clean_name(&n.name, MAX_NAME_CHARS),
                     kind: clean(&n.kind, 40),
-                    comment: None,
                 })
                 .collect(),
             next_cursor: page.next_cursor,
@@ -2135,6 +2139,10 @@ impl ToolLayer {
         schema: Option<String>,
     ) -> Result<(Option<String>, Option<String>), AgentError> {
         let database = self.resolve_database(slot, database)?;
+        // Spanner's default schema needs no naming (GoogleSQL's has no name to give).
+        let schema = schema.or_else(|| {
+            slot.info.lex.as_ref().filter(|_| slot.info.kind == ConnectionKind::Spanner).map(|lex| crate::spanner::default_schema(lex).to_owned())
+        });
         if schema.is_none() && slot.info.supports_schemas {
             return Err(AgentError::invalid(
                 "`schema` is required for this connection; call list_namespaces with the database to see its schemas",
@@ -2164,42 +2172,55 @@ impl ToolLayer {
         }
     }
 
-    /// DynamoDB: the one database of a connection is its region, and the driver reads no name of it. Another `database`
-    /// would pass the allowed-databases and production checks under a name the call never runs in.
+    /// DynamoDB and Spanner: a connection has one database (its region; the database its address names), and another
+    /// `database` would pass the allowed-databases and production checks under a name the call never runs in.
     fn check_region(&self, slot: &OpenSession, database: Option<&str>) -> Result<(), AgentError> {
-        let Some(database) = database.filter(|_| slot.info.kind == ConnectionKind::Dynamodb) else {
+        let kind = slot.info.kind;
+        let Some(database) = database.filter(|_| Self::has_one_database(kind)) else {
             return Ok(());
         };
-        let region = self.resolve_database(slot, None)?;
-        if database == region {
+        let own = self.resolve_database(slot, None)?;
+        if database == own {
             return Ok(());
         }
-        Err(AgentError::invalid(format!(
-            "a DynamoDB connection has one database, its region `{}`: leave `database` out",
-            clean_name(&region, MAX_NAME_CHARS)
-        )))
+        Err(Self::not_the_database(kind, &own, "leave `database` out"))
     }
 
-    /// [`check_region`](Self::check_region) for the tools that need no session: the open one's region, else the one the
-    /// address names (where a host would be); an address that names none takes a session to tell.
+    /// [`check_region`](Self::check_region) for the tools that need no session: the open one's database, else the one the
+    /// address names; an address that names none takes a session to tell.
     fn check_app_region(&self, info: &ConnectionInfo, database: Option<&str>) -> Result<(), AgentError> {
-        let Some(database) = database.filter(|_| info.kind == ConnectionKind::Dynamodb) else {
+        let Some(database) = database.filter(|_| Self::has_one_database(info.kind)) else {
             return Ok(());
         };
         let open = lock(&self.sessions).get(&info.id).filter(|slot| !slot.revision.differs_from(info.revision)).cloned();
         if let Some(slot) = open {
             return self.check_region(&slot, Some(database));
         }
-        match info.endpoint.as_deref() {
-            Some(region) if region == database => Ok(()),
-            Some(region) => Err(AgentError::invalid(format!(
-                "a DynamoDB connection has one database, its region `{}`: give that",
-                clean_name(region, MAX_NAME_CHARS)
-            ))),
+        // A DynamoDB address shows its region where a host would be; a Spanner one ends in its database.
+        let own = match info.kind {
+            ConnectionKind::Spanner => info.endpoint.as_deref().and_then(|endpoint| endpoint.rsplit_once('/')).map(|(_, name)| name),
+            _ => info.endpoint.as_deref(),
+        };
+        match own {
+            Some(own) if own == database => Ok(()),
+            Some(own) => Err(Self::not_the_database(info.kind, own, "give that")),
             None => Err(AgentError::invalid(
-                "the region of this DynamoDB connection is not in its address: call open_session first, then list_namespaces names it",
+                "the database of this connection is not in its address: call open_session first, then list_namespaces names it",
             )),
         }
+    }
+
+    fn has_one_database(kind: ConnectionKind) -> bool {
+        matches!(kind, ConnectionKind::Dynamodb | ConnectionKind::Spanner)
+    }
+
+    fn not_the_database(kind: ConnectionKind, own: &str, then: &str) -> AgentError {
+        let what = if kind == ConnectionKind::Dynamodb { "its region " } else { "" };
+        AgentError::invalid(format!(
+            "a {} connection has one database, {what}`{}`: {then}",
+            kind.display_name(),
+            clean_name(own, MAX_NAME_CHARS)
+        ))
     }
 
     fn require_sql(slot: &OpenSession, tool: ToolName) -> Result<(), AgentError> {
@@ -2305,6 +2326,9 @@ impl ToolLayer {
         if slot.info.kind == ConnectionKind::Dynamodb {
             return Err(AgentError::Unsupported(crate::dynamodb::NO_ROUTINES.into()));
         }
+        if slot.info.kind == ConnectionKind::Spanner {
+            return Err(AgentError::Unsupported(crate::spanner::NO_ROUTINES.into()));
+        }
         let (database, schema) = self.resolve_namespace(&slot, request.database, request.schema)?;
         let kind = request.kind.object_kind();
         let page = slot.session.list_routines(&RoutineQuery {
@@ -2347,6 +2371,9 @@ impl ToolLayer {
         Self::require_sql(&slot, ToolName::GetRoutineSource)?;
         if slot.info.kind == ConnectionKind::Dynamodb {
             return Err(AgentError::Unsupported(crate::dynamodb::NO_ROUTINES.into()));
+        }
+        if slot.info.kind == ConnectionKind::Spanner {
+            return Err(AgentError::Unsupported(crate::spanner::NO_ROUTINES.into()));
         }
         let reference = match (request.reference, request.kind, request.name) {
             (Some(reference), None, None)
@@ -2479,7 +2506,7 @@ impl ToolLayer {
             .min(self.limits.max_context_tables);
         let (database, schema) = self.resolve_namespace(&slot, request.database, request.schema)?;
         let part = |name: &String| name_form(&clean_name(name, MAX_NAME_CHARS));
-        let label = match (&database, &schema) {
+        let label = match (database.as_ref(), schema.as_ref().filter(|schema| !schema.is_empty())) {
             (Some(database), Some(schema)) => format!("{}.{}", part(database), part(schema)),
             (Some(name), None) | (None, Some(name)) => part(name),
             (None, None) => String::new(),
@@ -2525,6 +2552,9 @@ impl ToolLayer {
         // DynamoDB reads items to tell the attributes that are no key: only at `read`, only of tables the caller named,
         // and of few of them. A description costs a request or two each, so the statement timeout bounds them all.
         let dynamodb = slot.info.kind == ConnectionKind::Dynamodb;
+        // Spanner's digest says which of its tables are stored inside another: the columns and keys alone do not.
+        let spanner = slot.info.kind == ConnectionKind::Spanner;
+        let mut interleaved = Vec::new();
         let (started, time) = (Instant::now(), info.statement_timeout(&self.limits));
         let mut late = 0;
         for (index, name) in names.into_iter().enumerate() {
@@ -2543,7 +2573,18 @@ impl ToolLayer {
                 name: name.clone(),
             };
             let sample = !dynamodb || (access >= AgentAccess::Read && selected.is_some() && index < crate::dynamodb::MAX_SAMPLED_TABLES);
-            match Self::describe(&slot, &table, sample) {
+            let found = if spanner {
+                slot.session.table_properties(&table).map(|properties| {
+                    let parent = properties.keys.iter().flatten().find(|key| key.name == "INTERLEAVE").and_then(|key| key.definition.as_deref());
+                    if let Some(parent) = parent {
+                        interleaved.push(slot.masks.redact(&format!("{} {}", clean_name(&table.name, MAX_NAME_CHARS), clean(parent, 2 * MAX_NAME_CHARS))));
+                    }
+                    crate::table::TableDescription::from_properties(table.name.clone(), table.database.clone(), table.schema.clone(), properties, usize::MAX)
+                })
+            } else {
+                Self::describe(&slot, &table, sample)
+            };
+            match found {
                 Ok(mut description) => {
                     crate::dynamodb::mark_sampled(slot.info.kind, &mut description);
                     description.sanitize_with(&slot.masks);
@@ -2559,12 +2600,18 @@ impl ToolLayer {
             }
         }
         // DynamoDB's digest starts with what of it comes from a sample; that line is part of the budget.
-        let note = if dynamodb { crate::dynamodb::schema_note(access, selected.as_ref().map(Vec::len), late) } else { String::new() };
+        let note = if dynamodb {
+            crate::dynamodb::schema_note(access, selected.as_ref().map(Vec::len), late)
+        } else if spanner {
+            crate::spanner::schema_note(&interleaved)
+        } else {
+            String::new()
+        };
         let cost = if note.is_empty() { 0 } else { self.estimator.estimate(&note) };
         let mut context = build_schema_context(
             &ContextInput {
                 label: &label,
-                dialect: slot.info.kind.driver_id(),
+                dialect: slot.info.lex.as_ref().filter(|_| spanner).map_or(slot.info.kind.driver_id(), crate::spanner::dialect_name),
                 tables: &described,
                 undescribed: &undescribed,
                 budget: budget.saturating_sub(cost),
@@ -2753,8 +2800,9 @@ impl ToolLayer {
             ));
         }
         Self::require_locked_file_access(&slot, ToolName::ExecuteBatch)?;
-        if in_transaction && slot.info.kind == ConnectionKind::Dynamodb {
-            return Err(AgentError::Unsupported(crate::dynamodb::NO_TRANSACTION.into()));
+        if in_transaction && Self::has_one_database(slot.info.kind) {
+            let reason = if slot.info.kind == ConnectionKind::Dynamodb { crate::dynamodb::NO_TRANSACTION } else { crate::spanner::NO_TRANSACTION };
+            return Err(AgentError::Unsupported(reason.into()));
         }
         self.check_region(&slot, request.database.as_deref())?;
         if in_transaction {
@@ -2988,7 +3036,8 @@ impl ToolLayer {
         let mut affected = 0u64;
         // DynamoDB does not say how many items a DELETE removed: the script's total is then unknown, not zero.
         let mut uncounted = false;
-        // DynamoDB, where a script is no transaction: the statements that may have been applied although they failed.
+        // DynamoDB and Spanner, where a script is no transaction: the statements that may have been applied although they failed.
+        let spanner = slot.info.kind == ConnectionKind::Spanner;
         let dynamodb = slot.info.kind == ConnectionKind::Dynamodb;
         let mut unknown = Vec::new();
         let mut stop: Option<AgentError> = None;
@@ -3036,19 +3085,19 @@ impl ToolLayer {
                 }
                 Err(AgentError::Cancelled) => {
                     self.end_script_transaction(own.as_ref(), trace);
-                    if dynamodb && (changes > 0 || !unknown.is_empty()) {
+                    if (dynamodb || spanner) && (changes > 0 || !unknown.is_empty()) {
                         return Err(crate::dynamodb::cancelled_script(at + 1, changes, &unknown, None));
                     }
                     return Err(AgentError::Cancelled);
                 }
                 // The whole call was cancelled while a DynamoDB write was on its way (there is no transaction to roll
                 // back): the answer says so, and what had already been applied.
-                Err(AgentError::Driver { message, .. }) if cancel.is_cancelled() && *is_write && dynamodb => {
+                Err(AgentError::Driver { message, .. }) if cancel.is_cancelled() && *is_write && (dynamodb || spanner) => {
                     return Err(crate::dynamodb::cancelled_script(at + 1, changes, &unknown, Some(&message)));
                 }
                 Err(error) => {
                     failed += 1;
-                    if dynamodb && *is_write && crate::dynamodb::may_have_been_applied(&error) {
+                    if *is_write && ((dynamodb && crate::dynamodb::may_have_been_applied(&error)) || (spanner && crate::spanner::may_have_been_applied(&error))) {
                         unknown.push(at + 1);
                     }
                     statements.push(BatchStatement {
@@ -4319,6 +4368,10 @@ impl ToolLayer {
                     AgentError::Cancelled if is_write && sent && slot.info.kind == ConnectionKind::Dynamodb => {
                         crate::dynamodb::unknown_outcome(cancel.timed_out().then_some(timeout))
                     }
+                    AgentError::Cancelled if is_write && sent && classified.schema && slot.info.kind == ConnectionKind::Spanner => {
+                        crate::spanner::cancelled_schema_change(cancel.timed_out().then_some(timeout))
+                    }
+                    error if is_write && crate::spanner::may_have_been_applied(&error) => Self::annotate(error, crate::spanner::CHECK_FIRST),
                     AgentError::Cancelled if cancel.timed_out() => AgentError::Limit(format!(
                         "the statement was cancelled after the {} s statement timeout{}",
                         timeout.as_secs(),
@@ -4737,6 +4790,9 @@ impl ToolLayer {
         const ONLY: &str = "transactions are available on PostgreSQL, MySQL, MariaDB, SQLite, DuckDB, SQL Server, Oracle, Db2 and Firebird connections";
         if info.kind == ConnectionKind::Dynamodb {
             return Some(crate::dynamodb::NO_TRANSACTION);
+        }
+        if info.kind == ConnectionKind::Spanner {
+            return Some(crate::spanner::NO_TRANSACTION);
         }
         if !info.kind.supports_transactions() {
             return Some(ONLY);

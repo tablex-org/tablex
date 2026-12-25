@@ -14,10 +14,63 @@ pub(crate) const NO_STATS: &str = "Spanner reports sizes and load in Cloud Monit
 
 pub(crate) const NO_DEPENDENCIES: &str = "object_dependencies is not available on Spanner connections: describe_table lists a table's foreign keys and the parent it is interleaved in, and get_ddl shows a view's query";
 
+pub(crate) const NO_TRANSACTION: &str = "Spanner aborts a transaction that is idle for about 10 seconds, so there is no interactive one: each statement runs by itself (execute_batch without use_transaction runs them one by one, not atomically)";
+pub(crate) const NO_PINNED_SESSION: &str = "a pinned session keeps USE and SET across calls and Spanner has neither: call open_session without pinned";
+pub(crate) const NO_ROUTINES: &str = "tablex lists no functions, procedures, triggers or events of Spanner: query information_schema.routines with execute_query to see the functions there are";
+pub(crate) const DEFAULT_SCHEMA_NOTE: &str = "the default schema, which has no name: leave `schema` out or give \"\"";
+/// What a failed commit that may have gone through says beside the driver's words.
+pub(crate) const CHECK_FIRST: &str = "Read the data to see whether it was saved before you send it again";
+
+/// The schema of a name written without one, in the dialect `options` reads: GoogleSQL's has no name.
+pub(crate) fn default_schema(options: &SqlLexOptions) -> &'static str {
+    if options.double_quote_is_identifier {
+        "public"
+    } else {
+        ""
+    }
+}
+
+/// The dialect's name, as a schema digest says it.
+pub(crate) fn dialect_name(options: &SqlLexOptions) -> &'static str {
+    if options.double_quote_is_identifier {
+        "Spanner, PostgreSQL dialect"
+    } else {
+        "Spanner, GoogleSQL"
+    }
+}
+
+/// What a schema digest says of the database before its tables; `interleaved` are the tables stored inside a parent.
+pub(crate) fn schema_note(interleaved: &[String]) -> String {
+    let mut note = "-- One database, no transaction across statements; a read is billed by the data it reads, so filter on the primary key or an index.\n".to_owned();
+    for line in interleaved {
+        note.push_str("-- ");
+        note.push_str(line);
+        note.push('\n');
+    }
+    note
+}
+
+/// A commit, or a schema change, that was sent and got no answer: the change may be there.
+pub(crate) fn may_have_been_applied(error: &AgentError) -> bool {
+    matches!(error, AgentError::Driver { code, .. } if code.ends_with(".commit_unknown"))
+}
+
+/// A write the call gave up waiting for after it was sent. A change of data that was not yet being committed is rolled back
+/// (the driver would have said `commit_unknown` otherwise); a schema change goes on on the server.
+pub(crate) fn cancelled_schema_change(timeout: Option<std::time::Duration>) -> AgentError {
+    let why = timeout.map_or_else(|| "the call was cancelled".to_owned(), |timeout| format!("the {} s statement timeout ended the wait", timeout.as_secs()));
+    AgentError::driver(
+        "query.commit_unknown",
+        format!("{why} after the schema change was sent: it may have been applied, or be running still on the server. Look with list_tables or get_ddl before you send it again"),
+        false,
+    )
+}
+
 const EVERY_ROW: &str = "the WHERE is always true: every row of the table is changed";
 const ROW_DELETION: &str = "a row deletion policy (TTL) deletes the rows it matches for good";
 const EXPORT: &str = "EXPORT DATA writes rows out of this database";
 const MODEL: &str = "CREATE MODEL connects the database to a model endpoint that queries send rows to";
+const REMOTE_FUNCTION: &str = "a remote function sends what a query gives it to a service outside the database";
 
 /// The lexer of the dialect a session reported; `None` when what it reported is neither of the two.
 pub(crate) fn lex_options(dialect: &SqlDialectInfo) -> Option<SqlLexOptions> {
@@ -56,6 +109,7 @@ fn statement_danger(statement: &str, options: &SqlLexOptions) -> Option<&'static
     match words.first().map(String::as_str) {
         Some("EXPORT") => Some(EXPORT),
         Some("CREATE") if starts(&["CREATE", "MODEL"]) || starts(&["CREATE", "OR", "REPLACE", "MODEL"]) => Some(MODEL),
+        Some("CREATE") if has(&["FUNCTION"]) && has(&["REMOTE"]) => Some(REMOTE_FUNCTION),
         // Added to a table that is there, the policy removes its old rows.
         Some("ALTER") if has(&["ROW", "DELETION", "POLICY"]) || has(&["ADD", "TTL", "INTERVAL"]) => Some(ROW_DELETION),
         _ => None,
@@ -75,13 +129,14 @@ pub(crate) fn check(statement: &str, options: &SqlLexOptions) -> Result<(), Agen
     if analyze {
         verb = words.next();
     }
-    if !matches!(verb, Some("INSERT" | "UPDATE" | "DELETE" | "CALL")) {
+    // `SELECT`, a `WITH` of queries, the pipe syntax's `FROM` and a graph query.
+    if matches!(verb, Some("SELECT" | "WITH" | "FROM" | "GRAPH")) {
         return Ok(());
     }
     Err(AgentError::Unsupported(if analyze {
-        "EXPLAIN ANALYZE runs the statement, and Spanner profiles queries only: run the change by itself with execute_query".into()
+        "EXPLAIN ANALYZE runs the statement, and Spanner profiles queries only: run a change by itself with execute_query".into()
     } else {
-        "Spanner plans a change only inside a read-write transaction, which a read does not open: explain the query that finds the rows (SELECT with the same WHERE) instead".into()
+        "Spanner plans a query only here (a change is planned inside a read-write transaction, which a read does not open): explain the SELECT with the same WHERE instead".into()
     }))
 }
 
@@ -153,6 +208,7 @@ mod tests {
             ("dangerous", "CREATE ROLE r"),
             ("dangerous", "CREATE OR REPLACE MODEL m REMOTE OPTIONS (endpoint = 'x')"),
             ("dangerous", "EXPORT DATA OPTIONS (uri = 'x') AS SELECT * FROM t"),
+            ("dangerous", "CREATE FUNCTION f(a STRING) RETURNS STRING LANGUAGE REMOTE OPTIONS (endpoint = 'x')"),
             ("refused", "SELECT 1; DROP TABLE t"),
             ("refused", "SELECT 1; DELETE FROM t WHERE true"),
             ("refused", "BEGIN"),
@@ -225,7 +281,7 @@ mod tests {
     #[test]
     fn a_change_is_not_planned_or_profiled() {
         for options in dialects() {
-            for sql in ["EXPLAIN DELETE FROM t WHERE a = 1", "EXPLAIN ANALYZE UPDATE t SET a = 1 WHERE a = 1", "explain insert into t (a) values (1)"] {
+            for sql in ["EXPLAIN DELETE FROM t WHERE a = 1", "EXPLAIN ANALYZE UPDATE t SET a = 1 WHERE a = 1", "explain insert into t (a) values (1)", "EXPLAIN DROP TABLE t", "EXPLAIN ANALYZE CALL p()"] {
                 assert!(check(sql, &options).is_err(), "{sql}");
             }
             for sql in ["EXPLAIN SELECT 1", "EXPLAIN ANALYZE WITH a AS (SELECT 1) SELECT * FROM a", "DELETE FROM t WHERE a = 1", "SELECT 'EXPLAIN DELETE'"] {

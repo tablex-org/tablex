@@ -62,6 +62,9 @@ impl ToolLayer {
                 "DynamoDB has tables and their indexes only: get_ddl takes kind `table` (the CreateTable request as JSON) or `index`".into(),
             ));
         }
+        if slot.info.kind == ConnectionKind::Spanner && !matches!(kind, DdlKind::Table | DdlKind::View | DdlKind::Index | DdlKind::Sequence) {
+            return Err(AgentError::Unsupported("get_ddl on Spanner takes kind `table`, `view`, `index` or `sequence`".into()));
+        }
         if kind == DdlKind::Collection {
             return Err(AgentError::invalid("`collection` is for MongoDB connections; use table, view, index, function, ..."));
         }

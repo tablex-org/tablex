@@ -259,8 +259,19 @@ fn catalog_sql(kind: ConnectionKind, database: &str, schema: Option<&str>, table
         | ConnectionKind::Elasticsearch
         | ConnectionKind::Kafka
         | ConnectionKind::Nats
-        | ConnectionKind::Dynamodb
-        | ConnectionKind::Spanner => return None,
+        | ConnectionKind::Dynamodb => return None,
+        // Both dialects have `spanner_type`; the system's own schemas are left out.
+        ConnectionKind::Spanner => {
+            let place = in_schema.map_or_else(
+                || "c.table_schema NOT IN ('INFORMATION_SCHEMA', 'SPANNER_SYS', 'information_schema', 'spanner_sys', 'pg_catalog')".to_owned(),
+                |schema| format!("c.table_schema = {schema}"),
+            );
+            format!(
+                "SELECT c.table_schema, c.table_name, '', c.column_name, c.spanner_type, '' FROM information_schema.columns c \
+                 WHERE {place}{} ORDER BY c.table_schema, c.table_name, c.ordinal_position",
+                only("c.table_name")
+            )
+        }
     })
 }
 
@@ -325,6 +336,7 @@ fn is_system_schema(kind: ConnectionKind, name: &str) -> bool {
     name.eq_ignore_ascii_case("information_schema")
         || (kind == ConnectionKind::PostgreSql && name.starts_with("pg_"))
         || (kind == ConnectionKind::Mssql && name == "sys")
+        || (kind == ConnectionKind::Spanner && (name.eq_ignore_ascii_case("spanner_sys") || name == "pg_catalog"))
 }
 
 impl ToolLayer {

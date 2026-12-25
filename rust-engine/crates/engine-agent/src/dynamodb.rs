@@ -106,7 +106,7 @@ pub(crate) fn cancelled_script(at: usize, applied: usize, unknown: &[usize], cur
     if !unknown.is_empty() {
         let listed: Vec<String> = unknown.iter().map(usize::to_string).collect();
         message.push_str(&format!(
-            ". The outcome of statement(s) {} is unknown, they may have been applied: read the items before you send them again",
+            ". The outcome of statement(s) {} is unknown, they may have been applied: read what they change before you send them again",
             listed.join(", ")
         ));
     }

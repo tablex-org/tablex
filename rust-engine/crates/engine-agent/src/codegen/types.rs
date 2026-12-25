@@ -71,6 +71,21 @@ pub(super) fn classify(raw: &str, server: ConnectionKind) -> Kind {
     if server == ConnectionKind::Dynamodb {
         return classify_dynamodb(&lower);
     }
+    if server == ConnectionKind::Spanner {
+        // GoogleSQL writes `ARRAY<..>` (and `STRUCT<..>`); its `TIMESTAMP` is an instant, as the PostgreSQL dialect's commit
+        // timestamp is. The other names are read as every server's.
+        // A vector column says its length after the type: `ARRAY<FLOAT32>(vector_length=>3)`.
+        let array = lower.split("(vector_length").next().unwrap_or(&lower).trim_end();
+        if let Some(inner) = array.strip_prefix("array<").and_then(|rest| rest.strip_suffix('>')) {
+            return Kind::Array(Box::new(classify(&text[6..6 + inner.len()], server)));
+        }
+        if lower.starts_with("struct<") {
+            return Kind::Json;
+        }
+        if matches!(lower.as_str(), "timestamp" | "spanner.commit_timestamp") {
+            return Kind::DateTimeTz;
+        }
+    }
     // ClickHouse `Array(x)`, PostgreSQL / DuckDB `x[]` (also `x[3]`), PostgreSQL's catalog name `_int4`.
     if let Some(inner) = lower.strip_prefix("array(").and_then(|rest| rest.strip_suffix(')')) {
         return Kind::Array(Box::new(classify(&text[6..6 + inner.len()], server)));
@@ -646,6 +661,14 @@ mod tests {
         assert_eq!(kind("date (utc)", Elasticsearch), Kind::DateTimeTz);
         assert_eq!(kind("geo_point (read-only)", Elasticsearch), Kind::Other);
         assert_eq!(kind("nested (read-only)", Elasticsearch), Kind::Other);
+        assert_eq!(kind("ARRAY<STRING(MAX)>", Spanner), Kind::Array(Box::new(Kind::Text)));
+        assert_eq!(kind("ARRAY<FLOAT32>(vector_length=>3)", Spanner), Kind::Array(Box::new(Kind::Float32)));
+        assert_eq!(kind("TIMESTAMP", Spanner), Kind::DateTimeTz);
+        assert_eq!(kind("STRUCT<a INT64>", Spanner), Kind::Json);
+        assert_eq!(kind("INT64", Spanner), Kind::Int { bits: 64, unsigned: false });
+        assert_eq!(kind("BYTES(MAX)", Spanner), Kind::Bytes);
+        assert_eq!(kind("character varying(256)", Spanner), Kind::Text);
+        assert_eq!(kind("bigint[]", Spanner), Kind::Array(Box::new(Kind::Int { bits: 64, unsigned: false })));
         assert_eq!(kind("decimal", Dynamodb), Kind::Decimal);
         assert_eq!(kind("set<string>", Dynamodb), Kind::Array(Box::new(Kind::Text)));
         assert_eq!(kind("map", Dynamodb), Kind::Json);
