@@ -400,13 +400,19 @@ impl AppRoot {
                 )
             });
         }
-        // N/A on Spanner: it has no `CREATE TABLE .. LIKE` to duplicate with, and cannot rename a column.
-        let spanner = match id {
-            NavigatorNodeId::Object { connection, .. } | NavigatorNodeId::Column { connection, .. } => self.saved_connections.iter().any(|saved| saved.matches_id(connection) && saved.kind == crate::connections::ConnectionKind::Spanner),
-            _ => false,
+        // N/A on Spanner: it has no `CREATE TABLE .. LIKE` to duplicate with, and cannot rename a column. A file is imported into an
+        // existing table only: a new one needs a primary key, which the import does not ask for.
+        let (connection, on_object) = match id {
+            NavigatorNodeId::Object { connection, .. } | NavigatorNodeId::Column { connection, .. } => (Some(connection), true),
+            NavigatorNodeId::Database { connection, .. } | NavigatorNodeId::Schema { connection, .. } | NavigatorNodeId::ObjectGroup { connection, .. } => (Some(connection), false),
+            _ => (None, false),
         };
-        if spanner {
-            items.retain(|item| !matches!(item, ObjectMenuItem::DuplicateTable | ObjectMenuItem::RenameColumn));
+        if connection.is_some_and(|connection| self.saved_connections.iter().any(|saved| saved.matches_id(connection) && saved.kind == crate::connections::ConnectionKind::Spanner)) {
+            items.retain(|item| match item {
+                ObjectMenuItem::DuplicateTable | ObjectMenuItem::RenameColumn => false,
+                ObjectMenuItem::ImportData => on_object,
+                _ => true,
+            });
         }
         items
     }

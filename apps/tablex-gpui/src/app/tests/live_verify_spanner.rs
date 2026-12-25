@@ -171,6 +171,13 @@ INSERT INTO items (id, name, price, data, tags, made, score) VALUES
     assert_eq!((loaded[0][2].as_str(), loaded[1][2].as_str()), (if postgres { "1.50" } else { "1.5" }, "123456789012345678901234567.123456789"));
     assert_eq!(loaded[5][1], "two\nlines 🙂");
 
+    // What Spanner cannot do is not in the menus: a table is not duplicated, and a file goes into an existing table only.
+    let (on_table, on_tables) = rig.app.read_with(rig.visual, |this, _| {
+        (format!("{:?}", this.object_menu_items(&node)), format!("{:?}", this.object_menu_items(&group_node(&key, &db, schema_name, ObjectGroup::Tables))))
+    });
+    assert!(on_table.contains("ImportData") && !on_table.contains("DuplicateTable"), "{on_table}");
+    assert!(on_tables.contains("NewTable") && !on_tables.contains("ImportData"), "{on_tables}");
+
     // "Copy SQL" of the tree's row is in the database's dialect, the default schema left out.
     let preview = rig.app.read_with(rig.visual, |this, _| this.preview_sql_of(&node));
     let from = if postgres { "\"public\".\"items\"" } else { "`items`" };
