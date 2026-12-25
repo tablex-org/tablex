@@ -1052,8 +1052,7 @@ impl AppRoot {
     /// A SQL table result that a database sort can re-read. The connection may be closed or
     /// lost: the sorted query opens it again first, as Run does.
     pub(in crate::app) fn sql_table_sortable(&self, tab_id: u64) -> bool {
-        // N/A on Cassandra and ScyllaDB: CQL orders a read by its clustering columns only (an `ORDER BY` of any other is an error).
-        self.sql_table_of(tab_id, |kind| kind != crate::connections::ConnectionKind::Cassandra)
+        self.sql_table_of(tab_id, |kind| super::row_gate::kind_rows(kind).database_sort)
     }
 
     /// Whether the tab shows a table of a SQL connection whose kind passes `kind`.
@@ -1077,7 +1076,7 @@ impl AppRoot {
         tab_id: u64,
         text: Option<&str>,
     ) -> Result<Vec<ContextEdit>, String> {
-        let blocks = self.selection_blocks(tab_id);
+        let blocks = self.edit_blocks(tab_id);
         if blocks.is_empty() {
             return Err("Select one or more cells first".into());
         }
@@ -1321,7 +1320,7 @@ impl AppRoot {
             .tab(tab_id)
             .ok_or("No active result tab")?
             .clone();
-        let blocks = self.selection_blocks(tab_id);
+        let blocks = self.edit_blocks(tab_id);
         let first = *blocks.first().ok_or("Select cells first")?;
         let mut eligible = Vec::new();
         let mut skipped = 0;
@@ -1410,6 +1409,14 @@ impl AppRoot {
         Ok((count, skipped))
     }
 
+    /// A dialog that named whole rows' column stages for that and nothing wider.
+    fn check_edit_target(&self, tab_id: u64, named: Option<crate::grid::CellRange>) -> Result<(), String> {
+        if named.is_some() && self.whole_rows_target(tab_id) != named {
+            return Err(t!("grid.edit_target_changed").into_owned());
+        }
+        Ok(())
+    }
+
     pub(in crate::app) fn open_context_increment_dialog(
         &mut self,
         tab_id: u64,
@@ -1419,13 +1426,15 @@ impl AppRoot {
         let input = cx.new(|cx| InputState::new(window, cx).default_value("1"));
         let root = cx.entity().downgrade();
         let error = std::rc::Rc::new(std::cell::RefCell::new(None::<String>));
+        let target = self.whole_rows_target(tab_id);
+        let title = super::row_gate::named_on(t!("grid.increment_from"), self.edit_target_label(tab_id).as_deref());
         window.open_alert_dialog(cx, move |dialog, _, _| {
             let input = input.clone();
             let root = root.clone();
             let error = error.clone();
             let message = error.borrow().clone();
             dialog
-                .title(t!("grid.increment_from"))
+                .title(title.clone())
                 .child(Input::new(&input))
                 .when_some(message, |dialog, message| {
                     dialog.child(div().text_color(theme::danger()).child(message))
@@ -1441,6 +1450,7 @@ impl AppRoot {
                         .map_err(|_| "Enter a valid signed integer".to_string())
                         .and_then(|start| {
                             root.update(cx, |this, cx| {
+                                this.check_edit_target(tab_id, target)?;
                                 this.generate_context_selection(tab_id, GenerateKind::Increment(start), cx)
                             })
                             .map_err(|_| "Result tab was closed".to_string())?
@@ -1503,13 +1513,18 @@ impl AppRoot {
         let input = cx.new(|cx| InputState::new(window, cx).default_value(""));
         let root = cx.entity().downgrade();
         let error = std::rc::Rc::new(std::cell::RefCell::new(None::<String>));
+        let target = self.whole_rows_target(tab_id);
+        let title = match self.edit_target_label(tab_id) {
+            Some(label) => super::row_gate::named_on(t!("grid.bulk_edit"), Some(&label)),
+            None => t!("grid.bulk_edit_selected_cells").into(),
+        };
         window.open_alert_dialog(cx, move |dialog, _, _| {
             let input = input.clone();
             let root = root.clone();
             let error = error.clone();
             let message = error.borrow().clone();
             dialog
-                .title(t!("grid.bulk_edit_selected_cells"))
+                .title(title.clone())
                 .child(Input::new(&input))
                 .when_some(message, |dialog, message| {
                     dialog.child(div().text_color(theme::danger()).child(message))
@@ -1522,6 +1537,7 @@ impl AppRoot {
                     let text = input.read(cx).value().to_string();
                     let result = root.update(cx, |this, cx| {
                         let value = (!text.is_empty()).then_some(text.as_str());
+                        this.check_edit_target(tab_id, target)?;
                         let edits = this.prepare_context_edits(tab_id, value)?;
                         this.stage_context_edits(tab_id, edits, value, cx)?;
                         Ok::<_, String>(())
@@ -1831,27 +1847,24 @@ impl AppRoot {
     }
 
     pub(in crate::app) fn open_context_cell_details(&mut self, tab_id: u64, cx: &mut Context<Self>) {
-        let Some(target) = self.view(tab_id).grid_ui.context_cell else {
-            return;
-        };
-        self.select_grid_cell(tab_id, target);
-        self.open_cell_detail_tab(tab_id, CellDetailTab::Details, cx);
+        self.open_context_details(tab_id, CellDetailTab::Details, cx);
     }
 
     pub(in crate::app) fn open_context_row_details(&mut self, tab_id: u64, cx: &mut Context<Self>) {
-        let Some(target) = self.view(tab_id).grid_ui.context_cell else {
-            return;
-        };
-        self.select_grid_cell(tab_id, target);
-        self.open_cell_detail_tab(tab_id, CellDetailTab::Row, cx);
+        self.open_context_details(tab_id, CellDetailTab::Row, cx);
     }
 
     pub(in crate::app) fn open_context_column_details(&mut self, tab_id: u64, cx: &mut Context<Self>) {
+        self.open_context_details(tab_id, CellDetailTab::Column, cx);
+    }
+
+    /// Points the panel at the clicked cell and leaves the selection as it is.
+    fn open_context_details(&mut self, tab_id: u64, kind: CellDetailTab, cx: &mut Context<Self>) {
         let Some(target) = self.view(tab_id).grid_ui.context_cell else {
             return;
         };
-        self.select_grid_cell(tab_id, target);
-        self.open_cell_detail_tab(tab_id, CellDetailTab::Column, cx);
+        self.refresh_cell_detail_target(tab_id, target);
+        self.open_cell_detail_tab_at(tab_id, kind, Some(target), cx);
     }
 
     pub(in crate::app) fn clone_context_sql_row(

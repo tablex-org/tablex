@@ -80,12 +80,12 @@ fn fk_tab_count(app: &gpui::Entity<AppRoot>, visual: &mut gpui::VisualTestContex
 }
 
 /// Down presses from the top of the cell menu to its first foreign-key entry: the entries of the Copy walk
-/// (`copy_menu_open`), then Set NULL, Bulk Edit, Generate Value, Transpose and Clear Selection.
+/// (`copy_menu_open`), then Set NULL, Bulk Edit, Generate Value and Clear Selection.
 fn fk_downs(app: &gpui::Entity<AppRoot>, visual: &mut gpui::VisualTestContext) -> usize {
     app.read_with(visual, |this, _| {
         let tab_id = this.active_id();
         let database_sort = this.sql_table_sortable(tab_id);
-        2 * usize::from(database_sort) + 3 + 3 + usize::from(this.pinning_available(tab_id) && !this.pinning_locked(tab_id)) + 1 + 5 + 1
+        2 * usize::from(database_sort) + 3 + 3 + usize::from(this.pinning_available(tab_id) && !this.pinning_locked(tab_id)) + 1 + 4 + 1
     })
 }
 

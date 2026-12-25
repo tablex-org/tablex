@@ -302,6 +302,7 @@ impl CloneBlocker {
 }
 
 impl AppRoot {
+    #[cfg(test)]
     pub(in crate::app) fn sql_clone_available(&self, tab_id: u64) -> bool {
         self.sql_table_connected(tab_id) && self.sql_clone_blocker(tab_id).is_none()
     }
@@ -682,15 +683,23 @@ impl AppRoot {
     /// selected and scrolled into view.
     pub(in crate::app) fn stage_sql_insert(
         &mut self,
-        mut request: InsertRowRequest,
+        request: InsertRowRequest,
         tab_id: u64,
         after: Option<usize>,
         cx: &mut Context<Self>,
     ) {
+        self.stage_sql_inserts(vec![request], tab_id, after, cx);
+    }
+
+    /// [`Self::stage_sql_insert`] for rows shown together, in order; with several they are selected whole.
+    fn stage_sql_inserts(&mut self, mut requests: Vec<InsertRowRequest>, tab_id: u64, after: Option<usize>, cx: &mut Context<Self>) {
         if self.refuse_read_only_edit(tab_id, cx) {
             return;
         }
-        self.leave_out_nulls(tab_id, &mut request);
+        for request in &mut requests {
+            self.leave_out_nulls(tab_id, request);
+        }
+        let added = requests.len();
         let Some(runtime) = self
             .workspace
             .runtime_mut(tab_id)
@@ -698,12 +707,75 @@ impl AppRoot {
         else {
             return;
         };
-        let at = runtime.stage_insert(request, after);
+        let at = runtime.stage_inserts(requests, after);
         self.select_grid_cell(tab_id, CellPosition { row: at, column: 0 });
+        if added > 1 {
+            let last = CellPosition { row: at + added - 1, column: self.display_column_count(tab_id).saturating_sub(1) };
+            self.view(tab_id).grid_ui.selection.borrow_mut().extend_to(last);
+        }
         self.view(tab_id)
             .grid_scroll
             .scroll_to_item(at, gpui::ScrollStrategy::Nearest);
         self.notify_tab(tab_id, cx);
+    }
+
+    /// The key columns a copy of a row has to be given by hand (see [`Self::prepare_sql_clone`]).
+    pub(in crate::app) fn clone_manual_keys(&self, tab_id: u64) -> Vec<String> {
+        self.sql_insert_columns(tab_id)
+            .into_iter()
+            .filter(|column| column.primary_key && column.is_generated != Some(true) && column.auto_increment != Some(true))
+            .map(|column| column.name)
+            .collect()
+    }
+
+    /// One staged copy of each of `rows`, in their order and under the last of them: all of them or none.
+    pub(in crate::app) fn clone_selected_rows(
+        &mut self,
+        tab_id: u64,
+        rows: std::ops::RangeInclusive<usize>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.refuse_read_only_edit(tab_id, cx) {
+            return;
+        }
+        let Some(tab) = self.workspace.tab(tab_id).cloned() else {
+            return;
+        };
+        let staged = if tab.query_mode.is_mongo_find() {
+            self.mongo_row_clones(&tab, rows).map(|inserts| self.stage_mongo_mutations(tab_id, inserts, cx))
+        } else {
+            let last = *rows.end();
+            self.sql_row_clones(tab_id, rows).map(|requests| self.stage_sql_inserts(requests, tab_id, Some(last), cx))
+        };
+        if let Err(error) = staged {
+            window.open_alert_dialog(cx, move |dialog, _, _| {
+                dialog.title(t!("grid.cannot_clone_rows")).child(error.clone())
+            });
+        }
+    }
+
+    fn sql_row_clones(&self, tab_id: u64, rows: std::ops::RangeInclusive<usize>) -> Result<Vec<InsertRowRequest>, String> {
+        if self.grid(tab_id).staged_rows().iter().any(|row| rows.contains(row)) {
+            return Err(t!("grid.clone_blocked_staged").into_owned());
+        }
+        rows.map(|row| match self.prepare_sql_clone(tab_id, row) {
+            Ok(CloneSqlRow::Ready(request)) => Ok(request),
+            Ok(CloneSqlRow::NeedsValues { missing, .. }) => Err(t!("grid.clone_blocked_keys", columns = missing.join(", ")).into_owned()),
+            Err(error) => Err(t!("grid.clone_row_failed", row = row + 1, error = error).into_owned()),
+        })
+        .collect()
+    }
+
+    /// Each document as the one-row duplicate editor would insert it unchanged.
+    fn mongo_row_clones(&self, tab: &Tab, rows: std::ops::RangeInclusive<usize>) -> Result<Vec<PendingMongoMutation>, String> {
+        rows.map(|row| {
+            let fields = self.mongo_row_fields(tab.id, row)?;
+            let failed = |error: String| t!("grid.clone_row_failed", row = row + 1, error = error).into_owned();
+            let text = super::mongo::mongo_duplicate_text(&fields.fields).ok_or_else(|| failed(t!("grid.clone_no_document").into_owned()))?;
+            super::mongo::mongo_insert_mutation(tab, &text).map_err(failed)
+        })
+        .collect()
     }
 
     /// Stages a row with no values under the current row, for the user to fill in cell by cell: what the server
@@ -829,8 +901,9 @@ impl AppRoot {
         let Some(tab) = self.workspace.tab(tab_id).cloned() else {
             return;
         };
-        // A Kafka message is never deleted from here: the keyboard gets the same answer as the buttons that are not there.
-        if self.tab_connection_kind(tab_id) == Some(ConnectionKind::Kafka) && self.refuse_read_only_edit(tab_id, cx) {
+        // Rows the kind never changes (Kafka messages) are not deleted from here: the key gets the same answer as the buttons
+        // that are not there.
+        if !self.kind_changes_rows(tab_id) && self.refuse_read_only_edit(tab_id, cx) {
             return;
         }
         let rows = self.rows_to_delete(tab_id);
@@ -989,7 +1062,7 @@ impl AppRoot {
         let Some(tab) = self.workspace.tab(tab_id).cloned() else {
             return;
         };
-        if self.tab_connection_kind(tab_id) == Some(ConnectionKind::Kafka) && self.refuse_read_only_edit(tab_id, cx) {
+        if !self.kind_changes_rows(tab_id) && self.refuse_read_only_edit(tab_id, cx) {
             return;
         }
         if tab.query_mode.is_mongo_find() {
@@ -1272,15 +1345,8 @@ impl AppRoot {
                 )
                 .confirm()
                 .on_ok(move |_, window, cx| {
-                    // Shell syntax or Extended JSON; a plain number is typed like
-                    // mongosh types it, and `Long('5')` / `ISODate('…')` / `{"$numberLong": "5"}`
-                    // give a value its type. The request carries canonical
-                    // Extended JSON, so no value changes type on the way.
-                    let payload = match engine_mongo_script::shell_value::parse_document(
-                        input.read(cx).value().as_ref(),
-                        engine_mongo_script::shell_value::NumberTyping::Mongosh,
-                    ) {
-                        Ok(document) => bson::Bson::Document(document).into_canonical_extjson(),
+                    let insert = match super::mongo::mongo_insert_mutation(&tab, input.read(cx).value().as_ref()) {
+                        Ok(insert) => insert,
                         Err(parse_error) => {
                             *error.borrow_mut() =
                                 Some(format!("Enter a document {{ … }}: {parse_error}"));
@@ -1288,22 +1354,7 @@ impl AppRoot {
                             return false;
                         }
                     };
-                    let document = payload.clone();
-                    let request = MutationRequest {
-                        operation_id: crate::mongo_result::STAGED_OPERATION_ID,
-                        kind: "insert".into(),
-                        database: Some(tab.database.clone()),
-                        object: Some(tab.collection.clone()),
-                        identity: serde_json::json!({}),
-                        payload,
-                    };
-                    let _ = root.update(cx, |this, cx| {
-                        this.stage_mongo_mutation(
-                            tab.id,
-                            PendingMongoMutation::Insert { request, document },
-                            cx,
-                        );
-                    });
+                    let _ = root.update(cx, |this, cx| this.stage_mongo_mutation(tab.id, insert, cx));
                     true
                 })
         });

@@ -1,0 +1,602 @@
+// The cell menu with several rows selected, and what it offers per connection kind: real right-clicks and item
+// clicks on SQLite and on the MongoDB fixture.
+
+// `name` and `note` can be edited, `price` is NOT NULL, `total` is generated.
+const MR_ITEMS: &str = "CREATE TABLE items(id INTEGER PRIMARY KEY, name TEXT, note TEXT, price INTEGER NOT NULL DEFAULT 1, \
+     total INTEGER GENERATED ALWAYS AS (price * 2) VIRTUAL); \
+     INSERT INTO items(name, note, price) VALUES ('a', 'n1', 1), ('b', 'n2', 2), ('c', 'n3', 3), ('d', 'n4', 4), ('e', 'n5', 5);";
+
+// A key the user types: a copy of a row needs one.
+const MR_KEYED: &str = "CREATE TABLE codes(code TEXT PRIMARY KEY, label TEXT); \
+     INSERT INTO codes VALUES ('a', 'x'), ('b', 'y'), ('c', 'z');";
+
+const MR_ID: usize = 0;
+const MR_NAME: usize = 1;
+const MR_NOTE: usize = 2;
+const MR_PRICE: usize = 3;
+const MR_TOTAL: usize = 4;
+
+fn mr_rig<'a>(cx: &'a mut TestAppContext, db: &SqliteDb, table: &str) -> SqlRig<'a> {
+    let mut rig = SqlRig::sqlite(cx, db);
+    rig.visual.simulate_resize(gpui::size(gpui::px(1400.0), gpui::px(900.0)));
+    rig.open_restored_table(("main", "main"), table, "", "");
+    rig.wait_structure();
+    rig
+}
+
+fn mr_right_click(visual: &mut gpui::VisualTestContext, row: usize, column: usize) {
+    visual.update(|window, _| {
+        window.activate_window();
+        window.refresh();
+    });
+    settle(visual);
+    let selector: &'static str = Box::leak(format!("grid-body-cell-{row}-{column}").into_boxed_str());
+    let cell = visual.debug_bounds(selector).expect("the cell is painted");
+    visual.simulate_event(gpui::MouseDownEvent {
+        button: MouseButton::Right,
+        position: cell.center(),
+        modifiers: Default::default(),
+        click_count: 1,
+        first_mouse: false,
+    });
+    settle(visual);
+}
+
+fn mr_click(visual: &mut gpui::VisualTestContext, selector: &'static str) {
+    let item = visual.debug_bounds(selector).unwrap_or_else(|| panic!("{selector} is in the menu"));
+    visual.simulate_click(item.center(), Default::default());
+    settle(visual);
+}
+
+fn mr_shows(visual: &mut gpui::VisualTestContext, selector: &'static str) -> bool {
+    visual.debug_bounds(selector).is_some()
+}
+
+/// Selects the cells from `first` to `last`.
+fn mr_select(app: &gpui::Entity<AppRoot>, visual: &mut gpui::VisualTestContext, first: (usize, usize), last: (usize, usize)) {
+    app.update(visual, |this, cx| {
+        let mut selection = this.av().grid_ui.selection.borrow_mut();
+        selection.select(CellPosition { row: first.0, column: first.1 });
+        selection.extend_to(CellPosition { row: last.0, column: last.1 });
+        drop(selection);
+        cx.notify();
+    });
+    settle(visual);
+}
+
+/// Selects the rows `first` to `last` whole, the way the gutter does.
+fn mr_select_rows(app: &gpui::Entity<AppRoot>, visual: &mut gpui::VisualTestContext, first: usize, last: usize) {
+    let end = app.read_with(visual, |this, _| this.display_column_count(this.active_id()) - 1);
+    mr_select(app, visual, (first, 0), (last, end));
+}
+
+/// The selected block, first and last cell.
+fn mr_selection(app: &gpui::Entity<AppRoot>, visual: &mut gpui::VisualTestContext) -> Option<((usize, usize), (usize, usize))> {
+    app.read_with(visual, |this, _| {
+        this.av().grid_ui.selection.borrow().range.map(|range| {
+            let range = range.normalized();
+            ((range.start.row, range.start.column), (range.end.row, range.end.column))
+        })
+    })
+}
+
+/// The staged cell edits as `(row, column)`, in order.
+fn mr_edits(app: &gpui::Entity<AppRoot>, visual: &mut gpui::VisualTestContext) -> Vec<(usize, usize)> {
+    app.read_with(visual, |this, _| {
+        let mut edits: Vec<_> = this.workspace.runtime(this.active_id()).unwrap().pending_edits.iter().map(|edit| (edit.row, edit.column)).collect();
+        edits.sort_unstable();
+        edits
+    })
+}
+
+/// The `name` value of every staged insert, in the order the grid shows them, and the rows they are shown at.
+fn mr_copies(rig: &mut SqlRig<'_>) -> (Vec<usize>, Vec<String>) {
+    let tab = rig.tab;
+    rig.app.read_with(rig.visual, |this, _| {
+        let runtime = this.workspace.runtime(tab).unwrap();
+        let rows = runtime.grid.staged_rows().to_vec();
+        let names = rows
+            .iter()
+            .map(|row| {
+                let (_, request) = runtime.staged_insert_at(*row).expect("a staged insert");
+                request.values.iter().find_map(|(name, value)| (name == "name").then(|| format!("{value:?}"))).unwrap_or_default()
+            })
+            .collect();
+        (rows, names)
+    })
+}
+
+fn mr_text(value: &str) -> String {
+    format!("{:?}", crate::staged_sql::MutationValue::Text(value.into()))
+}
+
+#[gpui::test]
+fn whole_rows_set_null_acts_on_the_clicked_column_only(cx: &mut TestAppContext) {
+    let db = SqliteDb::new(MR_ITEMS);
+    let mut rig = mr_rig(cx, &db, "items");
+    let app = rig.app.clone();
+    mr_select_rows(&app, rig.visual, 1, 3);
+    mr_right_click(rig.visual, 2, MR_NOTE);
+    mr_click(rig.visual, "grid-menu-set-null");
+    assert!(!mr_shows(rig.visual, "dialog-layer"), "no refusal");
+    assert_eq!(mr_edits(&app, rig.visual), [(1, MR_NOTE), (2, MR_NOTE), (3, MR_NOTE)]);
+    assert_eq!(mr_selection(&app, rig.visual), Some(((1, MR_ID), (3, MR_TOTAL))), "the rows stay selected");
+    rig.apply();
+    rig.wait_apply_finished();
+    assert_eq!(db.sql("SELECT id, name, note, price FROM items ORDER BY id"), "1|a|n1|1\n2|b||2\n3|c||3\n4|d||4\n5|e|n5|5");
+}
+
+#[gpui::test]
+fn whole_rows_bulk_edit_acts_on_the_clicked_column_only(cx: &mut TestAppContext) {
+    let db = SqliteDb::new(MR_ITEMS);
+    let rig = mr_rig(cx, &db, "items");
+    let app = rig.app.clone();
+    mr_select_rows(&app, rig.visual, 0, 2);
+    mr_right_click(rig.visual, 1, MR_NAME);
+    mr_click(rig.visual, "grid-menu-bulk-edit");
+    rig.visual.simulate_input("same");
+    rig.visual.simulate_keystrokes("enter");
+    settle(rig.visual);
+    assert!(!mr_shows(rig.visual, "dialog-layer"), "the dialog took the value");
+    assert_eq!(mr_edits(&app, rig.visual), [(0, MR_NAME), (1, MR_NAME), (2, MR_NAME)]);
+}
+
+#[gpui::test]
+fn whole_rows_generate_acts_on_the_clicked_column_only(cx: &mut TestAppContext) {
+    let db = SqliteDb::new(MR_ITEMS);
+    let rig = mr_rig(cx, &db, "items");
+    let app = rig.app.clone();
+    mr_select_rows(&app, rig.visual, 0, 4);
+    mr_right_click(rig.visual, 3, MR_NOTE);
+    // What the Generate Value submenu's entry runs.
+    let counted = app.update(rig.visual, |this, cx| {
+        this.generate_context_selection(this.active_id(), crate::app::results::context_menu::GenerateKind::EmptyString, cx)
+    });
+    assert_eq!(counted, Ok((5, 0)));
+    assert_eq!(mr_edits(&app, rig.visual), [(0, MR_NOTE), (1, MR_NOTE), (2, MR_NOTE), (3, MR_NOTE), (4, MR_NOTE)]);
+}
+
+#[gpui::test]
+fn a_column_that_cannot_change_is_disabled(cx: &mut TestAppContext) {
+    let db = SqliteDb::new(MR_ITEMS);
+    let rig = mr_rig(cx, &db, "items");
+    let app = rig.app.clone();
+    // The key and the generated column take neither NULL nor a value.
+    for column in [MR_ID, MR_TOTAL] {
+        for item in ["grid-menu-set-null", "grid-menu-bulk-edit"] {
+            mr_select_rows(&app, rig.visual, 0, 2);
+            mr_right_click(rig.visual, 1, column);
+            mr_click(rig.visual, item);
+            assert!(!mr_shows(rig.visual, "dialog-layer"), "{item} on column {column} is disabled");
+            assert!(mr_edits(&app, rig.visual).is_empty());
+            rig.visual.simulate_keystrokes("escape");
+            settle(rig.visual);
+        }
+    }
+    // NOT NULL: a value, but no NULL.
+    mr_select_rows(&app, rig.visual, 0, 2);
+    mr_right_click(rig.visual, 1, MR_PRICE);
+    mr_click(rig.visual, "grid-menu-set-null");
+    assert!(!mr_shows(rig.visual, "dialog-layer"), "Set NULL is disabled on a NOT NULL column");
+    assert!(mr_edits(&app, rig.visual).is_empty());
+    rig.visual.simulate_keystrokes("escape");
+    settle(rig.visual);
+    mr_right_click(rig.visual, 1, MR_PRICE);
+    mr_click(rig.visual, "grid-menu-bulk-edit");
+    assert!(mr_shows(rig.visual, "dialog-layer"), "Bulk Edit is not");
+}
+
+#[gpui::test]
+fn a_block_of_cells_keeps_its_behaviour(cx: &mut TestAppContext) {
+    let db = SqliteDb::new(MR_ITEMS);
+    let rig = mr_rig(cx, &db, "items");
+    let app = rig.app.clone();
+    mr_select(&app, rig.visual, (1, MR_NAME), (2, MR_NOTE));
+    mr_right_click(rig.visual, 1, MR_NAME);
+    mr_click(rig.visual, "grid-menu-set-null");
+    assert_eq!(mr_edits(&app, rig.visual), [(1, MR_NAME), (1, MR_NOTE), (2, MR_NAME), (2, MR_NOTE)]);
+}
+
+#[gpui::test]
+fn several_rows_clone_together_under_the_last_one(cx: &mut TestAppContext) {
+    let db = SqliteDb::new(MR_ITEMS);
+    let mut rig = mr_rig(cx, &db, "items");
+    let app = rig.app.clone();
+    mr_select_rows(&app, rig.visual, 0, 2);
+    mr_right_click(rig.visual, 1, MR_NAME);
+    mr_click(rig.visual, "grid-menu-clone");
+    assert_eq!(mr_copies(&mut rig), (vec![3, 4, 5], vec![mr_text("a"), mr_text("b"), mr_text("c")]));
+    assert_eq!(mr_selection(&app, rig.visual), Some(((3, MR_ID), (5, MR_TOTAL))), "the copies are selected");
+    assert_eq!(db.sql("SELECT count(*) FROM items"), "5", "nothing is written before Apply");
+    rig.apply();
+    rig.wait_apply_finished();
+    assert_eq!(db.sql("SELECT name, note, price, total FROM items WHERE id > 5 ORDER BY id"), "a|n1|1|2\nb|n2|2|4\nc|n3|3|6");
+    assert_eq!(db.sql("SELECT count(*) FROM items"), "8");
+}
+
+#[gpui::test]
+fn a_block_of_cells_clones_its_rows_and_discard_takes_them_back(cx: &mut TestAppContext) {
+    let db = SqliteDb::new(MR_ITEMS);
+    let mut rig = mr_rig(cx, &db, "items");
+    let app = rig.app.clone();
+    mr_select(&app, rig.visual, (3, MR_NAME), (4, MR_NOTE));
+    mr_right_click(rig.visual, 3, MR_NOTE);
+    mr_click(rig.visual, "grid-menu-clone");
+    assert_eq!(mr_copies(&mut rig), (vec![5, 6], vec![mr_text("d"), mr_text("e")]));
+    rig.click("discard-edit");
+    settle(rig.visual);
+    assert_eq!(mr_copies(&mut rig), (vec![], vec![]));
+    assert_eq!(rig.rows(), 5);
+}
+
+#[gpui::test]
+fn right_click_outside_the_selection_targets_that_row(cx: &mut TestAppContext) {
+    let db = SqliteDb::new(MR_ITEMS);
+    let mut rig = mr_rig(cx, &db, "items");
+    let app = rig.app.clone();
+    mr_select_rows(&app, rig.visual, 0, 2);
+    mr_right_click(rig.visual, 4, MR_NAME);
+    assert_eq!(mr_selection(&app, rig.visual), Some(((4, MR_NAME), (4, MR_NAME))));
+    mr_click(rig.visual, "grid-menu-clone");
+    assert_eq!(mr_copies(&mut rig), (vec![5], vec![mr_text("e")]));
+}
+
+#[gpui::test]
+fn details_open_for_the_clicked_cell_and_keep_the_selection(cx: &mut TestAppContext) {
+    use crate::cell_detail::CellDetailTab;
+    let db = SqliteDb::new(MR_ITEMS);
+    let rig = mr_rig(cx, &db, "items");
+    let app = rig.app.clone();
+    let tab = rig.tab;
+    let panel = |visual: &mut gpui::VisualTestContext| {
+        app.read_with(visual, |this, _| {
+            let state = &this.workspace.runtime(tab).unwrap().cell_detail;
+            (state.tab, state.target.map(|cell| (cell.row, cell.column)))
+        })
+    };
+    for (item, kind, column) in [
+        ("grid-menu-cell-details", CellDetailTab::Details, MR_NAME),
+        ("grid-menu-column-details", CellDetailTab::Column, MR_NOTE),
+        // The tab already open follows the clicked cell too.
+        ("grid-menu-cell-details", CellDetailTab::Details, MR_PRICE),
+    ] {
+        mr_select_rows(&app, rig.visual, 1, 3);
+        mr_right_click(rig.visual, 2, column);
+        assert!(!mr_shows(rig.visual, "grid-menu-row-details"), "no row details of several rows");
+        mr_click(rig.visual, item);
+        assert_eq!(panel(rig.visual), (kind, Some((2, column))), "{item}");
+        assert_eq!(mr_selection(&app, rig.visual), Some(((1, MR_ID), (3, MR_TOTAL))), "{item}");
+    }
+    // One whole row has row details, and keeps being selected.
+    mr_select_rows(&app, rig.visual, 1, 1);
+    mr_right_click(rig.visual, 1, MR_NAME);
+    mr_click(rig.visual, "grid-menu-row-details");
+    assert_eq!(panel(rig.visual), (CellDetailTab::Row, Some((1, MR_NAME))));
+    assert_eq!(mr_selection(&app, rig.visual), Some(((1, MR_ID), (1, MR_TOTAL))));
+}
+
+#[gpui::test]
+fn several_rows_with_keys_typed_by_hand_cannot_clone_together(cx: &mut TestAppContext) {
+    let db = SqliteDb::new(MR_KEYED);
+    let rig = mr_rig(cx, &db, "codes");
+    let app = rig.app.clone();
+    mr_select_rows(&app, rig.visual, 0, 1);
+    mr_right_click(rig.visual, 0, 1);
+    assert!(mr_shows(rig.visual, "clone-blocked-reason"), "the menu says why");
+    mr_click(rig.visual, "grid-menu-clone");
+    assert!(!mr_shows(rig.visual, "dialog-layer"));
+    assert!(rig.staged_inserts().is_empty());
+    rig.visual.simulate_keystrokes("escape");
+    settle(rig.visual);
+    // One row keeps the draft dialog.
+    mr_select_rows(&app, rig.visual, 2, 2);
+    mr_right_click(rig.visual, 2, 1);
+    mr_click(rig.visual, "grid-menu-clone");
+    assert!(mr_shows(rig.visual, "document-editor"));
+}
+
+#[gpui::test]
+fn several_rows_holding_a_new_row_cannot_clone(cx: &mut TestAppContext) {
+    let db = SqliteDb::new(MR_ITEMS);
+    let rig = mr_rig(cx, &db, "items");
+    let app = rig.app.clone();
+    mr_right_click(rig.visual, 1, MR_NAME);
+    mr_click(rig.visual, "grid-menu-clone");
+    mr_select_rows(&app, rig.visual, 1, 3);
+    mr_right_click(rig.visual, 1, MR_NAME);
+    assert!(mr_shows(rig.visual, "clone-blocked-reason"));
+    mr_click(rig.visual, "grid-menu-clone");
+    assert_eq!(rig.staged_inserts().len(), 1, "only the first copy");
+}
+
+#[gpui::test]
+fn several_rows_clone_all_or_none(cx: &mut TestAppContext) {
+    // Row 2 holds text that is not UTF-8: it cannot be written back.
+    let db = SqliteDb::new(&format!("{MR_ITEMS} UPDATE items SET note = CAST(x'ff' AS TEXT) WHERE id = 2;"));
+    let rig = mr_rig(cx, &db, "items");
+    let app = rig.app.clone();
+    mr_select_rows(&app, rig.visual, 0, 2);
+    mr_right_click(rig.visual, 0, MR_NAME);
+    mr_click(rig.visual, "grid-menu-clone");
+    assert!(mr_shows(rig.visual, "dialog-layer"), "the refusal is said");
+    assert!(rig.staged_inserts().is_empty(), "no row was copied");
+}
+
+/// The rig's connection, taken for a `kind` one: what the app offers is decided by the kind.
+fn mr_as_kind(rig: &mut SqlRig<'_>, kind: ConnectionKind) {
+    let key = rig.key.clone();
+    rig.app.update(rig.visual, |this, cx| {
+        this.saved_connections.iter_mut().find(|saved| saved.matches_id(&key)).unwrap().kind = kind;
+        cx.notify();
+    });
+    settle(rig.visual);
+}
+
+#[gpui::test]
+fn cassandra_rows_are_deleted_cloned_and_copied_as_sql(cx: &mut TestAppContext) {
+    let db = SqliteDb::new(MR_KEYED);
+    let mut rig = mr_rig(cx, &db, "codes");
+    let app = rig.app.clone();
+    mr_as_kind(&mut rig, ConnectionKind::Cassandra);
+    // A filtered CQL table runs with `ALLOW FILTERING`, which is no plain SELECT: the tab's own statement is, so a row
+    // of a filtered page still clones.
+    let tab = rig.tab;
+    app.update(rig.visual, |this, _| {
+        this.workspace.tab_mut(tab).unwrap().applied_where = "label = 'x'".into();
+        let statement = this.sql_table_statement(this.workspace.tab(tab).unwrap()).unwrap();
+        assert!(statement.ends_with("ALLOW FILTERING"), "{statement}");
+        assert_eq!(this.sql_clone_blocker(tab), None);
+        assert!(this.prepare_sql_clone(tab, 0).is_ok(), "{:?}", this.prepare_sql_clone(tab, 0).err());
+    });
+    // One row: the draft dialog asks for the key.
+    mr_right_click(rig.visual, 0, 1);
+    mr_click(rig.visual, "grid-menu-clone");
+    assert!(mr_shows(rig.visual, "document-editor"));
+    rig.visual.simulate_keystrokes("escape");
+    settle(rig.visual);
+    // Several rows: the reason, and the delete works.
+    mr_select_rows(&app, rig.visual, 0, 1);
+    mr_right_click(rig.visual, 0, 1);
+    assert!(mr_shows(rig.visual, "clone-blocked-reason"));
+    mr_click(rig.visual, "grid-menu-delete-row");
+    rig.visual.simulate_keystrokes("enter");
+    settle(rig.visual);
+    assert_eq!(rig.staged(), (0, 2));
+}
+
+#[gpui::test]
+fn a_kafka_result_offers_no_row_changes(cx: &mut TestAppContext) {
+    let db = SqliteDb::new(MR_ITEMS);
+    let mut rig = mr_rig(cx, &db, "items");
+    mr_as_kind(&mut rig, ConnectionKind::Kafka);
+    mr_right_click(rig.visual, 1, MR_NAME);
+    assert!(mr_shows(rig.visual, "grid-menu-cell-details"), "the menu is open");
+    for item in ["grid-menu-set-null", "grid-menu-bulk-edit", "grid-menu-clone", "grid-menu-delete-row"] {
+        assert!(!mr_shows(rig.visual, item), "{item}");
+    }
+}
+
+#[gpui::test]
+fn a_query_result_offers_no_edits(cx: &mut TestAppContext) {
+    let db = SqliteDb::new(MR_ITEMS);
+    let mut rig = SqlRig::sqlite(cx, &db);
+    rig.visual.simulate_resize(gpui::size(gpui::px(1400.0), gpui::px(900.0)));
+    rig.run("SELECT * FROM items");
+    rig.wait_status("the SELECT", |status| matches!(status, crate::query::QueryStatus::Ready { .. }));
+    rig.wait_rendered("grid-body-cell-0-1");
+    mr_right_click(rig.visual, 0, MR_NAME);
+    assert!(mr_shows(rig.visual, "grid-menu-cell-details"), "the menu is open");
+    for item in ["grid-menu-set-null", "grid-menu-bulk-edit"] {
+        assert!(!mr_shows(rig.visual, item), "{item}");
+    }
+}
+
+#[gpui::test]
+fn edits_are_disabled_on_a_read_only_connection_and_on_deleted_rows(cx: &mut TestAppContext) {
+    let db = SqliteDb::new(MR_ITEMS);
+    let mut rig = mr_rig(cx, &db, "items");
+    let app = rig.app.clone();
+    publish_types(&app, rig.visual, false);
+    rig.delete_row(1);
+    let refused = |rig: &mut SqlRig<'_>, what: &str| {
+        for item in ["grid-menu-set-null", "grid-menu-bulk-edit"] {
+            mr_select_rows(&app, rig.visual, 0, 2);
+            mr_right_click(rig.visual, 0, MR_NOTE);
+            mr_click(rig.visual, item);
+            assert!(!mr_shows(rig.visual, "dialog-layer"), "{what}: {item} is disabled");
+            assert!(mr_edits(&app, rig.visual).is_empty(), "{what}: {item}");
+            rig.visual.simulate_keystrokes("escape");
+            settle(rig.visual);
+        }
+    };
+    refused(&mut rig, "a row staged for deletion");
+    rig.click("discard-edit");
+    settle(rig.visual);
+    rig.give_profile(typed("replica"));
+    refused(&mut rig, "read-only");
+}
+
+/// `(target, clone rows, delete rows, several)` of the menu as it is open.
+fn mr_menu(app: &gpui::Entity<AppRoot>, visual: &mut gpui::VisualTestContext) -> (Option<String>, usize, usize, bool) {
+    app.read_with(visual, |this, _| {
+        let menu = this.cell_menu(this.active_id()).expect("a menu");
+        (menu.edit.and_then(|edit| edit.target), menu.clone.map_or(0, |clone| clone.rows), menu.delete.unwrap_or(0), menu.several)
+    })
+}
+
+#[gpui::test]
+fn whole_rows_are_named_in_the_menu_labels(cx: &mut TestAppContext) {
+    let db = SqliteDb::new(MR_ITEMS);
+    let rig = mr_rig(cx, &db, "items");
+    let app = rig.app.clone();
+    for (first, last, column, expected) in [
+        ((1, MR_ID), (3, MR_TOTAL), MR_NOTE, (Some("note, 3 rows"), 3, 3, true)),
+        ((2, MR_ID), (2, MR_TOTAL), MR_NOTE, (Some("note, 1 row"), 1, 1, false)),
+        // A block of cells is no whole rows: today's labels.
+        ((1, MR_NAME), (3, MR_NOTE), MR_NAME, (None, 3, 3, true)),
+        ((1, MR_NAME), (1, MR_NAME), MR_NAME, (None, 1, 1, false)),
+    ] {
+        mr_select(&app, rig.visual, first, last);
+        mr_right_click(rig.visual, first.0, column);
+        let (target, clone, delete, several) = mr_menu(&app, rig.visual);
+        assert_eq!((target.as_deref(), clone, delete, several), expected, "{first:?}..{last:?}");
+        rig.visual.simulate_keystrokes("escape");
+        settle(rig.visual);
+    }
+    assert_eq!(crate::app::results::row_gate::named_on(t!("grid.set_null"), Some("createdAt, 13 rows")), "Set NULL: createdAt, 13 rows");
+    assert_eq!(crate::app::results::row_gate::named_on(t!("grid.set_null"), None), "Set NULL");
+    assert_eq!(t!("grid.clone_rows", count = 13), "Clone 13 Rows");
+}
+
+/// Where each of `items` is painted, top to bottom.
+fn mr_tops(visual: &mut gpui::VisualTestContext, items: &[&'static str]) -> Vec<gpui::Pixels> {
+    items.iter().map(|item| visual.debug_bounds(item).unwrap_or_else(|| panic!("{item} is in the menu")).top()).collect()
+}
+
+#[gpui::test]
+fn several_rows_reorder_the_menu_and_sort_is_a_submenu(cx: &mut TestAppContext) {
+    let db = SqliteDb::new(MR_ITEMS);
+    let mut rig = mr_rig(cx, &db, "items");
+    let app = rig.app.clone();
+    mr_select_rows(&app, rig.visual, 1, 3);
+    mr_right_click(rig.visual, 2, MR_NAME);
+    let tops = mr_tops(rig.visual, &[
+        "grid-menu-screenshot", "grid-menu-set-null", "grid-menu-bulk-edit", "grid-menu-clone", "grid-menu-delete-row",
+        "grid-menu-cell-details", "grid-menu-column-details",
+    ]);
+    assert!(tops.windows(2).all(|pair| pair[0] < pair[1]), "{tops:?}");
+    // Copy, Export, Screenshot, Set NULL, Bulk Edit, Generate Value, Clone, Delete, Cell and Column Details, Sort.
+    for _ in 0..11 {
+        rig.visual.simulate_keystrokes("down");
+    }
+    // Into Sort: database ascending, then descending.
+    rig.visual.simulate_keystrokes("right down enter");
+    settle(rig.visual);
+    rig.wait_status("the sorted SELECT", |status| matches!(status, crate::query::QueryStatus::Ready { .. }));
+    let tab = rig.tab;
+    let order = app.read_with(rig.visual, |this, _| this.workspace.tab(tab).unwrap().applied_order_by.clone());
+    assert!(order.contains("name") && order.contains("DESC"), "{order}");
+
+    // One cell keeps the order it had: details, then the edits, then Screenshot, then Clone and Delete.
+    mr_right_click(rig.visual, 0, MR_NAME);
+    let tops = mr_tops(rig.visual, &[
+        "grid-menu-cell-details", "grid-menu-column-details", "grid-menu-row-details", "grid-menu-set-null", "grid-menu-bulk-edit",
+        "grid-menu-screenshot", "grid-menu-clone", "grid-menu-delete-row",
+    ]);
+    assert!(tops.windows(2).all(|pair| pair[0] < pair[1]), "{tops:?}");
+}
+
+#[gpui::test]
+fn whole_rows_dialogs_stage_the_target_they_named_or_nothing(cx: &mut TestAppContext) {
+    let db = SqliteDb::new(MR_ITEMS);
+    let mut rig = mr_rig(cx, &db, "items");
+    let app = rig.app.clone();
+    mr_select_rows(&app, rig.visual, 0, 2);
+    mr_right_click(rig.visual, 1, MR_PRICE);
+    // Increment names the column too.
+    app.update_in(rig.visual, |this, window, cx| this.open_context_increment_dialog(this.active_id(), window, cx));
+    settle(rig.visual);
+    // From 10: from 1 the values would be the stored ones.
+    rig.visual.simulate_keystrokes("secondary-a backspace");
+    rig.visual.simulate_input("10");
+    rig.visual.simulate_keystrokes("enter");
+    settle(rig.visual);
+    assert_eq!(mr_edits(&app, rig.visual), [(0, MR_PRICE), (1, MR_PRICE), (2, MR_PRICE)]);
+    rig.click("discard-edit");
+    settle(rig.visual);
+    // The clicked cell is forgotten under an open dialog (a result derived again): nothing wider is staged.
+    mr_select_rows(&app, rig.visual, 0, 2);
+    mr_right_click(rig.visual, 1, MR_NAME);
+    mr_click(rig.visual, "grid-menu-bulk-edit");
+    app.update(rig.visual, |this, _| this.av_mut().grid_ui.context_cell = None);
+    rig.visual.simulate_input("x");
+    rig.visual.simulate_keystrokes("enter");
+    settle(rig.visual);
+    assert!(mr_edits(&app, rig.visual).is_empty());
+    assert!(mr_shows(rig.visual, "dialog-layer"), "the dialog says why and stays");
+}
+
+fn mr_mongo(cx: &mut TestAppContext) -> (gpui::Entity<AppRoot>, &mut gpui::VisualTestContext) {
+    let (app, visual) = context_test_app(cx, "mongo-grid", "sample");
+    visual.simulate_resize(gpui::size(gpui::px(1400.0), gpui::px(900.0)));
+    settle(visual);
+    (app, visual)
+}
+
+fn mr_column(app: &gpui::Entity<AppRoot>, visual: &mut gpui::VisualTestContext, name: &str) -> usize {
+    app.read_with(visual, |this, _| {
+        (0..this.display_column_count(this.active_id()))
+            .find(|column| {
+                let source = this.source_column_for_display(this.active_id(), *column).unwrap();
+                this.active_grid().column_name(source) == Some(name)
+            })
+            .unwrap_or_else(|| panic!("a column {name}"))
+    })
+}
+
+/// `(kind, payload)` of every staged MongoDB change.
+fn mr_mutations(app: &gpui::Entity<AppRoot>, visual: &mut gpui::VisualTestContext) -> Vec<(String, serde_json::Value)> {
+    app.read_with(visual, |this, _| {
+        let runtime = this.workspace.runtime(this.active_id()).unwrap();
+        runtime.mongo.mutations.active().iter().map(|change| (change.request().kind.clone(), change.request().payload.clone())).collect()
+    })
+}
+
+#[gpui::test]
+fn whole_rows_of_documents_change_the_clicked_field_only(cx: &mut TestAppContext) {
+    let (app, visual) = mr_mongo(cx);
+    let (id, name) = (mr_column(&app, visual, "_id"), mr_column(&app, visual, "name"));
+    for item in ["grid-menu-set-null", "grid-menu-bulk-edit"] {
+        mr_select_rows(&app, visual, 0, 2);
+        mr_right_click(visual, 1, id);
+        mr_click(visual, item);
+        assert!(!mr_shows(visual, "dialog-layer"), "{item} on _id is disabled");
+        assert!(mr_mutations(&app, visual).is_empty());
+        visual.simulate_keystrokes("escape");
+        settle(visual);
+    }
+    mr_select_rows(&app, visual, 0, 2);
+    mr_right_click(visual, 1, name);
+    assert_eq!(mr_menu(&app, visual), (Some("name, 3 rows".into()), 3, 3, true));
+    mr_click(visual, "grid-menu-set-null");
+    let null = serde_json::json!({"$set": {"name": null}});
+    assert_eq!(mr_mutations(&app, visual), vec![("update".to_owned(), null); 3]);
+}
+
+#[gpui::test]
+fn several_rows_of_documents_clone_without_their_ids_and_keep_their_types(cx: &mut TestAppContext) {
+    let (app, visual) = mr_mongo(cx);
+    let name = mr_column(&app, visual, "name");
+    // The stored documents without their ids, as canonical Extended JSON (every type spelled out).
+    let stored = app.read_with(visual, |this, _| {
+        (0..3)
+            .map(|row| {
+                let fields = this.mongo_row_fields(this.active_id(), row).unwrap();
+                serde_json::Value::Object(
+                    fields.fields.iter().filter(|field| field.name != "_id").map(|field| (field.name.clone(), field.value.clone())).collect(),
+                )
+            })
+            .collect::<Vec<_>>()
+    });
+    let text = stored[0].to_string();
+    assert!(text.contains("$numberLong") && text.contains("$numberInt"), "the fixture has typed numbers: {text}");
+    mr_select_rows(&app, visual, 0, 2);
+    mr_right_click(visual, 1, name);
+    mr_click(visual, "grid-menu-clone");
+    let staged = mr_mutations(&app, visual);
+    assert_eq!(staged, stored.into_iter().map(|document| ("insert".to_owned(), document)).collect::<Vec<_>>());
+    // One step: Undo takes all the copies back.
+    app.update(visual, |this, cx| this.undo_mongo_mutation(this.active_id(), cx));
+    assert!(mr_mutations(&app, visual).is_empty());
+}
+
+#[gpui::test]
+fn several_rows_of_one_document_keep_the_duplicate_editor(cx: &mut TestAppContext) {
+    let (app, visual) = mr_mongo(cx);
+    let name = mr_column(&app, visual, "name");
+    mr_select_rows(&app, visual, 1, 1);
+    mr_right_click(visual, 1, name);
+    mr_click(visual, "grid-menu-clone");
+    assert!(mr_shows(visual, "document-editor"));
+    assert!(mr_mutations(&app, visual).is_empty());
+}

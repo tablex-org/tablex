@@ -598,9 +598,9 @@ impl AppRoot {
         let mongo_page = tab.query_mode.is_mongo();
         let is_redis_key = tab.query_mode.is_redis_key();
         let is_redis = tab.query_mode.is_redis();
-        // The messages of a Kafka topic are appended and read, never changed: its results have no row or Apply controls, like the
-        // results of a Redis command.
-        let append_only = self.tab_connection_kind(tab_id) == Some(crate::connections::ConnectionKind::Kafka);
+        // A kind whose rows never change (a Kafka topic's messages are appended and read) has no row or Apply controls on its
+        // results, like the results of a Redis command.
+        let append_only = !self.kind_changes_rows(tab_id);
         let (pagination, pending, can_undo, can_redo, commit_status, auto_refresh, last_query_ms) =
             self.workspace
                 .runtime(tab_id)

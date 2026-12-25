@@ -169,7 +169,7 @@ impl AppRoot {
 
     /// Why a bulk edit or a generated value cannot be staged on this result, if it cannot: a read-only connection, a
     /// Redis element list, a result with no single key to address its rows by.
-    fn column_edit_blocker(&self, tab_id: u64) -> Option<String> {
+    pub(super) fn column_edit_blocker(&self, tab_id: u64) -> Option<String> {
         let tab = self.workspace.tab(tab_id)?;
         if let Some(message) = self.read_only_edit_message(tab_id) {
             return Some(message);

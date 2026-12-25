@@ -599,13 +599,15 @@ impl TabRuntime {
         }
     }
 
-    /// Stages `request` as a new row shown right after display row `after` (at the end of the grid when `None`), and
-    /// returns the display row it is shown at. Everything staged below moves down a row.
-    pub fn stage_insert(&mut self, request: crate::staged_sql::InsertRowRequest, after: Option<usize>) -> usize {
+    /// Stages `requests` as new rows shown one after the other, right after display row `after` (at the end of the grid
+    /// when `None`), and returns the display row of the first. Everything staged below moves down. One shift and one
+    /// resync for all of them: copying a whole page stays linear.
+    pub fn stage_inserts(&mut self, requests: Vec<crate::staged_sql::InsertRowRequest>, after: Option<usize>) -> usize {
         let end = self.grid.row_count();
         let at = after.map_or(end, |after| (after + 1).min(end));
-        self.shift_staged_rows(at, 1);
-        self.pending_sql_rows.push(PendingSqlRow::Insert { request, row: at });
+        self.shift_staged_rows(at, requests.len() as isize);
+        self.pending_sql_rows
+            .extend(requests.into_iter().zip(at..).map(|(request, row)| PendingSqlRow::Insert { request, row }));
         self.sync_staged_gaps();
         at
     }

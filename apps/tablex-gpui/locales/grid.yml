@@ -1024,10 +1024,58 @@ grid:
     en: Generate Value
     vi: Tạo giá trị
     zh-CN: 生成值
-  transpose_row:
-    en: Transpose Row
-    vi: Chuyển vị dòng
-    zh-CN: 转置行
+  action_on:
+    en: "%{action}: %{target}"
+    vi: "%{action}: %{target}"
+    zh-CN: "%{action}：%{target}"
+  target_one_row:
+    en: "%{column}, 1 row"
+    vi: "%{column}, 1 dòng"
+    zh-CN: "%{column}，1 行"
+  target_rows:
+    en: "%{column}, %{count} rows"
+    vi: "%{column}, %{count} dòng"
+    zh-CN: "%{column}，%{count} 行"
+  bulk_edit:
+    en: "Bulk Edit"
+    vi: "Sửa hàng loạt"
+    zh-CN: "批量编辑"
+  edit_target_changed:
+    en: "The selection changed while this was open: nothing was staged."
+    vi: "Vùng chọn đã thay đổi khi hộp thoại đang mở: chưa chuẩn bị gì."
+    zh-CN: "对话框打开期间所选内容已改变：未暂存任何内容。"
+  clone_rows:
+    en: "Clone %{count} Rows"
+    vi: "Nhân bản %{count} dòng"
+    zh-CN: "克隆 %{count} 行"
+  clone_blocked_keys:
+    en: "Each copy needs its own %{columns}: clone one row at a time."
+    vi: "Mỗi bản sao cần %{columns} riêng: nhân bản từng dòng."
+    zh-CN: "每个副本需要单独的 %{columns}：请逐行克隆。"
+  clone_blocked_staged:
+    en: "The selection holds new rows that are not applied yet."
+    vi: "Vùng chọn có dòng mới chưa được áp dụng."
+    zh-CN: "所选内容包含尚未应用的新行。"
+  clone_blocked_too_many:
+    en: "Clone at most %{count} documents at a time."
+    vi: "Mỗi lần nhân bản tối đa %{count} tài liệu."
+    zh-CN: "每次最多克隆 %{count} 个文档。"
+  clone_row_failed:
+    en: "Row %{row}: %{error}"
+    vi: "Dòng %{row}: %{error}"
+    zh-CN: "第 %{row} 行：%{error}"
+  clone_no_document:
+    en: "The document could not be read."
+    vi: "Không đọc được tài liệu."
+    zh-CN: "无法读取文档。"
+  cannot_clone_rows:
+    en: "Cannot clone rows"
+    vi: "Không thể nhân bản các dòng"
+    zh-CN: "无法克隆行"
+  sort:
+    en: "Sort"
+    vi: "Sắp xếp"
+    zh-CN: "排序"
   clear_selection:
     en: Clear Selection
     vi: Bỏ chọn

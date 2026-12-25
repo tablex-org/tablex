@@ -2638,12 +2638,8 @@ fn context_menu_screenshot_opens_preview_matching_selection(cx: &mut TestAppCont
         assert_eq!(range.start, CellPosition { row: 0, column: 0 });
         assert_eq!(range.end, CellPosition { row: 1, column: 2 });
     });
-    // First down selects item 0; Screenshot is clickable 15
-    // (Pin Column sits between the details items and Copy).
-    for _ in 0..16 {
-        visual.simulate_keystrokes("down");
-    }
-    visual.simulate_keystrokes("enter");
+    let screenshot = visual.debug_bounds("grid-menu-screenshot").expect("the menu offers a screenshot");
+    visual.simulate_click(screenshot.center(), Default::default());
     visual.run_until_parked();
     assert!(visual.debug_bounds("snapshot-preview").is_some());
     assert!(!visual.did_prompt_for_new_path());
@@ -2813,9 +2809,9 @@ fn context_menu_clear_selection_via_real_menu_keyboard(cx: &mut TestAppContext) 
     // First down selects item 0; separators, labels and
     // disabled items are skipped): 2 database, page asc, page desc,
     // clear, 3 details, Copy submenu, Set NULL, Bulk, Generate
-    // submenu, Transpose, then Clear Selection; Pin Column (SQL results)
+    // submenu, then Clear Selection; Pin Column (SQL results)
     // comes right after the details items.
-    for _ in 0..15 {
+    for _ in 0..14 {
         visual.simulate_keystrokes("down");
     }
     visual.simulate_keystrokes("enter");

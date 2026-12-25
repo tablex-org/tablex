@@ -4,18 +4,14 @@
 // live PostgreSQL / MySQL tests are `#[ignore]`d and need `TABLEX_TEST_PG_URI` / `TABLEX_TEST_MYSQL_URI`.
 
 impl SqlRig<'_> {
-    /// Right-clicks the cell of `row` / `column` and walks the real cell menu down to Clone as New Row,
-    /// then presses Enter on it. Disabled entries are skipped by the keys, so a disabled clone makes
-    /// Enter land on whatever follows it: callers assert what was staged.
+    /// Right-clicks the cell of `row` / `column` and clicks Clone as New Row in the real cell menu. A disabled
+    /// clone takes no click: callers assert what was staged.
     fn clone_row_from_menu(&mut self, row: usize, column: usize) {
-        self.open_clone_menu(row, column);
-        self.visual.simulate_keystrokes("enter");
-        settle(self.visual);
+        self.right_click_cell(row, column);
+        mr_click(self.visual, "grid-menu-clone");
     }
 
-    /// Right-clicks the cell and walks the menu down to where Clone as New Row is (the entry that
-    /// follows it when it is disabled).
-    fn open_clone_menu(&mut self, row: usize, column: usize) {
+    fn right_click_cell(&mut self, row: usize, column: usize) {
         self.visual.update(|window, _| {
             window.activate_window();
             window.refresh();
@@ -32,13 +28,19 @@ impl SqlRig<'_> {
             first_mouse: false,
         });
         settle(self.visual);
+    }
+
+    /// Right-clicks the cell and walks the menu down to where Clone as New Row is (the entry that
+    /// follows it when it is disabled).
+    fn open_clone_menu(&mut self, row: usize, column: usize) {
+        self.right_click_cell(row, column);
         // The keys skip separators, labels and disabled entries: database sort (two), page sort (3), details (3),
-        // Pin Column (when it applies), Copy, Set NULL, Bulk Edit, Generate Value, Transpose, Clear Selection,
+        // Pin Column (when it applies), Copy, Set NULL, Bulk Edit, Generate Value, Clear Selection,
         // the two compare entries of a single cell (the foreign key entries are disabled while Properties
         // load, and a table without keys has none), Screenshot, then Clone.
         let downs = self.app.read_with(self.visual, |this, _| {
             let tab_id = this.active_id();
-            2 + 3 + 3 + usize::from(this.pinning_available(tab_id) && !this.pinning_locked(tab_id)) + 1 + 5 + 2 + 1 + 1
+            2 + 3 + 3 + usize::from(this.pinning_available(tab_id) && !this.pinning_locked(tab_id)) + 1 + 4 + 2 + 1 + 1
         });
         for _ in 0..downs {
             self.visual.simulate_keystrokes("down");

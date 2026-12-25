@@ -123,7 +123,7 @@ per-kind row icon colors.
 `arrow-left-right.svg` are copied verbatim from the same pinned
 `gpui-kit-assets 0.6.6` Lucide set for the cell context menu
 (connected-table sort, page sort, details, copy/scopes/DSV, generate,
-transpose, screenshot preflight, clone/delete, export, refresh). Disabled
+screenshot preflight, clone/delete, export, refresh). Disabled
 menu entries name their blocker in footer labels; no fake capability.
 
 `pin.svg`, `minimize-2.svg`, `maximize-2.svg` and `crosshair.svg` are copied

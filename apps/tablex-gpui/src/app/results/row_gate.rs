@@ -1,0 +1,301 @@
+//! What the row actions (cell menu, the controls under the grid, the Delete key) offer: what a connection kind can ever
+//! change, narrowed by the result on screen; and what several selected rows are acted on.
+
+use super::super::*;
+use crate::connections::ConnectionKind;
+use crate::grid::{CellPosition, CellRange};
+use std::borrow::Cow;
+use std::ops::RangeInclusive;
+
+/// The longest column name a menu label or a dialog title carries.
+const TARGET_COLUMN_CHARS: usize = 28;
+
+/// What the app offers on the table results of one connection kind.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(in crate::app) struct KindRows {
+    /// Set NULL, Bulk Edit, Generate Value, Clone and Delete, and the row controls under the grid.
+    pub change: bool,
+    /// Sort Database Ascending / Descending.
+    pub database_sort: bool,
+}
+
+/// Every kind is named, with no `_` arm: a new one stops the build until someone decides what its rows offer.
+pub(in crate::app) const fn kind_rows(kind: ConnectionKind) -> KindRows {
+    const fn rows(change: bool, database_sort: bool) -> KindRows {
+        KindRows { change, database_sort }
+    }
+    match kind {
+        ConnectionKind::Postgres
+        | ConnectionKind::Sqlite
+        | ConnectionKind::Mongodb
+        | ConnectionKind::Mysql
+        | ConnectionKind::Mariadb
+        | ConnectionKind::Clickhouse
+        | ConnectionKind::Duckdb
+        | ConnectionKind::Mssql
+        | ConnectionKind::Db2
+        | ConnectionKind::Firebird
+        | ConnectionKind::Trino
+        | ConnectionKind::Elasticsearch
+        | ConnectionKind::Dynamodb
+        | ConnectionKind::Spanner => rows(true, true),
+        // CQL orders a read by its clustering columns only (an `ORDER BY` of any other is an error).
+        ConnectionKind::Cassandra => rows(true, false),
+        // A message is appended and read, never changed in place.
+        ConnectionKind::Kafka => rows(false, true),
+        // No table rows: Redis keys have element controls of their own, NATS has streams, and Oracle's tree opens no
+        // table tab (`sql_driver::is_sql_kind`).
+        ConnectionKind::Redis | ConnectionKind::Nats | ConnectionKind::Oracle => rows(false, false),
+    }
+}
+
+/// The cell menu of a right-clicked cell, as the builder draws it. Made from metadata and the selection alone: no
+/// cell of the selected rows is read.
+pub(in crate::app) struct CellMenu {
+    /// Several rows are selected, the clicked one among them.
+    pub several: bool,
+    /// The clicked row is staged for insert.
+    pub staged_row: bool,
+    /// `None`: the result can never be edited.
+    pub edit: Option<EditItems>,
+    pub clone: Option<CloneItem>,
+    /// The rows Delete takes; `None`: not offered.
+    pub delete: Option<usize>,
+}
+
+pub(in crate::app) struct EditItems {
+    /// Set NULL can act now.
+    pub set_null: bool,
+    /// Bulk Edit and Generate Value can.
+    pub values: bool,
+    /// Whole rows: what all three act on ("createdAt, 13 rows").
+    pub target: Option<String>,
+}
+
+pub(in crate::app) struct CloneItem {
+    /// How many rows are copied.
+    pub rows: usize,
+    /// Why it cannot run, and whether updating the driver is the way out.
+    pub blocked: Option<(Cow<'static, str>, bool)>,
+}
+
+/// `action`, naming what it acts on when that is more than what the words say.
+pub(in crate::app) fn named_on(action: Cow<'_, str>, target: Option<&str>) -> gpui::SharedString {
+    match target {
+        Some(target) => t!("grid.action_on", action = action, target = target).into_owned().into(),
+        None => action.into_owned().into(),
+    }
+}
+
+fn clip_column(name: &str) -> Cow<'_, str> {
+    if name.chars().count() <= TARGET_COLUMN_CHARS {
+        return name.into();
+    }
+    name.chars().take(TARGET_COLUMN_CHARS - 1).chain(['\u{2026}']).collect::<String>().into()
+}
+
+impl AppRoot {
+    /// The kind's answer; a tab of no saved connection (a scenario's) is not held back.
+    pub(in crate::app) fn kind_changes_rows(&self, tab_id: u64) -> bool {
+        self.tab_connection_kind(tab_id).is_none_or(|kind| kind_rows(kind).change)
+    }
+
+    /// Rows of a table on an open connection that can be changed: SQL Clone and Delete act on these.
+    pub(in crate::app) fn sql_rows_changeable(&self, tab_id: u64) -> bool {
+        self.sql_table_connected(tab_id) && self.kind_changes_rows(tab_id)
+    }
+
+    /// The rows of the selected cells when there are several and `cell` is one of them: a block of cells or whole rows,
+    /// never picked columns.
+    pub(in crate::app) fn several_selected_rows(&self, tab_id: u64, cell: CellPosition) -> Option<RangeInclusive<usize>> {
+        if !self.selected_rows_include(tab_id, cell) {
+            return None;
+        }
+        let range = self.view(tab_id).grid_ui.selection.borrow().range?.normalized();
+        let end = range.end.row.min(self.grid(tab_id).row_count().checked_sub(1)?);
+        (range.start.row < end).then_some(range.start.row..=end)
+    }
+
+    /// Whole rows are selected (every column shown, no picked columns) and the menu's cell is in them: the block of its
+    /// column alone, which Set NULL, Bulk Edit and Generate Value act on then.
+    pub(in crate::app) fn whole_rows_target(&self, tab_id: u64) -> Option<CellRange> {
+        let cell = self.view(tab_id).grid_ui.context_cell?;
+        if !self.selected_rows_include(tab_id, cell) {
+            return None;
+        }
+        let range = self.view(tab_id).grid_ui.selection.borrow().range?.normalized();
+        (range.start.column == 0 && range.end.column + 1 == self.display_column_count(tab_id)).then_some(CellRange {
+            start: CellPosition { row: range.start.row, column: cell.column },
+            end: CellPosition { row: range.end.row, column: cell.column },
+        })
+    }
+
+    /// The blocks an edit of the selection acts on.
+    pub(in crate::app) fn edit_blocks(&self, tab_id: u64) -> Vec<CellRange> {
+        match self.whole_rows_target(tab_id) {
+            Some(target) => vec![target],
+            None => self.selection_blocks(tab_id),
+        }
+    }
+
+    /// The name of the whole-rows target, for a label.
+    pub(in crate::app) fn edit_target_label(&self, tab_id: u64) -> Option<String> {
+        let target = self.whole_rows_target(tab_id)?;
+        let source = self.source_column_for_display(tab_id, target.start.column)?;
+        let column = clip_column(self.grid(tab_id).column_name(source)?);
+        Some(
+            match target.end.row - target.start.row + 1 {
+                1 => t!("grid.target_one_row", column = column),
+                count => t!("grid.target_rows", column = column, count = count),
+            }
+            .into_owned(),
+        )
+    }
+
+    pub(in crate::app) fn cell_menu(&self, tab_id: u64) -> Option<CellMenu> {
+        let cell = self.view(tab_id).grid_ui.context_cell?;
+        let several = self.several_selected_rows(tab_id, cell);
+        let mongo = self.workspace.tab(tab_id)?.query_mode.is_mongo_find();
+        let changeable = if mongo { self.kind_changes_rows(tab_id) } else { self.sql_rows_changeable(tab_id) };
+        Some(CellMenu {
+            several: several.is_some(),
+            staged_row: self.grid(tab_id).is_staged_row(cell.row),
+            edit: self.edit_items(tab_id, cell),
+            clone: changeable.then(|| self.clone_item(tab_id, several)),
+            delete: changeable.then(|| {
+                if self.selected_rows_include(tab_id, cell) {
+                    self.rows_to_delete(tab_id).len()
+                } else {
+                    1
+                }
+            }),
+        })
+    }
+
+    /// Set NULL, Bulk Edit and Generate Value on the menu opened at `cell`.
+    fn edit_items(&self, tab_id: u64, cell: CellPosition) -> Option<EditItems> {
+        let tab = self.workspace.tab(tab_id)?;
+        // Only a table or a collection has a key to write by; other results (queries, pipelines, commands) never do.
+        if !(tab.query_mode.is_mongo_find() || tab.query_mode.is_sql_table()) || !self.kind_changes_rows(tab_id) {
+            return None;
+        }
+        let runtime = self.workspace.runtime(tab_id)?;
+        let blocks = self.edit_blocks(tab_id);
+        let target = self.edit_target_label(tab_id);
+        let selected = |row: &usize| blocks.iter().any(|block| (block.start.row..=block.end.row).contains(row));
+        // One column: its metadata decides. Cells of several columns are checked by the action.
+        let column = blocks
+            .first()
+            .map(|block| block.start.column)
+            .filter(|column| blocks.iter().all(|block| block.start.column == *column && block.end.column == *column));
+        let grid = self.grid(tab_id);
+        if grid.is_staged_row(cell.row) {
+            // An insert sends NULL for any column that takes it, keys too.
+            let nullable = column.is_none_or(|column| {
+                let Some(name) = self.source_column_for_display(tab_id, column).and_then(|source| grid.column_name(source)) else {
+                    return false;
+                };
+                self.sql_insert_columns(tab_id)
+                    .iter()
+                    .any(|catalog| catalog.name == name && catalog.is_generated != Some(true) && catalog.nullable)
+            });
+            return Some(EditItems { set_null: nullable && !runtime.sql_apply_running, values: false, target });
+        }
+        // Read-only, no key, an Apply in flight, or a selected row that is new or staged for deletion.
+        let open = self.column_edit_blocker(tab_id).is_none()
+            && !runtime.sql_apply_running
+            && !runtime.pending_deleted_rows.iter().any(selected)
+            && !grid.staged_rows().iter().any(selected);
+        let (value, null) = column.map_or((true, true), |column| self.column_takes(tab_id, column));
+        Some(EditItems { set_null: open && null, values: open && value, target })
+    }
+
+    /// Whether the column at display `column` takes a value, and whether it takes NULL.
+    fn column_takes(&self, tab_id: u64, column: usize) -> (bool, bool) {
+        let Some(source) = self.source_column_for_display(tab_id, column) else {
+            return (false, false);
+        };
+        let Some(name) = self.grid(tab_id).column_name(source) else {
+            return (false, false);
+        };
+        let mongo = self.workspace.tab(tab_id).is_some_and(|tab| tab.query_mode.is_mongo_find());
+        let catalog = self
+            .workspace
+            .runtime(tab_id)
+            .and_then(|runtime| runtime.structure_columns.iter().find(|catalog| catalog.name == name));
+        let value = name != "_id"
+            && !catalog.is_some_and(|catalog| catalog.primary_key)
+            && (mongo || self.sql_column_read_only_reason(tab_id, source).is_none());
+        (value, value && (mongo || catalog.is_none_or(|catalog| catalog.nullable)))
+    }
+
+    fn clone_item(&self, tab_id: u64, several: Option<RangeInclusive<usize>>) -> CloneItem {
+        let rows = several.as_ref().map_or(1, |rows| rows.end() - rows.start() + 1);
+        let mongo = self.workspace.tab(tab_id).is_some_and(|tab| tab.query_mode.is_mongo_find());
+        let blocked = if mongo {
+            // The documents of a selection are read up to this many.
+            let most = crate::mongo_result::RowFieldsCache::CAPACITY;
+            (rows > most).then(|| (t!("grid.clone_blocked_too_many", count = most), false))
+        } else if let Some(blocker) = self.sql_clone_blocker(tab_id) {
+            Some((blocker.reason(), blocker == super::mutations::CloneBlocker::NoMetadata))
+        } else {
+            several.and_then(|several| {
+                if self.grid(tab_id).staged_rows().iter().any(|row| several.contains(row)) {
+                    return Some((t!("grid.clone_blocked_staged"), false));
+                }
+                let keys = self.clone_manual_keys(tab_id);
+                (!keys.is_empty()).then(|| (t!("grid.clone_blocked_keys", columns = keys.join(", ")), false))
+            })
+        };
+        CloneItem { rows, blocked }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_long_column_name_is_clipped() {
+        assert_eq!(clip_column("createdAt"), "createdAt");
+        let long = "\u{e9}".repeat(TARGET_COLUMN_CHARS + 5);
+        let clipped = clip_column(&long);
+        assert_eq!(clipped.chars().count(), TARGET_COLUMN_CHARS);
+        assert!(clipped.ends_with('\u{2026}'));
+    }
+
+    /// Which items every kind's table results get. A new kind has to be added here and in [`kind_rows`].
+    #[test]
+    fn every_kind_states_what_its_rows_offer() {
+        use ConnectionKind::*;
+        // (kind, edit, clone and delete; database sort)
+        let expected = [
+            (Postgres, true, true),
+            (Sqlite, true, true),
+            (Mongodb, true, true),
+            (Mysql, true, true),
+            (Mariadb, true, true),
+            (Redis, false, false),
+            (Clickhouse, true, true),
+            (Duckdb, true, true),
+            (Mssql, true, true),
+            (Oracle, false, false),
+            (Db2, true, true),
+            (Firebird, true, true),
+            (Trino, true, true),
+            (Cassandra, true, false),
+            (Elasticsearch, true, true),
+            (Kafka, false, true),
+            (Nats, false, false),
+            (Dynamodb, true, true),
+            (Spanner, true, true),
+        ];
+        assert_eq!(expected.map(|(kind, ..)| kind), ConnectionKind::ALL);
+        for (kind, change, database_sort) in expected {
+            assert_eq!(kind_rows(kind), KindRows { change, database_sort }, "{kind:?}");
+            // A kind whose tree opens table tabs, but for Kafka, changes rows.
+            let tables = kind == Mongodb || crate::navigator::sql_driver::is_sql_kind(kind);
+            assert_eq!(change, tables && kind != Kafka, "{kind:?}");
+        }
+    }
+}

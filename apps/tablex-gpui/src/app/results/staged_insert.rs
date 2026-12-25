@@ -176,7 +176,8 @@ impl AppRoot {
     /// Set NULL on the selected cells when they all belong to staged inserts: the insert then sends NULL for them.
     /// `Ok(false)`: the selection is not (only) staged cells.
     pub(in crate::app) fn set_staged_selection_null(&mut self, tab_id: u64) -> Result<bool, String> {
-        let Some(range) = self.view(tab_id).grid_ui.selection.borrow().range.map(|range| range.normalized()) else {
+        let target = self.whole_rows_target(tab_id);
+        let Some(range) = target.or_else(|| self.view(tab_id).grid_ui.selection.borrow().range.map(|range| range.normalized())) else {
             return Ok(false);
         };
         let grid = self.grid(tab_id);

@@ -64,7 +64,6 @@ gpui::actions!(
         PinGridColumn,
         UnpinGridColumn,
         ToggleRecordView,
-        TransposeGridRow,
         ClearGridSelection,
         SetGridSelectionNull,
         BulkEditGridSelection,

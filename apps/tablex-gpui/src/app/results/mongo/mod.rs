@@ -291,6 +291,24 @@ pub(in crate::app) fn mongo_duplicate_text(fields: &[engine_driver_api::RowField
     crate::cell_value::shell_text(&document, true)
 }
 
+/// The staged insert of the document an editor's `text` holds: shell syntax or Extended JSON, where a plain number is
+/// typed like mongosh types it and `Long('5')` / `ISODate('…')` / `{"$numberLong": "5"}` give a value its type. The
+/// request carries canonical Extended JSON, so no value changes type on the way.
+pub(in crate::app) fn mongo_insert_mutation(tab: &Tab, text: &str) -> Result<crate::mongo_result::PendingMongoMutation, String> {
+    let parsed = engine_mongo_script::shell_value::parse_document(text, engine_mongo_script::shell_value::NumberTyping::Mongosh)
+        .map_err(|error| error.to_string())?;
+    let document = bson::Bson::Document(parsed).into_canonical_extjson();
+    let request = engine_driver_api::MutationRequest {
+        operation_id: crate::mongo_result::STAGED_OPERATION_ID,
+        kind: "insert".into(),
+        database: Some(tab.database.clone()),
+        object: Some(tab.collection.clone()),
+        identity: serde_json::json!({}),
+        payload: document.clone(),
+    };
+    Ok(crate::mongo_result::PendingMongoMutation::Insert { request, document })
+}
+
 /// Compact single-line display of a Mongo field value: Extended JSON wrappers
 /// collapse to their typed scalar and containers to `{N fields}` / `[N items]`
 /// (the Row tab tree expands them lazily, so no pretty-printing here).

@@ -457,7 +457,7 @@ fn reconciling_a_batch_with_a_staged_row_above_a_delete_removes_both() {
         values: vec![("name".into(), MutationValue::Text("new".into()))],
         types: Vec::new(),
     };
-    runtime.stage_insert(request, None);
+    runtime.stage_inserts(vec![request], None);
     runtime.pending_sql_rows.push(crate::workspace::PendingSqlRow::Delete {
         row: 3,
         request: crate::staged_sql::DeleteRowRequest {

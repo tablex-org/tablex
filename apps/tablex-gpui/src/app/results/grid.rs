@@ -1,7 +1,9 @@
 use super::super::*;
 use super::find::FindTarget;
+use super::row_gate::named_on;
 use super::sticky::under_sticky;
 use gpui::ScrollHandle;
+use gpui_component::menu::PopupMenu;
 
 /// Bytes of a staged value a cell lays out: a staged hex literal loaded from a
 /// file can be megabytes long, and one text line that long is never shaped.
@@ -283,6 +285,55 @@ fn header_sort_button(
         })
 }
 
+/// A cell-menu entry that sends `action`, found by `selector` in tests.
+fn action_item(selector: &'static str, label: impl Into<gpui::SharedString>, icon: &'static str, action: Box<dyn gpui::Action>, disabled: bool) -> PopupMenuItem {
+    let label = label.into();
+    PopupMenuItem::element(move |_, _| div().debug_selector(move || selector.into()).child(label.clone()))
+        .icon(cell_menu_icon(icon))
+        .action(action)
+        .disabled(disabled)
+}
+
+/// Database sort stays visible but disabled when the active result cannot run a table sort, so capability state is
+/// honest instead of silently hiding the action.
+fn sort_items(menu: PopupMenu, can_database_sort: bool) -> PopupMenu {
+    menu.menu_with_icon_and_disabled(
+        t!("grid.sort_database_ascending"),
+        cell_menu_icon("icons/database.svg"),
+        Box::new(SortGridDatabaseAscending),
+        !can_database_sort,
+    )
+    .menu_with_icon_and_disabled(
+        t!("grid.sort_database_descending"),
+        cell_menu_icon("icons/database.svg"),
+        Box::new(SortGridDatabaseDescending),
+        !can_database_sort,
+    )
+    .separator()
+    .menu_with_icon(
+        t!("grid.sort_current_page_ascending"),
+        cell_menu_icon("icons/arrow-up.svg"),
+        Box::new(SortGridPageAscending),
+    )
+    .menu_with_icon(
+        t!("grid.sort_current_page_descending"),
+        cell_menu_icon("icons/arrow-down.svg"),
+        Box::new(SortGridPageDescending),
+    )
+    .menu_with_icon(
+        t!("grid.clear_sort"),
+        cell_menu_icon("icons/eraser.svg"),
+        Box::new(ClearGridSort),
+    )
+}
+
+fn database_sort_note(menu: PopupMenu, can_database_sort: bool) -> PopupMenu {
+    menu.when(!can_database_sort, |menu| {
+        menu.label(t!("grid.database_sort_needs"))
+            .label(t!("grid.a_connected_table"))
+    })
+}
+
 /// Width of the line that says why Clone as New Row is unavailable: it wraps inside the menu.
 const CLONE_REASON_WIDTH: f32 = 240.0;
 
@@ -293,10 +344,10 @@ struct GridRowActions {
     can_pin: bool,
     pin_locked: bool,
     can_stage_row: bool,
-    can_sql_database_sort: bool,
+    /// A table result on an open connection: Copy As SQL and SQL export work.
+    sql_connected: bool,
     /// A database sort can run: it reopens a closed or lost connection first.
     can_sql_sort: bool,
-    can_sql_clone: bool,
     /// The connection speaks SQL (so Copy As SQL is offered, disabled when the result is no table).
     sql_connection: bool,
 }
@@ -831,9 +882,8 @@ impl AppRoot {
             can_pin,
             pin_locked,
             can_stage_row,
-            can_sql_database_sort,
+            sql_connected,
             can_sql_sort,
-            can_sql_clone,
             sql_connection,
         } = actions;
         let can_database_sort = can_stage_row || can_sql_sort;
@@ -930,7 +980,7 @@ impl AppRoot {
                 }
             }))
             .on_action(cx.listener(move |this, _: &DeleteGridRow, window, cx| {
-                if can_stage_row || can_sql_database_sort {
+                if can_stage_row || this.sql_rows_changeable(tab_id) {
                     if let Some(position) = this.view(tab_id).grid_ui.context_cell {
                         // The selected rows when the menu was opened on one of them, else the row it was opened on.
                         // "Discard New Row" takes back the row it was opened on only.
@@ -945,14 +995,16 @@ impl AppRoot {
                 let Some(position) = this.view(tab_id).grid_ui.context_cell else {
                     return;
                 };
-                if this
+                if let Some(rows) = this.several_selected_rows(tab_id, position) {
+                    this.clone_selected_rows(tab_id, rows, window, cx);
+                } else if this
                     .workspace
                     .tab(tab_id)
                     .is_some_and(|tab| tab.query_mode.is_mongo_find())
                 {
                     this.select_grid_cell(tab_id, position);
                     this.open_mongo_duplicate_row_editor(tab_id, window, cx);
-                } else if can_sql_database_sort {
+                } else if this.sql_rows_changeable(tab_id) {
                     this.clone_context_sql_row(tab_id, position.row, window, cx);
                 }
             }))
@@ -990,9 +1042,6 @@ impl AppRoot {
             .on_action(cx.listener(move |this, _: &OpenGridRowDetails, _, cx| {
                 this.open_context_row_details(tab_id, cx);
             }))
-            .on_action(cx.listener(move |this, _: &TransposeGridRow, _, cx| {
-                this.open_context_row_details(tab_id, cx);
-            }))
             .on_action(cx.listener(move |this, _: &PinGridColumn, _, cx| {
                 if let Some(position) = this.view(tab_id).grid_ui.context_cell {
                     this.pin_column(tab_id, position.column, cx);
@@ -1017,98 +1066,85 @@ impl AppRoot {
             .context_menu(move |menu, window, cx| {
                 let menu = crate::ui::fit_menu_to_window(menu, window);
                 // Only a right-click on a cell is a menu target.
-                if !gate_root
-                    .read_with(&*cx, |this, _| this.view(tab_id).grid_ui.context_cell.is_some())
-                    .unwrap_or(false)
-                {
+                let Some(state) = gate_root.read_with(&*cx, |this, _| this.cell_menu(tab_id)).ok().flatten() else {
                     return menu;
-                }
+                };
+                let set_null = |menu: PopupMenu| match &state.edit {
+                    Some(edit) => menu.item(action_item(
+                        "grid-menu-set-null",
+                        named_on(t!("grid.set_null"), edit.target.as_deref()),
+                        "icons/circle-x.svg",
+                        Box::new(SetGridSelectionNull),
+                        !edit.set_null,
+                    )),
+                    None => menu,
+                };
                 // A row staged for insert is not stored: the menu acts on what it holds.
-                let on_staged_row = gate_root
-                    .read_with(&*cx, |this, _| {
-                        let target = this.view(tab_id).grid_ui.context_cell;
-                        target.is_some_and(|target| this.grid(tab_id).is_staged_row(target.row))
-                    })
-                    .unwrap_or(false);
-                if on_staged_row {
-                    return crate::ui::fit_menu_to_window(menu, window)
-                        .menu_with_icon(t!("grid.set_null"), cell_menu_icon("icons/circle-x.svg"), Box::new(SetGridSelectionNull))
+                if state.staged_row {
+                    return set_null(menu)
                         .separator()
                         .menu_with_icon(t!("grid.discard_new_row"), cell_menu_icon("icons/eraser.svg"), Box::new(DeleteGridRow));
                 }
-                let menu = crate::ui::fit_menu_to_window(menu, window);
-                let snapshot_root = snapshot_root.clone();
-                // Database sort stays visible but disabled when
-                // the active result cannot run a table sort, so capability
-                // state is honest instead of silently hiding the action.
-                menu.menu_with_icon_and_disabled(
-                    t!("grid.sort_database_ascending"),
-                    cell_menu_icon("icons/database.svg"),
-                    Box::new(SortGridDatabaseAscending),
-                    !can_database_sort,
-                )
-                .menu_with_icon_and_disabled(
-                    t!("grid.sort_database_descending"),
-                    cell_menu_icon("icons/database.svg"),
-                    Box::new(SortGridDatabaseDescending),
-                    !can_database_sort,
-                )
-                .separator()
-                .menu_with_icon(
-                    t!("grid.sort_current_page_ascending"),
-                    cell_menu_icon("icons/arrow-up.svg"),
-                    Box::new(SortGridPageAscending),
-                )
-                .menu_with_icon(
-                    t!("grid.sort_current_page_descending"),
-                    cell_menu_icon("icons/arrow-down.svg"),
-                    Box::new(SortGridPageDescending),
-                )
-                .menu_with_icon(
-                    t!("grid.clear_sort"),
-                    cell_menu_icon("icons/eraser.svg"),
-                    Box::new(ClearGridSort),
-                )
-                .separator()
-                .menu_with_icon(
-                    t!("grid.open_cell_details"),
-                    cell_menu_icon("icons/eye.svg"),
-                    Box::new(OpenGridCellDetails),
-                )
-                .menu_with_icon(
-                    t!("grid.open_column_details"),
-                    cell_menu_icon("icons/columns-3.svg"),
-                    Box::new(OpenGridColumnDetails),
-                )
-                .menu_with_icon(
-                    t!("grid.open_row_details"),
-                    cell_menu_icon("icons/rows-3.svg"),
-                    Box::new(OpenGridRowDetails),
-                )
-                .separator()
-                .when(can_pin, |menu| {
-                    let pinned = gate_root
-                        .read_with(&*cx, |this, _| {
-                            let ui = &this.view(tab_id).grid_ui;
-                            ui.context_cell.is_some_and(|cell| cell.column < ui.pinned)
-                        })
-                        .unwrap_or(false);
-                    if pinned {
-                        menu.menu_with_icon_and_disabled(
-                            t!("grid.unpin_column_2"),
-                            cell_menu_icon("icons/pin.svg"),
-                            Box::new(UnpinGridColumn),
-                            pin_locked,
+                let edit = |menu: PopupMenu, window: &mut Window, cx: &mut Context<PopupMenu>| {
+                    let Some(edit) = &state.edit else {
+                        return menu;
+                    };
+                    let target = edit.target.as_deref();
+                    let bulk_edit = if target.is_some() { t!("grid.bulk_edit") } else { t!("grid.bulk_edit_selection") };
+                    let menu = set_null(menu).item(action_item(
+                        "grid-menu-bulk-edit",
+                        named_on(bulk_edit, target),
+                        "icons/pencil.svg",
+                        Box::new(BulkEditGridSelection),
+                        !edit.values,
+                    ));
+                    let generate = named_on(t!("grid.generate_value"), target);
+                    if edit.values {
+                        menu.submenu_with_icon(
+                            Some(cell_menu_icon("icons/wand-sparkles.svg")),
+                            generate,
+                            window,
+                            cx,
+                            generate_value_submenu(generate_root.clone(), tab_id),
                         )
                     } else {
-                        menu.menu_with_icon_and_disabled(
-                            t!("grid.pin_column_2"),
-                            cell_menu_icon("icons/pin.svg"),
-                            Box::new(PinGridColumn),
-                            pin_locked,
-                        )
+                        menu.item(PopupMenuItem::new(generate).icon(cell_menu_icon("icons/wand-sparkles.svg")).disabled(true))
                     }
-                })
+                };
+                let details = |menu: PopupMenu| {
+                    menu.item(action_item("grid-menu-cell-details", t!("grid.open_cell_details"), "icons/eye.svg", Box::new(OpenGridCellDetails), false))
+                        .item(action_item("grid-menu-column-details", t!("grid.open_column_details"), "icons/columns-3.svg", Box::new(OpenGridColumnDetails), false))
+                        .when(!state.several, |menu| {
+                            menu.item(action_item("grid-menu-row-details", t!("grid.open_row_details"), "icons/rows-3.svg", Box::new(OpenGridRowDetails), false))
+                        })
+                };
+                let pin = |menu: PopupMenu, cx: &mut Context<PopupMenu>| {
+                    menu.when(can_pin, |menu| {
+                        let pinned = gate_root
+                            .read_with(&*cx, |this, _| {
+                                let ui = &this.view(tab_id).grid_ui;
+                                ui.context_cell.is_some_and(|cell| cell.column < ui.pinned)
+                            })
+                            .unwrap_or(false);
+                        if pinned {
+                            menu.menu_with_icon_and_disabled(
+                                t!("grid.unpin_column_2"),
+                                cell_menu_icon("icons/pin.svg"),
+                                Box::new(UnpinGridColumn),
+                                pin_locked,
+                            )
+                        } else {
+                            menu.menu_with_icon_and_disabled(
+                                t!("grid.pin_column_2"),
+                                cell_menu_icon("icons/pin.svg"),
+                                Box::new(PinGridColumn),
+                                pin_locked,
+                            )
+                        }
+                    })
+                };
+                let copy = |menu: PopupMenu, window: &mut Window, cx: &mut Context<PopupMenu>| {
+                    menu
                 .submenu_with_icon(
                     Some(cell_menu_icon("icons/copy.svg")),
                     t!("grid.copy"),
@@ -1118,7 +1154,7 @@ impl AppRoot {
                         let copy_root = copy_root.clone();
                         let default_root = default_root.clone();
                         let dsv_root = copy_root.clone();
-                        let sql_available = can_sql_database_sort;
+                        let sql_available = sql_connected;
                         move |submenu, window, cx| {
                             use crate::app::results::copy::{CopyFormat, CopyScope};
                             let submenu = [
@@ -1238,80 +1274,50 @@ impl AppRoot {
                         }
                     },
                 )
-                .menu_with_icon(
-                    t!("grid.set_null"),
-                    cell_menu_icon("icons/circle-x.svg"),
-                    Box::new(SetGridSelectionNull),
-                )
-                .menu_with_icon(
-                    t!("grid.bulk_edit_selection"),
-                    cell_menu_icon("icons/pencil.svg"),
-                    Box::new(BulkEditGridSelection),
-                )
-                .submenu_with_icon(
-                    Some(cell_menu_icon("icons/wand-sparkles.svg")),
-                    t!("grid.generate_value"),
-                    window,
-                    cx,
-                    generate_value_submenu(generate_root.clone(), tab_id),
-                )
-                .menu_with_icon(
-                    t!("grid.transpose_row"),
-                    cell_menu_icon("icons/arrow-left-right.svg"),
-                    Box::new(TransposeGridRow),
-                )
-                .menu_with_icon(
-                    t!("grid.clear_selection"),
-                    cell_menu_icon("icons/square-dashed.svg"),
-                    Box::new(ClearGridSelection),
-                )
-                .map(|menu| {
+                };
+                let clear = |menu: PopupMenu| {
+                    menu.menu_with_icon(
+                        t!("grid.clear_selection"),
+                        cell_menu_icon("icons/square-dashed.svg"),
+                        Box::new(ClearGridSelection),
+                    )
+                };
+                // The foreign keys of the cell and the compares of the selection.
+                let links = |menu: PopupMenu, window: &mut Window, cx: &mut Context<PopupMenu>| {
                     let fk = gate_root.read_with(&*cx, |this, _| this.view(tab_id).grid_ui.context_cell.and_then(|cell| this.fk_menu(tab_id, cell))).ok().flatten();
-                    super::fk_nav::append_menu(menu, fk, gate_root.clone(), window, cx)
-                })
-                .map(|menu| match gate_root.read_with(&*cx, |this, _| this.compare_menu(tab_id)) {
-                    Ok(items) => crate::app::ddl_compare::values::append_menu(menu, items, gate_root.clone(), tab_id),
-                    Err(_) => menu,
-                })
-                .separator()
-                .item(
-                    PopupMenuItem::new(t!("grid.screenshot_selected_cells"))
-                        .icon(cell_menu_icon("icons/camera.svg"))
-                        .on_click(move |_, window, app| {
-                            let _ = snapshot_root.update(app, |this, cx| {
-                                this.open_selected_snapshot_preview(tab_id, window, cx)
-                            });
-                        }),
-                )
-                .separator()
-                .when(can_stage_row, |menu| {
-                    menu.menu_with_icon(
-                        t!("grid.clone_as_new_row"),
-                        cell_menu_icon("icons/circle-plus.svg"),
-                        Box::new(CloneGridRow),
-                    )
-                })
-                .when(can_sql_clone, |menu| {
-                    menu.menu_with_icon(
-                        t!("grid.clone_as_new_row"),
-                        cell_menu_icon("icons/circle-plus.svg"),
-                        Box::new(CloneGridRow),
-                    )
-                })
-                .when(can_sql_database_sort && !can_stage_row && !can_sql_clone, |menu| {
-                    let blocker = gate_root
-                        .read_with(&*cx, |this, _| this.sql_clone_blocker(tab_id))
-                        .ok()
-                        .flatten();
-                    let reason = blocker.map_or_else(String::new, |blocker| blocker.reason().into_owned());
-                    let driver_root = gate_root.clone();
+                    let menu = super::fk_nav::append_menu(menu, fk, gate_root.clone(), window, cx);
+                    match gate_root.read_with(&*cx, |this, _| this.compare_menu(tab_id)) {
+                        Ok(items) => crate::app::ddl_compare::values::append_menu(menu, items, gate_root.clone(), tab_id),
+                        Err(_) => menu,
+                    }
+                };
+                let screenshot = |menu: PopupMenu| {
+                    let root = snapshot_root.clone();
                     menu.item(
-                        PopupMenuItem::new(t!("grid.clone_as_new_row"))
-                            .icon(cell_menu_icon("icons/circle-plus.svg"))
-                            .disabled(true),
+                        PopupMenuItem::element(|_, _| div().debug_selector(|| "grid-menu-screenshot".into()).child(t!("grid.screenshot_selected_cells")))
+                            .icon(cell_menu_icon("icons/camera.svg"))
+                            .on_click(move |_, window, app| {
+                                let _ = root.update(app, |this, cx| {
+                                    this.open_selected_snapshot_preview(tab_id, window, cx)
+                                });
+                            }),
                     )
+                };
+                let clone = |menu: PopupMenu| {
+                    let Some(clone) = &state.clone else {
+                        return menu;
+                    };
+                    let label = match clone.rows {
+                        1 => t!("grid.clone_as_new_row"),
+                        count => t!("grid.clone_rows", count = count),
+                    };
+                    let menu = menu.item(action_item("grid-menu-clone", label, "icons/circle-plus.svg", Box::new(CloneGridRow), clone.blocked.is_some()));
+                    let Some((reason, update_driver)) = clone.blocked.clone() else {
+                        return menu;
+                    };
+                    let driver_root = gate_root.clone();
                     // A label would stay on one line and be cut at the menu's edge: the reason wraps.
-                    .item(
+                    menu.item(
                         PopupMenuItem::element(move |_, _| {
                             div()
                                 .debug_selector(|| "clone-blocked-reason".into())
@@ -1323,7 +1329,7 @@ impl AppRoot {
                         })
                         .disabled(true),
                     )
-                    .when(blocker == Some(super::mutations::CloneBlocker::NoMetadata), |menu| {
+                    .when(update_driver, |menu| {
                         menu.item(
                             PopupMenuItem::new(t!("grid.clone_update_driver"))
                                 .icon(cell_menu_icon("icons/cloud-download.svg"))
@@ -1334,31 +1340,28 @@ impl AppRoot {
                                 }),
                         )
                     })
-                })
-                .when(can_stage_row || can_sql_database_sort, |menu| {
-                    let rows = gate_root
-                        .read_with(&*cx, |this, _| {
-                            let target = this.view(tab_id).grid_ui.context_cell;
-                            target.map_or(1, |target| if this.selected_rows_include(tab_id, target) { this.rows_to_delete(tab_id).len() } else { 1 })
+                };
+                let delete = |menu: PopupMenu| {
+                    let Some(rows) = state.delete else {
+                        return menu;
+                    };
+                    // Danger treatment keeps the standard item
+                    // chrome (hover, keyboard, dismissal); only the
+                    // label carries the danger color. Confirmation
+                    // stays the destructive gate.
+                    menu.item(
+                        PopupMenuItem::element(move |_, _| {
+                            div()
+                                .debug_selector(|| "grid-menu-delete-row".into())
+                                .text_color(theme::danger())
+                                .child(super::mutations::delete_rows_label(rows))
                         })
-                        .unwrap_or(1);
-                    menu.when(!can_stage_row, |menu| menu.separator())
-                        // Danger treatment keeps the standard item
-                        // chrome (hover, keyboard, dismissal); only the
-                        // label carries the danger color. Confirmation
-                        // stays the destructive gate.
-                        .item(
-                            PopupMenuItem::element(move |_, _| {
-                                div()
-                                    .debug_selector(|| "grid-menu-delete-row".into())
-                                    .text_color(theme::danger())
-                                    .child(super::mutations::delete_rows_label(rows))
-                            })
-                            .icon(cell_menu_icon("icons/trash.svg").text_color(theme::danger()))
-                            .action(Box::new(DeleteGridRow)),
-                        )
-                })
-                .separator()
+                        .icon(cell_menu_icon("icons/trash.svg").text_color(theme::danger()))
+                        .action(Box::new(DeleteGridRow)),
+                    )
+                };
+                let export = |menu: PopupMenu, window: &mut Window, cx: &mut Context<PopupMenu>| {
+                    menu
                 .submenu_with_icon(
                     Some(cell_menu_icon("icons/download.svg")),
                     t!("grid.export"),
@@ -1366,7 +1369,7 @@ impl AppRoot {
                     cx,
                     {
                         let export_root = export_root.clone();
-                        let sql_available = can_sql_database_sort;
+                        let sql_available = sql_connected;
                         move |submenu, window, _| {
                             let submenu = crate::ui::fit_menu_to_window(submenu, window).label(t!("grid.selected_cells"));
                             let submenu = crate::app::results::export::ContextExportFormat::ALL.iter().fold(
@@ -1442,16 +1445,44 @@ impl AppRoot {
                         }
                     },
                 )
-                .separator()
-                .menu_with_icon(
-                    t!("grid.refresh"),
-                    cell_menu_icon("icons/refresh-cw.svg"),
-                    Box::new(RefreshGridResults),
-                )
-                .when(!can_database_sort, |menu| {
-                    menu.label(t!("grid.database_sort_needs"))
-                        .label(t!("grid.a_connected_table"))
-                })
+                };
+                let refresh = |menu: PopupMenu| {
+                    menu.menu_with_icon(
+                        t!("grid.refresh"),
+                        cell_menu_icon("icons/refresh-cw.svg"),
+                        Box::new(RefreshGridResults),
+                    )
+                };
+
+                if state.several {
+                    let menu = copy(menu, window, cx);
+                    let menu = export(menu, window, cx);
+                    let menu = screenshot(menu).separator();
+                    let menu = edit(menu, window, cx).separator();
+                    let menu = delete(clone(menu)).separator();
+                    let menu = details(menu).separator();
+                    let menu = menu
+                        .submenu_with_icon(Some(cell_menu_icon("icons/arrow-up.svg")), t!("grid.sort"), window, cx, move |submenu, _, _| {
+                            sort_items(submenu, can_database_sort)
+                        })
+                        .separator();
+                    let menu = pin(menu, cx);
+                    let menu = links(menu, window, cx);
+                    refresh(clear(menu).separator())
+                } else {
+                    let menu = sort_items(menu, can_database_sort).separator();
+                    let menu = details(menu).separator();
+                    let menu = pin(menu, cx);
+                    let menu = copy(menu, window, cx);
+                    let menu = edit(menu, window, cx);
+                    let menu = links(clear(menu), window, cx).separator();
+                    let menu = screenshot(menu).separator();
+                    let menu = clone(menu);
+                    // A SQL delete is set apart from the clone.
+                    let menu = if state.delete.is_some() && !can_stage_row { menu.separator() } else { menu };
+                    let menu = export(delete(menu).separator(), window, cx).separator();
+                    database_sort_note(refresh(menu), can_database_sort)
+                }
             })
     }
 
@@ -1613,12 +1644,11 @@ impl AppRoot {
         let find_bar = self.render_grid_find_bar(tab_id, cx);
         let layout = &view.grid_ui.layout;
         let content_width = layout.content_width();
-        let can_sql_database_sort = self.sql_table_connected(tab_id);
+        let sql_connected = self.sql_table_connected(tab_id);
         // DynamoDB orders by the sort key of a query only: its header alone offers a database sort.
         let partiql = self.workspace.tab(tab_id).is_some_and(|tab| tab.query_mode.is_sql_table() && self.sql_table_dialect(tab).partiql);
         let sort_key = partiql.then(|| self.partiql_sort_column(tab_id)).flatten();
         let can_sql_sort = self.sql_table_sortable(tab_id) && (!partiql || sort_key.is_some());
-        let can_sql_clone = self.sql_clone_available(tab_id);
         let can_stage_row = self
             .workspace
             .tab(tab_id)
@@ -2023,9 +2053,8 @@ impl AppRoot {
                 can_pin: self.pinning_available(tab_id),
                 pin_locked: self.pinning_locked(tab_id),
                 can_stage_row,
-                can_sql_database_sort,
+                sql_connected,
                 can_sql_sort,
-                can_sql_clone,
                 sql_connection: self.sql_copy_offered(tab_id),
             },
             cx,

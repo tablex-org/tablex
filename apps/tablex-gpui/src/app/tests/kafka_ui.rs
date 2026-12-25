@@ -116,14 +116,18 @@ fn the_results_of_a_kafka_tab_have_no_row_or_apply_controls_and_a_sql_tab_keeps_
 }
 
 #[gpui::test]
-fn delete_row_of_a_topics_cell_menu_removes_nothing_and_says_why(cx: &mut TestAppContext) {
+fn a_topics_cell_menu_has_no_delete_and_the_key_says_why(cx: &mut TestAppContext) {
     let (app, visual, tab) = sql_table_app(cx);
     make_fixture_kafka(&app, visual);
     let cell = visual.debug_bounds("grid-body-cell-0-0").expect("the first cell");
     visual.simulate_mouse_down(cell.center(), MouseButton::Right, Default::default());
     visual.simulate_mouse_up(cell.center(), MouseButton::Right, Default::default());
     settle(visual);
-    click_debug_button(visual, "grid-menu-delete-row");
+    assert!(visual.debug_bounds("grid-menu-cell-details").is_some(), "the menu is open");
+    assert!(visual.debug_bounds("grid-menu-delete-row").is_none(), "a message is not deleted: the menu does not offer it");
+    // What the Delete controls run still says why (the grid has no key binding of its own).
+    visual.simulate_keystrokes("escape");
+    visual.update(|window, cx| app.update(cx, |this, cx| this.confirm_delete_selected_row(tab, window, cx)));
     settle(visual);
     assert_eq!(app.read_with(visual, |this, _| this.view(tab).detail_ui.error.clone()), Some(t!("app_text.kafka_messages_are_not_edited").into_owned()));
     assert!(!visual.update(|window, cx| window.has_active_dialog(cx)), "nothing is asked to be confirmed");
