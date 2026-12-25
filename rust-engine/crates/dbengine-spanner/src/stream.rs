@@ -3,7 +3,8 @@
 //! * The service sends one JSON array of them, piece by piece; the emulator sends one `{"result":..}`
 //!   object per line. Both are read ([`Splitter`]).
 //! * A value may be cut anywhere (`chunkedValue`): strings are concatenated, lists too, with the two
-//!   values at the seam merged the same way when they can be.
+//!   values at the seam merged the same way when they are of one kind. NULLs, booleans and numbers are
+//!   never cut.
 //! * A reply that stops before its end is an error, never a shorter result. It is not resumed: a
 //!   `resumeToken` is only safe to use when the read can be shown to see the same data.
 
@@ -112,7 +113,15 @@ impl Splitter {
     }
 }
 
-/// The two halves of one value cut in two.
+/// Whether two values at the seam of a cut list are halves of one.
+fn halves(first: &Value, second: &Value) -> bool {
+    matches!(
+        (first, second),
+        (Value::String(_), Value::String(_)) | (Value::Array(_), Value::Array(_)) | (Value::Object(_), Value::Object(_))
+    )
+}
+
+/// The two halves of one value cut in two (the rules of `PartialResultSet.chunkedValue`).
 fn merge(first: Value, second: Value) -> Option<Value> {
     match (first, second) {
         (Value::String(mut first), Value::String(second)) => {
@@ -120,10 +129,12 @@ fn merge(first: Value, second: Value) -> Option<Value> {
             Some(Value::String(first))
         }
         (Value::Array(mut first), Value::Array(second)) => {
-            let mut second = second.into_iter();
-            if matches!(first.last(), Some(Value::String(_) | Value::Array(_) | Value::Object(_))) {
-                if let Some(head) = second.next() {
-                    let tail = first.pop()?;
+            let mut second = second.into_iter().peekable();
+            // A list may also be cut between two of its values: a NULL, a number, or another kind after
+            // the last one is the next value, not its other half.
+            if let (Some(tail), Some(head)) = (first.last(), second.peek()) {
+                if halves(tail, head) {
+                    let (tail, head) = (first.pop()?, second.next()?);
                     first.push(merge(tail, head)?);
                 }
             }
@@ -418,6 +429,53 @@ mod tests {
             for read in [&plain[at], &nested[at]] {
                 assert_eq!(read.as_f64().map(f64::to_bits), Some(double.to_bits()), "{double:?}");
             }
+        }
+    }
+
+    #[test]
+    fn inside_a_list_only_values_of_one_kind_are_joined() {
+        for (first, second, whole) in [
+            (json!([["abc", "def"]]), json!([[null, "ghi"]]), json!(["abc", "def", null, "ghi"])),
+            (json!([["a"]]), json!([[1]]), json!(["a", 1])),
+            (json!([[["a"]]]), json!([[null]]), json!([["a"], null])),
+            (json!([[["a"]]]), json!([["b"]]), json!([["a"], "b"])),
+            (json!([["a"]]), json!([[["b"]]]), json!(["a", ["b"]])),
+            (json!([[1, null]]), json!([[2]]), json!([1, null, 2])),
+            (json!([["a", ""]]), json!([["", "b"]]), json!(["a", "", "b"])),
+        ] {
+            let reply = json!([{ "values": first, "chunkedValue": true }, { "values": second }]).to_string();
+            let (values, _) = read(&[reply.as_bytes()]).unwrap_or_else(|error| panic!("{reply}: {error:?}"));
+            assert_eq!(values, [whole], "{reply}");
+        }
+    }
+
+    /// The file's expected values are decoded ones: it writes `1` for a `1.0` sent, and `5` for an
+    /// `INT64` that travels as `"5"`.
+    fn same(expected: &Value, read: &Value) -> bool {
+        match (expected, read) {
+            (Value::Array(expected), Value::Array(read)) => {
+                expected.len() == read.len() && expected.iter().zip(read).all(|(expected, read)| same(expected, read))
+            }
+            (Value::Number(expected), Value::Number(read)) => expected.as_f64() == read.as_f64(),
+            (Value::Number(expected), Value::String(read)) => *read == expected.to_string(),
+            (expected, read) => expected == read,
+        }
+    }
+
+    /// Google's acceptance cases of `PartialResultSet.chunkedValue` (see the notice in the file).
+    #[test]
+    fn the_documented_ways_a_result_is_cut_are_all_read() {
+        let file: Value = serde_json::from_str(include_str!("../tests/data/streaming-read-acceptance-test.json")).unwrap();
+        let tests = file["tests"].as_array().unwrap();
+        assert!(tests.len() > 10);
+        for case in tests {
+            let name = case["name"].as_str().unwrap();
+            let chunks: Vec<&str> = case["chunks"].as_array().unwrap().iter().map(|chunk| chunk.as_str().unwrap()).collect();
+            let array = format!("[{}]", chunks.join(","));
+            let (values, summary) = read(&[array.as_bytes()]).unwrap_or_else(|error| panic!("{name}: {error:?}"));
+            let width = summary.metadata["rowType"]["fields"].as_array().unwrap().len();
+            let rows: Vec<Value> = values.chunks(width).map(|row| Value::Array(row.to_vec())).collect();
+            assert!(same(&case["result"]["value"], &Value::Array(rows.clone())), "{name}: {rows:?}");
         }
     }
 }

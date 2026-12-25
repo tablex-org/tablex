@@ -38,6 +38,12 @@ has a licence of its own: `dragonfly.svg` is the mark of DragonflyDB Ltd. from i
 
 The picture of Amazon DynamoDB (`dynamodb.svg`) is tablex's own drawing, under the app's licence: no AWS artwork is used.
 
+## Test data
+
+`rust-engine/crates/dbengine-spanner/tests/data/streaming-read-acceptance-test.json` is Google's (Apache-2.0), from
+[python-spanner](https://github.com/googleapis/python-spanner): the documented ways a query's result is cut into parts, read by the
+Spanner driver's tests and not shipped.
+
 ## Vendored code
 
 | Crate | Where | Licence | Change |
