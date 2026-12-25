@@ -122,6 +122,10 @@ impl AppRoot {
         let Some(editor) = self.query_editors.by_tab.get(&tab_id).cloned() else {
             return;
         };
+        // Formatting rewrites the text by what its dialect reads as strings and comments.
+        if self.workspace.tab(tab_id).map(|tab| tab.connection_id.clone()).is_some_and(|connection| self.connect_first(&connection, cx)) {
+            return;
+        }
         let (text, selection, cursor) = {
             let state = editor.read(cx);
             (state.value().to_string(), state.selected_range(), state.cursor())

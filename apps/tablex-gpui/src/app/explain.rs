@@ -234,6 +234,10 @@ impl AppRoot {
     /// no analyze, the driver cannot run read-only, or the statement is not a single pure read
     /// (analyze would execute it). `None` when it is available.
     pub(super) fn explain_analyze_block(&self, tab_id: u64, cx: &gpui::App) -> Option<String> {
+        // Whether the statement is a read is not judged before the database has said its dialect.
+        if self.workspace.tab(tab_id).is_some_and(|tab| self.dialect_unknown(&tab.connection_id)) {
+            return None;
+        }
         let dialect = self.explain_dialect_of(tab_id)?;
         if !dialect.supports_analyze() {
             return Some(ExplainError::AnalyzeUnsupported(dialect).to_string());

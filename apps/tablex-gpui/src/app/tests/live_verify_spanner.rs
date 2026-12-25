@@ -1176,3 +1176,95 @@ fn live_verify_spanner_structure_actions_on_a_closed_connection_say_why(cx: &mut
     }
     let _ = std::fs::remove_dir_all(store_dir);
 }
+
+/// Nothing reads a table's filter before the database has said its dialect: `name = 'a\'` is a whole string in PostgreSQL and an
+/// unfinished one in GoogleSQL.
+#[gpui::test]
+#[ignore = "needs TABLEX_SPANNER_ENDPOINT (a Cloud Spanner emulator of its own that may create databases)"]
+fn live_verify_spanner_runs_a_filter_typed_on_a_closed_postgresql_connection(cx: &mut TestAppContext) {
+    let Some(endpoint) = vc_uri("TABLEX_TEST_SPANNER_ENDPOINT") else { return };
+    let database = SpannerDb::new(&endpoint, true);
+    let mut rig = spanner_rig(cx, &database.uri());
+    raw_sql(&rig, "CREATE TABLE t (id bigint PRIMARY KEY, name text)");
+    raw_sql(&rig, r"INSERT INTO t (id, name) VALUES (1, 'a\'), (2, 'b')");
+    let name = database.name.clone();
+    spanner_open(&mut rig, &name, "public", "t");
+    let store_dir = spanner_install_and_disconnect(&mut rig);
+    let tab = rig.tab;
+    let (blocked, preview) = rig.app.update(rig.visual, |this, _| {
+        this.workspace.tab_mut(tab).unwrap().table_where = r"name = 'a\'".into();
+        let tab = this.workspace.tab(tab).unwrap().clone();
+        (this.sql_run_block(&tab).map(|block| block.message), this.sql_table_draft_statement(&tab))
+    });
+    assert_eq!(blocked, None, "Execute stays offered");
+    assert_eq!(preview, Err(rust_i18n::t!("app_dialogs.dialect_not_known_yet").into_owned()));
+    rig.app.update(rig.visual, |this, cx| this.submit_sql_table_query(tab, cx));
+    spanner_wait_run(&mut rig);
+    vl_ok(&mut rig, "the filtered table");
+    let refused = rig.app.read_with(rig.visual, |this, _| this.workspace.runtime(tab).unwrap().sql_table.error.clone());
+    assert_eq!(refused, None);
+    assert_eq!(rig.grid_rows(), [["1".to_owned(), r"a\".to_owned()]]);
+    let _ = std::fs::remove_dir_all(store_dir);
+}
+
+/// What else reads the editor's text does not on a connection whose dialect is unknown: it says so, and opens it.
+#[gpui::test]
+#[ignore = "needs TABLEX_SPANNER_ENDPOINT (a Cloud Spanner emulator of its own that may create databases)"]
+fn live_verify_spanner_reads_no_editor_text_before_the_dialect_is_known(cx: &mut TestAppContext) {
+    let Some(endpoint) = vc_uri("TABLEX_TEST_SPANNER_ENDPOINT") else { return };
+    let database = SpannerDb::new(&endpoint, true);
+    let script = r"SELECT 'a\' AS s;DELETE FROM t WHERE id = 1";
+    let (rig, editor, store_dir) = spanner_closed_editor(cx, &database, true, script);
+    let (key, tab, app) = (rig.key.clone(), rig.tab, rig.app.clone());
+    let analyze = rig.app.read_with(rig.visual, |this, cx| this.explain_analyze_block(tab, cx));
+    assert_eq!(analyze, None);
+    for action in ["format", "export", "multi-run"] {
+        rig.app.update(rig.visual, |this, cx| this.disconnect_connection(&key, cx));
+        settle(rig.visual);
+        rig.visual.update(|window, cx| {
+            app.update(cx, |this, cx| {
+                this.sidebar.notice = None;
+                this.activate_tab_ui(tab, cx);
+                match action {
+                    "format" => this.format_sql(window, cx),
+                    "export" => this.open_transfer_from_tab(tab, window, cx),
+                    _ => this.run_on_databases_from_tab(Some(tab), window, cx),
+                }
+            })
+        });
+        let said = rig.app.read_with(rig.visual, |this, _| this.sidebar.notice.clone());
+        assert_eq!(said.as_deref(), Some(&*rust_i18n::t!("app_dialogs.dialect_not_known_yet")), "{action}");
+        assert!(rig.app.read_with(rig.visual, |this, _| this.multi_runs.is_empty()), "{action}");
+        assert_eq!(editor.read_with(rig.visual, |editor, _| editor.value().to_string()), script, "{action}");
+        wait_until(rig.visual, "the connection to open", {
+            let (app, key) = (app.clone(), key.clone());
+            move |visual| app.read_with(visual, |this, _| this.driver_runtime.sessions.contains_key(&key))
+        });
+    }
+    let _ = std::fs::remove_dir_all(store_dir);
+}
+
+/// A run on several connections judges a target's statements in its database's dialect: in PostgreSQL this UPDATE has no WHERE (in
+/// GoogleSQL the `\'` would carry the string on and leave one). A target whose dialect is unknown is not run on.
+#[gpui::test]
+#[ignore = "needs TABLEX_SPANNER_ENDPOINT (a Cloud Spanner emulator of its own that may create databases)"]
+fn live_verify_spanner_judges_a_multi_connection_run_in_the_target_dialect(cx: &mut TestAppContext) {
+    use crate::app::multi_run::runner::Settings;
+    use crate::app::multi_run::RunRequest;
+    let Some(endpoint) = vc_uri("TABLEX_TEST_SPANNER_ENDPOINT") else { return };
+    let database = SpannerDb::new(&endpoint, true);
+    let rig = spanner_rig(cx, &database.uri());
+    let key = rig.key.clone();
+    let request = RunRequest {
+        tab_id: 0,
+        source_tab: None,
+        targets: vec![FrNamespace { connection: key.clone(), database: database.name.clone(), schema: "public".into() }],
+        statements: vec![r"UPDATE t SET name = 'a\', note = ' WHERE true --'".to_owned()],
+        write: Some("UPDATE".into()),
+        settings: Settings::default(),
+    };
+    let asked = rig.app.read_with(rig.visual, |this, _| this.multi_run_gate(&request)).expect("not refused").expect("it asks");
+    assert_eq!(asked.dangers.len(), 1, "{:?}", asked.dangers);
+    rig.app.update(rig.visual, |this, cx| this.disconnect_connection(&key, cx));
+    assert!(rig.app.read_with(rig.visual, |this, _| this.multi_run_gate(&request)).is_err());
+}

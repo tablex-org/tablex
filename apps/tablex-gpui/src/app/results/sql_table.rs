@@ -276,6 +276,9 @@ impl AppRoot {
     /// Statement the editor buffers WOULD run if submitted (preview and
     /// validation of Enter / Run).
     pub(in crate::app) fn sql_table_draft_statement(&self, tab: &Tab) -> Result<String, String> {
+        if self.dialect_unknown(&tab.connection_id) {
+            return Err(tstatic!("app_dialogs.dialect_not_known_yet").into());
+        }
         let sql = sql_table::build_table_sql(
             self.sql_table_dialect(tab),
             tab.schema.as_deref(),
@@ -297,7 +300,8 @@ impl AppRoot {
         if tab.query_mode.is_table_data()
             && !self.workspace.tab_has_staged_changes(tab.id)
         {
-            if let Err(error) = self.sql_table_draft_statement(&tab) {
+            // Until the dialect is known the text is not judged: the run that waits for the connection checks it, in that dialect.
+            if let Some(Err(error)) = (!self.dialect_unknown(&tab.connection_id)).then(|| self.sql_table_draft_statement(&tab)) {
                 // A run the user asked for and the text refused is an Error Log entry, as one the server
                 // refused would be; typing alone never is (a repeat of the same error is one entry).
                 self.report_query_failure(tab.id, &error);
@@ -398,7 +402,12 @@ impl AppRoot {
     /// replaces it); the WHERE and ORDER BY text is. The text is read again only when it changed.
     pub(in crate::app) fn sql_run_block(&mut self, tab: &Tab) -> Option<RunBlock> {
         let dialect = self.sql_table_dialect(tab);
+        let unknown = self.dialect_unknown(&tab.connection_id);
         let runtime = self.workspace.runtime_mut(tab.id)?;
+        if unknown {
+            (runtime.sql_table.where_check, runtime.sql_table.order_check) = Default::default();
+            return None;
+        }
         runtime.sql_table.where_check.refresh(dialect, &tab.table_where, sql_table::where_error);
         runtime.sql_table.order_check.refresh(dialect, &tab.table_order_by, sql_table::order_by_error);
         let error = runtime.sql_table.where_check.error().or(runtime.sql_table.order_check.error())?;

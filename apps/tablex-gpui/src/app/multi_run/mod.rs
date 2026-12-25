@@ -104,7 +104,8 @@ impl AppRoot {
         if saved.kind.is_file_database() && super::structure_edit::apply::sqlite_is_in_memory(&saved.uri) {
             return Some(t!("multi_run.refused_in_memory").into_owned());
         }
-        let open = self.scenario_ui.service.is_some() || self.driver_capabilities(connection, saved.kind.driver_id()).is_some();
+        // Spanner: a statement is read in the database's dialect, known once connected.
+        let open = self.scenario_ui.service.is_some() || (self.driver_capabilities(connection, saved.kind.driver_id()).is_some() && !self.dialect_unknown(connection));
         (!open).then(|| t!("multi_run.refused_not_open").into_owned())
     }
 
@@ -137,6 +138,10 @@ impl AppRoot {
             self.sidebar.notice = Some(t!("multi_run.no_editor").into_owned());
             return cx.notify();
         };
+        // The statements are cut in the dialect of the editor's database.
+        if self.workspace.tab(tab_id).map(|tab| tab.connection_id.clone()).is_some_and(|connection| self.connect_first(&connection, cx)) {
+            return;
+        }
         let sql = self.sql_in_run_scope(tab_id, script, None, cx);
         let lex = self.sql_lex(tab_id);
         let statements: Vec<String> = crate::sql_script::statement_ranges(&sql, &lex).into_iter().map(|range| sql[range].trim().to_owned()).filter(|statement| !statement.is_empty()).collect();
@@ -168,6 +173,9 @@ impl AppRoot {
 
     /// Reopening a closed tab: the same statements, fresh, with the editor's namespace chosen.
     pub(in crate::app) fn reopen_multi_run(&mut self, namespace: Namespace, sql: String, window: &mut Window, cx: &mut Context<Self>) {
+        if self.connect_first(&namespace.connection, cx) {
+            return;
+        }
         let lex = self.sql_lex_for_connection(&namespace.connection);
         let statements: Vec<String> = crate::sql_script::statement_ranges(&sql, &lex).into_iter().map(|range| sql[range].trim().to_owned()).filter(|statement| !statement.is_empty()).collect();
         if statements.is_empty() || self.multi_run_connection_problem(&namespace.connection).is_some() {
@@ -192,7 +200,11 @@ impl AppRoot {
     /// The lexer for the statements of a connection (the editor's own when one is open on it is not needed: the dialect decides).
     fn sql_lex_for_connection(&self, connection: &str) -> engine_driver_kit::sql::SqlLexOptions {
         match self.saved_connections.iter().find(|saved| saved.matches_id(connection)) {
-            Some(saved) => super::data_transfer::order::session_lex_options(saved.kind, None, self.driver_runtime.server_versions.get(connection).copied()),
+            Some(saved) => {
+                // Spanner: the two dialects differ in what a string and a comment are.
+                let dialect = (saved.kind == crate::connections::ConnectionKind::Spanner).then(|| self.driver_capabilities(connection, saved.kind.driver_id())?.sql_dialect.as_ref()).flatten();
+                super::data_transfer::order::session_lex_options(saved.kind, dialect, self.driver_runtime.server_versions.get(connection).copied())
+            }
             None => engine_driver_kit::sql::SqlLexOptions::postgres(),
         }
     }

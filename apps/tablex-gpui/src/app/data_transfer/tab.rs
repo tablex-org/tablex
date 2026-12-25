@@ -269,6 +269,10 @@ impl AppRoot {
     /// "Whole result…" of a result: the statement the tab shows, or runs from the editor.
     pub(in crate::app) fn open_transfer_from_tab(&mut self, tab_id: u64, window: &mut Window, cx: &mut Context<Self>) {
         let Some(tab) = self.workspace.tab(tab_id).cloned() else { return };
+        // The statement is written, or cut from the editor, in the database's dialect.
+        if self.connect_first(&tab.connection_id, cx) {
+            return;
+        }
         let sql = if tab.query_mode.is_table_data() { self.sql_table_statement(&tab).unwrap_or_default() } else { self.explain_target(tab_id, cx) };
         let sql = sql.trim().trim_end_matches(';').trim_end().to_owned();
         if sql.is_empty() {
