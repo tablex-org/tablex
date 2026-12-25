@@ -271,7 +271,7 @@ const CATALOG: [PickerEntry; 54] = [
         id: "cloud-spanner",
         label: "Cloud Spanner",
         category: PickerCategory::Relational,
-        kind: None,
+        kind: Some(ConnectionKind::Spanner),
         monogram: "CS",
     },
     PickerEntry {

@@ -928,6 +928,54 @@ connection_dialog:
     en: "A NATS server has no database"
     vi: "Máy chủ NATS không có cơ sở dữ liệu"
     zh-CN: "NATS 服务器没有数据库"
+  spanner_project:
+    en: "Project ID"
+    vi: "Project ID"
+    zh-CN: "项目 ID"
+  spanner_instance:
+    en: "Instance ID"
+    vi: "Instance ID"
+    zh-CN: "实例 ID"
+  spanner_database:
+    en: "Database ID"
+    vi: "Database ID"
+    zh-CN: "数据库 ID"
+  spanner_sign_in:
+    en: "Sign-in"
+    vi: "Đăng nhập"
+    zh-CN: "登录方式"
+  spanner_gcloud:
+    en: "Google Cloud login (gcloud)"
+    vi: "Đăng nhập Google Cloud (gcloud)"
+    zh-CN: "Google Cloud 登录（gcloud）"
+  spanner_key_file:
+    en: "Service account key file"
+    vi: "Tệp khoá service account"
+    zh-CN: "服务账号密钥文件"
+  spanner_gcloud_hint:
+    en: "Uses the application default credentials. Sign in once with: gcloud auth application-default login"
+    vi: "Dùng application default credentials. Đăng nhập một lần bằng: gcloud auth application-default login"
+    zh-CN: "使用应用默认凭据。先执行一次：gcloud auth application-default login"
+  spanner_key:
+    en: "Key file"
+    vi: "Tệp khoá"
+    zh-CN: "密钥文件"
+  spanner_key_placeholder:
+    en: "Path to the JSON key file (only the path is saved)"
+    vi: "Đường dẫn tới tệp khoá JSON (chỉ lưu đường dẫn)"
+    zh-CN: "JSON 密钥文件路径（只保存路径）"
+  spanner_choose_key:
+    en: "Choose the key file"
+    vi: "Chọn tệp khoá"
+    zh-CN: "选择密钥文件"
+  spanner_endpoint:
+    en: "Emulator host"
+    vi: "Emulator host"
+    zh-CN: "模拟器地址"
+  spanner_endpoint_placeholder:
+    en: "Optional: localhost:9020 for the emulator, or another endpoint"
+    vi: "Không bắt buộc: localhost:9020 cho emulator, hoặc endpoint khác"
+    zh-CN: "可选：模拟器用 localhost:9020，或其他终端节点"
   dynamodb_region:
     en: "Region"
     vi: "Region"

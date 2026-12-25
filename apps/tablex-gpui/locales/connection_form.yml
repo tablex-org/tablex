@@ -192,6 +192,30 @@ connection_form:
     en: "`%{server}` is not a server address (host or host:port)"
     vi: "`%{server}` không phải địa chỉ máy chủ (host hoặc host:port)"
     zh-CN: "`%{server}` 不是服务器地址（host 或 host:port）"
+  spanner_ids_needed:
+    en: "Enter the project ID, instance ID and database ID"
+    vi: "Nhập project ID, instance ID và database ID"
+    zh-CN: "请填写项目 ID、实例 ID 和数据库 ID"
+  spanner_id_invalid:
+    en: "An ID has letters, digits, '-', '_' and '.' only"
+    vi: "ID chỉ gồm chữ, số, '-', '_' và '.'"
+    zh-CN: "ID 只能包含字母、数字、'-'、'_' 和 '.'"
+  spanner_key_needed:
+    en: "Choose the service account key file"
+    vi: "Chọn tệp khoá của service account"
+    zh-CN: "请选择服务账号密钥文件"
+  spanner_endpoint_invalid:
+    en: "The endpoint is host:port or http(s)://host[:port], with no user or path"
+    vi: "Endpoint có dạng host:port hoặc http(s)://host[:port], không kèm tên người dùng hay đường dẫn"
+    zh-CN: "终端节点格式为 host:port 或 http(s)://host[:port]，不能包含用户名或路径"
+  spanner_endpoint_plain:
+    en: "Plain http reaches this computer only (the emulator): use https"
+    vi: "http không mã hoá chỉ dùng cho máy này (emulator): hãy dùng https"
+    zh-CN: "明文 http 只能连接本机（模拟器）：请使用 https"
+  spanner_endpoint_needs_key:
+    en: "An endpoint outside googleapis.com needs a service account key file: the Google Cloud login of this computer is sent to Google only"
+    vi: "Endpoint ngoài googleapis.com cần tệp khoá service account: đăng nhập Google Cloud của máy này chỉ được gửi tới Google"
+    zh-CN: "googleapis.com 以外的终端节点需要服务账号密钥文件：本机的 Google Cloud 登录只发送给 Google"
   dynamodb_region_invalid:
     en: "A region is a name such as eu-west-1"
     vi: "Region là tên như eu-west-1"

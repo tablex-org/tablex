@@ -96,8 +96,9 @@ impl ConfigTab {
 
     /// Tabs shown for `kind`; file databases have no network layers.
     pub fn for_kind(kind: ConnectionKind) -> Vec<Self> {
-        // DynamoDB is HTTPS unless its endpoint says `http://`, and a signed request goes through no tunnel.
-        if kind.is_file_database() || kind == ConnectionKind::Dynamodb {
+        // DynamoDB is HTTPS unless its endpoint says `http://`, and a signed request goes through no tunnel. Spanner is HTTPS to
+        // Google's host, whose certificate a tunnel would break.
+        if kind.is_file_database() || matches!(kind, ConnectionKind::Dynamodb | ConnectionKind::Spanner) {
             vec![Self::Connection, Self::Advanced, Self::Overrides]
         } else if matches!(kind, ConnectionKind::Clickhouse | ConnectionKind::Redis | ConnectionKind::Trino | ConnectionKind::Cassandra | ConnectionKind::Elasticsearch | ConnectionKind::Kafka | ConnectionKind::Nats) {
             // TLS lives on the Connection tab (Secure toggle, ClickHouse and Trino: + CA certificate): none of
@@ -213,6 +214,13 @@ pub struct ConnectionDialogInputs {
     aws_endpoint: Entity<InputState>,
     aws_session_token: Entity<InputState>,
     pub aws_temporary: Rc<Cell<bool>>,
+    /// Spanner: the instance id, the key file's path, the endpoint, and whether it signs in with a key file (and the `Select`
+    /// that picks it). The project id is the host field, the database id the database field.
+    spanner_instance: Entity<InputState>,
+    spanner_key_path: Entity<InputState>,
+    spanner_endpoint: Entity<InputState>,
+    pub spanner_key_file: Rc<Cell<bool>>,
+    spanner_sign_in_select: Entity<SelectState<Vec<gpui::SharedString>>>,
     /// DuckDB: open the file read-only (`?mode=ro`).
     pub read_only: Rc<Cell<bool>>,
     /// The TLS/SSL tab (PostgreSQL, MySQL / MariaDB, MongoDB).
@@ -607,6 +615,17 @@ impl ConnectionDialogInputs {
         let aws_profile = redis_input(window, cx, &form.aws_profile, t!("connection_dialog.dynamodb_profile_placeholder").into_owned(), false);
         let aws_endpoint = redis_input(window, cx, &form.aws_endpoint, t!("connection_dialog.dynamodb_endpoint_placeholder").into_owned(), false);
         let aws_session_token = redis_input(window, cx, &form.aws_session_token, String::new(), true);
+        let spanner_instance = redis_input(window, cx, &form.spanner_instance, String::new(), false);
+        let spanner_key_path = redis_input(window, cx, &form.spanner_key_path, t!("connection_dialog.spanner_key_placeholder").into_owned(), false);
+        let spanner_endpoint = redis_input(window, cx, &form.spanner_endpoint, t!("connection_dialog.spanner_endpoint_placeholder").into_owned(), false);
+        let spanner_sign_in_select = cx.new(|cx| {
+            SelectState::new(
+                vec![gpui::SharedString::from(t!("connection_dialog.spanner_gcloud").into_owned()), gpui::SharedString::from(t!("connection_dialog.spanner_key_file").into_owned())],
+                Some(gpui_component::IndexPath::default().row(usize::from(form.spanner_key_file))),
+                window,
+                cx,
+            )
+        });
         let mut this = Self {
             nats_auth: Rc::new(Cell::new(form.nats_auth)),
             nats_auth_select,
@@ -619,6 +638,11 @@ impl ConnectionDialogInputs {
             aws_endpoint,
             aws_session_token,
             aws_temporary: Rc::new(Cell::new(form.aws_temporary)),
+            spanner_instance,
+            spanner_key_path,
+            spanner_endpoint,
+            spanner_key_file: Rc::new(Cell::new(form.spanner_key_file)),
+            spanner_sign_in_select,
             cassandra_datacenter,
             cassandra_request_timeout,
             cassandra_consistency: Rc::new(Cell::new(form.cassandra_consistency)),
@@ -997,6 +1021,10 @@ impl ConnectionDialogInputs {
         form.aws_endpoint = self.aws_endpoint.read(cx).value().trim().to_string();
         form.aws_session_token = self.aws_session_token.read(cx).value().trim().to_string();
         form.aws_temporary = self.aws_temporary.get();
+        form.spanner_instance = self.spanner_instance.read(cx).value().trim().to_string();
+        form.spanner_key_file = self.spanner_key_file.get();
+        form.spanner_key_path = self.spanner_key_path.read(cx).value().trim().to_string();
+        form.spanner_endpoint = self.spanner_endpoint.read(cx).value().trim().to_string();
         form.read_only = self.read_only.get();
         form.tls = self.tls.read(cx);
         form.color_hex = self.color.borrow().clone();
@@ -1009,8 +1037,9 @@ impl ConnectionDialogInputs {
         let mut ssh = self.ssh.read(cx);
         // Files have no network layer; a stale switch must not survive a change of kind.
         let networked = !form.kind.is_file_database();
-        // A DynamoDB request is signed for the service's own host name: it goes through no tunnel and no proxy.
-        let networked = networked && form.kind != ConnectionKind::Dynamodb;
+        // A DynamoDB request is signed for the service's own host name, and Spanner's certificate names Google's: neither goes
+        // through a tunnel or a proxy.
+        let networked = networked && !matches!(form.kind, ConnectionKind::Dynamodb | ConnectionKind::Spanner);
         ssh.enabled &= networked;
         ssh.proxy.enabled &= networked;
         form.ssh = Some(ssh);
@@ -1218,6 +1247,12 @@ impl ConnectionDialogInputs {
                 t!("connection_dialog.optional"),
                 "",
                 "us-east-1",
+            ),
+            ConnectionKind::Spanner => (
+                "spanner://project/instance/database?credentials=/path/key.json",
+                "orders".into(),
+                "",
+                "my-project",
             ),
             ConnectionKind::Redis => (
                 "redis://user:password@host:6379/0",
@@ -1481,6 +1516,10 @@ impl ConnectionDialogInputs {
         // A region instead of a host and port, one database, and no URL params the driver would take.
         if kind == ConnectionKind::Dynamodb {
             return self.dynamodb_rows();
+        }
+        // Ids of Google's resources instead of a host and port, and a Google sign-in instead of a user and password.
+        if kind == ConnectionKind::Spanner {
+            return self.spanner_rows();
         }
         let mut fields = div().flex().flex_col().gap(px(14.0));
         let host_and_port = div()
@@ -2768,6 +2807,9 @@ impl ConnectionDialogInputs {
             &self.aws_profile,
             &self.aws_endpoint,
             &self.aws_session_token,
+            &self.spanner_instance,
+            &self.spanner_key_path,
+            &self.spanner_endpoint,
         ] {
             let field_handler = handler.clone();
             subscriptions.push(cx.subscribe(input, move |_, event: &InputEvent, cx| {
@@ -2818,6 +2860,23 @@ impl ConnectionDialogInputs {
                 auth.set(NatsAuth::ALL[row.min(NatsAuth::ALL.len() - 1)]);
                 cx.refresh_windows();
                 defer_sync(handle, &auth_handler, cx, Self::sync_url_from_fields);
+            }
+        }));
+        // How Spanner signs in: the URL box says the key file, and its row shows.
+        let key_file = self.spanner_key_file.clone();
+        let sign_in_handler = handler.clone();
+        subscriptions.push(cx.subscribe(&self.spanner_sign_in_select, move |select, event: &SelectEvent<Vec<gpui::SharedString>>, cx| {
+            if matches!(event, SelectEvent::Confirm(Some(_))) {
+                key_file.set(select.read(cx).selected_index(cx).is_some_and(|index| index.row == 1));
+                cx.refresh_windows();
+                defer_sync(handle, &sign_in_handler, cx, Self::sync_url_from_fields);
+            }
+        }));
+        // A resource name pasted into the Project ID field is spread over the three id fields when the field is left.
+        let project_handler = handler.clone();
+        subscriptions.push(cx.subscribe(&self.host, move |_, event: &InputEvent, cx| {
+            if matches!(event, InputEvent::Blur) {
+                defer_sync(handle, &project_handler, cx, Self::spread_spanner_resource);
             }
         }));
         // The Cassandra consistency level and TLS check: the URL box says them.
@@ -3010,6 +3069,106 @@ impl ConnectionDialogInputs {
         }
     }
 
+    /// Spanner: the ids of a URL or a resource name that was read. A resource name says nothing about the sign-in or the
+    /// endpoint, so those typed stay.
+    fn set_spanner_options(&self, form: &ConnectionFormState, window: &mut Window, cx: &mut App) {
+        if form.kind != ConnectionKind::Spanner {
+            return;
+        }
+        replace_input(&self.spanner_instance, &form.spanner_instance, window, cx);
+        if crate::connection_form::spanner_resource(&form.uri).is_some() {
+            return;
+        }
+        self.spanner_key_file.set(form.spanner_key_file);
+        self.spanner_sign_in_select
+            .update(cx, |select, cx| select.set_selected_index(Some(gpui_component::IndexPath::default().row(usize::from(form.spanner_key_file))), window, cx));
+        replace_input(&self.spanner_key_path, &form.spanner_key_path, window, cx);
+        replace_input(&self.spanner_endpoint, &form.spanner_endpoint, window, cx);
+    }
+
+    /// `projects/P/instances/I/databases/D` in the Project ID field: each id goes to its own field.
+    fn spread_spanner_resource(&self, window: &mut Window, cx: &mut App) {
+        if self.kind.get() != ConnectionKind::Spanner {
+            return;
+        }
+        let Some((project, instance, database)) = crate::connection_form::spanner_resource(&self.host.read(cx).value()) else {
+            return;
+        };
+        replace_input(&self.host, &project, window, cx);
+        replace_input(&self.spanner_instance, &instance, window, cx);
+        replace_input(&self.database, &database, window, cx);
+        self.sync_url_from_fields(window, cx);
+    }
+
+    /// Spanner: the three ids, how it signs in (gcloud's login, or a key file and the button that picks it) and the endpoint.
+    fn spanner_rows(&self) -> AnyElement {
+        let note = |selector: &'static str, text: std::borrow::Cow<'static, str>| {
+            div()
+                .debug_selector(move || selector.into())
+                .pl(px(LABEL_WIDTH + 12.0))
+                .text_size(px(11.0))
+                .text_color(theme::text_muted())
+                .child(text)
+        };
+        let mut rows = div()
+            .flex()
+            .flex_col()
+            .gap(px(14.0))
+            .child(config_row(t!("connection_dialog.spanner_project"), "connection-config-host", Input::new(&self.host).appearance(true)))
+            .child(config_row(t!("connection_dialog.spanner_instance"), "connection-config-spanner-instance", Input::new(&self.spanner_instance).appearance(true)))
+            .child(config_row(t!("connection_dialog.spanner_database"), "connection-config-database", Input::new(&self.database).appearance(true)))
+            .child(config_row(
+                t!("connection_dialog.spanner_sign_in"),
+                "connection-config-spanner-sign-in",
+                div().w(px(300.0)).child(Select::new(&self.spanner_sign_in_select)),
+            ));
+        if self.spanner_key_file.get() {
+            let key = self.spanner_key_path.clone();
+            rows = rows.child(config_row(
+                t!("connection_dialog.spanner_key"),
+                "connection-config-spanner-key",
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(6.0))
+                    .child(div().flex_1().min_w(px(0.0)).child(Input::new(&self.spanner_key_path).appearance(true)))
+                    .child(
+                        Button::new("connection-browse-spanner-key")
+                            .debug_selector(|| "connection-browse-spanner-key".into())
+                            .icon(Icon::empty().path("icons/folder-open.svg").size(px(14.0)))
+                            .outline()
+                            .w(px(32.0))
+                            .h(px(32.0))
+                            .tooltip(t!("connection_dialog.spanner_choose_key"))
+                            .on_click({
+                                let inputs = self.clone();
+                                move |_, window, cx| {
+                                    let picked = cx.prompt_for_paths(gpui::PathPromptOptions { files: true, directories: false, multiple: false, prompt: None });
+                                    let (inputs, key) = (inputs.clone(), key.clone());
+                                    window
+                                        .spawn(cx, async move |cx| {
+                                            if let Ok(Ok(Some(paths))) = picked.await {
+                                                if let Some(path) = paths.first() {
+                                                    let text = path.display().to_string();
+                                                    let _ = cx.update(|window, cx| {
+                                                        replace_input(&key, &text, window, cx);
+                                                        inputs.sync_url_from_fields(window, cx);
+                                                    });
+                                                }
+                                            }
+                                        })
+                                        .detach();
+                                }
+                            }),
+                    ),
+            ));
+        } else {
+            rows = rows.child(note("connection-config-spanner-gcloud-hint", t!("connection_dialog.spanner_gcloud_hint")));
+        }
+        rows.child(config_row(t!("connection_dialog.spanner_endpoint"), "connection-config-spanner-endpoint", Input::new(&self.spanner_endpoint).appearance(true)))
+            .into_any_element()
+    }
+
     /// DynamoDB: the region, the access key (and its session token for temporary ones) or a profile, and the endpoint.
     fn dynamodb_rows(&self) -> AnyElement {
         let temporary = Checkbox::new("dynamodb-temporary")
@@ -3123,6 +3282,10 @@ impl ConnectionDialogInputs {
             aws_endpoint: self.aws_endpoint.read(cx).value().trim().to_string(),
             // Not the session token: the URL box is read by anyone looking at the screen.
             aws_temporary: self.aws_temporary.get(),
+            spanner_instance: self.spanner_instance.read(cx).value().trim().to_string(),
+            spanner_key_file: self.spanner_key_file.get(),
+            spanner_key_path: self.spanner_key_path.read(cx).value().trim().to_string(),
+            spanner_endpoint: self.spanner_endpoint.read(cx).value().trim().to_string(),
             tls: self.tls.read(cx),
             tls_secure_default: self.tls_secure_default,
             ssh: Some(crate::ssh_tunnel::SshSettings { enabled: self.ssh.enabled.get(), ..Default::default() }),
@@ -3373,6 +3536,7 @@ impl ConnectionDialogInputs {
                 self.search_system_indices.set(form.search_system_indices);
                 self.set_nats_options(&form, window, cx);
                 self.set_dynamodb_options(&form, window, cx);
+                self.set_spanner_options(&form, window, cx);
                 self.read_only.set(form.read_only);
                 self.tls.fill(&form.tls, window, cx);
                 replace_input(&self.file_path, &form.file_path, window, cx);
@@ -3705,6 +3869,12 @@ fn copy_url_selection(
 /// What a URL says: `Ok(Some(form))` the fields of a URL for `kind`, `Ok(None)` a cluster URL
 /// (`mongodb+srv`, several hosts) that has no fields, `Err` what is wrong with it.
 fn parse_url(kind: ConnectionKind, uri: &str) -> Result<Option<ConnectionFormState>, String> {
+    // `projects/P/instances/I/databases/D`, as the Google Cloud console writes a Spanner database.
+    if kind == ConnectionKind::Spanner {
+        if let Some((project, instance, database)) = crate::connection_form::spanner_resource(uri) {
+            return Ok(Some(ConnectionFormState { kind, uri: uri.to_owned(), host: project, spanner_instance: instance, database, ..Default::default() }));
+        }
+    }
     crate::connections::validate_uri(kind, uri)?;
     if kind == ConnectionKind::Mongodb && is_mongodb_cluster_uri(uri) {
         return Ok(None);
@@ -3728,6 +3898,7 @@ pub(crate) fn kind_named_by(uri: &str) -> Option<ConnectionKind> {
         "mysql" => ConnectionKind::Mysql,
         "mariadb" => ConnectionKind::Mariadb,
         "mongodb" | "mongodb+srv" => ConnectionKind::Mongodb,
+        "spanner" => ConnectionKind::Spanner,
         "redis" | "rediss" => ConnectionKind::Redis,
         "clickhouse" => ConnectionKind::Clickhouse,
         "sqlserver" | "mssql" => ConnectionKind::Mssql,
@@ -5024,6 +5195,7 @@ mod tests {
             "connection-picker-oracle",
             "connection-picker-db2",
             "connection-picker-firebird",
+            "connection-picker-cloud-spanner",
             // Presets: a database that speaks a driver's protocol.
             "connection-picker-cockroachdb",
             "connection-picker-tidb",
@@ -5035,7 +5207,6 @@ mod tests {
         for selector in [
             "connection-picker-informix",
             "connection-picker-jdbcx",
-            "connection-picker-cloud-spanner",
             "connection-picker-iris",
             "connection-picker-intersystems-cache",
             "connection-picker-custom-mysql",
@@ -6557,6 +6728,43 @@ mod tests {
         assert_eq!(form.ssh.as_ref().map(|ssh| ssh.enabled), Some(false));
         type_in(cx, &inputs.host, "eu-west-1");
         assert!(!text_of(cx, &inputs.uri).contains("TOKEN123"), "{}", text_of(cx, &inputs.uri));
+    }
+
+    /// The Spanner tile's form: three ids and a sign-in instead of a host and a password; a pasted URL or resource name fills
+    /// them.
+    #[gpui::test]
+    fn the_spanner_form_asks_for_ids_and_a_sign_in_and_offers_no_tunnel(cx: &mut TestAppContext) {
+        cx.dispatcher.allow_parking();
+        assert_eq!(ConfigTab::for_kind(ConnectionKind::Spanner), [ConfigTab::Connection, ConfigTab::Advanced, ConfigTab::Overrides]);
+        let (cx, inputs) = open_form(cx, ConnectionFormState::new(ConnectionKind::Spanner));
+        settle_dialog(cx);
+        for shown in ["connection-config-host", "connection-config-spanner-instance", "connection-config-database", "connection-config-spanner-sign-in", "connection-config-spanner-gcloud-hint", "connection-config-spanner-endpoint"] {
+            assert!(cx.debug_bounds(shown).is_some(), "{shown}");
+        }
+        for hidden in ["connection-config-port", "connection-config-username", "connection-config-password", "connection-config-save-password", "connection-config-uri-options", "connection-config-tab-tunnel", "connection-config-tab-tls", "connection-config-spanner-key"] {
+            assert!(cx.debug_bounds(hidden).is_none(), "{hidden}");
+        }
+        type_in(cx, &inputs.host, "my-project");
+        type_in(cx, &inputs.spanner_instance, "main");
+        type_in(cx, &inputs.database, "orders");
+        assert_eq!(text_of(cx, &inputs.uri), "spanner://my-project/main/orders");
+
+        // A pasted URL with a key file shows its row.
+        paste_in(cx, &inputs.uri, "spanner://p2/i2/d2?credentials=%2Fk.json&endpoint=http%3A%2F%2Flocalhost%3A9020");
+        assert!(cx.debug_bounds("connection-config-spanner-key").is_some() && cx.debug_bounds("connection-config-spanner-gcloud-hint").is_none());
+        let form = cx.read(|app| inputs.read_form(app, ConnectionFormState::new(ConnectionKind::Spanner)));
+        assert_eq!((form.host.as_str(), form.spanner_instance.as_str(), form.database.as_str(), form.spanner_key_file, form.spanner_key_path.as_str(), form.spanner_endpoint.as_str()), ("p2", "i2", "d2", true, "/k.json", "http://localhost:9020"));
+        assert_eq!(form.ssh.as_ref().map(|ssh| ssh.enabled), Some(false));
+
+        // A pasted resource name fills the ids and keeps the sign-in.
+        paste_in(cx, &inputs.uri, "projects/p3/instances/i3/databases/d3");
+        let form = cx.read(|app| inputs.read_form(app, ConnectionFormState::new(ConnectionKind::Spanner)));
+        assert_eq!((form.host.as_str(), form.spanner_instance.as_str(), form.database.as_str(), form.spanner_key_file, form.spanner_key_path.as_str()), ("p3", "i3", "d3", true, "/k.json"));
+        // And in the Project ID field, once it is left.
+        paste_in(cx, &inputs.host, "projects/p4/instances/i4/databases/d4");
+        cx.update(|window, app| inputs.database.update(app, |state, cx| state.focus(window, cx)));
+        settle_dialog(cx);
+        assert_eq!((text_of(cx, &inputs.host), text_of(cx, &inputs.spanner_instance), text_of(cx, &inputs.database)), ("p4".to_owned(), "i4".to_owned(), "d4".to_owned()));
     }
 
     #[gpui::test]
