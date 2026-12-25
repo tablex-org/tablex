@@ -691,6 +691,66 @@ fn history_analyze_with_ai_is_only_there_when_the_assistant_is_set_up(cx: &mut T
     assert!(app.read_with(visual, |this, _| this.assistant.dock.open), "the assistant opens with the entry");
 }
 
+/// Files a write whose answer never came, as the app's own recording does.
+fn file_unconfirmed(connection: &str, statement: &str) {
+    let run = history::Recorded {
+        connection: connection.into(),
+        database: "app".into(),
+        collection: String::new(),
+        statement: statement.into(),
+        limit: 200,
+        rows: 0,
+        duration_ms: Some(31),
+        error: Some("driver rejected the request: query.commit_unknown: the answer never came".into()),
+        kind: store_history::classify_sql(statement),
+    };
+    crate::app::history::write_history(&run, None).unwrap();
+}
+
+#[gpui::test]
+fn history_not_confirmed_is_a_filter_of_its_own_and_not_one_of_the_failed(cx: &mut TestAppContext) {
+    let (app, visual) = history_app(cx);
+    let tag = tag();
+    file(vec![seed("c1", format!("SELECT '{tag}' AS fine"), 2.0), Seed { error: Some("boom"), ..seed("c1", format!("SELECT '{tag}' FROM nope"), 1.0) }]);
+    file_unconfirmed("c1", &format!("UPDATE t SET a = '{tag}'"));
+    open_on(&app, visual, &tag, 3);
+    click_debug_button(visual, "history-unconfirmed");
+    wait_rows(&app, visual, "not confirmed only", |found| found.len() == 1 && found[0].starts_with("UPDATE"));
+    // One status at a time.
+    click_debug_button(visual, "history-failed");
+    wait_rows(&app, visual, "failed only", |found| found.len() == 1 && found[0].ends_with("FROM nope"));
+    click_debug_button(visual, "history-failed");
+    wait_rows(&app, visual, "all", |found| found.len() == 3);
+}
+
+#[gpui::test]
+fn history_analyze_passes_the_error_of_a_run_with_no_answer(cx: &mut TestAppContext) {
+    let (app, visual) = history_app(cx);
+    let connection = add_connection(&app, visual, "Shop");
+    let tag = tag();
+    file_unconfirmed(&connection, &format!("UPDATE t SET a = '{tag}'"));
+    app.update(visual, |this, cx| {
+        let mut profile = crate::settings::connection::ConnectionProfile::default();
+        profile.overrides.set(engine_connect::profile::AGENT_ACCESS, crate::settings::connection::OverrideValue::Text("read".into()));
+        this.connection_policy.set_profile(&connection, profile);
+        this.assistant.set_key_state(crate::settings::AiProvider::Anthropic, assistant::KeyState::Set);
+        this.assistant_sync(cx);
+        cx.notify();
+    });
+    settle(visual);
+    open_on(&app, visual, &tag, 1);
+    click_row(visual, 0);
+    click_debug_button(visual, "history-act-analyze");
+    settle(visual);
+    // What was asked: the chat's message, or the text held in its box when it could not be sent.
+    let asked = app.read_with(visual, |this, cx| {
+        let sent = this.assistant.chat().map(|chat| format!("{:?}", chat.read(cx).items())).unwrap_or_default();
+        let held = this.assistant.dock.panel.as_ref().map(|panel| panel.read(cx).composer().read(cx).value().to_string()).unwrap_or_default();
+        format!("{sent}{held}")
+    });
+    assert!(asked.contains("the answer never came"), "{asked}");
+}
+
 // ---- Clear ---------------------------------------------------------------------------------------------
 
 #[gpui::test]

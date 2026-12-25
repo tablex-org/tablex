@@ -24,10 +24,11 @@ impl HistoryReader for StoredHistory {
             kind: query.kind.clone(),
             since: query.since,
             until: query.until,
-            status: match query.failed {
-                None => StatusFilter::Any,
-                Some(true) => StatusFilter::Failed,
-                Some(false) => StatusFilter::Ok,
+            status: match query.status.as_deref() {
+                Some("ok") => StatusFilter::Ok,
+                Some("failed") => StatusFilter::Failed,
+                Some("unconfirmed") => StatusFilter::Unconfirmed,
+                _ => StatusFilter::Any,
             },
         };
         let limit = u32::try_from(query.limit).unwrap_or(u32::MAX);

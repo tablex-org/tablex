@@ -24,7 +24,7 @@ impl HistoryReader for History {
             .iter()
             .filter(|run| query.scopes.iter().any(|scope| scope.connection_id == run.connection_id && (scope.databases.is_empty() || scope.databases.contains(&run.database))))
             .filter(|run| words.iter().all(|word| run.statement.to_lowercase().contains(word)))
-            .filter(|run| query.failed.is_none_or(|failed| failed == run.failed))
+            .filter(|run| query.status.as_deref().is_none_or(|status| status == if run.unconfirmed { "unconfirmed" } else if run.failed { "failed" } else { "ok" }))
             .filter(|run| query.kind.as_ref().is_none_or(|kind| run.kind.as_ref() == Some(kind)))
             .filter(|run| query.since.is_none_or(|since| run.timestamp >= since) && query.until.is_none_or(|until| run.timestamp < until))
             .cloned()
@@ -156,6 +156,21 @@ fn one_connection_needs_read_and_a_limited_one_keeps_to_its_databases() {
     assert_eq!(code(&layer.call("query_history", json!({"connection_id": "c-limited", "database": "secret_db"}))), "agent.access_denied");
     let named = ok(layer.call("query_history", json!({"connection_id": "a-read", "database": "shop", "text": "orders"})));
     assert_eq!(statements(&named), ["SELECT * FROM orders"]);
+}
+
+#[test]
+fn a_run_with_no_answer_has_a_status_of_its_own() {
+    let mut lost = run("a-read", "shop", "UPDATE orders SET total = 0 WHERE id = 1", 1_796_740_800.0);
+    (lost.unconfirmed, lost.error) = (true, Some("the answer never came".into()));
+    let store = Arc::new(History { runs: vec![lost, run("a-read", "shop", "SELECT 1", 1_796_740_000.0)], ..History::default() });
+    let layer = layer_with(connections(), store);
+    let found = ok(layer.call("query_history", json!({"connection_id": "a-read", "status": "unconfirmed"})));
+    assert_eq!(statements(&found), ["UPDATE orders SET total = 0 WHERE id = 1"]);
+    assert_eq!(found["runs"][0]["status"], "unconfirmed");
+    for status in ["ok", "failed"] {
+        let found = ok(layer.call("query_history", json!({"connection_id": "a-read", "status": status})));
+        assert!(!statements(&found).iter().any(|statement| statement.starts_with("UPDATE")), "{status}: {found}");
+    }
 }
 
 #[test]

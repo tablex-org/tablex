@@ -56,6 +56,10 @@ history:
     en: "Show only the runs and calls that failed"
     vi: "Chỉ hiện các lần chạy và lời gọi bị lỗi"
     zh-CN: 只显示失败的运行和调用
+  unconfirmed_only_tip:
+    en: "Show only the runs and calls the server never confirmed: what they wrote may or may not have been kept"
+    vi: "Chỉ hiện các lần chạy và lời gọi mà máy chủ chưa xác nhận: dữ liệu ghi có thể đã hoặc chưa được lưu"
+    zh-CN: 只显示服务器未确认的运行和调用：其写入可能已保留，也可能未保留
   source_mcp:
     en: MCP
     vi: MCP

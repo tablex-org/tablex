@@ -103,6 +103,11 @@ impl McpCall {
         self.outcome == "ok"
     }
 
+    /// Whether the server never said how the call's statement ended.
+    pub(in crate::app) fn unconfirmed(&self) -> bool {
+        crate::sessions::is_commit_unknown_code(&self.outcome)
+    }
+
     /// What the call ran, for the Kind filter: read for the reads of the tools that run statements,
     /// a change of data or schema by what it ran; `None` for a call that ran no statement
     /// (open_session, list_connections, add_connection...).
@@ -163,7 +168,7 @@ impl Row {
     pub(in crate::app) fn failed(&self) -> bool {
         match self {
             Self::Sql(entry) => entry.failed(),
-            Self::Mcp(call) => !call.ok(),
+            Self::Mcp(call) => !call.ok() && !call.unconfirmed(),
         }
     }
 
@@ -210,8 +215,8 @@ pub(in crate::app) struct Query {
     pub(in crate::app) text: String,
     pub(in crate::app) scopes: Vec<Scope>,
     pub(in crate::app) kind: KindFilter,
-    /// Only the runs and calls that failed (both sources).
-    pub(in crate::app) failed_only: bool,
+    /// Only the runs and calls that failed, or only those the server never confirmed (both sources).
+    pub(in crate::app) status: StatusFilter,
     /// Epoch seconds: from (inclusive) and until (exclusive).
     pub(in crate::app) since: Option<f64>,
     pub(in crate::app) until: Option<f64>,
@@ -230,7 +235,7 @@ impl Query {
             kind: self.kind.storage_kind().map(str::to_owned),
             since: self.since,
             until: self.until,
-            status: if self.failed_only { StatusFilter::Failed } else { StatusFilter::Any },
+            status: self.status,
         })
     }
 
@@ -243,7 +248,13 @@ impl Query {
         if self.since.is_some_and(|since| call.time < since) || self.until.is_some_and(|until| call.time >= until) {
             return false;
         }
-        if self.failed_only && call.ok() {
+        let status_matches = match self.status {
+            StatusFilter::Any => true,
+            StatusFilter::Ok => call.ok(),
+            StatusFilter::Failed => !call.ok() && !call.unconfirmed(),
+            StatusFilter::Unconfirmed => call.unconfirmed(),
+        };
+        if !status_matches {
             return false;
         }
         if self.kind.storage_kind().is_some_and(|wanted| call.kind() != Some(wanted)) {
@@ -794,6 +805,18 @@ mod tests {
     }
 
     #[test]
+    fn an_mcp_call_with_no_answer_is_under_not_confirmed_and_not_under_failed() {
+        let calls = [call(3.0, "execute_query", None, "query.commit_unknown"), call(2.0, "execute_query", None, "query.failed"), call(1.0, "execute_query", None, "ok")];
+        let shown = |status| {
+            let query = Query { source: Source::Mcp, status, ..Default::default() };
+            calls.iter().filter(|call| query.mcp_matches(call)).map(|call| call.outcome.as_str()).collect::<Vec<_>>()
+        };
+        assert_eq!(shown(StatusFilter::Unconfirmed), ["query.commit_unknown"]);
+        assert_eq!(shown(StatusFilter::Failed), ["query.failed"]);
+        assert!(!RowView::new(Row::Mcp(calls[0].clone()), &Names::default()).failed);
+    }
+
+    #[test]
     fn all_merges_the_sql_queries_and_the_mcp_calls_newest_first_across_pages() {
         let sql: Vec<_> = (0..450).rev().map(|i| entry(i, 1000.0 + i as f64 * 2.0, "SELECT 1")).collect();
         let mcp: Vec<_> = (0..100).rev().map(|i| call(1001.0 + i as f64 * 9.0, "execute_query", Some("c1"), "ok")).collect();
@@ -819,13 +842,13 @@ mod tests {
         assert_eq!(rows(Query { source: Source::App, ..Default::default() }).len(), 1);
         assert_eq!(rows(Query { source: Source::Mcp, ..Default::default() }).len(), 2);
         // Failed only is one control for both sources.
-        assert_eq!(rows(Query { source: Source::Mcp, failed_only: true, ..Default::default() }).len(), 1);
-        assert_eq!(rows(Query { source: Source::App, failed_only: true, ..Default::default() }).len(), 0);
-        assert_eq!(rows(Query { failed_only: true, ..Default::default() }).len(), 1);
+        assert_eq!(rows(Query { source: Source::Mcp, status: StatusFilter::Failed, ..Default::default() }).len(), 1);
+        assert_eq!(rows(Query { source: Source::App, status: StatusFilter::Failed, ..Default::default() }).len(), 0);
+        assert_eq!(rows(Query { status: StatusFilter::Failed, ..Default::default() }).len(), 1);
         // A kind is asked of both: the MCP calls here ran `SELECT 1`, a read.
         assert_eq!(rows(Query { kind: KindFilter::Read, ..Default::default() }).len(), 3);
         assert_eq!(rows(Query { kind: KindFilter::DataChange, ..Default::default() }).len(), 0);
-        assert_eq!(rows(Query { source: Source::Mcp, kind: KindFilter::Read, failed_only: true, ..Default::default() }).len(), 1);
+        assert_eq!(rows(Query { source: Source::Mcp, kind: KindFilter::Read, status: StatusFilter::Failed, ..Default::default() }).len(), 1);
     }
 
     #[test]

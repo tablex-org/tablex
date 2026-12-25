@@ -45,12 +45,9 @@ impl ToolLayer {
                 .transpose()
         };
         let (since, until) = (time("since", &request.since)?, time("until", &request.until)?);
-        let failed = match request.status.as_deref() {
-            None => None,
-            Some("ok") => Some(false),
-            Some("failed") => Some(true),
-            Some(_) => return Err(AgentError::invalid("`status` is `ok` or `failed`")),
-        };
+        if request.status.as_deref().is_some_and(|status| !["ok", "failed", "unconfirmed"].contains(&status)) {
+            return Err(AgentError::invalid("`status` is `ok`, `failed` or `unconfirmed`"));
+        }
         if let Some(kind) = &request.kind {
             if !KINDS.contains(&kind.as_str()) {
                 return Err(AgentError::invalid(format!("`kind` is one of {}", KINDS.join(", "))));
@@ -98,7 +95,7 @@ impl ToolLayer {
             });
         }
         // One more than asked for: that it came says there are more.
-        let found = store.search(&HistoryQuery { text, scopes, kind: request.kind.clone(), failed, since, until, limit: limit + 1 })?;
+        let found = store.search(&HistoryQuery { text, scopes, kind: request.kind.clone(), status: request.status.clone(), since, until, limit: limit + 1 })?;
         let truncated = found.len() > limit;
         let masks = Masks::new(&[]);
         let known = self.catalog.list();

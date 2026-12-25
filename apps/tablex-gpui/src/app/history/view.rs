@@ -14,7 +14,7 @@ use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use engine_storage::history::{self, Scope};
+use engine_storage::history::{self, Scope, StatusFilter};
 use gpui::{ClipboardItem, Entity, KeyDownEvent, SharedString, Subscription, Task, WeakEntity};
 use gpui_component::button::ButtonGroup;
 use gpui_component::dialog::DialogFooter;
@@ -570,7 +570,7 @@ impl HistoryView {
 
     fn is_filtered(&self) -> bool {
         let q = &self.query;
-        !q.text.trim().is_empty() || !q.scopes.is_empty() || q.kind != KindFilter::All || q.failed_only || q.since.is_some() || q.until.is_some() || q.tool.is_some()
+        !q.text.trim().is_empty() || !q.scopes.is_empty() || q.kind != KindFilter::All || q.status != StatusFilter::Any || q.since.is_some() || q.until.is_some() || q.tool.is_some()
     }
 
     fn sync_tools(&mut self, tools: &[String]) {
@@ -623,8 +623,9 @@ impl HistoryView {
         }
     }
 
-    fn toggle_failed_only(&mut self, cx: &mut Context<Self>) {
-        self.query.failed_only = !self.query.failed_only;
+    /// The Failed only and Not confirmed toggles: one status at a time.
+    fn toggle_status(&mut self, status: StatusFilter, cx: &mut Context<Self>) {
+        self.query.status = if self.query.status == status { StatusFilter::Any } else { status };
         self.reload(cx);
     }
 
@@ -1243,7 +1244,8 @@ pub(super) fn detail_fields(row: &Row, names: &Names) -> Vec<Field> {
             add_noted("history.d_connection", label.as_ref().map(|label| label.name.clone()).unwrap_or_default(), label.as_ref().map(deleted_note).unwrap_or_default());
             add_noted("history.d_time", model::format_full_time(call.time), String::new());
             add_noted("history.d_duration", model::format_duration(call.duration_ms), String::new());
-            add_noted("history.d_status", status(!call.ok()), String::new());
+            let said = if call.unconfirmed() { t!("history.status_unconfirmed").into_owned() } else { status(!call.ok()) };
+            add_noted("history.d_status", said, String::new());
             // A known code reads as its label with the code after it, muted.
             match model::outcome_label(&call.outcome) {
                 Some(label) => add_noted("history.d_outcome", label, format!("({})", call.outcome)),
@@ -1823,23 +1825,27 @@ impl Render for HistoryView {
                     this.set_kind(*kind, cx);
                 }
             }));
-        // Failed only: a toggle that keeps its look and shows its state in the dot (grey: all, red: failed only).
-        let failed_only = self.query.failed_only;
-        let failed_button = Button::new("history-failed")
-            .debug_selector(|| "history-failed".into())
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(6.0))
-                    .child(div().size(px(7.0)).rounded_full().bg(if failed_only { theme::danger() } else { theme::text_faint() }))
-                    .child(t!("history.failed_only").into_owned()),
-            )
-            .outline()
-            .compact()
-            .with_size(Size::XSmall)
-            .tooltip(t!("history.failed_only_tip").into_owned())
-            .on_click(cx.listener(|this, _, _, cx| this.toggle_failed_only(cx)));
+        // Failed only and Not confirmed: toggles that keep their look and show their state in the dot (grey: off).
+        let status = self.query.status;
+        let status_button = |id: &'static str, only: StatusFilter, on: gpui::Rgba, label: String, tip: String| {
+            Button::new(id)
+                .debug_selector(move || id.into())
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(6.0))
+                        .child(div().size(px(7.0)).rounded_full().bg(if status == only { on } else { theme::text_faint() }))
+                        .child(label),
+                )
+                .outline()
+                .compact()
+                .with_size(Size::XSmall)
+                .tooltip(tip)
+                .on_click(cx.listener(move |this, _, _, cx| this.toggle_status(only, cx)))
+        };
+        let failed_button = status_button("history-failed", StatusFilter::Failed, theme::danger(), t!("history.failed_only").into_owned(), t!("history.failed_only_tip").into_owned());
+        let unconfirmed_button = status_button("history-unconfirmed", StatusFilter::Unconfirmed, theme::warning(), t!("history.status_unconfirmed").into_owned(), t!("history.unconfirmed_only_tip").into_owned());
         let caption = |text: String| div().text_size(px(11.0)).text_color(theme::text_muted()).child(text);
         let scope_button = Button::new("history-scope")
             .debug_selector(|| "history-scope".into())
@@ -2077,7 +2083,7 @@ impl Render for HistoryView {
                     .child(div().debug_selector(|| "history-source".into()).child(source_group))
                     .child(caption(t!("history.filter_kind").into_owned()))
                     .child(div().debug_selector(|| "history-kinds".into()).child(kind_group))
-                    .child(div().debug_selector(|| "history-status".into()).child(failed_button)),
+                    .child(div().debug_selector(|| "history-status".into()).flex().gap(px(6.0)).child(failed_button).child(unconfirmed_button)),
             )
             .child(
                 div()

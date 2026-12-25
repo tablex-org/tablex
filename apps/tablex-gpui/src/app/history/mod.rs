@@ -258,7 +258,7 @@ impl AppRoot {
         if !self.history_ai_available(&entry.conn_uuid) {
             return;
         }
-        let error = entry.error.as_deref().filter(|_| entry.failed());
+        let error = entry.error.as_deref().filter(|_| entry.failed() || entry.unconfirmed());
         self.assistant_history_ask(&entry.conn_uuid, &entry.database, &entry.filter, error, window, cx);
     }
 

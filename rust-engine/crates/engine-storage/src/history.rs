@@ -487,6 +487,7 @@ pub enum StatusFilter {
     Any,
     Ok,
     Failed,
+    Unconfirmed,
 }
 
 /// Where the next page of a search starts: the last row of the page before.
@@ -546,6 +547,7 @@ impl HistoryFilter {
             StatusFilter::Any => {}
             StatusFilter::Ok => parts.push(format!("(status IS NULL OR status = '{STATUS_OK}')")),
             StatusFilter::Failed => parts.push(format!("status = '{STATUS_FAILED}'")),
+            StatusFilter::Unconfirmed => parts.push(format!("status = '{STATUS_UNCONFIRMED}'")),
         }
         for word in self.text.split_whitespace() {
             let mut pattern = String::with_capacity(word.len() + 2);
@@ -891,6 +893,7 @@ mod tests {
         let only = |status| listed(status).into_iter().map(|entry| entry.filter).collect::<Vec<_>>();
         assert_eq!(only(StatusFilter::Failed), ["SELECT nope"]);
         assert_eq!(only(StatusFilter::Ok), ["SELECT 1"]);
+        assert_eq!(only(StatusFilter::Unconfirmed), ["UPDATE t SET a = 1"]);
         let unanswered = listed(StatusFilter::Any).into_iter().find(|entry| entry.unconfirmed()).expect("kept");
         assert!(!unanswered.failed() && unanswered.error.is_some() && unanswered.filter == "UPDATE t SET a = 1");
     }

@@ -24,8 +24,8 @@ pub struct HistoryQuery {
     pub scopes: Vec<HistoryScope>,
     /// One of `query`, `data_change`, `schema_change`, `redis_command`.
     pub kind: Option<String>,
-    /// `Some(true)`: only the runs that failed; `Some(false)`: only the ones that did not.
-    pub failed: Option<bool>,
+    /// One of `ok`, `failed`, `unconfirmed` (the server never said how the run ended).
+    pub status: Option<String>,
     /// Seconds since the epoch.
     pub since: Option<f64>,
     pub until: Option<f64>,

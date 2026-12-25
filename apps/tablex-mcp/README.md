@@ -410,7 +410,7 @@ writes.
 * `query_history` searches the app's Query History (`tablex.db`), newest first: the statement, the
   connection and database, when it ran (UTC), whether it failed and why, the time and the rows. Filters:
   `connection_id`, `text` (words that must all be in the statement, the table or the error), `database`,
-  `kind`, `status`, `since` and `until` (UTC dates or times), and a `limit` (20 by default, 100 at most).
+  `kind`, `status` (`ok`, `failed`, or `unconfirmed`: the server never said how the run ended), `since` and `until` (UTC dates or times), and a `limit` (20 by default, 100 at most).
   Without a connection it searches **every connection whose access is `read` or more**; with one it needs
   `read` on it, and a connection limited to some databases shows the runs of those only. The app hides
   password literals before it writes a statement (`'***'`); the server scrubs what it returns once more

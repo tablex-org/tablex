@@ -1688,7 +1688,7 @@ fn spec_for(tool: ToolName, transactions: bool) -> ToolSpec {
                     ("text", string("Words that must all be in the statement, the table or the error (any case).")),
                     database("Only runs in this database."),
                     ("kind", string_enum(&["query", "data_change", "schema_change", "redis_command"], "Only this kind of statement.")),
-                    ("status", string_enum(&["ok", "failed"], "Only the runs that worked, or only the ones that failed.")),
+                    ("status", string_enum(&["ok", "failed", "unconfirmed"], "Only the runs that worked, only the ones that failed, or only the ones the server never confirmed.")),
                     ("since", string("From this UTC date or time, e.g. `2026-12-01` or `2026-12-01T09:30:00Z`.")),
                     ("until", string("Before this UTC date or time.")),
                     ("limit", integer("Runs to return (default 20, at most 100).")),
