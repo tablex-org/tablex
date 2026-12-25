@@ -193,6 +193,35 @@ fn open_object_without_a_schema_finds_spanners_default_one_of_either_dialect(cx:
     }
 }
 
+/// A chat that names no schema on a Spanner connection lists the default one's tables: GoogleSQL's has no name, the
+/// PostgreSQL dialect's is `public`.
+#[gpui::test]
+fn a_spanner_chat_that_names_no_schema_lists_the_default_one(cx: &mut TestAppContext) {
+    let (app, visual) = sidebar_test_app(cx);
+    settle(visual);
+    let spanner = push_file_connection(&app, visual, ConnectionKind::Spanner, "spanner", "db");
+    let other = push_file_connection(&app, visual, ConnectionKind::Sqlite, "sqlite", "db");
+    app.update(visual, |this, _| {
+        let scope = |connection: &str, schema: Option<&str>| engine_ai::Scope {
+            connection_id: connection.into(),
+            database: Some("shop".into()),
+            schema: schema.map(str::to_owned),
+        };
+        let listed = |this: &AppRoot, connection: &str, schema| this.mention_schema(&scope(connection, schema)).map(str::to_owned);
+        assert_eq!(listed(this, &spanner, None).as_deref(), Some(""));
+        assert_eq!(listed(this, &spanner, Some("app")).as_deref(), Some("app"));
+        assert_eq!(listed(this, &other, None), None);
+        let capabilities = serde_json::from_value(serde_json::json!({
+            "abi_version": 2, "driver": "spanner", "display_name": "Cloud Spanner", "uri_schemes": ["spanner"],
+            "features": [], "editors": [], "navigator_kinds": [], "single_connection_pool": false,
+            "sql_dialect": {"identifier_quote": "\"", "string_literal_quote": "'", "supports_schemas": true, "database_qualified_names": false},
+        }))
+        .expect("capabilities parse");
+        this.driver_runtime.capabilities.insert(spanner.clone(), std::sync::Arc::new(capabilities));
+        assert_eq!(listed(this, &spanner, None).as_deref(), Some("public"));
+    });
+}
+
 #[gpui::test]
 fn open_object_opens_a_mongodb_collection(cx: &mut TestAppContext) {
     let (app, visual) = sidebar_test_app(cx);

@@ -693,7 +693,7 @@ impl AppRoot {
 
     /// The schema whose tables a chat of `scope` lists. A chat on Spanner's default schema names none (GoogleSQL's has no
     /// name), so it is told here which that is.
-    fn mention_schema<'a>(&self, scope: &'a Scope) -> Option<&'a str> {
+    pub(in crate::app) fn mention_schema<'a>(&self, scope: &'a Scope) -> Option<&'a str> {
         let spanner = self.saved_connections.iter().any(|saved| {
             saved.matches_id(&scope.connection_id) && saved.kind == crate::connections::ConnectionKind::Spanner
         });
