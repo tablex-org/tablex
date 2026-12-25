@@ -4,10 +4,9 @@
 //! ```text
 //! docker run -d --name tablex-spanner-emu -p 127.0.0.1:9010:9010 -p 127.0.0.1:9020:9020 gcr.io/cloud-spanner-emulator/emulator
 //! # once: create instance `dev` of project `tablex-test`
-//! cargo nextest run -p engine-agent --test live_spanner --run-ignored only
+//! TABLEX_SPANNER_ENDPOINT=http://localhost:9020 \
+//!   cargo nextest run -p engine-agent --test live_spanner --run-ignored only
 //! ```
-//!
-//! `TABLEX_SPANNER_ENDPOINT` says where it is (default `http://localhost:9020`).
 
 mod common;
 
@@ -23,7 +22,7 @@ const ID: &str = "live";
 const INSTANCE: &str = "projects/tablex-test/instances/dev";
 
 fn endpoint() -> String {
-    std::env::var("TABLEX_SPANNER_ENDPOINT").unwrap_or_else(|_| "http://localhost:9020".into())
+    std::env::var("TABLEX_SPANNER_ENDPOINT").expect("set TABLEX_SPANNER_ENDPOINT (see the top of this file)")
 }
 
 /// The REST API itself, past the driver, to make and drop a test's database (with `curl`).
