@@ -339,6 +339,39 @@ INSERT INTO items (id, name, price, data, tags, made, score) VALUES
         }
     }
 
+    // The types a data transfer gives a new table are types this dialect has.
+    {
+        use crate::app::data_transfer::typemap::{render, spanner_postgres_type, Family};
+        let families = [
+            Family::Integer { bits: 64, unsigned: false },
+            Family::Integer { bits: 64, unsigned: true },
+            Family::Decimal { precision: None, scale: None },
+            Family::Float { double: false },
+            Family::Float { double: true },
+            Family::Boolean,
+            Family::Date,
+            Family::Timestamp { zoned: true },
+            Family::Text { length: Some(12), fixed: false },
+            Family::Text { length: None, fixed: false },
+            Family::Binary,
+            Family::Json,
+            Family::Uuid,
+        ];
+        let columns: Vec<String> = families
+            .into_iter()
+            .enumerate()
+            .map(|(index, family)| {
+                let data_type = render(family, ConnectionKind::Spanner);
+                format!("c{index} {}", if postgres { spanner_postgres_type(&data_type) } else { data_type })
+            })
+            .collect();
+        let columns = columns.join(", ");
+        let create = if postgres { format!("CREATE TABLE typed ({columns}, PRIMARY KEY (c0))") } else { format!("CREATE TABLE typed ({columns}) PRIMARY KEY (c0)") };
+        run_confirmed(&mut rig, &create);
+        vl_ok(&mut rig, "the typed table");
+        assert_eq!(dt_select(&rig.session, "SELECT count(*) FROM typed"), "0", "{create}");
+    }
+
     // 12. A read-only connection refuses a write before it is sent.
     let rows = dt_select(&rig.session, "SELECT count(*) FROM items");
     let app = rig.app.clone();

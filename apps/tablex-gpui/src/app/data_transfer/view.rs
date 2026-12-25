@@ -846,6 +846,7 @@ impl TransferView {
         self.widgets.remove(&index);
         cx.notify();
         let (target_kind, to) = (self.target_kind, self.target_conn_kind);
+        let spanner_postgres = self.target_spanner_postgres(cx);
         let job = self.jobs.get_mut(index)?;
         if target_kind == TargetKind::File || job.columns.ready().is_none() {
             return None;
@@ -860,6 +861,9 @@ impl TransferView {
             Some(TableNames::Loaded(names)) if !names.contains(&name) => {
                 job.exists = Some(false);
                 job.create_as(kind_from, to);
+                if spanner_postgres {
+                    job.write_spanner_postgres();
+                }
                 self.widgets.remove(&index);
                 None
             }
@@ -876,6 +880,7 @@ impl TransferView {
     /// that was typed over since is dropped.
     fn target_described(&mut self, index: usize, epoch: u64, described: Described, cx: &mut Context<Self>) {
         let (from, to) = (self.source_kind, self.target_conn_kind);
+        let spanner_postgres = self.target_spanner_postgres(cx);
         let Some(job) = self.jobs.get_mut(index) else { return };
         if job.epoch != epoch {
             return;
@@ -888,6 +893,9 @@ impl TransferView {
             Described::Missing => {
                 job.exists = Some(false);
                 job.create_as(from, to);
+                if spanner_postgres {
+                    job.write_spanner_postgres();
+                }
             }
             Described::Failed(message) => {
                 job.exists = None;
@@ -1000,12 +1008,16 @@ impl TransferView {
 
     fn set_action(&mut self, index: usize, action: Action, cx: &mut Context<Self>) {
         let (from, to) = (self.source_kind, self.target_conn_kind);
+        let spanner_postgres = self.target_spanner_postgres(cx);
         let Some(job) = self.jobs.get_mut(index) else { return };
         match action {
             Action::Leave => job.action = Action::Leave,
             Action::Create => {
                 if job.new_columns.is_empty() {
                     job.create_as(from, to);
+                    if spanner_postgres {
+                        job.write_spanner_postgres();
+                    }
                 }
                 job.action = Action::Create;
             }

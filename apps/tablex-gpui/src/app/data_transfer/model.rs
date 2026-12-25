@@ -187,6 +187,13 @@ impl Job {
         self.action = Action::Create;
     }
 
+    /// The columns [`Self::create_as`] proposed for a Spanner table, for a database in the PostgreSQL dialect.
+    pub(super) fn write_spanner_postgres(&mut self) {
+        for column in &mut self.new_columns {
+            column.data_type = typemap::spanner_postgres_type(&column.data_type);
+        }
+    }
+
     /// What the mapping finds wrong, apart from what the server will say about a row.
     pub(super) fn notes(&self) -> Vec<String> {
         let mut notes = Vec::new();

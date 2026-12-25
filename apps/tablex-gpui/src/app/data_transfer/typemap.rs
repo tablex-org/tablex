@@ -141,6 +141,14 @@ pub(in crate::app) fn family_of(kind: ConnectionKind, data_type: &str) -> Family
             _ => {}
         }
     }
+    if kind == ConnectionKind::Spanner {
+        // Spanner: a `TIMESTAMP` is an instant, and `BYTES` is what the PostgreSQL dialect calls `bytea`.
+        match first {
+            "timestamp" => return Family::Timestamp { zoned: true },
+            "bytes" => return Family::Binary,
+            _ => {}
+        }
+    }
     if kind == ConnectionKind::Firebird {
         // Firebird: a blob is text or bytes by its sub type (`blob sub_type text`, `binary`), `int128` is a decimal of 38 digits, and a
         // DECFLOAT travels as text (the driver reads it so).
@@ -228,7 +236,7 @@ fn read(kind: ConnectionKind, data_type: &str) -> Family {
 
 /// `family` in the words of the server `kind`.
 pub(in crate::app) fn render(family: Family, kind: ConnectionKind) -> String {
-    use ConnectionKind::{Clickhouse, Db2, Duckdb, Firebird, Mariadb, Mssql, Mysql, Oracle, Postgres, Sqlite, Trino};
+    use ConnectionKind::{Clickhouse, Db2, Duckdb, Firebird, Mariadb, Mssql, Mysql, Oracle, Postgres, Spanner, Sqlite, Trino};
     match (kind, family) {
         // An integer past 64 bits and a decimal past 15 digits would be rounded by SQLite's NUMERIC (a double): text keeps them.
         (Sqlite, Family::Integer { bits, unsigned: true }) if bits >= 64 => "TEXT".into(),
@@ -464,9 +472,45 @@ pub(in crate::app) fn render(family: Family, kind: ConnectionKind) -> String {
         (Trino, Family::Json) => "json".into(),
         (Trino, Family::Uuid) => "uuid".into(),
 
+        // Spanner, in GoogleSQL's words ([`spanner_postgres_type`] says them in the other dialect's): `INT64` is its one integer,
+        // `NUMERIC` holds 29 digits before the point and 9 after, and what has no counterpart travels as text.
+        (Spanner, Family::Integer { bits, unsigned }) if bits < 64 || (bits == 64 && !unsigned) => "INT64".into(),
+        (Spanner, Family::Integer { bits: 64, .. }) => "NUMERIC".into(),
+        (Spanner, Family::Integer { .. }) => "STRING(MAX)".into(),
+        (Spanner, Family::Decimal { precision: Some(precision), scale }) if scale.unwrap_or(0) > 9 || precision.saturating_sub(scale.unwrap_or(0)) > 29 => "STRING(MAX)".into(),
+        (Spanner, Family::Decimal { .. }) => "NUMERIC".into(),
+        (Spanner, Family::Float { double: false }) => "FLOAT32".into(),
+        (Spanner, Family::Float { double: true }) => "FLOAT64".into(),
+        (Spanner, Family::Boolean) => "BOOL".into(),
+        (Spanner, Family::Date) => "DATE".into(),
+        (Spanner, Family::Timestamp { .. }) => "TIMESTAMP".into(),
+        (Spanner, Family::Text { length: Some(length), .. }) if (1..=2_621_440).contains(&length) => format!("STRING({length})"),
+        (Spanner, Family::Uuid) => "STRING(36)".into(),
+        (Spanner, Family::Text { .. } | Family::Time | Family::Other) => "STRING(MAX)".into(),
+        (Spanner, Family::Binary) => "BYTES(MAX)".into(),
+        (Spanner, Family::Json) => "JSON".into(),
+
         // Not SQL kinds: no table is created there.
         (_, _) => "text".into(),
     }
+}
+
+/// A GoogleSQL type of [`render`] in the words of Spanner's PostgreSQL dialect; any other text as it is.
+pub(in crate::app) fn spanner_postgres_type(data_type: &str) -> String {
+    let fixed = match data_type {
+        "INT64" => "bigint",
+        "NUMERIC" => "numeric",
+        "FLOAT32" => "real",
+        "FLOAT64" => "double precision",
+        "BOOL" => "boolean",
+        "DATE" => "date",
+        "TIMESTAMP" => "timestamptz",
+        "STRING(MAX)" => "text",
+        "BYTES(MAX)" => "bytea",
+        "JSON" => "jsonb",
+        _ => return data_type.strip_prefix("STRING(").map_or_else(|| data_type.to_owned(), |length| format!("character varying({length}")),
+    };
+    fixed.to_owned()
 }
 
 /// A type for a new column, and what the user should know about it.
@@ -493,7 +537,7 @@ pub(in crate::app) fn map_type(from: ConnectionKind, data_type: &str, to: Connec
 
 /// [`map_type`], with a note where the new type cannot hold everything the old one could.
 pub(in crate::app) fn map_type_noted(from: ConnectionKind, data_type: &str, to: ConnectionKind, labels: Labels) -> Mapped {
-    use ConnectionKind::{Clickhouse, Db2, Duckdb, Firebird, Mariadb, Mysql, Oracle, Postgres, Trino};
+    use ConnectionKind::{Clickhouse, Db2, Duckdb, Firebird, Mariadb, Mysql, Oracle, Postgres, Spanner, Trino};
     let data_type = without_trino_labels(data_type);
     // A result column of a query is labelled by the driver with a bare type (`varchar`, `char`, `decimal`, `enum`, `datetime`): as
     // written it would make another column (CHAR(1), DECIMAL(10,0), a DATETIME with no fraction, an ENUM with no values, or an
@@ -541,6 +585,8 @@ pub(in crate::app) fn map_type_noted(from: ConnectionKind, data_type: &str, to: 
         (_, Trino, Family::Decimal { precision: Some(precision), .. }) if precision > 38 => Some("Trino holds 38 digits: a larger decimal is kept as text."),
         (_, Trino, Family::Integer { bits, .. }) if bits > 64 => Some("Trino has no integer that wide: the number is kept as text."),
         (_, Trino, Family::Timestamp { zoned: true }) if from != Trino => Some("The instant is kept with its time zone: a timestamp(6) with time zone, read in UTC."),
+        (_, Spanner, Family::Decimal { precision: None, .. }) => Some("NUMERIC holds 29 digits before the point and 9 after. Use a text type to keep every digit."),
+        (_, Spanner, Family::Timestamp { zoned: false }) => Some("A time with no zone is stored as UTC."),
         _ => None,
     };
     Mapped { data_type: render(family, to), note }
@@ -1072,5 +1118,43 @@ mod tests {
                 assert_eq!(back, family, "{kind:?}: {text}");
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod spanner_tests {
+    use super::*;
+    use ConnectionKind::{Mysql, Postgres, Spanner};
+
+    #[test]
+    fn a_new_spanner_table_gets_types_that_keep_the_values() {
+        for (from, data_type, google, postgres) in [
+            (Postgres, "bigint", "INT64", "bigint"),
+            (Mysql, "bigint unsigned", "NUMERIC", "numeric"),
+            (Postgres, "numeric(12,2)", "NUMERIC", "numeric"),
+            (Postgres, "numeric(40,2)", "STRING(MAX)", "text"),
+            (Postgres, "numeric(20,12)", "STRING(MAX)", "text"),
+            (Postgres, "numeric", "NUMERIC", "numeric"),
+            (Postgres, "real", "FLOAT32", "real"),
+            (Postgres, "double precision", "FLOAT64", "double precision"),
+            (Postgres, "boolean", "BOOL", "boolean"),
+            (Postgres, "timestamp", "TIMESTAMP", "timestamptz"),
+            (Postgres, "timestamptz", "TIMESTAMP", "timestamptz"),
+            (Postgres, "varchar(12)", "STRING(12)", "character varying(12)"),
+            (Postgres, "text", "STRING(MAX)", "text"),
+            (Postgres, "bytea", "BYTES(MAX)", "bytea"),
+            (Postgres, "jsonb", "JSON", "jsonb"),
+            (Postgres, "uuid", "STRING(36)", "character varying(36)"),
+            (Postgres, "integer[]", "STRING(MAX)", "text"),
+        ] {
+            let mapped = map_type(from, data_type, Spanner);
+            assert_eq!((mapped.as_str(), spanner_postgres_type(&mapped).as_str()), (google, postgres), "{data_type}");
+        }
+        // Spanner's own names read back as what they hold.
+        assert_eq!(family_of(Spanner, "TIMESTAMP"), Family::Timestamp { zoned: true });
+        assert_eq!(family_of(Spanner, "BYTES(MAX)"), Family::Binary);
+        assert_eq!(map_type(Spanner, "TIMESTAMP", Postgres), "timestamptz");
+        // Between two Spanner databases the type is kept as the server reports it.
+        assert_eq!(map_type(Spanner, "ARRAY<STRING(MAX)>", Spanner), "ARRAY<STRING(MAX)>");
     }
 }
