@@ -313,6 +313,7 @@ fn the_query_history_of_an_earlier_release_loads_and_is_searched_after_the_migra
                 max_time_ms: 0,
                 result_count: 1,
                 error: Some("boom"),
+                unconfirmed: false,
                 duration_ms: Some(3),
                 kind: history::KIND_QUERY,
                 conn_name: Some("Shop"),

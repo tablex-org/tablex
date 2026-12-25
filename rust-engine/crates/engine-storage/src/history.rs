@@ -28,7 +28,7 @@ pub struct HistoryEntry {
     pub max_time_ms: i64,
     pub result_count: i64,
     pub timestamp: f64,
-    /// `ok` or `failed`; `None` in a row an older build wrote (it recorded only runs that worked).
+    /// `ok`, `failed` or `unconfirmed`; `None` in a row an older build wrote (it recorded only runs that worked).
     pub status: Option<String>,
     /// Why a failed run failed.
     pub error: Option<String>,
@@ -43,6 +43,11 @@ impl HistoryEntry {
     /// Whether the run ended in an error.
     pub fn failed(&self) -> bool {
         self.status.as_deref() == Some(STATUS_FAILED)
+    }
+
+    /// Whether the server never said how the run ended: what it wrote may or may not have been kept.
+    pub fn unconfirmed(&self) -> bool {
+        self.status.as_deref() == Some(STATUS_UNCONFIRMED)
     }
 }
 
@@ -68,6 +73,7 @@ fn classify_shell(script: &str) -> &'static str {
 
 pub const STATUS_OK: &str = "ok";
 pub const STATUS_FAILED: &str = "failed";
+pub const STATUS_UNCONFIRMED: &str = "unconfirmed";
 pub const KIND_QUERY: &str = "query";
 pub const KIND_DATA_CHANGE: &str = "data_change";
 pub const KIND_SCHEMA_CHANGE: &str = "schema_change";
@@ -298,6 +304,7 @@ pub fn save_entry(
         max_time_ms,
         result_count,
         error: None,
+        unconfirmed: false,
         duration_ms: None,
         kind: classify_sql(filter),
         conn_name: None,
@@ -318,6 +325,8 @@ pub struct Record<'a> {
     pub result_count: i64,
     /// `Some`: the run failed with this error (clipped to [`MAX_ERROR_CHARS`]).
     pub error: Option<&'a str>,
+    /// The error says the answer never came, not that the run failed.
+    pub unconfirmed: bool,
     pub duration_ms: Option<i64>,
     /// One of the `KIND_*` names.
     pub kind: &'a str,
@@ -354,7 +363,11 @@ pub fn record_in(conn: &Connection, run: &Record<'_>, now: f64) -> Result<()> {
         Some((end, _)) => &error[..end],
         None => error,
     });
-    let status = if error.is_some() { STATUS_FAILED } else { STATUS_OK };
+    let status = match error {
+        Some(_) if run.unconfirmed => STATUS_UNCONFIRMED,
+        Some(_) => STATUS_FAILED,
+        None => STATUS_OK,
+    };
     conn.execute(
         "INSERT INTO query_history
          (conn_uuid, database, collection, filter, project, sort,
@@ -531,7 +544,7 @@ impl HistoryFilter {
         }
         match self.status {
             StatusFilter::Any => {}
-            StatusFilter::Ok => parts.push(format!("(status IS NULL OR status <> '{STATUS_FAILED}')")),
+            StatusFilter::Ok => parts.push(format!("(status IS NULL OR status = '{STATUS_OK}')")),
             StatusFilter::Failed => parts.push(format!("status = '{STATUS_FAILED}'")),
         }
         for word in self.text.split_whitespace() {
@@ -770,6 +783,7 @@ mod tests {
             max_time_ms: 0,
             result_count: 3,
             error: None,
+            unconfirmed: false,
             duration_ms: Some(12),
             kind: classify_sql(sql),
             conn_name: None,
@@ -864,6 +878,21 @@ mod tests {
         assert_eq!(classify_sql("DB.users.insertOne({a: 1})"), KIND_DATA_CHANGE);
         assert_eq!(classify_sql("db.users.drop()"), KIND_SCHEMA_CHANGE);
         assert_eq!(classify_sql("db.users.aggregate([{$match: {}}, {$out: 'x'}])"), KIND_DATA_CHANGE);
+    }
+
+    #[test]
+    fn a_run_with_no_answer_is_neither_among_the_failed_nor_among_those_that_worked() {
+        let _guard = TEST_LOCK.lock().unwrap();
+        use_temp_home("unconfirmed");
+        record(&Record { error: Some("query.commit_unknown: no answer"), unconfirmed: true, ..run("UPDATE t SET a = 1") }).unwrap();
+        record(&Record { error: Some("boom"), ..run("SELECT nope") }).unwrap();
+        record(&run("SELECT 1")).unwrap();
+        let listed = |status| search(&HistoryFilter { status, ..Default::default() }, None, 10).unwrap();
+        let only = |status| listed(status).into_iter().map(|entry| entry.filter).collect::<Vec<_>>();
+        assert_eq!(only(StatusFilter::Failed), ["SELECT nope"]);
+        assert_eq!(only(StatusFilter::Ok), ["SELECT 1"]);
+        let unanswered = listed(StatusFilter::Any).into_iter().find(|entry| entry.unconfirmed()).expect("kept");
+        assert!(!unanswered.failed() && unanswered.error.is_some() && unanswered.filter == "UPDATE t SET a = 1");
     }
 
     #[test]

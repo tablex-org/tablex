@@ -222,7 +222,7 @@ fn a_column_lists_what_names_it_the_columns_of_the_same_name_and_the_statements_
     let (app, visual, log) = dep_rig(cx, ConnectionKind::Postgres, None);
     // The history is read from the app database: two statements that ran on this connection.
     for statement in ["SELECT status, count(*) FROM orders GROUP BY status", "SELECT id FROM orders"] {
-        engine_storage::history::record(&engine_storage::history::Record { conn_uuid: OA_PG, database: "warehouse", collection: "", filter: statement, project: "", sort: "", skip: 0, limit: 0, max_time_ms: 0, result_count: 1, error: None, duration_ms: None, kind: engine_storage::history::KIND_QUERY, conn_name: None }).unwrap();
+        engine_storage::history::record(&engine_storage::history::Record { conn_uuid: OA_PG, database: "warehouse", collection: "", filter: statement, project: "", sort: "", skip: 0, limit: 0, max_time_ms: 0, result_count: 1, error: None, unconfirmed: false, duration_ms: None, kind: engine_storage::history::KIND_QUERY, conn_name: None }).unwrap();
     }
     let id = NavigatorNodeId::Column { connection: OA_PG.into(), database: "warehouse".into(), schema: "public".into(), object: "orders".into(), column: "status".into() };
     app.update_in(visual, |this, window, cx| this.run_object_menu_item(ObjectMenuItem::Dependencies, &id, window, cx));

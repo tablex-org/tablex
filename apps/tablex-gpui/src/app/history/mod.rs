@@ -351,6 +351,8 @@ pub(super) fn write_history(run: &Recorded, connection_name: Option<&str>) -> en
         max_time_ms: 0,
         result_count: run.rows,
         error: run.error.as_deref(),
+        // A write whose answer never came has its own status: it is not one of the failed runs.
+        unconfirmed: run.error.as_deref().and_then(crate::error_log::DriverRejection::parse).is_some_and(|rejection| crate::sessions::is_commit_unknown_code(rejection.code)),
         duration_ms: run.duration_ms,
         kind: run.kind,
         conn_name: connection_name,

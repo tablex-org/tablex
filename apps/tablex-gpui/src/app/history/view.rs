@@ -1224,19 +1224,17 @@ pub(super) fn detail_fields(row: &Row, names: &Names) -> Vec<Field> {
     match row {
         Row::Sql(entry) => {
             add_noted("history.d_kind", kind_name(row).to_owned(), String::new());
-            // A write whose answer never came is kept with the failed runs, and is not said to have failed.
-            let unconfirmed = entry.error.as_deref().and_then(crate::error_log::DriverRejection::parse).is_some_and(|rejection| crate::sessions::is_commit_unknown_code(rejection.code));
-            let status = |failed: bool| if unconfirmed { t!("history.status_unconfirmed").into_owned() } else { status(failed) };
             let label = model::connection_label(names, &entry.conn_uuid, entry.conn_name.as_deref());
             add_noted("history.d_connection", label.name.clone(), deleted_note(&label));
             add_noted("history.d_database", entry.database.clone(), String::new());
             add_noted("history.d_table", entry.collection.clone(), String::new());
             add_noted("history.d_time", model::format_full_time(entry.timestamp), String::new());
             add_noted("history.d_duration", entry.duration_ms.map(|ms| model::format_duration(ms.max(0) as u64)).unwrap_or_default(), String::new());
-            if !entry.failed() {
+            if !entry.failed() && !entry.unconfirmed() {
                 add_noted("history.d_rows", entry.result_count.to_string(), String::new());
             }
-            add_noted("history.d_status", status(entry.failed()), String::new());
+            let said = if entry.unconfirmed() { t!("history.status_unconfirmed").into_owned() } else { status(entry.failed()) };
+            add_noted("history.d_status", said, String::new());
         }
         Row::Mcp(call) => {
             add_noted("history.d_tool", call.tool.clone(), String::new());

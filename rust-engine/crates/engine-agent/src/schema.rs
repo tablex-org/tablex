@@ -1708,7 +1708,7 @@ fn spec_for(tool: ToolName, transactions: bool) -> ToolSpec {
                                     ("collection", string("The table or collection it was about, when the app recorded one.")),
                                     ("statement", string("The statement as the app kept it, scrubbed of secrets and cut.")),
                                     ("at", string("When it ran, UTC.")),
-                                    ("status", string_enum(&["ok", "failed"], "Whether it worked.")),
+                                    ("status", string_enum(&["ok", "failed", "unconfirmed"], "Whether it worked; unconfirmed: the server never said, so what it wrote may or may not have been kept.")),
                                     ("error", string("Why it failed.")),
                                     ("duration_ms", integer("How long it took.")),
                                     ("result_count", integer("Rows or documents it gave.")),

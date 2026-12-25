@@ -1841,6 +1841,7 @@ fn seed_scenario_history() -> Result<(), String> {
                 max_time_ms: 0,
                 result_count: rows,
                 error,
+                unconfirmed: false,
                 duration_ms: Some(milliseconds),
                 kind,
                 conn_name: None,

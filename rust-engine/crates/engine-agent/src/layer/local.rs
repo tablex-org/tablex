@@ -118,7 +118,12 @@ impl ToolLayer {
                     collection: Some(clean_name(&run.collection, MAX_NAME_CHARS)).filter(|name| !name.is_empty()),
                     statement: scrub(&run.statement, STATEMENT_BYTES),
                     at: stores::format_time(run.timestamp),
-                    status: if run.failed { "failed" } else { "ok" }.to_owned(),
+                    status: match (run.failed, run.unconfirmed) {
+                        (_, true) => "unconfirmed",
+                        (true, false) => "failed",
+                        (false, false) => "ok",
+                    }
+                    .to_owned(),
                     error: run.error.map(|error| clean(&masks.redact(&error), 500)).filter(|error| !error.is_empty()),
                     duration_ms: run.duration_ms,
                     result_count: run.result_count,

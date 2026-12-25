@@ -85,6 +85,7 @@ fn file(seeds: Vec<Seed>) {
                 max_time_ms: 0,
                 result_count: seed.rows,
                 error: seed.error,
+                unconfirmed: false,
                 duration_ms: seed.duration_ms,
                 kind: store_history::classify_sql(&seed.sql),
                 conn_name: seed.conn_name.as_deref(),
@@ -859,6 +860,30 @@ fn history_the_real_writer_files_a_run_with_its_error_and_duration(cx: &mut Test
     assert_eq!(found[0].conn_name.as_deref(), Some("Orders DB"), "the run keeps the connection's name");
 }
 
+/// A write whose answer never came has a status of its own: not one of the failed runs, nor one that worked.
+#[gpui::test]
+fn history_a_run_with_no_answer_is_not_filed_as_failed(cx: &mut TestAppContext) {
+    let (_app, _visual) = history_app(cx);
+    let tag = tag();
+    let said = "driver rejected the request: query.commit_unknown: the answer never came";
+    let run = history::Recorded {
+        connection: "c1".into(),
+        database: "app".into(),
+        collection: String::new(),
+        statement: format!("UPDATE t SET a = '{tag}'"),
+        limit: 200,
+        rows: 0,
+        duration_ms: Some(31),
+        error: Some(said.into()),
+        kind: store_history::classify_sql("UPDATE t"),
+    };
+    crate::app::history::write_history(&run, None).unwrap();
+    let search = |status| store_history::search(&store_history::HistoryFilter { text: tag.clone(), status, ..Default::default() }, None, 10).unwrap();
+    assert!(search(store_history::StatusFilter::Failed).is_empty() && search(store_history::StatusFilter::Ok).is_empty());
+    let found = search(store_history::StatusFilter::Any);
+    assert!(found[0].unconfirmed() && !found[0].failed(), "{found:?}");
+}
+
 #[gpui::test]
 fn history_the_retention_deletes_runs_older_than_the_days_and_keeps_the_rest(cx: &mut TestAppContext) {
     let (app, visual) = history_app(cx);
@@ -943,6 +968,7 @@ fn file_for_table(connection: &str, collection: &str, sql: &str, minutes_ago: f6
             max_time_ms: 0,
             result_count: 1,
             error: None,
+            unconfirmed: false,
             duration_ms: Some(3),
             kind: store_history::classify_sql(sql),
             conn_name: None,
@@ -1671,7 +1697,7 @@ fn file_kind(connection: &str, sql: &str, kind: Option<&str>, error: Option<&str
     match kind {
         Some(kind) => store_history::record_in(
             &conn,
-            &Record { conn_uuid: connection, database: "app", collection: "", filter: sql, project: "", sort: "", skip: 0, limit: 200, max_time_ms: 0, result_count: 1, error, duration_ms: Some(3), kind, conn_name: None },
+            &Record { conn_uuid: connection, database: "app", collection: "", filter: sql, project: "", sort: "", skip: 0, limit: 200, max_time_ms: 0, result_count: 1, error, unconfirmed: false, duration_ms: Some(3), kind, conn_name: None },
             at,
         )
         .unwrap(),

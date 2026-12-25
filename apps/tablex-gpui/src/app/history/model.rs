@@ -661,7 +661,7 @@ impl RowView {
         let failed = row.failed();
         let (duration, result, place, line, place_deleted) = match &row {
             Row::Sql(entry) => {
-                let result = match (&entry.error, failed) {
+                let result = match (&entry.error, failed || entry.unconfirmed()) {
                     (Some(error), true) => first_line(error, 120),
                     _ if entry.status.is_none() && entry.result_count == 0 => String::new(),
                     _ => rows_text(entry.result_count),
@@ -784,6 +784,13 @@ mod tests {
                 .cloned()
                 .collect())
         })
+    }
+
+    #[test]
+    fn a_run_with_no_answer_shows_what_was_said_and_not_as_a_failure() {
+        let kept = HistoryEntry { status: Some("unconfirmed".into()), error: Some("the answer never came".into()), ..entry(1, 0.0, "UPDATE t SET a = 1") };
+        let row = RowView::new(Row::Sql(kept), &Names::default());
+        assert!(!row.failed && row.result.contains("the answer never came"), "{}", row.result);
     }
 
     #[test]

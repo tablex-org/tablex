@@ -44,6 +44,7 @@ fn run(connection_id: &str, database: &str, statement: &str, timestamp: f64) -> 
         statement: statement.into(),
         timestamp,
         failed: false,
+        unconfirmed: false,
         error: None,
         duration_ms: Some(12),
         result_count: 3,

@@ -44,6 +44,8 @@ pub struct HistoryRecord {
     pub statement: String,
     pub timestamp: f64,
     pub failed: bool,
+    /// The server never said how the run ended.
+    pub unconfirmed: bool,
     pub error: Option<String>,
     pub duration_ms: Option<u64>,
     pub result_count: i64,

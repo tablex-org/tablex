@@ -22,6 +22,7 @@ fn record(connection: &str, database: &str, statement: &str, error: Option<&str>
         max_time_ms: 0,
         result_count: 3,
         error,
+        unconfirmed: false,
         duration_ms: Some(7),
         kind: history::KIND_QUERY,
         conn_name: Some("a name"),

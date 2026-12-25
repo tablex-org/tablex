@@ -50,6 +50,7 @@ fn capture_query_history_screens() {
                     max_time_ms: 0,
                     result_count: *rows,
                     error: *error,
+                    unconfirmed: false,
                     duration_ms: Some(*duration),
                     kind: engine_storage::history::classify_sql(sql),
                     conn_name,

@@ -37,6 +37,7 @@ impl HistoryReader for StoredHistory {
             .into_iter()
             .map(|entry| HistoryRecord {
                 failed: entry.failed(),
+                unconfirmed: entry.unconfirmed(),
                 connection_id: entry.conn_uuid,
                 connection_name: entry.conn_name,
                 database: entry.database,
