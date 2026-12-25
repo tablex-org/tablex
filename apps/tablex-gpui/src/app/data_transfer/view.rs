@@ -572,7 +572,7 @@ impl TransferView {
 
     /// For a transfer into Spanner: whether a Spanner source is in the PostgreSQL dialect, and whether the target is.
     fn spanner_dialects(&self, cx: &gpui::App) -> (Option<bool>, Option<bool>) {
-        let source = (self.source_kind == ConnectionKind::Spanner).then(|| !self.source_dialect.google);
+        let source = (self.source_kind == ConnectionKind::Spanner).then_some(!self.source_dialect.google);
         let target = (self.target_conn_kind == ConnectionKind::Spanner).then(|| self.target_spanner_postgres(cx));
         (source, target)
     }
