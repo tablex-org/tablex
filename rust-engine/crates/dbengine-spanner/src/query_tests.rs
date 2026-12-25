@@ -357,3 +357,91 @@ fn explain_returns_the_plan_the_reply_carries() {
     let error = kit.query("EXPLAIN SELECT 1").expect_err("no plan");
     assert!(error["message"].as_str().unwrap().contains("no query plan"), "{error}");
 }
+
+/// A table `t (id INT64, name STRING) PRIMARY KEY (id)`, its catalog answered; batches and commits
+/// are the test's.
+fn editable(batch: impl Fn(&Value, usize) -> Response + Send + Sync + 'static) -> (Kit, Arc<Mutex<Vec<(String, Value)>>>, Server) {
+    let strings = |columns: &[&str], rows: Value| {
+        let fields: Vec<Value> = columns.iter().map(|name| json!({ "name": name, "type": { "code": "STRING" } })).collect();
+        let values: Vec<Value> = rows.as_array().unwrap().iter().flat_map(|row| row.as_array().unwrap().clone()).collect();
+        stream(vec![json!({ "metadata": { "rowType": { "fields": fields } }, "values": values })])
+    };
+    connect(move |verb, body, number| match verb {
+        "executeStreamingSql" => {
+            let sql = body["sql"].as_str().unwrap();
+            if sql.starts_with("SELECT * FROM `t` LIMIT 0") {
+                stream(vec![json!({ "metadata": metadata(&[("id", "INT64"), ("name", "STRING")]) })])
+            } else if sql.contains("index_columns") {
+                strings(&["column_name", "column_ordering"], json!([["id", "ASC"]]))
+            } else if sql.contains("information_schema.columns") {
+                strings(
+                    &["column_name", "spanner_type", "is_nullable", "column_default", "is_generated", "is_identity"],
+                    json!([["id", "INT64", "NO", null, "NEVER", "NO"], ["name", "STRING(MAX)", "YES", null, "NEVER", "NO"]]),
+                )
+            } else {
+                panic!("unexpected {sql}")
+            }
+        }
+        "beginTransaction" => Response::json(200, json!({ "id": "t1" })),
+        "executeBatchDml" => batch(body, number),
+        "commit" => committed(),
+        "rollback" => Response::json(200, json!({})),
+        other => panic!("unexpected {other}"),
+    })
+}
+
+fn counts(rows: &[u64]) -> Response {
+    let results: Vec<Value> = rows.iter().map(|count| json!({ "stats": { "rowCountExact": count.to_string() } })).collect();
+    Response::json(200, json!({ "resultSets": results, "status": {} }))
+}
+
+fn delete(id: u64) -> Value {
+    json!({ "op": "delete", "key": { "id": id } })
+}
+
+#[test]
+fn a_change_must_change_exactly_one_row_or_nothing_is_kept() {
+    for (rows, code) in [(0, "mutation.no_rows_affected"), (2, "mutation.identity_not_unique")] {
+        let (kit, calls, _server) = editable(move |_, _| counts(&[rows]));
+        let error = kit.mutate("delete", "t", None, delete(1)).expect_err("not one row");
+        assert_eq!(error["code"], code, "{error}");
+        assert_eq!(verbs(&calls).last().unwrap(), "rollback");
+        assert!(!verbs(&calls).contains(&"commit".to_owned()), "{:?}", verbs(&calls));
+    }
+    // The second change of a batch: the first is rolled back with it.
+    let (kit, calls, _server) = editable(|_, _| counts(&[1, 0, 1]));
+    let error = kit.mutate("batch", "t", None, json!({"changes": [delete(1), delete(2), delete(3)]})).expect_err("second");
+    assert_eq!(error["code"], "mutation.no_rows_affected");
+    assert!(error["message"].as_str().unwrap().starts_with("change 1:"), "{error}");
+    assert!(!verbs(&calls).contains(&"commit".to_owned()));
+
+    let (kit, calls, _server) = editable(|_, _| counts(&[1]));
+    let outcome = kit.mutate("delete", "t", None, delete(1)).expect("one row");
+    assert_eq!(outcome["affected_rows"], 1);
+    assert_eq!(verbs(&calls).last().unwrap(), "commit");
+}
+
+#[test]
+fn a_batch_goes_in_calls_of_bounded_size_and_one_refused_change_keeps_none() {
+    let (kit, calls, _server) = editable(|body, _| counts(&vec![1; body["statements"].as_array().unwrap().len()]));
+    let changes: Vec<Value> = (0..1201).map(delete).collect();
+    assert_eq!(kit.mutate("batch", "t", None, json!({ "changes": changes })).expect("all")["affected_rows"], 1201);
+    let sent: Vec<(usize, String)> = calls
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|(verb, _)| verb == "executeBatchDml")
+        .map(|(_, body)| (body["statements"].as_array().unwrap().len(), body["seqno"].as_str().unwrap().to_owned()))
+        .collect();
+    assert_eq!(sent, [(500, "1".into()), (500, "2".into()), (201, "3".into())]);
+
+    let (kit, calls, _server) = editable(|_, _| {
+        Response::json(200, json!({ "resultSets": [{ "stats": { "rowCountExact": "1" } }], "status": { "code": 6, "message": "Row already exists" } }))
+    });
+    let insert = |id: u64| json!({ "op": "insert", "values": { "id": id } });
+    let error = kit.mutate("batch", "t", None, json!({"changes": [insert(1), insert(2)]})).expect_err("duplicate");
+    assert_eq!(error["code"], "mutation.failed", "{error}");
+    let message = error["message"].as_str().unwrap();
+    assert!(message.starts_with("change 1:") && message.contains("Row already exists"), "{message}");
+    assert_eq!(verbs(&calls).last().unwrap(), "rollback");
+}

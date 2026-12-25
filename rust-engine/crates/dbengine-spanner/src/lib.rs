@@ -2,10 +2,14 @@
 
 mod api;
 mod auth;
+mod catalog;
 mod config;
 mod ddl;
+mod describe;
 mod dialect;
 mod http;
+mod mutation;
+mod navigator;
 mod query;
 #[cfg(test)]
 mod query_tests;
@@ -21,8 +25,10 @@ use api::{Api, Area, SHORT};
 use auth::TokenSource;
 use config::{Config, SignIn};
 use dialect::Dialect;
-use engine_driver_kit::api::{Capability, DriverCapabilities, NavigatorPage, NavigatorRequest, QueryRequest, SqlDialectInfo};
-use engine_driver_kit::{BackendError, ConnectRequest, DriverBackend, OperationGuard, QueryOutput};
+use engine_driver_kit::api::{
+    Capability, DriverCapabilities, MutationRequest, NavigatorPage, NavigatorRequest, QueryRequest, SqlDialectInfo,
+};
+use engine_driver_kit::{BackendError, ConnectRequest, DriverBackend, MutationOutcome, OperationGuard, QueryOutput};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError, TryLockError};
 use std::time::{Duration, Instant};
@@ -105,12 +111,24 @@ fn capabilities() -> DriverCapabilities {
     let mut capabilities = DriverCapabilities::new(
         DRIVER,
         "Google Cloud Spanner",
-        [Capability::Navigator, Capability::QuerySql, Capability::QueryArrowCData, Capability::OperationCancel, Capability::QueryReadOnly]
-            .map(|capability| capability.as_str().to_owned())
-            .into(),
+        [
+            Capability::Navigator,
+            Capability::QuerySql,
+            Capability::QueryArrowCData,
+            Capability::OperationCancel,
+            Capability::QueryReadOnly,
+            Capability::MetadataTableProperties,
+            Capability::MutationInsert,
+            Capability::MutationUpdate,
+            Capability::MutationDelete,
+            Capability::MutationBatch,
+        ]
+        .map(|capability| capability.as_str().to_owned())
+        .into(),
     );
     capabilities.uri_schemes = vec![DRIVER.into()];
     capabilities.editors = vec!["sql".into()];
+    capabilities.navigator_kinds = navigator::NAVIGATOR_KINDS.map(String::from).into();
     // Until the connection has read the database's dialect: GoogleSQL, Spanner's own.
     capabilities.sql_dialect = Some(Dialect::Google.info());
     capabilities
@@ -145,8 +163,8 @@ impl DriverBackend for Spanner {
         connection.closed.store(true, Ordering::Release);
     }
 
-    fn list_nav_nodes(_connection: &Connection, _request: &NavigatorRequest) -> Result<NavigatorPage, BackendError> {
-        Err(BackendError::new("not written yet"))
+    fn list_nav_nodes(connection: &Connection, request: &NavigatorRequest) -> Result<NavigatorPage, BackendError> {
+        navigator::list_nav_nodes(connection, request)
     }
 
     fn open_query(
@@ -160,6 +178,38 @@ impl DriverBackend for Spanner {
     fn canceller(_connection: &Connection) -> Result<(), BackendError> {
         Ok(())
     }
+
+    fn mutate(
+        connection: &Connection,
+        request: &MutationRequest,
+        operation: &mut OperationGuard<'_>,
+    ) -> Result<MutationOutcome, BackendError> {
+        mutation::mutate(connection, request, operation)
+    }
+
+    fn describe_object(connection: &Connection, request: &serde_json::Value) -> Result<serde_json::Value, BackendError> {
+        describe::describe_object(connection, request)
+    }
 }
 
-engine_driver_kit::export_driver!(Spanner; cancel_operation);
+engine_driver_kit::export_driver!(Spanner; cancel_operation, mutate, describe_object);
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use engine_driver_kit::ExportedSymbols;
+
+    #[test]
+    fn capabilities_match_the_exported_symbols() {
+        let capabilities = capabilities();
+        ExportedSymbols::CANCEL_OPERATION
+            .union(ExportedSymbols::MUTATE)
+            .union(ExportedSymbols::DESCRIBE_OBJECT)
+            .validate(&capabilities)
+            .expect("exports exactly what is advertised");
+        assert_eq!((capabilities.driver.as_str(), capabilities.uri_schemes.as_slice()), ("spanner", ["spanner".to_owned()].as_slice()));
+        assert!(capabilities.has(Capability::MutationBatch) && capabilities.has(Capability::QueryReadOnly));
+        assert!(!capabilities.has(Capability::DatabaseCreate) && !capabilities.has(Capability::QueryRunToEnd));
+        assert!(!capabilities.has_any_export());
+    }
+}
