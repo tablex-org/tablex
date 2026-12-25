@@ -483,6 +483,11 @@ const SWEEP_SCRIPTS: &[(&str, &str, &str, SweepScript)] = &[
     ("connection-dynamodb", "new-connection", "sample", sweep_connection_dynamodb),
     ("dynamodb-grid", "result-grid", "populated", sweep_dynamodb_grid),
     ("v024-cassandra-editing", "result-grid", "pending-edits", sweep_v024_cassandra_editing),
+    ("connection-spanner", "new-connection", "sample", sweep_connection_spanner),
+    ("spanner-sidebar", "connection-tree", "sample", sweep_spanner_sidebar),
+    ("spanner-grid", "result-grid", "populated", sweep_spanner_grid),
+    ("spanner-structure", "connection-tree", "sample", sweep_spanner_structure),
+    ("spanner-plan", "result-grid", "sample", sweep_spanner_plan),
     ("v024-elasticsearch-picker", "new-connection", "sample", |c| sweep_v024_search_dialog(c, "elasticsearch", false)),
     ("v024-opensearch-picker", "new-connection", "sample", |c| sweep_v024_search_dialog(c, "opensearch", false)),
     ("v024-elasticsearch-form", "new-connection", "sample", |c| sweep_v024_search_dialog(c, "elasticsearch", true)),
@@ -1358,7 +1363,19 @@ fn sweep_explain_plan(
     fixture: &str,
     selected: usize,
 ) -> Result<(), String> {
-    use engine_plan::ExplainMode;
+    let plan = crate::plan_view::fixtures::plan(dialect, engine_plan::ExplainMode::Estimate, fixture);
+    sweep_show_plan(c, kind, dialect, engine_plan::ExplainMode::Estimate, plan, selected)
+}
+
+/// `plan` shown in the Plan view of a tab on a connection of `kind`, with node `selected` selected.
+fn sweep_show_plan(
+    c: &mut SweepCapture,
+    kind: crate::connections::ConnectionKind,
+    dialect: engine_plan::ExplainDialect,
+    mode: engine_plan::ExplainMode,
+    plan: engine_plan::Plan,
+    selected: usize,
+) -> Result<(), String> {
     let name = c.name.clone();
     c.with_app(|this, _, cx| {
         let key = uuid::Uuid::new_v4();
@@ -1382,7 +1399,7 @@ fn sweep_explain_plan(
         this.workspace.activate_tab(tab);
         let run = this.workspace.runtime_mut(tab).unwrap().query.begin().unwrap();
         this.query_tasks.registry.register(tab, run);
-        let explain = ExplainRun { dialect, mode: ExplainMode::Estimate, read_only: false };
+        let explain = ExplainRun { dialect, mode, read_only: false };
         let request = SqlRun {
             tab_id: tab,
             kind: RunKind::Explain(explain),
@@ -1395,7 +1412,6 @@ fn sweep_explain_plan(
             confirmed: false,
             read_only: false,
         };
-        let plan = crate::plan_view::fixtures::plan(dialect, ExplainMode::Estimate, fixture);
         this.finish_explain_run(run, request, explain, Ok(plan), cx);
         this.select_plan_node(tab, selected, cx);
         cx.notify();
@@ -6918,4 +6934,198 @@ fn sweep_v025_nats_subscribe(c: &mut SweepCapture) -> Result<(), String> {
     c.settle();
     let name = c.name.clone();
     c.shot(&name, c.handle)
+}
+
+// ---- Cloud Spanner ----
+
+/// The New Connection picker with Cloud Spanner chosen, its empty form, and the form filled from a pasted address: with the
+/// gcloud login, with a service account key file (only its path is kept) against an emulator.
+fn sweep_connection_spanner(c: &mut SweepCapture) -> Result<(), String> {
+    let inputs = c.with_app(|this, _, _| this.connection_ui.last_inputs.clone()).ok_or("the connection dialog is not open")?;
+    c.with_app(|_, window, cx| inputs.pick_tile("cloud-spanner", window, cx));
+    c.settle();
+    let name = c.name.clone();
+    c.shot_all(&format!("{name}-picker"))?;
+    c.with_app(|_, window, cx| inputs.set_step(crate::connection_dialog::ConnectionDialogStep::Config, window, cx));
+    c.settle();
+    c.shot_all(&format!("{name}-empty"))?;
+    c.with_app(|_, window, cx| inputs.uri.update(cx, |state, cx| state.focus(window, cx)));
+    c.settle();
+    c.type_text("spanner://shop-example/main-instance/orders-db");
+    c.shot_all(&name)?;
+    c.with_app(|_, window, cx| inputs.uri.update(cx, |state, cx| state.set_value("", window, cx)));
+    c.with_app(|_, window, cx| inputs.uri.update(cx, |state, cx| state.focus(window, cx)));
+    c.settle();
+    c.type_text("spanner://shop-example/main-instance/orders-db?credentials=%2Fhome%2Fdev%2Fkeys%2Fspanner-example.json&endpoint=http%3A%2F%2Flocalhost%3A9020");
+    c.shot_all(&format!("{name}-key-file"))
+}
+
+/// A GoogleSQL database in the sidebar: the default schema (which has no name) and a named one, the groups of a schema and the
+/// folders of a table.
+fn sweep_spanner_sidebar(c: &mut SweepCapture) -> Result<(), String> {
+    use crate::connections::ConnectionKind;
+    use crate::navigator::{database_child, object_child, object_group_id, schema_child, KindOfObject, LoadedChild, NavigatorState};
+    c.settle();
+    let (connection, database) = (uuid::Uuid::new_v4().to_string(), "orders-db");
+    c.with_app(|this, _, cx| {
+        let id = uuid::Uuid::parse_str(&connection).expect("a uuid");
+        this.saved_connections.insert(
+            0,
+            SavedConnection { id, name: "Spanner shop".into(), uri: "spanner://shop-example/main-instance/orders-db".into(), kind: ConnectionKind::Spanner, save_password: false, is_pinned: false, disabled: false, ssh_tunnel: false, preset: None },
+        );
+        this.navigator.set_connections(this.saved_connections.clone());
+        this.navigator.collapse_all();
+        this.sync_sidebar_connections(cx);
+        let load = |navigator: &mut NavigatorState, id: &NavigatorNodeId, children: Vec<LoadedChild>| {
+            if let Some(request) = navigator.toggle_expansion(id).request {
+                let generation = navigator.generation();
+                navigator.apply_load(&request, generation, Ok(children));
+            }
+        };
+        let root = NavigatorNodeId::Connection { connection: connection.clone() };
+        load(&mut this.navigator, &root, vec![database_child(&connection, database)]);
+        let database_id = NavigatorNodeId::Database { connection: connection.clone(), database: database.into() };
+        let mut default_schema = schema_child(&connection, database, "");
+        default_schema.label = "(default)".into();
+        load(&mut this.navigator, &database_id, vec![default_schema, schema_child(&connection, database, "reporting")]);
+        let schema = NavigatorNodeId::Schema { connection: connection.clone(), database: database.into(), schema: String::new() };
+        this.navigator.toggle_expansion(&schema);
+        let objects = |names: &[&str], kind| names.iter().map(|name| object_child(&connection, database, "", name, kind)).collect::<Vec<_>>();
+        for (group, children) in [
+            (ObjectGroup::Tables, objects(&["Customers", "OrderItems", "Orders"], KindOfObject::Table)),
+            (ObjectGroup::Views, objects(&["OpenOrders"], KindOfObject::View)),
+        ] {
+            load(&mut this.navigator, &object_group_id(&connection, database, "", group), children);
+        }
+        let orders = NavigatorNodeId::Object { connection: connection.clone(), database: database.into(), schema: String::new(), object: "Orders".into() };
+        this.navigator.toggle_expansion(&orders);
+        this.navigator.select_visible(&orders, false, false);
+        this.navigator_ui.generation = this.navigator.generation();
+        cx.notify();
+    });
+    c.settle();
+    let name = c.name.clone();
+    c.shot(&name, c.handle)
+}
+
+/// A Spanner table's page: exact numbers, a commit timestamp, bytes, an array, JSON, and NULL beside the text "NULL".
+fn sweep_spanner_grid(c: &mut SweepCapture) -> Result<(), String> {
+    use arrow_array::{ArrayRef, BooleanArray, RecordBatch, StringArray};
+    use arrow_schema::{DataType, Field, Schema};
+    c.settle();
+    c.with_app(|this, _, cx| {
+        let saved = this.saved_connections.iter_mut().find(|saved| saved.matches_id(crate::ui_fixture::POSTGRES_ID)).expect("the fixture connection");
+        saved.kind = crate::connections::ConnectionKind::Spanner;
+        saved.name = "Spanner shop".into();
+        saved.uri = "spanner://shop-example/main-instance/orders-db".into();
+        this.navigator.set_connections(this.saved_connections.clone());
+        this.sync_sidebar_connections(cx);
+        let names = ["OrderId", "Customer", "Total", "Paid", "Receipt", "Tags", "Details", "UpdatedAt"];
+        let types = ["INT64", "STRING(100)", "NUMERIC", "BOOL", "BYTES(64)", "ARRAY<STRING(MAX)>", "JSON", "TIMESTAMP"];
+        let schema = Schema::new(
+            names.iter().map(|name| Field::new(*name, if *name == "Paid" { DataType::Boolean } else { DataType::Utf8 }, true)).collect::<Vec<_>>(),
+        );
+        let text = |values: [Option<&str>; 3]| Arc::new(StringArray::from(values.to_vec())) as ArrayRef;
+        let batch = RecordBatch::try_new(
+            Arc::new(schema),
+            vec![
+                text([Some("9223372036854775807"), Some("1002"), Some("1001")]),
+                text([Some("Ann O'Brien"), Some("NULL"), None]),
+                text([Some("123456789012345678901234567.123456789"), Some("99.99"), None]),
+                Arc::new(BooleanArray::from(vec![Some(true), None, Some(false)])),
+                text([Some("0x89504e470d0a"), Some("0x"), None]),
+                text([Some("[\"gift\",null,\"new\"]"), Some("[]"), None]),
+                text([Some("{\"city\":\"Da Nang\"}"), None, Some("[1,2,3]")]),
+                text([Some("2026-12-25T03:34:42.282938672Z"), Some("2026-12-24T23:59:59Z"), None]),
+            ],
+        )
+        .expect("a valid batch");
+        let columns = names
+            .into_iter()
+            .zip(types)
+            .enumerate()
+            .map(|(at, (name, data_type))| engine_driver_api::sql::TableColumn { name: name.into(), data_type: data_type.into(), nullable: at > 0, primary_key: at == 0, ..Default::default() })
+            .collect();
+        let tab = this.active_id();
+        if let Some(target) = this.workspace.tab_mut(tab) {
+            target.database = "orders-db".into();
+            target.schema = None;
+            target.collection = "Orders".into();
+            target.title = "Orders".into();
+            target.query_mode = Some(crate::query_mode::QueryMode::SqlTable);
+            target.sql = "SELECT * FROM `Orders`".into();
+        }
+        if let Some(runtime) = this.workspace.runtime_mut(tab) {
+            runtime.structure_columns = columns;
+        }
+        let source = ArrowGridSource::new(vec![Arc::new(batch)]).with_driver_types(types.map(str::to_owned));
+        this.set_active_grid(GridState::new(GridContentSource::Arrow(source)));
+        this.reset_active_view();
+        cx.notify();
+    });
+    c.settle();
+    let name = c.name.clone();
+    c.shot(&name, c.handle)
+}
+
+/// The Properties of an interleaved table, on its constraints: the primary key that starts with the parent's, the
+/// `INTERLEAVE` constraint, a check.
+fn sweep_spanner_structure(c: &mut SweepCapture) -> Result<(), String> {
+    use engine_driver_api::sql::{ConstraintKind, TableColumn, TableConstraint, TableProperties};
+    let name = c.name.clone();
+    sweep_open_orders(c);
+    c.with_app(|this, _, cx| {
+        let saved = this.saved_connections.iter_mut().find(|saved| saved.matches_id(crate::ui_fixture::POSTGRES_ID)).expect("the fixture connection");
+        saved.kind = crate::connections::ConnectionKind::Spanner;
+        saved.name = "Spanner shop".into();
+        saved.uri = "spanner://shop-example/main-instance/orders-db".into();
+        cx.notify();
+    });
+    c.with_app(|this, _, cx| {
+        let tab_id = this.active_id();
+        let column = |name: &str, data_type: &str, primary_key: bool| TableColumn { name: name.into(), data_type: data_type.into(), nullable: !primary_key, primary_key, ..Default::default() };
+        let constraint = |name: &str, kind, columns: &[&str], definition: &str| TableConstraint { name: name.into(), kind, columns: columns.iter().map(|column| (*column).to_owned()).collect(), definition: Some(definition.into()) };
+        let properties = TableProperties {
+            columns: vec![column("CustomerId", "INT64", true), column("OrderId", "INT64", true), column("Total", "NUMERIC", false)],
+            keys: Some(vec![
+                constraint("PRIMARY_KEY", ConstraintKind::PrimaryKey, &["CustomerId", "OrderId"], "PRIMARY KEY (CustomerId, OrderId)"),
+                constraint("INTERLEAVE", ConstraintKind::Other, &[], "INTERLEAVE IN PARENT Customers ON DELETE CASCADE"),
+                constraint("CK_Total", ConstraintKind::Check, &["Total"], "CHECK (Total >= 0)"),
+            ]),
+            ..TableProperties::default()
+        };
+        let runtime = this.workspace.runtime_mut(tab_id).unwrap();
+        runtime.columns_panel.presentation = crate::columns_panel::Presentation::Columns;
+        let key = runtime.columns_panel.props.key.clone().expect("the properties were asked for");
+        runtime.columns_panel.props.finish(&key, Ok(properties));
+        this.notify_tab(tab_id, cx);
+    });
+    c.settle();
+    c.with_app(|this, window, cx| {
+        let tab_id = this.active_id();
+        this.select_properties_tab(tab_id, crate::columns_panel::PropertiesTab::Keys, window, cx);
+    });
+    for _ in 0..4 {
+        c.settle();
+    }
+    c.shot(&name, c.handle)
+}
+
+/// The Plan view of a `PROFILE` answer. SYNTHETIC: the document is written here from the REST reference's `QueryPlan`; no
+/// Spanner answered it (the emulator returns no plan).
+fn sweep_spanner_plan(c: &mut SweepCapture) -> Result<(), String> {
+    use engine_plan::{ExplainDialect, ExplainMode, Plan, PlanRows};
+    let document = serde_json::json!({
+        "queryPlan": { "planNodes": [
+            { "displayName": "Distributed Union", "childLinks": [{ "childIndex": 1 }], "executionStats": { "rows": { "total": "6", "unit": "rows" }, "latency": { "total": "1.2", "unit": "msecs" }, "execution_summary": { "num_executions": "1" } } },
+            { "index": 1, "displayName": "Cross Apply", "childLinks": [{ "childIndex": 2, "type": "Input" }, { "childIndex": 3, "type": "Map" }], "executionStats": { "rows": { "total": "6", "unit": "rows" }, "latency": { "total": "1.1", "unit": "msecs" }, "execution_summary": { "num_executions": "1" } } },
+            { "index": 2, "displayName": "Scan", "metadata": { "scan_type": "IndexScan", "scan_target": "CustomersByName" }, "childLinks": [{ "childIndex": 4, "type": "Seek Condition" }], "executionStats": { "rows": { "total": "2", "unit": "rows" }, "latency": { "total": "300", "unit": "usecs" }, "execution_summary": { "num_executions": "1" } } },
+            { "index": 3, "displayName": "Scan", "metadata": { "scan_type": "TableScan", "scan_target": "Orders" }, "executionStats": { "rows": { "total": "6", "unit": "rows" }, "latency": { "total": "700", "unit": "usecs" }, "execution_summary": { "num_executions": "2" } } },
+            { "index": 4, "kind": "SCALAR", "displayName": "Function", "shortRepresentation": { "description": "STARTS_WITH($Name, 'Ann')" } }
+        ] },
+        "queryStats": { "elapsed_time": "1.3 msecs" }
+    });
+    let rows = PlanRows { columns: vec!["QUERY PLAN".into()], rows: vec![vec![Some(document.to_string())]] };
+    let plan = Plan::parse(ExplainDialect::Spanner, ExplainMode::Analyze, &rows).map_err(|error| error.to_string())?;
+    sweep_show_plan(c, crate::connections::ConnectionKind::Spanner, ExplainDialect::Spanner, ExplainMode::Analyze, plan, 2)
 }
