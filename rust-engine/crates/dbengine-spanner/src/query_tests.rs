@@ -445,3 +445,34 @@ fn a_batch_goes_in_calls_of_bounded_size_and_one_refused_change_keeps_none() {
     assert!(message.starts_with("change 1:") && message.contains("Row already exists"), "{message}");
     assert_eq!(verbs(&calls).last().unwrap(), "rollback");
 }
+
+#[test]
+fn the_array_form_arrives_whole_however_the_wire_cuts_it() {
+    let (kit, _, _server) = connect(|_, _, _| {
+        let text = json!([
+            { "metadata": metadata(&[("s", "STRING"), ("n", "INT64")]), "values": ["é😀 \"}]{[\\", "1", "chun"], "chunkedValue": true },
+            { "values": ["ked", "2"] }
+        ])
+        .to_string()
+        .replace("},{", "}\n,\r\n{");
+        // Every byte a piece of its own.
+        Response::pieces(text.into_bytes().into_iter().map(|byte| vec![byte]).collect())
+    });
+    let grid = kit.query("SELECT s, n FROM t").expect("whole");
+    assert_eq!(grid.rows, vec![vec![Some("é😀 \"}]{[\\".into()), Some("1".into())], vec![Some("chunked".into()), Some("2".into())]]);
+}
+
+#[test]
+fn a_cancel_while_the_commit_is_out_does_not_claim_that_nothing_happened() {
+    let (kit, _, _server) = transactional(|_, _| changed(1, 1), |_, _| Response { status: 200, hang: true, ..Response::default() });
+    let operation = kit.operation();
+    let error = std::thread::scope(|scope| {
+        let kit = &kit;
+        scope.spawn(move || {
+            std::thread::sleep(Duration::from_millis(300));
+            kit.cancel(operation);
+        });
+        kit.request(operation, json!({"payload": {"sql": "UPDATE t SET a = 1 WHERE b"}})).expect_err("cancelled")
+    });
+    assert_eq!(error["code"], "query.commit_unknown", "{error}");
+}

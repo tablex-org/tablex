@@ -213,7 +213,7 @@ fn now() -> i64 {
 }
 
 /// Checks the JWT of a service account grant as Google does.
-fn check_assertion(jwt: &str, token_uri: &str, clock: i64) -> Result<(), String> {
+fn check_assertion(jwt: &str, clock: i64) -> Result<(), String> {
     let parts: Vec<&str> = jwt.split('.').collect();
     let [header, claims, signature] = parts.as_slice() else {
         return Err("not a JWT".into());
@@ -230,7 +230,7 @@ fn check_assertion(jwt: &str, token_uri: &str, clock: i64) -> Result<(), String>
     if claims["iss"] != EMAIL {
         return Err("Invalid grant: account not found".into());
     }
-    if claims["aud"] != token_uri {
+    if claims["aud"] != crate::auth::GOOGLE_TOKEN_URI {
         return Err("Invalid JWT audience.".into());
     }
     if claims["scope"] != crate::auth::SCOPES {
@@ -249,8 +249,6 @@ impl Rig {
         let state = Arc::new(Mutex::new(SignInState::default()));
         let shared = Arc::clone(&state);
         let issued = AtomicU64::new(0);
-        let url = Arc::new(OnceLock::<String>::new());
-        let own = Arc::clone(&url);
         let server = serve(move |request| {
             let mut state = shared.lock().expect("state");
             if request.path == "/token" {
@@ -259,7 +257,6 @@ impl Rig {
                 drop(state);
                 std::thread::sleep(delay);
                 let mut state = shared.lock().expect("state");
-                let token_uri = format!("{}/token", own.get().expect("url"));
                 let clock = now() + state.skew;
                 let date = chrono::DateTime::from_timestamp(clock, 0).expect("date").to_rfc2822();
                 let refuse = |status: u16, error: &str, description: &str| {
@@ -275,7 +272,7 @@ impl Rig {
                 let form = request.form();
                 match form.get("grant_type").map(String::as_str) {
                     Some("urn:ietf:params:oauth:grant-type:jwt-bearer") => {
-                        if let Err(description) = check_assertion(form.get("assertion").map_or("", String::as_str), &token_uri, clock) {
+                        if let Err(description) = check_assertion(form.get("assertion").map_or("", String::as_str), clock) {
                             return refuse(400, "invalid_grant", &description);
                         }
                         if state.revoked {
@@ -314,7 +311,6 @@ impl Rig {
             }
             backend(request)
         });
-        url.set(server.url.clone()).expect("once");
         Self { server, state }
     }
 

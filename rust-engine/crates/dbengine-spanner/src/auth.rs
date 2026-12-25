@@ -24,7 +24,7 @@ use std::sync::{Arc, Mutex, MutexGuard, TryLockError};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 pub(crate) const SCOPES: &str = "https://www.googleapis.com/auth/spanner.data https://www.googleapis.com/auth/spanner.admin";
-const GOOGLE_TOKEN_URI: &str = "https://oauth2.googleapis.com/token";
+pub(crate) const GOOGLE_TOKEN_URI: &str = "https://oauth2.googleapis.com/token";
 /// A credential file is a few kilobytes.
 const MAX_FILE: u64 = 64 * 1024;
 const TOKEN_TIMEOUT: Duration = Duration::from_secs(30);
@@ -223,7 +223,9 @@ impl TokenSource {
         if let Some(key_id) = key_id {
             header["kid"] = key_id.into();
         }
-        let claims = json!({ "iss": email, "scope": SCOPES, "aud": self.credentials.token_uri, "iat": now, "exp": now + 3600 });
+        // The audience is Google's token endpoint wherever the file sends the request, as Google's
+        // documentation and libraries have it.
+        let claims = json!({ "iss": email, "scope": SCOPES, "aud": GOOGLE_TOKEN_URI, "iat": now, "exp": now + 3600 });
         let mut jwt = URL_SAFE_NO_PAD.encode(header.to_string());
         jwt.push('.');
         jwt.push_str(&URL_SAFE_NO_PAD.encode(claims.to_string()));

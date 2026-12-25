@@ -183,7 +183,8 @@ fn indexes(
                 columns: keys,
                 unique: yes(row, 2),
                 primary: kind == "PRIMARY_KEY",
-                method: matches!(kind, "SEARCH" | "VECTOR" | "LOCAL_VECTOR" | "SCANN").then(|| kind.to_owned()),
+                // `SEARCH`, a vector index's own type ...
+                method: (!matches!(kind, "INDEX" | "PRIMARY_KEY")).then(|| kind.to_owned()),
                 definition: Some(definition),
             }
         })
