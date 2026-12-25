@@ -158,6 +158,7 @@ pub fn resolve(choice: ThemeChoice, system: WindowAppearance) -> ThemeMode {
 pub fn init(cx: &mut App) {
     apply(ThemeMode::Dark, cx);
     register_sql_language();
+    drop_javascript_injections();
     bind_dialog_enter(cx);
 }
 
@@ -306,6 +307,17 @@ fn register_sql_language() {
             "",
         ),
     );
+}
+
+/// The stock JavaScript colours HTML, CSS, GraphQL... inside tagged templates. No script of the app holds one, and every
+/// new editor compiles those rules again: 8 of the 12 ms a new aggregate stage spent on its colours.
+fn drop_javascript_injections() {
+    let registry = LanguageRegistry::singleton();
+    if let Some(mut config) = registry.language("javascript").filter(|config| !config.injections.is_empty()) {
+        config.injections = Default::default();
+        config.injection_languages.clear();
+        registry.register("javascript", &config);
+    }
 }
 
 #[cfg(test)]
@@ -572,6 +584,25 @@ mod tests {
                 "{language} grammar missing: enable gpui-component/tree-sitter-{language}"
             );
         }
+    }
+
+    #[test]
+    fn javascript_keeps_its_colours_without_the_injections() {
+        use gpui_component::highlighter::{HighlightTheme, LanguageRegistry, SyntaxHighlighter};
+        const BODY: &str = "{ $match: { active: true, name: /^a/i, n: { $gt: 10 } }, f: function(x) { return db.t.find({ a: \"b\" }) } } // end";
+        let colours = |theme: &HighlightTheme| {
+            let mut highlighter = SyntaxHighlighter::new("javascript");
+            highlighter.update(None, &gpui_component::Rope::from(BODY), None);
+            highlighter.styles(&(0..BODY.len()), theme)
+        };
+        let registry = LanguageRegistry::singleton();
+        let theme = HighlightTheme::default_dark();
+        let before = colours(&theme);
+        super::drop_javascript_injections();
+        assert!(registry.language("javascript").unwrap().injections.is_empty());
+        let after = colours(&theme);
+        assert!(after.len() > 10, "{after:?}");
+        assert_eq!(before, after);
     }
 
     #[gpui::test]
