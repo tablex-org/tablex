@@ -1245,8 +1245,12 @@ impl AppRoot {
         match pending.kind {
             PendingRunKind::MongoScript { .. } => self.fail_mongo_script(tab_id, reason, cx),
             PendingRunKind::Sql(_) => self.fail_pending_sql(tab_id, pending.run, reason, cx),
-            // What ended the connect has reported itself (or was the user's own cancel): the
-            // tab takes the text, without a second alert.
+            // A run whose attempt another replaced (Save and Connect): nothing else says it did not run.
+            PendingRunKind::MongoRequest { .. } if self.sessions.generation(&pending.connection).is_some_and(|now| now != pending.epoch) => {
+                self.fail_mongo_script(tab_id, reason, cx);
+            }
+            // The attempt's own failure has said why, or the user cancelled it: the tab takes the text,
+            // without a second alert.
             PendingRunKind::MongoRequest { .. } => {
                 if let Some(runtime) = self.workspace.runtime_mut(tab_id) {
                     runtime.query.fail(pending.run, crate::sessions::redact_secrets(reason));

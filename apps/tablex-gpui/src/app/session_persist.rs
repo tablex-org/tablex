@@ -110,21 +110,6 @@ impl AppRoot {
             match gpui_session::load(&path) {
                 LoadOutcome::Loaded(session) => {
                     self.apply_session(&session, scenario_enabled, cx);
-                    if restore == crate::settings::RestoreTabs::Pinned {
-                        let unpinned: Vec<u64> = self
-                            .workspace
-                            .tabs()
-                            .iter()
-                            .filter(|tab| !tab.is_pinned && tab.kind != TabKind::Welcome)
-                            .map(|tab| tab.id)
-                            .collect();
-                        for id in unpinned {
-                            self.close_tab_unremembered(id, cx);
-                        }
-                        if self.workspace.tabs().is_empty() {
-                            self.workspace.open_welcome_tab();
-                        }
-                    }
                     return;
                 }
                 LoadOutcome::Unusable(message) => {
@@ -204,7 +189,21 @@ impl AppRoot {
                     .iter()
                     .any(|saved| saved.matches_id(&tab.connection_id))
         });
-        if self.workspace.tabs().is_empty() && !session.tabs.is_empty() {
+        // "Pinned only": the other tabs close before anything loads, so nothing connects for a closed one.
+        let pinned_only = self.settings.navigation.restore_tabs == crate::settings::RestoreTabs::Pinned;
+        if pinned_only {
+            let unpinned: Vec<u64> = self
+                .workspace
+                .tabs()
+                .iter()
+                .filter(|tab| !tab.is_pinned && tab.kind != TabKind::Welcome)
+                .map(|tab| tab.id)
+                .collect();
+            for id in unpinned {
+                self.close_tab_unremembered(id, cx);
+            }
+        }
+        if self.workspace.tabs().is_empty() && (pinned_only || !session.tabs.is_empty()) {
             self.workspace.open_welcome_tab();
         }
         // Only the active tab loads at startup; the others wait for the user (their grids

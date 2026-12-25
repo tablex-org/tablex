@@ -1601,6 +1601,7 @@ impl AppRoot {
             cx.notify();
             return;
         }
+        self.aggregate_connection_released(connection_id, cx);
         self.cancel_visible_filter_names(connection_id, cx);
         self.saved_sql_ui.cancel(connection_id);
         self.cancel_auto_refresh_for_connection(connection_id);
@@ -1621,6 +1622,10 @@ impl AppRoot {
             }
             // The run that is being queued behind this very reconnect is not in flight.
             if self.recovery.queueing != Some(tab_id) {
+                // A find still waiting to be sent is stopped by the connection, not by the user: it loads when one opens.
+                if self.query_tasks.pending_runs.contains_key(&tab_id) && self.workspace.tab(tab_id).is_some_and(|tab| tab.query_mode.is_mongo_find()) {
+                    self.connection_ui.load_on_connect.insert(tab_id);
+                }
                 self.cancel_tab_query(tab_id, cx);
             }
             self.release_driver_page(tab_id);

@@ -276,8 +276,6 @@ pub(super) struct TabUi {
     queue: VecDeque<PreviewJob>,
     running: HashMap<u64, RunningJob>,
     next_job: u64,
-    /// The last previews asked for had no session: they are asked for when one opens.
-    held: bool,
     pub(super) options_open: bool,
     /// The painted width of the header, from which it decides what to show (`view::AggHeaderFit`).
     pub(super) header_width: std::rc::Rc<std::cell::Cell<f32>>,
@@ -306,6 +304,15 @@ pub(super) struct TabUi {
 }
 
 impl TabUi {
+    /// Previews were asked for and nothing is going to answer them: there was no session for them, or it
+    /// went before they were answered.
+    fn unanswered(&self) -> bool {
+        self.debounce.is_none()
+            && self.queue.is_empty()
+            && self.running.values().all(|job| job.cancelled)
+            && self.main.iter().chain(&self.input).chain(self.stage_previews.values()).any(|slot| slot.status == PreviewStatus::Loading)
+    }
+
     pub(super) fn slot(&self, key: SlotKey) -> Option<&PreviewSlot> {
         match key {
             SlotKey::Main => self.main.as_ref(),
@@ -329,6 +336,10 @@ impl TabUi {
 #[derive(Default)]
 pub(super) struct AggregateUi {
     tabs: HashMap<u64, TabUi>,
+    /// Previews answer "cancelled" this late, as a server does whose session goes meanwhile: tests
+    /// without a server keep a request in flight with it.
+    #[cfg(test)]
+    pub(in crate::app) answer_late: Option<Duration>,
 }
 
 impl AggregateUi {
@@ -1186,12 +1197,12 @@ impl AppRoot {
         self.clear_preview_alert(alert);
     }
 
-    /// The main preview answering with `documents`, for tests without a server.
+    /// The preview `key` answering with `documents`, for tests without a server.
     #[cfg(test)]
-    pub(in crate::app) fn answer_main_preview(&mut self, tab_id: u64, documents: &[bson::Document]) {
+    pub(in crate::app) fn answer_preview(&mut self, tab_id: u64, key: SlotKey, documents: &[bson::Document]) {
         let ui = self.aggregate_ui.tab_mut(tab_id);
         let answers = ui.derived.as_ref().map(|derived| derived.revision);
-        let slot = ui.slot_mut(SlotKey::Main);
+        let slot = ui.slot_mut(key);
         slot.set_docs(PreviewDocs::from_documents(documents), None);
         slot.answers = answers;
     }
@@ -1219,13 +1230,32 @@ impl AppRoot {
         (state != ResultConnectionState::Connecting).then(|| (tab.connection_id.clone(), state))
     }
 
+    /// Whether the sample of `key` answers the pipeline on screen: it stays when the connection goes.
+    pub(in crate::app) fn aggregate_sample_current(&self, tab_id: u64, key: SlotKey) -> bool {
+        self.aggregate_draft(tab_id)
+            .zip(self.aggregate_ui.tab(tab_id).and_then(|ui| ui.slot(key)))
+            .is_some_and(|(draft, slot)| slot.status == PreviewStatus::Ready && slot.answers == Some(draft.revision))
+    }
+
+    /// `connection`'s session is going: the previews sent or queued on it are dropped. Their slots stay
+    /// Loading, so they are asked for when a session opens again.
+    pub(in crate::app) fn aggregate_connection_released(&mut self, connection: &str, cx: &mut Context<Self>) {
+        let tabs: Vec<u64> = self.workspace.tabs().iter().filter(|tab| tab.connection_id == connection).map(|tab| tab.id).collect();
+        for tab_id in tabs {
+            self.cancel_aggregate_preview_jobs(tab_id, cx);
+            if let Some(ui) = self.aggregate_ui.tabs.get_mut(&tab_id) {
+                ui.queue.clear();
+            }
+        }
+    }
+
     /// `connection` is open: the previews that waited for it are asked for.
     pub(in crate::app) fn aggregate_connection_reopened(&mut self, connection: &str, cx: &mut Context<Self>) {
         let waiting: Vec<u64> = self
             .workspace
             .tabs()
             .iter()
-            .filter(|tab| tab.connection_id == connection && self.aggregate_ui.tabs.get(&tab.id).is_some_and(|ui| ui.held))
+            .filter(|tab| tab.connection_id == connection && self.aggregate_ui.tabs.get(&tab.id).is_some_and(TabUi::unanswered))
             .map(|tab| tab.id)
             .collect();
         for tab_id in waiting {
@@ -1376,7 +1406,6 @@ impl AppRoot {
         // No session: nothing is sent, and it is asked for when one opens (`aggregate_connection_reopened`).
         // While the connection opens the slots show as loading; with no attempt under way the panes show the
         // connection instead (`aggregate_preview_offline`).
-        ui.held = no_session;
         if no_session {
             cx.notify();
             return;
@@ -1612,6 +1641,15 @@ impl AppRoot {
             Ok(prepared) => prepared,
             Err(error) => return DispatchedAggregate::Failed(error.to_string()),
         };
+        #[cfg(test)]
+        if let Some(late) = self.aggregate_ui.answer_late {
+            let executor = cx.background_executor().clone();
+            let task = cx.background_executor().spawn(async move {
+                executor.timer(late).await;
+                Err("operation cancelled".into())
+            });
+            return DispatchedAggregate::Pending { operation: None, task };
+        }
         let drivers::PreparedDriverQuery {
             session,
             runner,

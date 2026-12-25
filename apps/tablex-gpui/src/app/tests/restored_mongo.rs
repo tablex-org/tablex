@@ -474,7 +474,7 @@ fn a_sample_of_an_older_pipeline_does_not_stay_after_a_reconnect_fails(cx: &mut 
     let app = rig.app.clone();
     wait_until(rig.visual, "the preview", |visual| app.read_with(visual, |this, _| this.aggregate_ui.running_count(tab) == 0));
     rig.app.update(rig.visual, |this, cx| {
-        this.answer_main_preview(tab, &[bson::doc! { "total": 1 }]);
+        this.answer_preview(tab, super::aggregate::SlotKey::Main, &[bson::doc! { "total": 1 }]);
         cx.notify();
     });
     settle(rig.visual);
@@ -550,4 +550,232 @@ fn two_next_clicks_while_a_page_waits_for_its_connection_move_one_page(cx: &mut 
         assert!(this.query_tasks.pending_runs.contains_key(&tab));
     });
     open_and_expect_the_queued_run(&mut rig, tab);
+}
+
+fn slot_status(rig: &RestoredMongo, tab: u64, key: super::aggregate::SlotKey) -> Option<super::aggregate::PreviewStatus> {
+    rig.app.read_with(rig.visual, |this, _| this.aggregate_ui.tab(tab).and_then(|ui| ui.slot(key)).map(|slot| slot.status.clone()))
+}
+
+fn three_stages() -> AggregateDraft {
+    let mut draft = staged_draft();
+    draft.add_stage_after(None, "$match");
+    draft.add_stage_after(None, "$match");
+    draft
+}
+
+/// Waits until no preview of `tab` is out.
+fn wait_previews(rig: &mut RestoredMongo, tab: u64) {
+    let app = rig.app.clone();
+    wait_until(rig.visual, "the previews", |visual| app.read_with(visual, |this, _| this.aggregate_ui.running_count(tab) == 0));
+}
+
+/// An aggregate tab of an open connection whose previews are still out: their answers come five seconds late.
+fn with_previews_out(rig: &mut RestoredMongo, draft: AggregateDraft) -> (u64, (DriverCopy, SqliteDb)) {
+    let tab = rig.restart_with_aggregate(draft);
+    let open = rig.open_connection(|this| this.aggregate_ui.answer_late = Some(std::time::Duration::from_secs(5)));
+    rig.idle();
+    (tab, open)
+}
+
+/// Reconnect from the menu or palette, then the late answers of the old session's requests.
+fn reconnect_under_late_answers(rig: &mut RestoredMongo) {
+    let key = rig.key.clone();
+    rig.app.update(rig.visual, |this, cx| {
+        this.reconnect_connection(&key, cx);
+        this.aggregate_ui.answer_late = None;
+    });
+    assert_eq!(rig.connection().0, ConnectionStatus::Connecting);
+    rig.visual.executor().advance_clock(std::time::Duration::from_secs(5));
+    settle(rig.visual);
+}
+
+#[gpui::test]
+fn a_preview_out_at_a_reconnect_is_asked_again(cx: &mut TestAppContext) {
+    let mut rig = RestoredMongo::new(cx);
+    let (tab, _open) = with_previews_out(&mut rig, AggregateDraft::default());
+    rig.app.read_with(rig.visual, |this, _| assert_eq!(this.aggregate_ui.running_count(tab), 1));
+    reconnect_under_late_answers(&mut rig);
+    assert_eq!(main_preview(&rig, tab), Some(super::aggregate::PreviewStatus::Loading), "still to be asked");
+
+    let _again = rig.open_connection(|_| {});
+    rig.idle();
+    wait_previews(&mut rig, tab);
+    assert!(matches!(main_preview(&rig, tab), Some(super::aggregate::PreviewStatus::Failed(_))), "the stand-in was asked");
+}
+
+#[gpui::test]
+fn queued_stage_previews_are_not_sent_without_a_session(cx: &mut TestAppContext) {
+    use super::aggregate::{PreviewStatus, SlotKey};
+    let mut rig = RestoredMongo::new(cx);
+    let draft = three_stages();
+    let stages: Vec<u64> = draft.stages.iter().map(|stage| stage.id).collect();
+    let (tab, _open) = with_previews_out(&mut rig, draft);
+    rig.app.read_with(rig.visual, |this, _| assert_eq!(this.aggregate_ui.running_count(tab), 2, "the third waits its turn"));
+    reconnect_under_late_answers(&mut rig);
+    assert!(!rig.log().contains(NO_SESSION), "{}", rig.log());
+    for id in &stages {
+        assert_eq!(slot_status(&rig, tab, SlotKey::Stage(*id)), Some(PreviewStatus::Loading));
+    }
+
+    let _again = rig.open_connection(|_| {});
+    rig.idle();
+    wait_previews(&mut rig, tab);
+    for id in &stages {
+        assert!(matches!(slot_status(&rig, tab, SlotKey::Stage(*id)), Some(PreviewStatus::Failed(_))), "stage {id} was asked");
+    }
+}
+
+#[gpui::test]
+fn a_find_stopped_by_cancelling_its_connection_loads_after_a_reconnect(cx: &mut TestAppContext) {
+    let mut rig = RestoredMongo::new(cx);
+    let tab = rig.restart_with_find();
+    let key = rig.key.clone();
+    rig.app.update(rig.visual, |this, cx| this.cancel_pending_connect(&key, cx));
+    rig.idle();
+    assert_eq!(rig.connection().0, ConnectionStatus::Disconnected);
+    rig.assert_no_alert();
+    // The Reconnect button of the tab's card.
+    rig.app.update(rig.visual, |this, cx| this.retry_connection(tab, cx));
+    let _open = rig.open_connection(|this| {
+        assert!(this.driver_runtime.query_operations.contains_key(&tab), "the tab loads");
+    });
+    rig.wait_finished(tab);
+}
+
+// An aggregate run is never run again on its own: the alert is all that says it did not happen.
+#[gpui::test]
+fn a_queued_run_whose_attempt_was_replaced_says_so(cx: &mut TestAppContext) {
+    let mut rig = RestoredMongo::new(cx);
+    let mut draft = AggregateDraft::default();
+    draft.preview = false;
+    let tab = rig.restart_with_aggregate(draft);
+    let key = rig.key.clone();
+    // A connect under way, a Run waiting for it, then Save and Connect.
+    rig.app.update(rig.visual, |this, cx| {
+        this.retry_connection(tab, cx);
+        this.run_tab_query(tab, cx);
+        assert!(this.query_tasks.pending_runs.contains_key(&tab));
+        let uri = engine_connect::records::RuntimeUri::new(this.saved_connections.last().unwrap().uri.clone());
+        this.ensure_connected_with_uri(key.clone(), Some(uri), None, cx);
+    });
+    assert_eq!(rig.connection(), (ConnectionStatus::Connecting, Some(2)));
+    let _open = rig.open_connection(|_| {});
+    let crate::query::QueryStatus::Failed(message) = rig.status(tab) else {
+        panic!("the replaced run fails: {:?}", rig.status(tab));
+    };
+    assert_eq!(rig.alerts(), (Some((message, 1)), 1), "{}", rig.log());
+}
+
+#[gpui::test]
+fn a_queued_find_whose_password_prompt_is_declined_alerts_nothing(cx: &mut TestAppContext) {
+    let mut rig = RestoredMongo::new(cx);
+    let tab = rig.restart_with_find();
+    let key = rig.key.clone();
+    rig.app.update(rig.visual, |this, cx| {
+        let attempt = this.sessions.generation(&key).unwrap();
+        this.cancel_password_attempt(&key, attempt, cx);
+    });
+    rig.idle();
+    assert!(matches!(rig.status(tab), crate::query::QueryStatus::Failed(_)));
+    rig.assert_no_alert();
+}
+
+fn restore_pinned_only(rig: &mut RestoredMongo) {
+    rig.app.update(rig.visual, |this, _| {
+        let mut settings = (**this.settings).clone();
+        settings.navigation.restore_tabs = crate::settings::RestoreTabs::Pinned;
+        *this.settings = Arc::new(settings);
+    });
+}
+
+#[gpui::test]
+fn pinned_only_loads_the_pinned_active_tab(cx: &mut TestAppContext) {
+    let mut rig = RestoredMongo::new(cx);
+    restore_pinned_only(&mut rig);
+    let tab = rig.restart_with(|this, key, _| {
+        let pinned = open_find(this, key);
+        this.workspace.set_pinned(pinned, true);
+        open_find(this, key);
+        this.workspace.activate_tab(pinned);
+    });
+    rig.app.read_with(rig.visual, |this, _| assert_eq!(this.workspace.tabs().iter().filter(|tab| tab.kind == TabKind::Query).count(), 1));
+    assert_eq!(rig.connection(), (ConnectionStatus::Connecting, Some(1)));
+    open_and_expect_the_queued_run(&mut rig, tab);
+}
+
+#[gpui::test]
+fn pinned_only_opens_no_connection_for_a_tab_it_closes(cx: &mut TestAppContext) {
+    let mut rig = RestoredMongo::without_driver(cx, REFUSED_URI);
+    restore_pinned_only(&mut rig);
+    rig.restart_with(|this, key, _| {
+        let pinned = this.workspace.open_query_tab_with_metadata(
+            "script",
+            TabMetadata { connection_id: key.into(), query_mode: Some(QueryMode::MongoScript), ..Default::default() },
+        );
+        this.workspace.set_pinned(pinned, true);
+        open_find(this, key);
+    });
+    assert_eq!(rig.connection(), (ConnectionStatus::Disconnected, None));
+    rig.assert_no_alert();
+}
+
+/// An aggregate tab of an open connection, its previews answered for `keys` with one document each.
+fn with_answered_previews(rig: &mut RestoredMongo, draft: AggregateDraft, keys: &[super::aggregate::SlotKey]) -> (u64, (DriverCopy, SqliteDb)) {
+    let tab = rig.restart_with_aggregate(draft);
+    let open = rig.open_connection(|_| {});
+    rig.idle();
+    wait_previews(rig, tab);
+    rig.app.update(rig.visual, |this, cx| {
+        for key in keys {
+            this.answer_preview(tab, *key, &[bson::doc! { "total": 1 }]);
+        }
+        cx.notify();
+    });
+    settle(rig.visual);
+    (tab, open)
+}
+
+#[gpui::test]
+fn a_current_sample_stays_under_a_banner_when_the_connection_goes(cx: &mut TestAppContext) {
+    let mut rig = RestoredMongo::new(cx);
+    let (tab, _open) = with_answered_previews(&mut rig, AggregateDraft::default(), &[super::aggregate::SlotKey::Main]);
+    let key = rig.key.clone();
+    rig.app.update(rig.visual, |this, cx| this.disconnect_connection(&key, cx));
+    rig.idle();
+    assert!(rig.shows("agg-preview-tree"), "the sample stays");
+    assert!(rig.shows("connection-lost-banner") && !rig.shows("connection-lost-placeholder"));
+
+    rig.app.update(rig.visual, |this, cx| this.retry_connection(tab, cx));
+    rig.wait_connect_failed();
+    rig.idle();
+    assert!(rig.shows("agg-preview-tree"), "also after a reconnect that failed");
+    assert!(rig.shows("connection-lost-banner") && !rig.shows("connection-lost-placeholder"));
+}
+
+#[gpui::test]
+fn a_current_stage_sample_stays_when_the_connection_goes(cx: &mut TestAppContext) {
+    let mut rig = RestoredMongo::new(cx);
+    let draft = staged_draft();
+    assert_eq!(draft.stages[0].id, 1, "the selectors below name it");
+    let (_tab, _open) = with_answered_previews(&mut rig, draft, &[super::aggregate::SlotKey::Stage(1)]);
+    assert!(rig.shows("agg-stage-docs-1"));
+    let key = rig.key.clone();
+    rig.app.update(rig.visual, |this, cx| this.disconnect_connection(&key, cx));
+    rig.idle();
+    assert!(rig.shows("agg-stage-docs-1"), "the sample stays");
+    assert!(rig.shows("connection-lost-banner"));
+}
+
+#[gpui::test]
+fn stages_with_results_beside_show_one_reconnect(cx: &mut TestAppContext) {
+    let mut rig = RestoredMongo::without_driver(cx, REFUSED_URI);
+    rig.install_driver();
+    let tab = rig.restart_with_aggregate(staged_draft());
+    rig.wait_connect_failed();
+    rig.idle();
+    assert!(rig.shows("connection-lost-banner"), "before a run the stages' banner is the only one");
+    rig.app.update(rig.visual, |this, cx| this.run_tab_query(tab, cx));
+    rig.idle();
+    assert!(rig.shows("connection-lost-placeholder"), "the results beside say it");
+    assert!(!rig.shows("connection-lost-banner"));
 }
