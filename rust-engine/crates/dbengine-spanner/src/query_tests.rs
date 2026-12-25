@@ -80,6 +80,20 @@ fn a_query_reads_in_a_read_only_transaction_and_pages_on_the_server() {
 }
 
 #[test]
+fn a_run_to_its_end_sends_the_text_as_written_and_reads_every_row() {
+    let (kit, calls, _server) = connect(|_, _, _| {
+        stream(vec![json!({ "metadata": metadata(&[("n", "INT64")]), "values": ["1", "2", "3"] }), json!({ "values": ["4", "5"] })])
+    });
+    let grid = kit.request(kit.operation(), json!({"limit": 1, "payload": {"sql": "SELECT n FROM t", "run_to_end": true}})).expect("run");
+    assert_eq!(grid.rows, vec![vec![Some("1".into())]]);
+    assert_eq!(grid.page["flags"]["truncated"], false);
+    assert_eq!(calls.lock().unwrap()[0].1["sql"], "SELECT n FROM t");
+    // Its rows are not paged.
+    let refused = kit.request(kit.operation(), json!({"offset": 1, "payload": {"sql": "SELECT n FROM t", "run_to_end": true}})).expect_err("refused");
+    assert_eq!(refused["code"], "query.not_pageable");
+}
+
+#[test]
 fn a_read_with_a_limit_of_its_own_is_paged_here_and_stopped_when_full() {
     let (kit, calls, _server) = connect(|_, _, _| {
         let mut reply = stream(vec![

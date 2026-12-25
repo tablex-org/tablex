@@ -1084,6 +1084,69 @@ fn live_verify_spanner_runs_the_confirmed_statement_after_a_reconnect_postgresql
     let _ = std::fs::remove_dir_all(store_dir);
 }
 
+/// "Run SQL File" with DDL, DML, a statement the server refuses and Continue on error: every other statement applies, each once,
+/// and a `;` inside a string does not cut. A named schema cannot be the session's, so a file is not run "in" one.
+fn spanner_runs_a_sql_file(cx: &mut TestAppContext, postgres: bool) {
+    let Some(endpoint) = vc_uri("TABLEX_TEST_SPANNER_ENDPOINT") else { return };
+    let database = SpannerDb::new(&endpoint, postgres);
+    let mut rig = spanner_rig(cx, &database.uri());
+    let schema = if postgres { "public" } else { "" };
+    let create = if postgres { "CREATE TABLE f (id bigint PRIMARY KEY, name text)" } else { "CREATE TABLE f (id INT64 NOT NULL, name STRING(MAX)) PRIMARY KEY (id)" };
+    let text = format!(
+        "{create};\nINSERT INTO f (id, name) VALUES (1, 'a;b');\nINSERT INTO f (id, name) VALUES (1, 'twice');\nCREATE INDEX f_name ON f (name);\n\
+         INSERT INTO f (id, name) VALUES (2, 'c'), (3, 'd');\nUPDATE f SET name = 'e' WHERE id = 3;\nDELETE FROM f WHERE id = 2;\nSELECT id FROM f;\n"
+    );
+    let dir = tempfile::tempdir().unwrap();
+    let path = fr_write(&dir, "spanner.sql", &text);
+    let db = database.name.clone();
+    fr_open_path(&mut rig, &db, schema, &path);
+    fr_settings(&mut rig, 0, None, 1);
+    let report = fr_run(&mut rig);
+    assert_eq!(report.outcome, crate::app::file_run::run::Outcome::Completed, "{report:?}");
+    assert_eq!((report.ok, report.failed, report.result_sets), (7, 1, 1), "{report:?}");
+    assert!(!report.uncertain && !report.unconfirmed);
+    let key = rig.key.clone();
+    let session = rig.app.read_with(rig.visual, |this, _| this.driver_runtime.sessions.get(&key).cloned()).expect("a session");
+    let rows = dt_select(&session, "SELECT id, name FROM f ORDER BY id");
+    assert_eq!(rows, "1|a;b\n3|e");
+    let _ = std::fs::remove_dir_all(dir.path());
+}
+
+fn spanner_refuses_a_sql_file_in_a_named_schema(cx: &mut TestAppContext, postgres: bool) {
+    let Some(endpoint) = vc_uri("TABLEX_TEST_SPANNER_ENDPOINT") else { return };
+    let database = SpannerDb::new(&endpoint, postgres);
+    let mut rig = spanner_rig(cx, &database.uri());
+    raw_sql(&rig, "CREATE SCHEMA app");
+    let dir = tempfile::tempdir().unwrap();
+    let path = fr_write(&dir, "named.sql", "CREATE TABLE stray (id INT64 NOT NULL) PRIMARY KEY (id);\n");
+    let db = database.name.clone();
+    fr_open_path(&mut rig, &db, "app", &path);
+    fr_to_run(&mut rig);
+    let report = fr_run(&mut rig);
+    let crate::app::file_run::run::Outcome::Failed(message) = &report.outcome else { panic!("{report:?}") };
+    assert!(message.contains("app") && message.contains("default schema"), "{message}");
+    assert_eq!(report.ok, 0);
+}
+
+#[gpui::test]
+#[ignore = "needs TABLEX_SPANNER_ENDPOINT (a Cloud Spanner emulator of its own that may create databases)"]
+fn live_verify_spanner_runs_a_sql_file_googlesql(cx: &mut TestAppContext) {
+    spanner_runs_a_sql_file(cx, false);
+}
+
+#[gpui::test]
+#[ignore = "needs TABLEX_SPANNER_ENDPOINT (a Cloud Spanner emulator of its own that may create databases)"]
+fn live_verify_spanner_runs_a_sql_file_postgresql(cx: &mut TestAppContext) {
+    spanner_runs_a_sql_file(cx, true);
+}
+
+#[gpui::test]
+#[ignore = "needs TABLEX_SPANNER_ENDPOINT (a Cloud Spanner emulator of its own that may create databases)"]
+fn live_verify_spanner_refuses_a_sql_file_in_a_named_schema(cx: &mut TestAppContext) {
+    spanner_refuses_a_sql_file_in_a_named_schema(cx, false);
+    spanner_refuses_a_sql_file_in_a_named_schema(cx, true);
+}
+
 /// New Table, Import Data and Rename on a connection that is closed say that it has to open first, not that the connection has
 /// no such thing (or nothing at all).
 #[gpui::test]

@@ -52,6 +52,8 @@ pub(in crate::app) enum OpenError {
     Session(String),
     /// The driver cannot run a statement as written (it does not advertise `query.run_to_end`): it is older than this feature.
     DriverTooOld,
+    /// The engine cannot make the chosen schema the one of the session's bare names.
+    SchemaNotSettable(String),
     /// The schema could not be put on the search path.
     Schema { schema: String, failure: Failure },
 }
@@ -61,6 +63,7 @@ impl std::fmt::Display for OpenError {
         match self {
             Self::Session(message) => f.write_str(message),
             Self::DriverTooOld => f.write_str(&t!("file_run.this_connection_s_driver_cannot_run_a")),
+            Self::SchemaNotSettable(schema) => f.write_str(&t!("file_run.schema_cannot_be_the_session_s", schema = schema)),
             Self::Schema { schema, failure } => write!(f, "Could not select the schema {schema}: {failure}"),
         }
     }
@@ -107,6 +110,12 @@ impl DriverExecutor {
         });
         let mut executor = Self { session, handle, control, kind, database: database.filter(|database| !database.is_empty()), mysql, run_to_end, _tunnel: tunnel };
         if let Some(schema) = schema.filter(|schema| !schema.is_empty()) {
+            // Spanner has no statement that makes a schema the session's: a bare name is always the default schema's (`public`
+            // in the PostgreSQL dialect), so the file would write other tables than those of the schema chosen.
+            let postgres = executor.dialect().is_some_and(|dialect| dialect.double_quote_identifiers);
+            if kind == ConnectionKind::Spanner && !(postgres && schema == "public") {
+                return Err(OpenError::SchemaNotSettable(schema.to_owned()));
+            }
             let put = match (kind, session_schema_sql(kind, schema)) {
                 (ConnectionKind::Postgres, _) => executor.put_schema_first(schema),
                 (_, Some(sql)) => executor.send(&sql, false).map(|_| ()),

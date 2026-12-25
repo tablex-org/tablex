@@ -14,6 +14,8 @@
 //!   it (`PROFILE`); the page is one cell, the reply's `stats` as JSON
 //!   (`queryPlan.planNodes`, `queryStats`).
 //! * `payload.read_only` takes reads and `EXPLAIN` of reads only.
+//! * `payload.run_to_end` runs the statement as written and to its end: no `LIMIT` is appended and
+//!   the whole stream is read, the rows past `limit` dropped as they come.
 
 use crate::api::{Api, ApiError, Area};
 use crate::dialect::{split, Class, Dialect, Script, Statement};
@@ -215,6 +217,8 @@ struct Window {
     offset: u64,
     take: usize,
     pageable: bool,
+    /// Read the whole stream, however few rows are kept.
+    to_end: bool,
 }
 
 fn body(sql: &str) -> Value {
@@ -227,7 +231,7 @@ fn single_use(mut body: Value) -> Value {
 }
 
 fn read(connection: &Connection, statement: &Statement, window: Window, cancelled: &dyn Fn() -> bool) -> Result<Outcome, BackendError> {
-    let Window { offset, take, pageable } = window;
+    let Window { offset, take, pageable, to_end } = window;
     let keep = take.saturating_add(usize::from(pageable));
     let (sql, skip) = match pageable && statement.takes_limit {
         true => (statement.limited(keep as u64, offset), 0),
@@ -238,7 +242,7 @@ fn read(connection: &Connection, statement: &Statement, window: Window, cancelle
     let mut stream = api
         .in_session(cancelled, |session| api.execute(session, &request, cancelled))
         .map_err(|error| read_error(error, cancelled()))?;
-    let rows = collect(&mut stream, skip, keep, true, cancelled).map_err(|stop| stop_error(stop, cancelled()))?;
+    let rows = collect(&mut stream, skip, keep, !to_end, cancelled).map_err(|stop| stop_error(stop, cancelled()))?;
     if rows.width() == 0 {
         return Ok(Outcome::Changed);
     }
@@ -353,7 +357,7 @@ fn plan<'a>(connection_database: &str, dialect: Dialect, request: &'a QueryReque
     if let (Some(reason), false) = (script.danger, flag(request, "confirmed")) {
         return refused(codes::QUERY_CONFIRMATION_REQUIRED, reason);
     }
-    let pageable = matches!(script.statements.as_slice(), [only] if only.class == Class::Query);
+    let pageable = !flag(request, "run_to_end") && matches!(script.statements.as_slice(), [only] if only.class == Class::Query);
     if request.offset > 0 && !pageable {
         return refused(codes::QUERY_NOT_PAGEABLE, "only a single query can be paged; this statement runs once, at offset 0");
     }
@@ -367,7 +371,7 @@ pub(crate) fn open_query(
 ) -> Result<QueryOutput, BackendError> {
     let (script, pageable) = plan(&connection.database, connection.dialect, request)?;
     connection.check_open(Area::Query)?;
-    let window = Window { offset: request.offset, take: page_rows(request.limit), pageable };
+    let window = Window { offset: request.offset, take: page_rows(request.limit), pageable, to_end: flag(request, "run_to_end") };
     let guard = connection.lock(Area::Query)?;
     let active = operation.activate(guard)?;
     let cancelled = || active.cancel_requested();

@@ -117,6 +117,7 @@ fn capabilities() -> DriverCapabilities {
             Capability::QueryArrowCData,
             Capability::OperationCancel,
             Capability::QueryReadOnly,
+            Capability::QueryRunToEnd,
             Capability::MetadataTableProperties,
             Capability::MutationInsert,
             Capability::MutationUpdate,
@@ -209,7 +210,7 @@ mod tests {
             .expect("exports exactly what is advertised");
         assert_eq!((capabilities.driver.as_str(), capabilities.uri_schemes.as_slice()), ("spanner", ["spanner".to_owned()].as_slice()));
         assert!(capabilities.has(Capability::MutationBatch) && capabilities.has(Capability::QueryReadOnly));
-        assert!(!capabilities.has(Capability::DatabaseCreate) && !capabilities.has(Capability::QueryRunToEnd));
+        assert!(!capabilities.has(Capability::DatabaseCreate) && capabilities.has(Capability::QueryRunToEnd));
         assert!(!capabilities.has_any_export());
     }
 }
