@@ -16,6 +16,14 @@ app_dialogs:
     en: "Connection changed while connecting; run again"
     vi: "Kết nối đã đổi trong lúc đang kết nối; hãy chạy lại"
     zh-CN: 连接时连接发生了变化；请重新运行
+  dialect_not_known_yet:
+    en: "This Spanner database says which SQL dialect it speaks only once it is connected, and values are not written into SQL before that. Connect, then do this again."
+    vi: "Cơ sở dữ liệu Spanner này chỉ cho biết dialect SQL khi đã kết nối, và trước đó không giá trị nào được viết vào SQL. Hãy kết nối rồi làm lại."
+    zh-CN: 此 Spanner 数据库仅在连接后才会说明其 SQL 方言，在此之前不会把任何值写入 SQL。请先连接，然后重试。
+  text_changed_while_connecting:
+    en: "The text changed while connecting; run again"
+    vi: "Văn bản đã đổi trong lúc đang kết nối; hãy chạy lại"
+    zh-CN: 连接时文本发生了变化；请重新运行
   cancel:
     en: "Cancel"
     vi: "Huỷ"

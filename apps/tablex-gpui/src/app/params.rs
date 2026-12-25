@@ -197,6 +197,18 @@ impl AppRoot {
         then: AfterParams,
         cx: &mut Context<Self>,
     ) -> Result<(), BindError> {
+        // The connection was lost or closed while the values were typed: nothing is bound with a guessed dialect. The run starts
+        // again, connects, and asks again with what was typed.
+        if self.workspace.tab(tab_id).is_some_and(|tab| self.dialect_unknown(&tab.connection_id)) {
+            if let Some(runtime) = self.workspace.runtime_mut(tab_id) {
+                runtime.param_values.extend(values);
+            }
+            match then {
+                AfterParams::Run => self.run_tab_query_explicit(tab_id, cx),
+                AfterParams::Explain(mode) => self.explain_tab_query(tab_id, mode, cx),
+            }
+            return Ok(());
+        }
         let national = self.tab_connection_kind(tab_id) == Some(ConnectionKind::Mssql);
         let bound = sql_params::bind(sql, parameters, &values, &self.sql_lex(tab_id), national);
         if let Some(runtime) = self.workspace.runtime_mut(tab_id) {

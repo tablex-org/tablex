@@ -61,6 +61,10 @@ pub(in crate::app) trait FindSession: Send {
     fn legacy_regex(&self) -> bool {
         false
     }
+    /// Whether this Spanner session is in the PostgreSQL dialect, as its connect reply said; `None`: not a Spanner session.
+    fn spanner_postgres(&self) -> Option<bool> {
+        None
+    }
     /// Runs the SELECT on `table`, answering its rows as text. Cancelled by `control`, or by itself after `timeout`.
     fn search(&mut self, table: &str, sql: &str, control: &ApplyControl, timeout: Duration) -> Result<Vec<Vec<Option<String>>>, SearchFail>;
 }
@@ -327,6 +331,10 @@ impl FindSession for DriverFinder {
         self.runner.legacy_regex
     }
 
+    fn spanner_postgres(&self) -> Option<bool> {
+        (self.runner.kind == ConnectionKind::Spanner).then(|| self.runner.rows.quotes_with_double_quotes())
+    }
+
     fn search(&mut self, _table: &str, sql: &str, control: &ApplyControl, timeout: Duration) -> Result<Vec<Vec<Option<String>>>, SearchFail> {
         self.runner.query(sql, control, timeout)
     }
@@ -449,7 +457,9 @@ pub(in crate::app) fn run(job: Job, send: &(dyn Fn(Event) + Sync)) {
                     }
                     known.clone().flatten()
                 };
-                let options = SearchOptions { legacy_regex: session.legacy_regex(), ..job.options.clone() };
+                // The dialect the searching session reported, not the one known when the search was asked for.
+                let spanner_postgres = session.spanner_postgres().unwrap_or(job.options.spanner_postgres);
+                let options = SearchOptions { legacy_regex: session.legacy_regex(), spanner_postgres, ..job.options.clone() };
                 while !check() {
                     let at = next.fetch_add(1, Ordering::AcqRel);
                     let Some(table) = job.tables.get(at) else { break };

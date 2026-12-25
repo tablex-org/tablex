@@ -148,6 +148,10 @@ impl AppRoot {
         }
         if self.scenario_ui.service.is_none() {
             let capabilities = self.driver_capabilities(connection, saved.kind.driver_id()).ok_or(Problem::NotOpen)?;
+            // Spanner: its statements are written in the database's dialect, known once connected.
+            if self.dialect_unknown(connection) {
+                return Err(Problem::NotOpen);
+            }
             if !capabilities.has(engine_driver_api::Capability::QuerySql) || !capabilities.has(engine_driver_api::Capability::QueryArrowCData) {
                 return Err(Problem::CannotPage);
             }

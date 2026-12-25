@@ -192,9 +192,19 @@ impl AppRoot {
             && self.sql_dialect_for_connection(connection).is_some_and(|dialect| !dialect.google)
     }
 
+    /// Whether the SQL dialect of `connection` is not known yet: a Spanner database says which of its two it speaks only in its
+    /// connect reply. No text that holds values is written until then (and nothing is classified or quoted as if it were known):
+    /// a quote escaped for the one dialect ends a string of the other.
+    pub(in crate::app) fn dialect_unknown(&self, connection: &str) -> bool {
+        !self.driver_runtime.capabilities.contains_key(connection) && self.saved_connections.iter().any(|saved| saved.matches_id(connection) && saved.kind == crate::connections::ConnectionKind::Spanner)
+    }
+
     /// The DDL dialect `connection` writes (see [`crate::sql_ddl::dialect_of`]); `None`: it has no SQL DDL.
     pub(in crate::app) fn ddl_dialect_of(&self, connection: &str) -> Option<&'static dyn crate::sql_ddl::DdlDialect> {
         let kind = self.saved_connections.iter().find(|saved| saved.matches_id(connection))?.kind;
+        if self.dialect_unknown(connection) {
+            return None;
+        }
         crate::sql_ddl::dialect_of(kind, self.sql_dialect_for_connection(connection))
     }
 

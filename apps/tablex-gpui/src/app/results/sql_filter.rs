@@ -335,6 +335,14 @@ impl AppRoot {
         {
             return;
         }
+        if self.dialect_unknown(&tab.connection_id) {
+            // Written into the filter once the database has said its dialect: connect, and Apply again.
+            self.ensure_connected(tab.connection_id.clone(), None, cx);
+            if let Some(runtime) = self.workspace.runtime_mut(tab_id) {
+                runtime.sql_table.filter_error = Some(tstatic!("app_dialogs.dialect_not_known_yet").into());
+            }
+            return self.notify_tab(tab_id, cx);
+        }
         let dialect: SqlDialect = self.sql_table_dialect(&tab);
         // The engine's own cast of a non-text column to text, for "contains".
         let cast = self.sql_filter_cast(tab_id);

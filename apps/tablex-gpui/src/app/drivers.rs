@@ -1298,6 +1298,8 @@ impl AppRoot {
             if runtime.pending_sql.as_deref() == Some(request.sql.as_str()) {
                 runtime.pending_sql = Some(sql.clone());
                 request.sql = sql;
+                // "Fix" and the history say what was sent.
+                runtime.query.amend_sql(&request.sql);
             }
         }
     }

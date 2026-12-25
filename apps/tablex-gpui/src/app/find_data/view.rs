@@ -572,7 +572,12 @@ impl FindDataView {
                 Some(format!("{quoted} = {}", sql::value_literal(dialect, binary, data_type, value)?))
             }
             // A value too long to keep, or JSON: the rows that match the search in that column.
-            _ => sql::predicate(self.kind, &quoted, cell.kind, self.searched.as_ref()?).ok().flatten(),
+            _ => {
+                let mut options = self.searched.clone()?;
+                // What the database says now, not what was known when the search started.
+                options.spanner_postgres = self.root.read_with(cx, |root, _| root.spanner_postgres(&connection)).unwrap_or(false);
+                sql::predicate(self.kind, &quoted, cell.kind, &options).ok().flatten()
+            }
         }
     }
 
@@ -580,6 +585,19 @@ impl FindDataView {
     fn open_row(&mut self, at: usize, window: &mut Window, cx: &mut Context<Self>) {
         let Some(Row::Hit(group, hit)) = self.rows.get(at).copied() else { return };
         let (Some(group), Some(namespace)) = (self.groups.get(group), self.current_namespace().cloned()) else { return };
+        let connection = namespace.connection.clone();
+        let unknown = self.root.update(cx, |root, cx| {
+            let unknown = root.dialect_unknown(&connection);
+            if unknown {
+                root.ensure_connected(connection.clone(), None, cx);
+                root.sidebar.notice = Some(tstatic!("app_dialogs.dialect_not_known_yet").into());
+                cx.notify();
+            }
+            unknown
+        });
+        if unknown.unwrap_or(true) {
+            return;
+        }
         let Some(filter) = self.row_filter(group, &group.hits[hit], cx) else { return };
         let table = group.table.to_string();
         let _ = self.root.update(cx, |root, cx| root.open_found_row(&namespace, &table, &filter, window, cx));

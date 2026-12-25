@@ -267,6 +267,11 @@ impl AppRoot {
     }
 
     pub(super) fn explain_tab_query(&mut self, tab_id: u64, mode: ExplainMode, cx: &mut Context<Self>) {
+        if let Some(text) = self.workspace.tab(tab_id).map(|tab| tab.sql.clone()) {
+            if self.connect_before_preparing(tab_id, super::workspace::Again::Explain { text, mode }, cx) {
+                return;
+            }
+        }
         let sql = self.explain_target(tab_id, cx);
         if self.prompt_parameters(tab_id, &sql, AfterParams::Explain(mode), cx) {
             return;

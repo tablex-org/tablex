@@ -93,6 +93,13 @@ pub(in crate::app) struct DriverCatalog {
     _tunnel: Option<engine_connect::connect::LiveTunnel>,
 }
 
+impl DriverCatalog {
+    /// Whether the session's connect reply says `"…"` quotes a name (Spanner's PostgreSQL dialect, not its GoogleSQL).
+    pub(in crate::app) fn quotes_with_double_quotes(&self) -> bool {
+        self.session.connection_dialect().is_some_and(|dialect| dialect.identifier_quote != "`")
+    }
+}
+
 #[cfg(test)]
 impl DriverCatalog {
     /// A session of the tests' own (another user of a live server) as a catalog session.

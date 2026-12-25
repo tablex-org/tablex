@@ -1493,6 +1493,10 @@ impl AppRoot {
         if sql && !is_null && collection && self.workspace.tab(tab_id).is_some_and(|tab| self.sql_table_dialect(tab).partiql) {
             return CopyCell::unwritable(raw, type_name, "DynamoDB's maps, lists and sets are not written back from their text");
         }
+        // A literal is written in the database's dialect, which is not known before it is connected (Spanner).
+        if sql && !is_null && self.workspace.tab(tab_id).is_some_and(|tab| self.dialect_unknown(&tab.connection_id)) {
+            return CopyCell::unwritable(raw, type_name, tstatic!("app_dialogs.dialect_not_known_yet"));
+        }
         if sql && !is_null {
             if let Some(reason) = self
                 .sql_cell_read_only_reason(tab_id, row, source_column)

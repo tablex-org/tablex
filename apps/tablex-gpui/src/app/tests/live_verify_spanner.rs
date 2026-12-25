@@ -392,28 +392,7 @@ INSERT INTO items (id, name, price, data, tags, made, score) VALUES
     assert_eq!(dt_select(&rig.session, "SELECT count(*) FROM items"), rows);
 
     // 13. A table tab run while disconnected connects first, and its statement is in the dialect that connect reports.
-    // The app's own connect takes the driver from the installed ones.
-    let store_dir = std::env::temp_dir().join(format!("tablex-spanner-store-{}", uuid::Uuid::new_v4()));
-    let store = engine_driver_host::InstalledDriverStore::new(&store_dir);
-    let dylib = built_driver(SPANNER_DRIVER.0, SPANNER_DRIVER.1);
-    let record = engine_driver_host::InstalledDriverRecord {
-        id: "spanner".into(),
-        version: "0.0.0-test".into(),
-        sha256: driver_sha256(&dylib),
-        path: dylib,
-        team_id: "TEST".into(),
-        installed_at: "2026-12-25T00:00:00Z".into(),
-        app_abi_version: 2,
-        uri_schemes: vec!["spanner".into()],
-        license: "Apache-2.0".into(),
-        ..Default::default()
-    };
-    store.save(record).unwrap();
-    rig.app.update(rig.visual, |this, cx| {
-        this.driver_ui.store = std::sync::Arc::new(store.clone());
-        this.driver_ui.installed = crate::app::drivers::DriverManagerUi::installed_ids(&store);
-        this.disconnect_connection(&key, cx);
-    });
+    let store_dir = spanner_install_and_disconnect(&mut rig);
     ddb_use(&mut rig, tab);
     rig.rerun_table("", "id");
     assert_eq!((rig.rows().to_string(), rig.app.read_with(rig.visual, |this, _| this.spanner_postgres(&key))), (rows, postgres), "{:?}", rig.log_text());
@@ -828,4 +807,108 @@ fn live_verify_spanner_reads_a_composite_key_past_one_page_googlesql(cx: &mut Te
 #[ignore = "needs TABLEX_SPANNER_ENDPOINT (a Cloud Spanner emulator of its own that may create databases)"]
 fn live_verify_spanner_reads_a_composite_key_past_one_page_postgresql(cx: &mut TestAppContext) {
     spanner_composite_key(cx, true);
+}
+
+/// Puts the driver among the installed ones (the app's own connect takes it from there) and closes the connection. The
+/// store's folder, to remove at the end.
+fn spanner_install_and_disconnect(rig: &mut SqlRig<'_>) -> std::path::PathBuf {
+    let store_dir = std::env::temp_dir().join(format!("tablex-spanner-store-{}", uuid::Uuid::new_v4()));
+    let store = engine_driver_host::InstalledDriverStore::new(&store_dir);
+    let dylib = built_driver(SPANNER_DRIVER.0, SPANNER_DRIVER.1);
+    let record = engine_driver_host::InstalledDriverRecord {
+        id: "spanner".into(),
+        version: "0.0.0-test".into(),
+        sha256: driver_sha256(&dylib),
+        path: dylib,
+        team_id: "TEST".into(),
+        installed_at: "2026-12-25T00:00:00Z".into(),
+        app_abi_version: 2,
+        uri_schemes: vec!["spanner".into()],
+        license: "Apache-2.0".into(),
+        ..Default::default()
+    };
+    store.save(record).unwrap();
+    let key = rig.key.clone();
+    rig.app.update(rig.visual, |this, cx| {
+        this.driver_ui.store = std::sync::Arc::new(store.clone());
+        this.driver_ui.installed = crate::app::drivers::DriverManagerUi::installed_ids(&store);
+        this.disconnect_connection(&key, cx);
+    });
+    settle(rig.visual);
+    store_dir
+}
+
+/// Runs `sql` from the editor of a disconnected connection, gives its one parameter `value` in the prompt and waits for the
+/// statement to have run.
+fn spanner_run_with_parameter(rig: &mut SqlRig<'_>, sql: &str, value: &str) {
+    rig.run(sql);
+    wait_until(rig.visual, "the parameter prompt", |visual| visual.debug_bounds("param-input-name").is_some());
+    oa_type(rig.visual, "param-input-name", value);
+    rig.click("param-run");
+    rig.wait_status("the statement", |status| matches!(status, crate::query::QueryStatus::Ready { .. } | crate::query::QueryStatus::Failed(_)));
+}
+
+fn spanner_values_wait_for_the_dialect(cx: &mut TestAppContext, postgres: bool) {
+    let Some(endpoint) = vc_uri("TABLEX_TEST_SPANNER_ENDPOINT") else { return };
+    let database = SpannerDb::new(&endpoint, postgres);
+    let mut rig = spanner_rig(cx, &database.uri());
+    let (key, db, schema) = (rig.key.clone(), database.name.clone(), if postgres { "public" } else { "" });
+    if postgres {
+        raw_sql(&rig, "CREATE TABLE t (id bigint PRIMARY KEY, name text)");
+    } else {
+        raw_sql(&rig, "CREATE TABLE t (id INT64 NOT NULL, name STRING(MAX)) PRIMARY KEY (id)");
+    }
+    raw_sql(&rig, "INSERT INTO t (id, name) VALUES (1, 'a'), (2, 'b'), (3, 'c')");
+    // A table tab whose rows stay on screen after the disconnect.
+    let sql_tab = rig.tab;
+    let table_tab = rig.app.update(rig.visual, |this, _| this.workspace.open_query_tab_with_metadata("t", TabMetadata { connection_id: key.clone(), ..Default::default() }));
+    ddb_use(&mut rig, table_tab);
+    spanner_open(&mut rig, &db, schema, "t");
+    ddb_use(&mut rig, sql_tab);
+    let store_dir = spanner_install_and_disconnect(&mut rig);
+    assert!(rig.app.read_with(rig.visual, |this, _| this.dialect_unknown(&key)));
+
+    // What is written from the rows on screen waits for the dialect too: no literal is copied, no filter written.
+    let (copied, refused) = rig.app.update_in(rig.visual, |this, window, cx| {
+        let range = crate::grid::CellRange { start: CellPosition { row: 0, column: 0 }, end: CellPosition { row: 0, column: 1 } };
+        let copied = this.collect_copy_context_rows(table_tab, range, usize::MAX, false).and_then(|data| data.format(crate::app::results::copy::CopyFormat::SqlInsert));
+        this.apply_sql_filter(table_tab, window, cx);
+        (copied, this.workspace.runtime(table_tab).unwrap().sql_table.filter_error.clone())
+    });
+    assert!(copied.as_ref().is_err_and(|reason| reason.contains("dialect")), "{copied:?}");
+    assert!(refused.as_ref().is_some_and(|reason| reason.contains("dialect")), "{refused:?}");
+    // The Apply opened the connection: close it again for the run below.
+    let app = rig.app.clone();
+    wait_until(rig.visual, "the connection", |visual| app.read_with(visual, |this, _| !this.dialect_unknown(&key)));
+    rig.app.update(rig.visual, |this, cx| this.disconnect_connection(&key, cx));
+    settle(rig.visual);
+
+    // A value that would end a GoogleSQL-escaped string in the PostgreSQL dialect and leave `OR id > 0` behind it.
+    spanner_run_with_parameter(&mut rig, "DELETE FROM t WHERE name = :name", "a' OR id > 0 --");
+    vl_ok(&mut rig, "the delete");
+    rig.run("SELECT count(*) FROM t");
+    rig.wait_status("the count", |status| matches!(status, crate::query::QueryStatus::Ready { .. }));
+    assert_eq!(rig.grid_rows()[0][0], "3", "no row has that name: nothing is deleted");
+
+    // A backslash is stored once, in both dialects.
+    rig.app.update(rig.visual, |this, cx| this.disconnect_connection(&key, cx));
+    settle(rig.visual);
+    spanner_run_with_parameter(&mut rig, "INSERT INTO t (id, name) VALUES (4, :name)", r"C:\x");
+    vl_ok(&mut rig, "the insert");
+    rig.run("SELECT name FROM t WHERE id = 4");
+    rig.wait_status("the name", |status| matches!(status, crate::query::QueryStatus::Ready { .. }));
+    assert_eq!(rig.grid_rows()[0][0], r"C:\x");
+    let _ = std::fs::remove_dir_all(store_dir);
+}
+
+#[gpui::test]
+#[ignore = "needs TABLEX_SPANNER_ENDPOINT (a Cloud Spanner emulator of its own that may create databases)"]
+fn live_verify_spanner_writes_no_value_before_the_dialect_is_known_googlesql(cx: &mut TestAppContext) {
+    spanner_values_wait_for_the_dialect(cx, false);
+}
+
+#[gpui::test]
+#[ignore = "needs TABLEX_SPANNER_ENDPOINT (a Cloud Spanner emulator of its own that may create databases)"]
+fn live_verify_spanner_writes_no_value_before_the_dialect_is_known_postgresql(cx: &mut TestAppContext) {
+    spanner_values_wait_for_the_dialect(cx, true);
 }

@@ -231,9 +231,13 @@ impl AppRoot {
     ) -> impl Fn(Direction, &TableForeignKey) -> Result<(FkJump, Vec<Part>), Blocked> + 'a {
         let from = Namespace { connection: tab.connection_id.clone(), database: tab.database.clone(), schema: tab.schema.clone().unwrap_or_default() };
         let kind = self.saved_connections.iter().find(|saved| saved.matches_id(&tab.connection_id)).map(|saved| saved.kind);
+        let unknown = self.dialect_unknown(&tab.connection_id);
         let dialect = self.sql_table_dialect(tab);
         let binary = self.binary_literal_for_connection(&tab.connection_id);
         move |direction, fk| {
+            if unknown {
+                return Err(Blocked::Failed(tstatic!("app_dialogs.dialect_not_known_yet").into()));
+            }
             let (target_name, pairs) = target(direction, fk);
             let (qualifier, table) = split_qualified(target_name);
             let parts = self.fk_parts(tab.id, data, &pairs, row)?;

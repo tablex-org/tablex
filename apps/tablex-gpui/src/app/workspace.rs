@@ -165,6 +165,14 @@ pub(super) struct AutoRefreshState {
 
 /// A run that starts once its connection opened (`epoch` is the connect
 /// attempt it waits for; a different attempt supersedes it).
+pub(super) enum Again {
+    /// Run, a page, a refresh. `text`: the editor's when it was asked for.
+    Tab { text: String, explicit: bool, span: Option<RunSpan> },
+    Explain { text: String, mode: engine_plan::ExplainMode },
+    /// Text that was ready to send (a history entry, a script of an object action).
+    Typed { sql: String, typed_in_editor: bool },
+}
+
 pub(super) struct PendingRun {
     pub(super) connection: String,
     pub(super) epoch: u64,
@@ -180,6 +188,9 @@ pub(super) enum PendingRunKind {
         selection: bool,
     },
     Sql(SqlRun),
+    /// A run that could not be prepared before the connection was open (see [`AppRoot::dialect_unknown`]): it starts again from
+    /// the top, so its parameters, its statement and its checks are all read in the database's dialect.
+    Again(Again),
     /// A Mongo find or aggregate page, as `run_active_mongo_request` takes it.
     MongoRequest {
         database: String,
@@ -1203,6 +1214,7 @@ impl AppRoot {
                     self.resume_pending_mongo_script(tab_id, connection, run, (sql, selection), cx);
                 }
                 PendingRunKind::Sql(request) => self.resume_pending_sql(run, request, cx),
+                PendingRunKind::Again(again) => self.resume_again(tab_id, run, again, cx),
                 PendingRunKind::MongoRequest { database, collection, parts, aggregate } => {
                     self.run_active_mongo_request(tab_id, connection.to_string(), database, collection, parts, aggregate, Some(run), cx);
                 }
@@ -1244,7 +1256,7 @@ impl AppRoot {
     ) {
         match pending.kind {
             PendingRunKind::MongoScript { .. } => self.fail_mongo_script(tab_id, reason, cx),
-            PendingRunKind::Sql(_) => self.fail_pending_sql(tab_id, pending.run, reason, cx),
+            PendingRunKind::Sql(_) | PendingRunKind::Again(_) => self.fail_pending_sql(tab_id, pending.run, reason, cx),
             // A run whose attempt another replaced (Save and Connect): nothing else says it did not run.
             PendingRunKind::MongoRequest { .. } if self.sessions.generation(&pending.connection).is_some_and(|now| now != pending.epoch) => {
                 self.fail_mongo_script(tab_id, reason, cx);
@@ -1257,6 +1269,47 @@ impl AppRoot {
                 }
                 cx.notify();
             }
+        }
+    }
+
+    /// When the dialect of `tab_id`'s database is not known yet, opens the connection and queues `again` to start once it is:
+    /// `true`, and the caller does nothing more.
+    pub(super) fn connect_before_preparing(&mut self, tab_id: u64, again: Again, cx: &mut Context<Self>) -> bool {
+        let Some(connection) = self.workspace.tab(tab_id).map(|tab| tab.connection_id.clone()) else { return false };
+        if self.scenario_ui.service.is_some() || !self.dialect_unknown(&connection) {
+            return false;
+        }
+        let Some(run) = self.workspace.runtime_mut(tab_id).and_then(|runtime| runtime.query.begin()) else { return true };
+        self.recovery.queueing = Some(tab_id);
+        self.ensure_connected(connection.clone(), None, cx);
+        self.recovery.queueing = None;
+        let epoch = matches!(self.sessions.status(&connection), ConnectionStatus::Connecting).then(|| self.sessions.generation(&connection)).flatten();
+        match epoch {
+            Some(epoch) => {
+                self.query_tasks.pending_runs.insert(tab_id, PendingRun { connection, epoch, run, kind: PendingRunKind::Again(again) });
+            }
+            None => self.fail_pending_sql(tab_id, run, "Could not connect the driver; check connection status", cx),
+        }
+        cx.notify();
+        true
+    }
+
+    fn resume_again(&mut self, tab_id: u64, run: crate::query::QueryRunId, again: Again, cx: &mut Context<Self>) {
+        let typed = match &again {
+            Again::Tab { text, .. } | Again::Explain { text, .. } => Some(text),
+            Again::Typed { .. } => None,
+        };
+        if typed.is_some_and(|text| self.workspace.tab(tab_id).is_none_or(|tab| tab.sql != *text)) {
+            return self.fail_pending_sql(tab_id, run, tstatic!("app_dialogs.text_changed_while_connecting"), cx);
+        }
+        // The waiting run steps aside for the one that starts now; a cancelled one is not started again.
+        if !self.workspace.runtime_mut(tab_id).is_some_and(|runtime| runtime.query.withdraw(run)) {
+            return;
+        }
+        match again {
+            Again::Tab { explicit, span, .. } => self.run_tab_query_as(tab_id, explicit, span, cx),
+            Again::Explain { mode, .. } => self.explain_tab_query(tab_id, mode, cx),
+            Again::Typed { sql, typed_in_editor } => self.run_typed_sql(tab_id, sql, typed_in_editor, cx),
         }
     }
 
@@ -1621,6 +1674,11 @@ impl AppRoot {
         {
             return;
         }
+        if let Some(text) = self.workspace.tab(tab_id).map(|tab| tab.sql.clone()) {
+            if self.connect_before_preparing(tab_id, Again::Tab { text, explicit, span }, cx) {
+                return;
+            }
+        }
         // A Redis key tab re-reads the key it shows (page, refresh, after an edit).
         if self.scenario_ui.service.is_none() {
             if let Some(key_raw) = self
@@ -1749,6 +1807,9 @@ impl AppRoot {
     pub(super) fn run_typed_sql(&mut self, tab_id: u64, sql: String, typed_in_editor: bool, cx: &mut Context<Self>) {
         // Another run: nothing the last confirmation read is handed on.
         self.drop_preview_handoff();
+        if self.connect_before_preparing(tab_id, Again::Typed { sql: sql.clone(), typed_in_editor }, cx) {
+            return;
+        }
         // One console request is judged and run without the `;` that ended it.
         let sql = match self.search_console_ranges(tab_id, &sql) {
             Some(ranges) if typed_in_editor && ranges.len() == 1 => sql[ranges[0].clone()].to_owned(),
