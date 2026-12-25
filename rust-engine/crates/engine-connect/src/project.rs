@@ -623,6 +623,8 @@ impl ConnectionFile {
                 Some(url)
                     if (normalize_uri_scheme(&public).starts_with(&scheme_prefix) || url.scheme() == kind.driver_id())
                         && !authority.contains(',')
+                        // Its authority is a project and its path an instance and a database, not a host and a database.
+                        && kind != ConnectionKind::Spanner
                         && url.host_str().is_some() =>
                 {
                     let host = url.host_str().unwrap_or_default().to_owned();

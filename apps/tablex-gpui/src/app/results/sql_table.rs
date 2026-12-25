@@ -178,10 +178,24 @@ impl AppRoot {
                 kafka: saved.is_some_and(|saved| saved.kind == crate::connections::ConnectionKind::Kafka),
                 partiql: saved.is_some_and(|saved| saved.kind == crate::connections::ConnectionKind::Dynamodb),
                 national_strings: saved.is_some_and(|saved| saved.kind == crate::connections::ConnectionKind::Mssql),
+                // The driver reports each Spanner database's dialect in its connect reply: GoogleSQL quotes with backticks.
+                google: saved.is_some_and(|saved| saved.kind == crate::connections::ConnectionKind::Spanner) && info.identifier_quote == "`",
                 ..SqlDialect::from_capabilities(info)
             }),
             None => saved.map(|saved| SqlDialect::for_kind(saved.kind)),
         }
+    }
+
+    /// Whether `connection` is a Spanner database in the PostgreSQL dialect, as its connect reply said.
+    pub(in crate::app) fn spanner_postgres(&self, connection: &str) -> bool {
+        self.saved_connections.iter().any(|saved| saved.matches_id(connection) && saved.kind == crate::connections::ConnectionKind::Spanner)
+            && self.sql_dialect_for_connection(connection).is_some_and(|dialect| !dialect.google)
+    }
+
+    /// The DDL dialect `connection` writes (see [`crate::sql_ddl::dialect_of`]); `None`: it has no SQL DDL.
+    pub(in crate::app) fn ddl_dialect_of(&self, connection: &str) -> Option<&'static dyn crate::sql_ddl::DdlDialect> {
+        let kind = self.saved_connections.iter().find(|saved| saved.matches_id(connection))?.kind;
+        crate::sql_ddl::dialect_of(kind, self.sql_dialect_for_connection(connection))
     }
 
     /// How `connection`'s engine spells a byte string in SQL text.
@@ -192,7 +206,7 @@ impl AppRoot {
         self.saved_connections
             .iter()
             .find(|saved| saved.matches_id(connection))
-            .map(|saved| crate::sql_table::BinaryLiteral::for_kind(saved.kind))
+            .map(|saved| crate::sql_table::BinaryLiteral::of(saved.kind, self.sql_dialect_for_connection(connection).unwrap_or_else(|| SqlDialect::for_kind(saved.kind))))
             .unwrap_or_default()
     }
 

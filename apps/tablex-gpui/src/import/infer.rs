@@ -20,6 +20,9 @@ pub struct Hints {
     /// A date or timestamp that does not parse (`0000-00-00`, `infinity`, a zone offset with seconds) is passed on as it is
     /// for the server to read: the transfer is between servers of one dialect, which wrote it.
     pub passthrough_temporal: bool,
+    /// The target is Spanner: its driver takes a timestamp as RFC 3339 in UTC only (one with no zone is taken to be UTC, as a
+    /// transfer's session is) and bytes as `0x` + hex in either dialect.
+    pub spanner: bool,
 }
 
 impl Hints {

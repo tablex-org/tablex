@@ -283,7 +283,8 @@ pub(super) fn stats_sql(kind: ConnectionKind, database: &str, schema: &str) -> O
         // `system.size_estimates`).
         // N/A: an index's size and document count are the driver's `_cat/indices`, not a catalog query of ours.
         // N/A: DynamoDB's approximate counts are in each table's properties.
-        ConnectionKind::Sqlite | ConnectionKind::Duckdb | ConnectionKind::Mongodb | ConnectionKind::Redis | ConnectionKind::Cassandra | ConnectionKind::Elasticsearch | ConnectionKind::Kafka | ConnectionKind::Nats | ConnectionKind::Dynamodb => return None,
+        // N/A: Spanner keeps no row count in its information schema, and `COUNT(*)` reads (and bills) the whole table.
+        ConnectionKind::Spanner | ConnectionKind::Sqlite | ConnectionKind::Duckdb | ConnectionKind::Mongodb | ConnectionKind::Redis | ConnectionKind::Cassandra | ConnectionKind::Elasticsearch | ConnectionKind::Kafka | ConnectionKind::Nats | ConnectionKind::Dynamodb => return None,
     })
 }
 

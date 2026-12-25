@@ -570,6 +570,7 @@ fn qp_object_card(kind: ConnectionKind) -> QpObjectCard {
         | ConnectionKind::Db2
         | ConnectionKind::Firebird
         | ConnectionKind::Trino
+        | ConnectionKind::Spanner
         | ConnectionKind::Cassandra
         | ConnectionKind::Elasticsearch
         | ConnectionKind::Kafka

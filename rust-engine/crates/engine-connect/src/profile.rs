@@ -2960,7 +2960,8 @@ mod tests {
     /// A kind added to `records::ConnectionKind` must be added to
     /// `engine_agent::ConnectionKind` (classification, read-only scope, explain, transactions,
     /// blocked functions), or listed here so that leaving it out is a decision, not an oversight.
-    const NOT_SERVED_BY_AGENTS: &[(ConnectionKind, &str)] = &[];
+    const NOT_SERVED_BY_AGENTS: &[(ConnectionKind, &str)] =
+        &[(ConnectionKind::Spanner, "the agent tools do not judge its two SQL dialects yet")];
 
     #[test]
     fn every_connection_kind_of_the_app_is_served_by_the_agent_tools_or_listed_as_unsupported() {
@@ -2983,12 +2984,13 @@ mod tests {
                 | ConnectionKind::Cassandra
                 | ConnectionKind::Elasticsearch
                 | ConnectionKind::Kafka
-                | ConnectionKind::Dynamodb => engine_agent::Language::Sql,
+                | ConnectionKind::Dynamodb
+                | ConnectionKind::Spanner => engine_agent::Language::Sql,
                 ConnectionKind::Nats => engine_agent::Language::Other,
             }
         }
         let settings = ProfileSettings::default();
-        assert_eq!(ConnectionKind::ALL.len(), 18);
+        assert_eq!(ConnectionKind::ALL.len(), 19);
         for kind in ConnectionKind::ALL {
             let unsupported = NOT_SERVED_BY_AGENTS.iter().find(|(listed, _)| *listed == kind);
             let mapped = engine_agent::ConnectionKind::from_driver_id(kind.driver_id());

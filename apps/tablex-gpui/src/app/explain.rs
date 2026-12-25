@@ -34,6 +34,10 @@ pub(super) fn lex_options(
     server_version: Option<u32>,
 ) -> SqlLexOptions {
     let mut options = dialect.default_lex_options();
+    // A Spanner database in the PostgreSQL dialect reads as PostgreSQL, not as GoogleSQL.
+    if dialect == ExplainDialect::Spanner && info.is_some_and(|info| info.double_quote_identifiers) {
+        options = SqlLexOptions::postgres();
+    }
     if let Some(info) = info {
         options = options.with_session_dialect(info);
     }
@@ -78,6 +82,8 @@ pub(super) fn explain_dialect(kind: ConnectionKind) -> Option<ExplainDialect> {
         ConnectionKind::Firebird => Some(ExplainDialect::Firebird),
         // `EXPLAIN (FORMAT JSON)`: the distributed plan, an estimate only.
         ConnectionKind::Trino => Some(ExplainDialect::Trino),
+        // `EXPLAIN` / `EXPLAIN ANALYZE`: the plan the service answers, in either of the database's dialects.
+        ConnectionKind::Spanner => Some(ExplainDialect::Spanner),
         // N/A: CQL has no EXPLAIN statement (Cassandra can trace a request, which is not a plan), so there is no plan to draw.
         // SHOWPLAN_XML is not parsed into a plan tree yet: no Explain for SQL Server.
         // N/A: Elasticsearch and OpenSearch have no plan to draw: `_sql/translate` answers the Query DSL the SQL becomes, and a search's `profile`

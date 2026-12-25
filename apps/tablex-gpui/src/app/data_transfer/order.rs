@@ -92,6 +92,8 @@ pub(in crate::app) fn lex_options(kind: ConnectionKind) -> SqlLexOptions {
         ConnectionKind::Cassandra => SqlLexOptions::cassandra(),
         ConnectionKind::Elasticsearch => SqlLexOptions::elasticsearch(),
         ConnectionKind::Dynamodb => SqlLexOptions::trino(),
+        // Until the dialect is known (see `dialect_lex_options` and `session_lex_options`).
+        ConnectionKind::Spanner => SqlLexOptions::googlesql(),
         _ => SqlLexOptions::postgres(),
     }
 }
@@ -101,7 +103,8 @@ pub(in crate::app) fn lex_options(kind: ConnectionKind) -> SqlLexOptions {
 /// `server_version` (a versioned `/*!N … */` comment is code or comment by it), the same moves as [`session_lex_options`] makes
 /// from the driver's reply.
 pub(in crate::app) fn dialect_lex_options(kind: ConnectionKind, dialect: crate::sql_table::SqlDialect, server_version: Option<u32>) -> SqlLexOptions {
-    let mut options = lex_options(kind);
+    // Spanner's PostgreSQL dialect is not GoogleSQL with flags moved.
+    let mut options = if kind == ConnectionKind::Spanner && !dialect.google { SqlLexOptions::postgres() } else { lex_options(kind) };
     options.backslash_escapes &= dialect.backslash_escapes;
     options.double_quote_is_identifier |= dialect.double_quote_identifiers;
     options.bracket_identifiers |= dialect.bracket_identifiers;
@@ -112,7 +115,13 @@ pub(in crate::app) fn dialect_lex_options(kind: ConnectionKind, dialect: crate::
 /// `ANSI_QUOTES`, MariaDB's `MSSQL` brackets) and, for MySQL and MariaDB, by the server's version (a versioned `/*!N … */`
 /// comment is code or comment by it). The same as `explain` reads a statement with.
 pub(in crate::app) fn session_lex_options(kind: ConnectionKind, info: Option<&engine_driver_api::SqlDialectInfo>, server_version: Option<u32>) -> SqlLexOptions {
-    let options = info.map_or_else(|| lex_options(kind), |info| lex_options(kind).with_session_dialect(info));
+    let options = info.map_or_else(
+        || lex_options(kind),
+        |info| match kind {
+            ConnectionKind::Spanner if info.double_quote_identifiers => SqlLexOptions::postgres().with_session_dialect(info),
+            _ => lex_options(kind).with_session_dialect(info),
+        },
+    );
     read_by_version(kind, options, server_version)
 }
 

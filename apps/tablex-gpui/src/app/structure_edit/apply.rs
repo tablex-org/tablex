@@ -496,6 +496,11 @@ impl StatementRunner for DriverApplySession {
 
 impl ApplySession for DriverApplySession {
     fn sql_mode(&mut self) -> Result<Option<String>, String> {
+        // A Spanner database's dialect is its own "mode": the connect reply said it.
+        if self.kind == ConnectionKind::Spanner {
+            let postgres = self.session.connection_dialect().is_some_and(|dialect| dialect.identifier_quote != "`");
+            return Ok(postgres.then(|| crate::sql_ddl::SPANNER_POSTGRES_MODE.to_owned()));
+        }
         if !matches!(self.kind, ConnectionKind::Mysql | ConnectionKind::Mariadb) {
             return Ok(None);
         }

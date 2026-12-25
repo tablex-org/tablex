@@ -577,7 +577,7 @@ mod tests {
 
     fn ctx(disabled: Option<&str>, confirm: bool) -> EditContext {
         EditContext {
-            scope: EditScope { kind: ConnectionKind::Postgres, database: "db".into(), schema: Some("public".into()) },
+            scope: EditScope { kind: ConnectionKind::Postgres, database: "db".into(), schema: Some("public".into()), spanner_postgres: false },
             subject: "Production · shop".into(),
             confirm_execute: confirm,
             disabled: disabled.map(str::to_owned),

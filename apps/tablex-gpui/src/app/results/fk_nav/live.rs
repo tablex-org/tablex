@@ -147,7 +147,7 @@ mod tests {
         exec(conn, &[format!("INSERT INTO {lines} VALUES {}", many.join(", "))]);
         let qualifier = qualifier_of(kind, &from.database, &from.schema);
         let part = |column: &str, data_type: &str, value: &str| Part { column: column.into(), data_type: data_type.into(), value: Some(value.to_owned()) };
-        let count = |table: &str, parts: &[Part]| count_sql(kind, qualifier.as_deref(), table, parts).expect("a count");
+        let count = |table: &str, parts: &[Part]| count_sql(kind, SqlDialect::for_kind(kind), qualifier.as_deref(), table, parts).expect("a count");
         let statements = vec![
             count("orders", &[part("customer_id", "bigint", "1")]),
             count("shipments", &[part("order_id", "bigint", "10"), part("line_no", "integer", "2")]),

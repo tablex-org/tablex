@@ -131,7 +131,7 @@ fn live_schema(properties: &TableProperties) -> LiveSchema {
 
 fn context() -> EditContext {
     EditContext {
-        scope: EditScope { kind: ConnectionKind::Postgres, database: "warehouse".into(), schema: Some("public".into()) },
+        scope: EditScope { kind: ConnectionKind::Postgres, database: "warehouse".into(), schema: Some("public".into()), spanner_postgres: false },
         subject: "Bench · warehouse".into(),
         confirm_execute: false,
         disabled: None,

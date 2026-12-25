@@ -178,7 +178,12 @@ impl AppRoot {
                 _ => {}
             }
         }
-        column_kind_of(resolved.as_deref())
+        let kind = column_kind_of(resolved.as_deref());
+        let spanner = || self.tab_connection_kind(tab_id) == Some(crate::connections::ConnectionKind::Spanner);
+        if kind == SqlFilterColumnKind::Temporal && resolved.as_deref().is_some_and(|name| super::column_type::base_type_head(name) == "timestamp") && spanner() {
+            return SqlFilterColumnKind::Instant;
+        }
+        kind
     }
 
     /// The engine of `tab_id`'s connection as the builder writes conditions for it.

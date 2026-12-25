@@ -410,6 +410,7 @@ impl ImportView {
             timestamp_format: non_empty(text(&self.timestamp_format)),
             offsets_to_utc: false,
             passthrough_temporal: false,
+            spanner: self.kind == ConnectionKind::Spanner,
         };
         if let Some(problem) = hints.timestamp_format_problem() {
             return Err(problem.to_owned());
@@ -719,7 +720,8 @@ impl ImportView {
     /// The `CreateTable` change of the columns as they stand, or what is wrong with them.
     pub(super) fn create_change(&self, cx: &gpui::App) -> Result<crate::sql_ddl::Change, String> {
         let name = self.new_name.read(cx).value().to_string();
-        let table: TableId = EditScope { kind: self.kind, database: self.origin.database.clone(), schema: Some(self.origin.schema.clone()).filter(|schema| !schema.is_empty()) }
+        let spanner_postgres = self.kind == ConnectionKind::Spanner && self.dialect.quoting() == crate::sql_table::SqlDialect::SPANNER_POSTGRES;
+        let table: TableId = EditScope { kind: self.kind, database: self.origin.database.clone(), schema: Some(self.origin.schema.clone()).filter(|schema| !schema.is_empty()), spanner_postgres }
             .table_id(&self.origin.database, Some(self.origin.schema.as_str()), &name);
         mapping::create_table_change(self.dialect, table, &self.taken, &self.new_columns, &[])
     }
@@ -783,7 +785,7 @@ impl ImportView {
     pub(super) fn transactions(&self) -> bool {
         match self.kind {
             // A transaction is the connector's: many take none, or one write only.
-            ConnectionKind::Clickhouse | ConnectionKind::Trino => false,
+            ConnectionKind::Clickhouse | ConnectionKind::Trino | ConnectionKind::Spanner => false,
             ConnectionKind::Mysql | ConnectionKind::Mariadb => self.engine.as_deref().is_some_and(mapping::is_transactional_engine),
             _ => true,
         }
@@ -797,6 +799,7 @@ impl ImportView {
         Some(match (self.kind, self.engine.as_deref()) {
             (ConnectionKind::Clickhouse, _) => t!("data_import.this_database_has_no_transactions").into_owned(),
             (ConnectionKind::Trino, _) => t!("data_import.trino_transactions_depend_on_the_connector").into_owned(),
+            (ConnectionKind::Spanner, _) => t!("data_import.this_database_has_no_transactions").into_owned(),
             (_, Some(engine)) => t!("data_import.this_table_uses_the_engine_which_has", engine = engine).into_owned(),
             _ => t!("data_import.the_storage_engine_of_this_table_is").into_owned(),
         })

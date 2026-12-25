@@ -33,7 +33,7 @@ use crate::app::structure_edit::apply::{sqlite_is_in_memory, ApplyControl};
 use crate::grid::PageKey;
 use crate::properties_model::LoadStatus;
 use crate::sql_ddl::compare::qualifier_of;
-use crate::sql_table::{BinaryLiteral, SqlDialect};
+use crate::sql_table::{qualified_table, BinaryLiteral, SqlDialect};
 use engine_driver_api::sql::TableForeignKey;
 
 /// The pause after the last selection change before the counts are sent.
@@ -48,10 +48,15 @@ pub(in crate::app) const COUNT_CAP: u64 = 1000;
 pub(in crate::app) const MAX_REFERENCING: usize = 50;
 
 /// The capped count of the rows of `table` that hold the key. Written for the counting session, whose literals are the
-/// kind's default (a MySQL session loses the `sql_mode` flags that change them), not for the tab's.
-pub(in crate::app) fn count_sql(kind: ConnectionKind, qualifier: Option<&str>, table: &str, parts: &[Part]) -> Result<String, Blocked> {
-    let filter = jump_filter(SqlDialect::for_kind(kind), BinaryLiteral::for_kind(kind), parts)?;
-    let quoted = quoted_table(kind, qualifier, table).map_err(|_| Blocked::Unwritable)?;
+/// kind's default (a MySQL session loses the `sql_mode` flags that change them), not for the tab's; `dialect` is the
+/// connection's own, which only Spanner's (two SQL dialects) is read from.
+pub(in crate::app) fn count_sql(kind: ConnectionKind, dialect: SqlDialect, qualifier: Option<&str>, table: &str, parts: &[Part]) -> Result<String, Blocked> {
+    let dialect = if kind == ConnectionKind::Spanner { dialect } else { SqlDialect::for_kind(kind) };
+    let filter = jump_filter(dialect, BinaryLiteral::of(kind, dialect), parts)?;
+    let quoted = match kind {
+        ConnectionKind::Spanner => qualified_table(dialect, qualifier, table).map_err(|_| Blocked::Unwritable)?,
+        _ => quoted_table(kind, qualifier, table).map_err(|_| Blocked::Unwritable)?,
+    };
     let sql = probe(kind, &format!("{quoted} WHERE {filter}"), COUNT_CAP + 1);
     // ClickHouse's time limit goes with the statement, as in Find Data.
     Ok(if kind == ConnectionKind::Clickhouse { format!("{sql} SETTINGS max_execution_time = {TIMEOUT_SECS}") } else { sql })
@@ -446,6 +451,7 @@ impl AppRoot {
     pub(in crate::app) fn sync_related_rows(&mut self, tab_id: u64, cx: &mut Context<Self>) {
         let Some(row) = self.related_rows_row(tab_id) else { return self.hide_related_rows(tab_id) };
         let production = self.workspace.tab(tab_id).and_then(|tab| self.connection_type_of(&tab.connection_id)).is_some_and(|ty| ty.is_production());
+        let spanner = self.tab_connection_kind(tab_id) == Some(ConnectionKind::Spanner);
         let grid = self.grid(tab_id);
         let Some(runtime) = self.workspace.runtime(tab_id) else { return };
         let props = &runtime.columns_panel.props;
@@ -466,7 +472,8 @@ impl AppRoot {
             cancel_off_thread(related.counts.forget());
         }
         (related.page, related.shown, related.section) = (Some(page), Some(shown), section);
-        let (cancel, generation) = related.counts.want(wanted, !production);
+        // Spanner bills the rows a query reads, and a count over a key with no index reads the whole table: counted when asked.
+        let (cancel, generation) = related.counts.want(wanted, !production && !spanner);
         cancel_off_thread(cancel);
         if let Some(generation) = generation {
             let task = self.spawn_related_counts(tab_id, generation, DEBOUNCE, cx);
@@ -638,7 +645,7 @@ impl AppRoot {
                     let key = parts.iter().map(|part| format!("{} = {}", part.column, short(part.value.as_deref().unwrap_or_default()))).collect::<Vec<_>>().join(", ");
                     (Ok(jump), key, None)
                 }
-                Ok((jump, parts)) if countable => match count_sql(kind, qualifier_of(kind, &jump.namespace.database, &jump.namespace.schema).as_deref(), &jump.table, &parts) {
+                Ok((jump, parts)) if countable => match count_sql(kind, self.sql_table_dialect(tab), qualifier_of(kind, &jump.namespace.database, &jump.namespace.schema).as_deref(), &jump.table, &parts) {
                     Ok(sql) => {
                         let columns = parts.iter().map(|part| part.column.as_str()).collect::<Vec<_>>().join(",");
                         let shape = format!("{}\u{1f}{}\u{1f}{}\u{1f}{columns}", jump.namespace.database, jump.namespace.schema, jump.table);
@@ -775,7 +782,10 @@ mod tests {
     #[test]
     fn the_count_stops_one_match_past_the_cap_in_the_dialect_of_the_kind() {
         let parts = [part("order_id", "bigint", Some("10")), part("note", "text", Some("it's"))];
-        let sql = |kind, qualifier| count_sql(kind, qualifier, "lines", &parts).unwrap();
+        let sql = |kind, qualifier| count_sql(kind, SqlDialect::for_kind(kind), qualifier, "lines", &parts).unwrap();
+        let spanner = |dialect| count_sql(ConnectionKind::Spanner, dialect, None, "lines", &parts).unwrap();
+        assert_eq!(spanner(SqlDialect::SPANNER), r"SELECT COUNT(*) FROM (SELECT 1 AS tx_one FROM `lines` WHERE `order_id` = 10 AND `note` = 'it\'s' LIMIT 1001) AS s");
+        assert_eq!(spanner(SqlDialect::SPANNER_POSTGRES), r#"SELECT COUNT(*) FROM (SELECT 1 AS tx_one FROM "lines" WHERE "order_id" = 10 AND "note" = 'it''s' LIMIT 1001) AS s"#);
         for kind in [ConnectionKind::Postgres, ConnectionKind::Duckdb, ConnectionKind::Trino] {
             assert_eq!(sql(kind, Some("s")), r#"SELECT COUNT(*) FROM (SELECT 1 AS tx_one FROM "s"."lines" WHERE "order_id" = 10 AND "note" = 'it''s' LIMIT 1001) AS s"#, "{kind:?}");
         }
@@ -789,7 +799,7 @@ mod tests {
         for kind in [ConnectionKind::Oracle, ConnectionKind::Db2, ConnectionKind::Firebird] {
             assert_eq!(sql(kind, Some("s")), r#"SELECT COUNT(*) FROM (SELECT 1 AS tx_one FROM "s"."lines" WHERE "order_id" = 10 AND "note" = 'it''s' FETCH FIRST 1001 ROWS ONLY) s"#, "{kind:?}");
         }
-        assert_eq!(count_sql(ConnectionKind::Postgres, None, "lines", &[part("order_id", "bigint", None)]), Err(Blocked::NullKey));
+        assert_eq!(count_sql(ConnectionKind::Postgres, SqlDialect::POSTGRES, None, "lines", &[part("order_id", "bigint", None)]), Err(Blocked::NullKey));
     }
 
     fn names(list: &[&str]) -> Vec<String> {

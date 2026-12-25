@@ -76,6 +76,8 @@ impl Family {
             ConnectionKind::Nats => None,
             // N/A: a table's load is in CloudWatch, another service, not in DynamoDB's API.
             ConnectionKind::Dynamodb => None,
+            // N/A: an instance's load is in Cloud Monitoring, another service, not in Spanner's API.
+            ConnectionKind::Spanner => None,
         }
     }
 

@@ -36,6 +36,8 @@ pub(in crate::app) enum CreateKind {
     /// A unique constraint (SQLite: a unique index).
     Constraint,
     ForeignKey,
+    /// A table stored with the rows of the table it is made on (Spanner's `INTERLEAVE IN PARENT`).
+    InterleavedTable,
 }
 
 /// Where an entry is offered: on a schema or database row and its folders, or on a table row and
@@ -47,7 +49,7 @@ pub(in crate::app) enum Level {
 }
 
 impl CreateKind {
-    pub(in crate::app) const ALL: [Self; 11] = [
+    pub(in crate::app) const ALL: [Self; 12] = [
         Self::View,
         Self::MaterializedView,
         Self::Function,
@@ -59,6 +61,7 @@ impl CreateKind {
         Self::Index,
         Self::Constraint,
         Self::ForeignKey,
+        Self::InterleavedTable,
     ];
 
     fn at(self, level: Level) -> bool {
@@ -66,7 +69,7 @@ impl CreateKind {
             Self::View | Self::MaterializedView | Self::Function | Self::Procedure | Self::Sequence | Self::Type => level == Level::Namespace,
             // A trigger names its table in the template of a schema, and has it filled in on a table.
             Self::Trigger => true,
-            Self::Column | Self::Index | Self::Constraint | Self::ForeignKey => level == Level::Table,
+            Self::Column | Self::Index | Self::Constraint | Self::ForeignKey | Self::InterleavedTable => level == Level::Table,
         }
     }
 
@@ -83,6 +86,7 @@ impl CreateKind {
             Self::Index => "object-create-index",
             Self::Constraint => "object-create-constraint",
             Self::ForeignKey => "object-create-foreign-key",
+            Self::InterleavedTable => "object-create-interleaved-table",
         }
     }
 
@@ -98,7 +102,7 @@ impl CreateKind {
             Self::Sequence => Some(ObjectGroup::Sequences),
             Self::Trigger => Some(ObjectGroup::Triggers),
             Self::Type => Some(ObjectGroup::Types),
-            Self::Column | Self::Index | Self::Constraint | Self::ForeignKey => None,
+            Self::Column | Self::Index | Self::Constraint | Self::ForeignKey | Self::InterleavedTable => None,
         }
     }
 
@@ -383,6 +387,47 @@ const CLICKHOUSE: Table = &[
     (CreateKind::Index, "-- Name the data-skipping index and the expression it covers.\nALTER TABLE {tbl}\n  ADD INDEX {q:new_index} {q:column_name} TYPE minmax GRANULARITY 1;"),
 ];
 
+/// Spanner's GoogleSQL: the primary key follows the column list, an interleaved table names its parent after it, and there is no
+/// unique constraint to add (a unique index is one). It has no routines, triggers or types.
+const SPANNER: Table = &[
+    (CreateKind::View, "-- Name the view and write its query, then run the statement.\nCREATE VIEW {ns}{q:new_view}\nSQL SECURITY INVOKER AS\nSELECT t.column_name\nFROM table_name AS t;"),
+    (CreateKind::Sequence, "-- Name the sequence, then run the statement.\nCREATE SEQUENCE {ns}{q:new_sequence}\n  OPTIONS (sequence_kind = 'bit_reversed_positive');"),
+    (CreateKind::Column, "-- Name the column and set its type, then run the statement.\nALTER TABLE {tbl}\n  ADD COLUMN {q:new_column} STRING(MAX);"),
+    (CreateKind::Index, "-- Name the index and list the columns it covers (CREATE UNIQUE INDEX for unique values).\nCREATE INDEX {ns}{q:new_index}\n  ON {tbl} ({q:column_name});"),
+    (
+        CreateKind::Constraint,
+        "-- Name the constraint and write its condition (a unique value is a unique index, not a constraint).\nALTER TABLE {tbl}\n  ADD CONSTRAINT {q:new_constraint} CHECK ({q:column_name} IS NOT NULL);",
+    ),
+    (
+        CreateKind::ForeignKey,
+        "-- Name the foreign key, the column, and the table and column it references.\nALTER TABLE {tbl}\n  ADD CONSTRAINT {q:new_foreign_key} FOREIGN KEY ({q:column_name})\n  REFERENCES {ns}{q:referenced_table} ({q:referenced_column});",
+    ),
+    (
+        CreateKind::InterleavedTable,
+        "-- Name the table; its primary key starts with the parent's key columns, with their names and types.\nCREATE TABLE {ns}{q:new_table} (\n  {q:parent_key} INT64 NOT NULL,\n  {q:child_key} INT64 NOT NULL\n) PRIMARY KEY ({q:parent_key}, {q:child_key}),\n  INTERLEAVE IN PARENT {tbl} ON DELETE CASCADE;",
+    ),
+];
+
+/// Spanner's PostgreSQL dialect: the primary key inside the column list.
+const SPANNER_POSTGRES: Table = &[
+    (CreateKind::View, "-- Name the view and write its query, then run the statement.\nCREATE VIEW {ns}{q:new_view}\nSQL SECURITY INVOKER AS\nSELECT column_name\nFROM table_name;"),
+    (CreateKind::Sequence, "-- Name the sequence, then run the statement.\nCREATE SEQUENCE {ns}{q:new_sequence}\n  BIT_REVERSED_POSITIVE;"),
+    (CreateKind::Column, "-- Name the column and set its type, then run the statement.\nALTER TABLE {tbl}\n  ADD COLUMN {q:new_column} text;"),
+    (CreateKind::Index, "-- Name the index and list the columns it covers (CREATE UNIQUE INDEX for unique values).\nCREATE INDEX {q:new_index}\n  ON {tbl} ({q:column_name});"),
+    (
+        CreateKind::Constraint,
+        "-- Name the constraint and write its condition (a unique value is a unique index, not a constraint).\nALTER TABLE {tbl}\n  ADD CONSTRAINT {q:new_constraint} CHECK ({q:column_name} IS NOT NULL);",
+    ),
+    (
+        CreateKind::ForeignKey,
+        "-- Name the foreign key, the column, and the table and column it references.\nALTER TABLE {tbl}\n  ADD CONSTRAINT {q:new_foreign_key} FOREIGN KEY ({q:column_name})\n  REFERENCES {ns}{q:referenced_table} ({q:referenced_column});",
+    ),
+    (
+        CreateKind::InterleavedTable,
+        "-- Name the table; its primary key starts with the parent's key columns, with their names and types.\nCREATE TABLE {ns}{q:new_table} (\n  {q:parent_key} bigint NOT NULL,\n  {q:child_key} bigint NOT NULL,\n  PRIMARY KEY ({q:parent_key}, {q:child_key})\n) INTERLEAVE IN PARENT {tbl} ON DELETE CASCADE;",
+    ),
+];
+
 /// The tables that hold the templates of a connection kind (none for a kind that is not SQL).
 fn tables(kind: ConnectionKind) -> [Table; 2] {
     match kind {
@@ -398,6 +443,8 @@ fn tables(kind: ConnectionKind) -> [Table; 2] {
         ConnectionKind::Firebird => [FIREBIRD, &[]],
         ConnectionKind::Trino => [TRINO, &[]],
         ConnectionKind::Cassandra => [CASSANDRA, &[]],
+        // GoogleSQL's: a PostgreSQL-dialect database creates the same things, spelled by [`template`].
+        ConnectionKind::Spanner => [SPANNER, &[]],
         ConnectionKind::Mongodb | ConnectionKind::Redis | ConnectionKind::Elasticsearch | ConnectionKind::Kafka | ConnectionKind::Nats | ConnectionKind::Dynamodb => [&[], &[]],
     }
 }
@@ -445,7 +492,10 @@ pub(in crate::app) fn template(
     namespace: Option<&str>,
     table: Option<&str>,
 ) -> Option<Result<Template, AmbiguousName>> {
-    let source = source(kind, create)?;
+    let source = match kind {
+        ConnectionKind::Spanner if !dialect.google => SPANNER_POSTGRES.iter().find(|(candidate, _)| *candidate == create).map(|(_, text)| *text),
+        _ => source(kind, create),
+    }?;
     Some(render(source, dialect, namespace.filter(|namespace| !namespace.is_empty()), table.unwrap_or("table_name")))
 }
 
@@ -530,6 +580,26 @@ mod tests {
             }
         }
         all
+    }
+
+    #[test]
+    fn spanner_writes_the_key_and_the_interleaving_as_each_dialect_does() {
+        use CreateKind::*;
+        assert_eq!(offered(ConnectionKind::Spanner, Level::Namespace), [View, Sequence]);
+        assert_eq!(offered(ConnectionKind::Spanner, Level::Table), [Column, Index, Constraint, ForeignKey, InterleavedTable]);
+        let text = |dialect, create| template(ConnectionKind::Spanner, dialect, create, None, Some("orders")).unwrap().unwrap().text;
+        assert!(text(SqlDialect::SPANNER, InterleavedTable).ends_with(") PRIMARY KEY (`parent_key`, `child_key`),\n  INTERLEAVE IN PARENT `orders` ON DELETE CASCADE;"));
+        assert!(text(SqlDialect::SPANNER_POSTGRES, InterleavedTable).ends_with("  PRIMARY KEY (\"parent_key\", \"child_key\")\n) INTERLEAVE IN PARENT \"orders\" ON DELETE CASCADE;"));
+        for dialect in [SqlDialect::SPANNER, SqlDialect::SPANNER_POSTGRES] {
+            let lex = if dialect.google { SqlLexOptions::googlesql() } else { SqlLexOptions::postgres() };
+            for create in CreateKind::ALL.into_iter().filter(|create| source(ConnectionKind::Spanner, *create).is_some()) {
+                let text = text(dialect, create);
+                let (comment, statement) = text.split_once('\n').unwrap();
+                assert!(comment.starts_with("-- ") && (statement.starts_with("CREATE ") || statement.starts_with("ALTER ")), "{text}");
+                assert_eq!(classify(&text, &lex).statements.len(), 1, "{text}");
+                assert!(!text.contains(if dialect.google { '"' } else { '`' }), "{text}");
+            }
+        }
     }
 
     #[test]

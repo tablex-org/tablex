@@ -11,7 +11,7 @@ use crate::sql_ddl::Change;
 
 fn d3_context(disabled: Option<&str>, confirm: bool) -> EditContext {
     EditContext {
-        scope: EditScope { kind: ConnectionKind::Postgres, database: "db".into(), schema: Some("public".into()) },
+        scope: EditScope { kind: ConnectionKind::Postgres, database: "db".into(), schema: Some("public".into()), spanner_postgres: false },
         subject: "Production \u{00B7} shop".into(),
         confirm_execute: confirm,
         disabled: disabled.map(str::to_owned),
@@ -1199,7 +1199,7 @@ mod apply_checks {
         let reviewed_script = plan(dialect_for(kind).unwrap(), &changes).script();
         ApplyJob {
             kind,
-            scope: EditScope { kind, database: "shop".into(), schema: Some("shop".into()) },
+            scope: EditScope { kind, database: "shop".into(), schema: Some("shop".into()), spanner_postgres: false },
             changes,
             reviewed_script,
             lock_timeout_secs: 10,
@@ -1525,6 +1525,7 @@ mod live_apply {
                 kind,
                 database: if postgres { scratch.database.clone() } else { scratch.name.clone() },
                 schema: postgres.then(|| scratch.name.clone()),
+                spanner_postgres: false,
             },
             namespace: scratch.name.clone(),
         }

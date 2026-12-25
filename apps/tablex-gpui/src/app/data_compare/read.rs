@@ -168,7 +168,7 @@ impl Access {
 
 /// The target of the statements written for `kind`.
 pub(in crate::app) fn sql_target(kind: ConnectionKind, dialect: SqlDialect) -> SqlTarget {
-    SqlTarget { dialect, binary: BinaryLiteral::for_kind(kind) }
+    SqlTarget { dialect, binary: BinaryLiteral::of(kind, dialect) }
 }
 
 /// The statement that reads `columns` (names on this side) of `table`, in the order of `key`, by key where the key allows. `info`

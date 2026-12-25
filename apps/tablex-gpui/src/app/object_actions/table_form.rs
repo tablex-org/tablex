@@ -17,7 +17,7 @@ use gpui_component::menu::DropdownMenu;
 use super::super::structure_edit::{apply::TableOrigin, EditScope};
 use super::super::*;
 use crate::connections::ConnectionKind;
-use crate::sql_ddl::{checked_name, dialect_for, plan_with_lock_timeout, Change, ColumnSpec, DdlDialect, DEFAULT_LOCK_TIMEOUT_SECS};
+use crate::sql_ddl::{checked_name, plan_with_lock_timeout, Change, ColumnSpec, DdlDialect, DEFAULT_LOCK_TIMEOUT_SECS};
 
 /// The text a column is typed as, before it is checked.
 struct ColumnRow {
@@ -92,7 +92,7 @@ impl NewTableForm {
     }
 
     fn scope(&self) -> EditScope {
-        EditScope { kind: self.kind, database: self.origin.database.clone(), schema: Some(self.origin.schema.clone()).filter(|schema| !schema.is_empty()) }
+        EditScope { kind: self.kind, database: self.origin.database.clone(), schema: Some(self.origin.schema.clone()).filter(|schema| !schema.is_empty()), spanner_postgres: self.dialect.quoting() == crate::sql_table::SqlDialect::SPANNER_POSTGRES && self.kind == ConnectionKind::Spanner }
     }
 
     /// The `CreateTable` the form describes, or what is wrong with it (the first problem).
@@ -343,7 +343,7 @@ impl AppRoot {
             cx.notify();
             return None;
         };
-        let Some(dialect) = dialect_for(kind) else {
+        let Some(dialect) = self.ddl_dialect_of(&origin.connection) else {
             self.sidebar.notice = Some("This connection has no SQL structure to change.".to_owned());
             cx.notify();
             return None;

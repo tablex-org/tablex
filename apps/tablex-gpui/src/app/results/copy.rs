@@ -1,6 +1,6 @@
 use super::super::*;
-use super::column_type::{base_type_head, value_kind, ValueKind};
-use crate::sql_filter::{is_numeric_literal, sql_string_literal};
+use super::column_type::{array_element_type, base_type_head, value_kind, ValueKind};
+use crate::sql_filter::{google_number, is_non_finite, is_numeric_literal, sql_string_literal, utc_timestamp};
 use crate::sql_table::{BinaryLiteral, SqlDialect};
 
 pub(in crate::app) const COPY_MAX_BYTES: usize = 16 * 1024 * 1024;
@@ -228,6 +228,10 @@ enum SqlForm {
     Boolean(bool),
     /// Bare, exact digits (never through a float).
     Number,
+    /// The digits of a `numeric` / `decimal`: bare, but `NUMERIC '…'` for GoogleSQL, which reads a bare fraction as a float.
+    Exact,
+    /// The JSON text of an array of this element type: text, but an array literal of it on Spanner.
+    Array(String),
     Text,
     /// Text of a type that Trino only takes as a typed literal (`JSON '…'`, `UUID '…'`, `IPADDRESS '…'`): the keyword. CQL writes a `uuid` bare;
     /// the other engines write it as text.
@@ -303,13 +307,13 @@ impl CopyCell {
                 _ if is_numeric_literal(trimmed) => SqlForm::Number,
                 _ => SqlForm::Text,
             },
-            ValueKind::Integer | ValueKind::Decimal | ValueKind::Float
-                if is_numeric_literal(trimmed) =>
-            {
-                SqlForm::Number
-            }
-            ValueKind::Float if matches!(trimmed, "NaN" | "Infinity" | "-Infinity") => SqlForm::BareWord,
+            ValueKind::Decimal if is_numeric_literal(trimmed) => SqlForm::Exact,
+            ValueKind::Integer | ValueKind::Float if is_numeric_literal(trimmed) => SqlForm::Number,
+            ValueKind::Float if is_non_finite(trimmed) => SqlForm::BareWord,
             _ if data_type.trim_end().ends_with(" (read-only)") || cql_unwritable_type(data_type) => SqlForm::ReadOnlyText,
+            _ if array_element_type(data_type).is_some_and(|element| !element.is_empty()) => {
+                SqlForm::Array(array_element_type(data_type).unwrap_or_default().to_owned())
+            }
             _ if data_type.trim_end().eq_ignore_ascii_case("timestamp (utc)") || base_type_head(data_type) == "timestamp" => {
                 SqlForm::Timestamp
             }
@@ -407,7 +411,17 @@ fn form_literal(form: &SqlForm, raw: &str, target: SqlTarget) -> Result<String, 
         SqlForm::Null => "NULL".into(),
         SqlForm::Boolean(value) => if *value { "TRUE" } else { "FALSE" }.into(),
         SqlForm::Number => raw.trim().to_string(),
+        SqlForm::Exact if target.binary == BinaryLiteral::FromHex => google_number(raw),
+        SqlForm::Exact => raw.trim().to_string(),
+        SqlForm::Array(element) if matches!(target.binary, BinaryLiteral::FromHex | BinaryLiteral::ByteaHex) => spanner_array(raw, element, target)?,
+        SqlForm::Array(_) if target.binary == BinaryLiteral::Cql => {
+            return Err("A collection, tuple, user-defined type, duration or counter cannot be written back as text".into())
+        }
+        SqlForm::Array(_) => sql_string_literal(target.dialect, raw),
         SqlForm::Text => sql_string_literal(target.dialect, raw),
+        // `'NaN'` and `JSON`/`uuid` text as Spanner's dialects type them.
+        SqlForm::BareWord if target.binary == BinaryLiteral::FromHex => format!("CAST({} AS FLOAT64)", sql_string_literal(target.dialect, raw.trim())),
+        SqlForm::TypedText("JSON") if target.binary == BinaryLiteral::FromHex => format!("JSON {}", sql_string_literal(target.dialect, raw)),
         SqlForm::TypedText(_) if target.binary == crate::sql_table::BinaryLiteral::Cql => {
             let uuid = raw.trim();
             let shaped = uuid.len() == 36 && uuid.bytes().enumerate().all(|(at, byte)| if matches!(at, 8 | 13 | 18 | 23) { byte == b'-' } else { byte.is_ascii_hexdigit() });
@@ -432,6 +446,10 @@ fn form_literal(form: &SqlForm, raw: &str, target: SqlTarget) -> Result<String, 
                 sql_string_literal(target.dialect, raw)
             }
         }
+        // Spanner takes an instant in UTC only (a zoneless one in a query is read in America/Los_Angeles).
+        SqlForm::Timestamp if matches!(target.binary, BinaryLiteral::FromHex | BinaryLiteral::ByteaHex) => {
+            sql_string_literal(target.dialect, &utc_timestamp(raw).unwrap_or_else(|| raw.to_owned()))
+        }
         SqlForm::Timestamp => sql_string_literal(target.dialect, raw),
         SqlForm::TypedText(keyword) if target.binary == crate::sql_table::BinaryLiteral::Trino => format!("{keyword} {}", sql_string_literal(target.dialect, raw)),
         SqlForm::TypedText(_) => sql_string_literal(target.dialect, raw),
@@ -444,6 +462,35 @@ fn form_literal(form: &SqlForm, raw: &str, target: SqlTarget) -> Result<String, 
             target.binary.literal(hex)
         }
         SqlForm::Unwritable(reason) => return Err((*reason).to_string()),
+    })
+}
+
+/// Spanner's literal of an array shown as its JSON text (`["a",null]`), each element written as a value of `element`:
+/// `ARRAY<STRING>['a', NULL]` in GoogleSQL; in the PostgreSQL dialect `ARRAY['1.5'::numeric, NULL]`, `'{}'` when empty (text
+/// elements take no cast: Spanner refuses one inside an array).
+fn spanner_array(raw: &str, element: &str, target: SqlTarget) -> Result<String, String> {
+    let items: Vec<&serde_json::value::RawValue> = serde_json::from_str(raw).map_err(|_| "An array is written as a JSON array".to_string())?;
+    let google = target.binary == BinaryLiteral::FromHex;
+    let text_element = ["character", "text", "varchar"].iter().any(|name| base_type_head(element).starts_with(name));
+    let literals = items
+        .into_iter()
+        .map(|item| {
+            let text = match item.get() {
+                "null" => return Ok("NULL".to_owned()),
+                quoted if quoted.starts_with('"') => serde_json::from_str::<String>(quoted).map_err(|error| error.to_string())?,
+                // The digits as written: a number does not pass through a float.
+                written => written.to_owned(),
+            };
+            let literal = sql_literal(Some(&text), element, target)?;
+            Ok::<_, String>(if !google && !text_element && literal.starts_with('\'') && !literal.ends_with("::bytea") { format!("{literal}::{element}") } else { literal })
+        })
+        .collect::<Result<Vec<_>, _>>()?
+        .join(", ");
+    Ok(match google {
+        // The type of the elements without its length: `ARRAY<STRING>`, not `ARRAY<STRING(MAX)>`.
+        true => format!("ARRAY<{}>[{literals}]", element.split('(').next().unwrap_or(element).trim()),
+        false if literals.is_empty() => "'{}'".to_owned(),
+        false => format!("ARRAY[{literals}]"),
     })
 }
 
@@ -612,8 +659,8 @@ impl CopyData {
             .schema
             .as_deref()
             .ok_or("SQL table metadata is unavailable")?;
-        // DynamoDB has no schema (`"a"."b"` is the index `b` of the table `a`).
-        if self.target.dialect.partiql {
+        // DynamoDB has no schema (`"a"."b"` is the index `b` of the table `a`); Spanner's default schema of GoogleSQL has no name.
+        if self.target.dialect.partiql || schema.is_empty() {
             return self.target.quote(&self.table);
         }
         Ok(format!(

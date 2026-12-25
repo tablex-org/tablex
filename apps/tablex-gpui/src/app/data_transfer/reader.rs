@@ -120,6 +120,9 @@ pub(in crate::app) fn key_type_allowed(kind: ConnectionKind, data_type: &str) ->
         // CQL orders a read by its clustering columns only, so no key can be paged by: its pages are read by offset (the driver keeps the
         // server's paging state between pages).
         ConnectionKind::Clickhouse | ConnectionKind::Trino | ConnectionKind::Cassandra | ConnectionKind::Elasticsearch | ConnectionKind::Kafka | ConnectionKind::Nats | ConnectionKind::Mongodb | ConnectionKind::Redis | ConnectionKind::Dynamodb => false,
+        // Exact numbers, text, dates, timestamps (the grid's text ends in `Z`) and UUIDs compare through a literal as Spanner orders
+        // them; a float, bytes, JSON and arrays do not.
+        ConnectionKind::Spanner => matches!(head, "int64" | "bigint" | "numeric" | "string" | "character" | "varchar" | "text" | "date" | "timestamp" | "uuid"),
     }
 }
 
@@ -584,6 +587,8 @@ impl PageReader {
             ConnectionKind::Kafka => SnapshotState::Unavailable("Kafka has no snapshot across requests: messages keep arriving"),
             ConnectionKind::Nats => SnapshotState::Unavailable("NATS has no snapshot across requests"),
             ConnectionKind::Dynamodb => SnapshotState::Unavailable("DynamoDB has no snapshot across requests"),
+            // Every read is a read-only transaction of its own; the driver holds none across statements.
+            ConnectionKind::Spanner => SnapshotState::Unavailable("Spanner reads each statement as of its own start"),
             ConnectionKind::Mongodb | ConnectionKind::Redis => SnapshotState::Unavailable("not a SQL connection"),
         }
     }
@@ -670,8 +675,12 @@ pub(in crate::app) fn read_refusal(sql: &str, options: &engine_driver_kit::sql::
 impl PageFeed for PageReader {
     fn dialect(&self) -> Option<SqlTarget> {
         let info = self.session.connection_dialect()?;
-        let dialect = crate::sql_table::SqlDialect { national_strings: self.kind == ConnectionKind::Mssql, ..crate::sql_table::SqlDialect::from_capabilities(info) };
-        Some(SqlTarget { dialect, binary: crate::sql_table::BinaryLiteral::for_kind(self.kind) })
+        let dialect = crate::sql_table::SqlDialect {
+            national_strings: self.kind == ConnectionKind::Mssql,
+            google: self.kind == ConnectionKind::Spanner && info.identifier_quote == "`",
+            ..crate::sql_table::SqlDialect::from_capabilities(info)
+        };
+        Some(SqlTarget { dialect, binary: crate::sql_table::BinaryLiteral::of(self.kind, dialect) })
     }
 
     fn begin_table(&mut self) -> SnapshotState {

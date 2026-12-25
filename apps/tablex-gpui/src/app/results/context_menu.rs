@@ -150,6 +150,9 @@ impl<'a> SortScan<'a> {
     /// SQLite for the other double-quoting dialects. Backslash escapes are the session's own;
     /// `[name]` identifiers are added when the driver reports them (MariaDB `MSSQL`).
     fn lex_options(dialect: SqlDialect) -> SqlLexOptions {
+        if dialect.google {
+            return SqlLexOptions::googlesql();
+        }
         let mut options = if dialect.identifier_quote == '`' || dialect.backslash_escapes {
             // `mariadb()`: MariaDB shares this dialect and runs `/*M! … */` as code.
             let mysql = SqlLexOptions::mariadb();
@@ -1895,6 +1898,7 @@ mod sql_sort_tests {
         search: false,
         kafka: false,
         partiql: false,
+        google: false,
     };
     /// MySQL with `sql_mode = ANSI_QUOTES`: `"` quotes identifiers, `\` still escapes.
     const MYSQL_ANSI: SqlDialect = SqlDialect {
@@ -1909,6 +1913,7 @@ mod sql_sort_tests {
         search: false,
         kafka: false,
         partiql: false,
+        google: false,
     };
     /// MySQL with `sql_mode = NO_BACKSLASH_ESCAPES`.
     const MYSQL_NO_BACKSLASH: SqlDialect = SqlDialect {

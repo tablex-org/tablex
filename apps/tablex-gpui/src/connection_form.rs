@@ -749,6 +749,7 @@ impl ConnectionFormState {
             ConnectionKind::Kafka => connections::DB_TYPE_KAFKA.to_string(),
             ConnectionKind::Nats => connections::DB_TYPE_NATS.to_string(),
             ConnectionKind::Dynamodb => connections::DB_TYPE_DYNAMODB.to_string(),
+            ConnectionKind::Spanner => connections::DB_TYPE_SPANNER.to_string(),
         };
         let reuses_saved_password = self.password.is_empty()
             && original.is_some_and(|original| {

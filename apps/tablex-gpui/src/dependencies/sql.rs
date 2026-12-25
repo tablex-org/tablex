@@ -61,7 +61,8 @@ pub fn queries(subject: &Subject) -> Vec<Query> {
         // N/A: CQL records no dependency between a table, a view and a routine (a table's materialized views and indexes are in its
         // properties); an index of Elasticsearch has its aliases and data stream in `describe_object`, and no other object depends on it.
         // Nor does anything depend on a DynamoDB table: its indexes are in its properties.
-        ConnectionKind::Mongodb | ConnectionKind::Redis | ConnectionKind::Cassandra | ConnectionKind::Elasticsearch | ConnectionKind::Kafka | ConnectionKind::Nats | ConnectionKind::Dynamodb => return Vec::new(),
+        // N/A on Spanner for now (not offered, see `dependencies_origin_of`): foreign keys and interleaved children are not read here.
+        ConnectionKind::Mongodb | ConnectionKind::Redis | ConnectionKind::Cassandra | ConnectionKind::Elasticsearch | ConnectionKind::Kafka | ConnectionKind::Nats | ConnectionKind::Dynamodb | ConnectionKind::Spanner => return Vec::new(),
     };
     if let Some(column) = &column {
         out.push(optional(same_name(subject.kind, &place, &name, column), Gap::SameName));
@@ -362,6 +363,6 @@ fn same_name(kind: ConnectionKind, place: &str, name: &str, column: &str) -> Str
              JOIN RDB$RELATIONS r ON r.RDB$RELATION_NAME = f.RDB$RELATION_NAME WHERE f.RDB$FIELD_NAME = {column} AND f.RDB$RELATION_NAME <> {name} \
              AND COALESCE(r.RDB$SYSTEM_FLAG, 0) = 0 FETCH FIRST {LIMIT} ROWS ONLY"
         ),
-        ConnectionKind::Mongodb | ConnectionKind::Redis | ConnectionKind::Cassandra | ConnectionKind::Elasticsearch | ConnectionKind::Kafka | ConnectionKind::Nats | ConnectionKind::Dynamodb => String::new(),
+        ConnectionKind::Mongodb | ConnectionKind::Redis | ConnectionKind::Cassandra | ConnectionKind::Elasticsearch | ConnectionKind::Kafka | ConnectionKind::Nats | ConnectionKind::Dynamodb | ConnectionKind::Spanner => String::new(),
     }
 }

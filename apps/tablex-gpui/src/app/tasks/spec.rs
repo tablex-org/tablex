@@ -248,7 +248,9 @@ fn stamped(path: &str, stamp: Option<&str>) -> PathBuf {
 
 impl JobJson {
     fn from_plan(plan: &JobPlan, source_kind: ConnectionKind) -> Self {
-        let keyset = plan.query.keyset.as_ref().map(|keyset| KeysetJson {
+        // N/A for a saved Spanner task: its key literals depend on the database's SQL dialect, which a saved job does not say, so it
+        // reads by offset in the key order its statement already has.
+        let keyset = plan.query.keyset.as_ref().filter(|_| source_kind != ConnectionKind::Spanner).map(|keyset| KeysetJson {
             select: keyset.select.clone(),
             columns: keyset.columns.iter().map(|column| (column.name.clone(), column.quoted.clone(), column.data_type.clone())).collect(),
             kind: kind_id(source_kind).to_owned(),

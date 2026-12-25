@@ -130,7 +130,10 @@ impl Converter {
                 let respelled = Self::pg_hex(text).map(|digits| format!("0x{digits}"));
                 mutation_value_from_cell(respelled.as_deref().unwrap_or(text), &self.data_type).map_err(ConvertError::Input)?
             }
-            Kind::Bytea => MutationValue::Text(Self::bytea(text).ok_or(ConvertError::Input(MutationInputError::Binary))?),
+            Kind::Bytea => {
+                let bytes = Self::bytea(text).ok_or(ConvertError::Input(MutationInputError::Binary))?;
+                MutationValue::Text(if hints.spanner { bytes.replacen("\\x", "0x", 1) } else { bytes })
+            }
             Kind::Date => match hints.date(text) {
                 Some(date) => MutationValue::Text(date),
                 None if hints.passthrough_temporal => MutationValue::Text(text.to_owned()),
@@ -142,6 +145,10 @@ impl Converter {
                     None if hints.passthrough_temporal => return Ok(mutation_value_to_json_for(&MutationValue::Text(text.to_owned()), &self.data_type)),
                     None => return Err(ConvertError::NotATimestamp),
                 };
+                if hints.spanner {
+                    let instant = crate::sql_filter::utc_timestamp(&timestamp).ok_or(ConvertError::NotATimestamp)?;
+                    return Ok(mutation_value_to_json_for(&MutationValue::Text(instant), &self.data_type));
+                }
                 // A column without a zone gets the instant as the UTC wall clock, not an offset it may refuse.
                 let naive = (hints.offsets_to_utc && !self.zoned).then(|| Hints::utc_naive(&timestamp)).flatten();
                 MutationValue::Text(naive.unwrap_or(timestamp))
@@ -165,6 +172,26 @@ mod tests {
 
     fn convert(data_type: &str, text: &str) -> Result<Value, String> {
         Converter::new(data_type).convert(text, &Hints::default()).map_err(|error| error.to_string())
+    }
+
+    #[test]
+    fn spanner_takes_timestamps_as_utc_instants_and_bytes_as_0x_hex() {
+        let hints = Hints { spanner: true, ..Hints::default() };
+        let convert = |data_type: &str, text: &str| Converter::new(data_type).convert(text, &hints).map_err(|error| error.to_string());
+        for (text, instant) in [
+            ("2024-03-31 10:00:00", "2024-03-31T10:00:00Z"),
+            ("2024-03-31T10:00:00.5+02:00", "2024-03-31T08:00:00.500Z"),
+            ("2024-03-31 10:00:00+00", "2024-03-31T10:00:00Z"),
+            ("2024-03-31T10:00:00.123456789Z", "2024-03-31T10:00:00.123456789Z"),
+        ] {
+            assert_eq!(convert("TIMESTAMP", text), Ok(json!(instant)), "{text}");
+            assert_eq!(convert("timestamp with time zone", text), Ok(json!(instant)), "{text}");
+        }
+        assert!(convert("TIMESTAMP", "soon").is_err());
+        assert_eq!(convert("bytea", r"\x00ff"), Ok(json!("0x00ff")));
+        assert_eq!(convert("BYTES(MAX)", r"\x00ff"), Ok(json!("0x00ff")));
+        assert_eq!(convert("BYTES(16)", "0x00ff"), Ok(json!("0x00ff")));
+        assert!(convert("BYTES(MAX)", "text").is_err());
     }
 
     #[test]

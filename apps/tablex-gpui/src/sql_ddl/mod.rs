@@ -53,6 +53,7 @@ mod partition;
 pub use partition::PartitionChange;
 mod postgres;
 pub mod schema;
+mod spanner;
 mod sqlite;
 mod text;
 mod trino;
@@ -667,6 +668,8 @@ pub fn dialect_for(kind: ConnectionKind) -> Option<&'static dyn DdlDialect> {
         ConnectionKind::Firebird => Some(&firebird::Firebird),
         ConnectionKind::Trino => Some(&trino::Trino),
         ConnectionKind::Cassandra => Some(&cassandra::Cassandra),
+        // GoogleSQL's: what a Spanner connection can do is the same in both of its dialects, what it writes is not (`dialect_of`).
+        ConnectionKind::Spanner => Some(&spanner::GOOGLE),
         // No SQL DDL: an index is made by a request (`PUT idx {...}`), which the create templates write and Show DDL reads back.
         // PartiQL has no DDL: a table is made by the API, and its properties show the request. With no dialect, DynamoDB has no
         // structure editor, Generate SQL, create templates, maintenance, import, transfer, export of whole tables, mock data,
@@ -675,6 +678,18 @@ pub fn dialect_for(kind: ConnectionKind) -> Option<&'static dyn DdlDialect> {
         ConnectionKind::Mongodb | ConnectionKind::Redis | ConnectionKind::Elasticsearch | ConnectionKind::Kafka | ConnectionKind::Nats | ConnectionKind::Dynamodb => None,
     }
 }
+
+/// [`dialect_for`] a connection whose SQL dialect is `sql`: what writes SQL for a connection asks this, since a Spanner
+/// database's dialect (GoogleSQL or PostgreSQL) is the database's own.
+pub fn dialect_of(kind: ConnectionKind, sql: Option<SqlDialect>) -> Option<&'static dyn DdlDialect> {
+    match (kind, sql) {
+        (ConnectionKind::Spanner, Some(sql)) if !sql.google => Some(&spanner::POSTGRES),
+        _ => dialect_for(kind),
+    }
+}
+
+/// What [`dialect_in_mode`] takes as the mode of a Spanner database in the PostgreSQL dialect.
+pub const SPANNER_POSTGRES_MODE: &str = "postgresql";
 
 /// The dialect of a server whose `sql_mode` is known: with
 /// `NO_BACKSLASH_ESCAPES` a backslash in a MySQL / MariaDB string is an
@@ -689,6 +704,7 @@ pub fn dialect_in_mode(kind: ConnectionKind, sql_mode: &str) -> Option<Box<dyn D
     match kind {
         ConnectionKind::Mysql => Some(Box::new(mysql::MySql { mariadb: false, no_backslash_escapes, ansi_quotes, bracket_identifiers: false })),
         ConnectionKind::Mariadb => Some(Box::new(mysql::MySql { mariadb: true, no_backslash_escapes, ansi_quotes, bracket_identifiers })),
+        ConnectionKind::Spanner if has(SPANNER_POSTGRES_MODE) => Some(Box::new(spanner::Spanner::postgres())),
         other => dialect_for(other).map(|_| -> Box<dyn DdlDialect> { Box::new(Delegate(other)) }),
     }
 }

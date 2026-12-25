@@ -77,6 +77,9 @@ impl TlsFamily {
             | ConnectionKind::Elasticsearch
             // HTTPS unless the `endpoint` option says `http://`.
             | ConnectionKind::Dynamodb
+            // N/A: HTTPS with Google's public certificate to Google's endpoint, plain HTTP only to this computer (the emulator):
+            // there is no certificate or mode to choose.
+            | ConnectionKind::Spanner
             | ConnectionKind::Kafka | ConnectionKind::Nats => None,
         }
     }

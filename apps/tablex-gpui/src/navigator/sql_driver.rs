@@ -41,6 +41,7 @@ pub fn is_sql_kind(kind: ConnectionKind) -> bool {
             | ConnectionKind::Elasticsearch
             | ConnectionKind::Kafka
             | ConnectionKind::Dynamodb
+            | ConnectionKind::Spanner
     )
 }
 
@@ -190,8 +191,15 @@ pub fn catalog_children(load: &LoadRequest, nodes: &[NavigatorNode]) -> Vec<Load
                 child.no_connect = node.payload.get("can_connect").and_then(Value::as_bool) == Some(false);
                 child
             }),
-            LoadRequest::Schemas { database, .. } => (node.kind == "schema")
-                .then(|| schema_child(&connection, database, name_of(node, "schema"))),
+            LoadRequest::Schemas { database, .. } => (node.kind == "schema").then(|| {
+                // An empty name in the payload is a schema (Spanner's default of GoogleSQL, which the label calls `(default)`).
+                let name = node.payload.get("schema").and_then(Value::as_str).unwrap_or(&node.label);
+                let mut child = schema_child(&connection, database, name);
+                if name.is_empty() {
+                    child.label = node.label.clone();
+                }
+                child
+            }),
             LoadRequest::Objects {
                 database,
                 schema,

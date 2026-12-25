@@ -154,7 +154,7 @@ pub fn default_port(uri: &str) -> u16 {
         "elasticsearch" | "opensearch" => 9200,
         "kafka" => 9092,
         "nats" => 4222,
-        "dynamodb" => 443,
+        "dynamodb" | "spanner" => 443,
         _ => 0,
     }
 }
@@ -214,13 +214,25 @@ fn dynamodb_endpoint(uri: &str) -> Option<String> {
     }
 }
 
+/// Where a `spanner://` URI goes: its `endpoint`, else Google's service (the authority names a project, not a host). `None` for
+/// another scheme.
+fn spanner_endpoint(uri: &str) -> Option<String> {
+    let (scheme, rest) = uri.split_once("://")?;
+    if !scheme.eq_ignore_ascii_case("spanner") {
+        return None;
+    }
+    let query = rest.split_once('?').map_or("", |(_, query)| query.split('#').next().unwrap_or_default());
+    let endpoint = url::form_urlencoded::parse(query.as_bytes()).find(|(key, value)| key == "endpoint" && !value.is_empty());
+    Some(endpoint.map_or_else(|| "https://spanner.googleapis.com".to_owned(), |(_, value)| value.into_owned()))
+}
+
 /// Every server a saved URI reaches, with its port: the hosts of the authority (a replica set, a
 /// cluster's contact points) and of the options that list more (`servers` of NATS, `nodes` of
 /// Redis). PostgreSQL is read as its driver reads it (`host`, `port` and `hostaddr` options, the address
 /// of `hostaddr` being the one reached); for an address the driver refuses, everything it writes. Empty for
 /// a database file.
 pub fn servers_of(uri: &str) -> Vec<(String, u16)> {
-    let endpoint = dynamodb_endpoint(uri);
+    let endpoint = dynamodb_endpoint(uri).or_else(|| spanner_endpoint(uri));
     let uri = endpoint.as_deref().unwrap_or(uri);
     let Some((scheme, rest)) = uri.split_once("://") else {
         return Vec::new();
@@ -331,7 +343,7 @@ fn server_keys(uri: &str) -> BTreeSet<String> {
 /// database is **not** part of it: the credentials that reach one database of a server reach the
 /// others, so a new connection to the same server is the same address as an old one.
 fn address_key(uri: &str) -> String {
-    let endpoint = dynamodb_endpoint(uri);
+    let endpoint = dynamodb_endpoint(uri).or_else(|| spanner_endpoint(uri));
     let uri = endpoint.as_deref().unwrap_or(uri);
     let lower = uri.to_ascii_lowercase();
     for scheme in ["sqlite://", "duckdb://"] {
@@ -507,6 +519,9 @@ fn from_fields(new: &NewConnection) -> Result<String, String> {
     if new.kind == ConnectionKind::Dynamodb {
         return Err("a DynamoDB connection has a region, not a host and port: give `uri` instead, such as dynamodb://ACCESS_KEY_ID@eu-west-1, and the secret access key as `password`".into());
     }
+    if new.kind == ConnectionKind::Spanner {
+        return Err(SPANNER_IN_THE_APP.into());
+    }
     let host = check_text("host", new.host.as_deref().unwrap_or_default(), HOST_MAX_CHARS)?;
     if !host
         .chars()
@@ -573,7 +588,7 @@ fn from_fields(new: &NewConnection) -> Result<String, String> {
             // `verify_full` is HTTPS checked against the web roots (and `ca_cert`); `require` is HTTPS that accepts any certificate (the
             // driver's `tls_verify=false`). A password or an API key is sent only over either.
             (ConnectionKind::Elasticsearch, Tls::Disable) => None,
-            (ConnectionKind::Dynamodb, _) => None,
+            (ConnectionKind::Dynamodb | ConnectionKind::Spanner, _) => None,
             (ConnectionKind::Elasticsearch, Tls::VerifyFull) => Some(("secure", "true")),
             (ConnectionKind::Elasticsearch, Tls::Require) => {
                 url.query_pairs_mut().append_pair("secure", "true");
@@ -642,6 +657,8 @@ fn has_password(uri: &str) -> bool {
     }
 }
 
+const SPANNER_IN_THE_APP: &str = "a Spanner connection signs in with Google credentials of this computer, so it is set up in the tablex app";
+
 fn from_uri(kind: ConnectionKind, uri: &str) -> Result<String, String> {
     let uri = records::normalize_uri_scheme(&check_text("uri", uri, URI_MAX_CHARS)?);
     if uri.chars().any(char::is_whitespace) {
@@ -660,6 +677,10 @@ fn from_uri(kind: ConnectionKind, uri: &str) -> Result<String, String> {
         return Err("`uri` has a fragment (#), which is not accepted".into());
     }
     records::validate_uri(kind, &uri)?;
+    // Every Spanner sign-in is read from this machine (a key file, or gcloud's credentials).
+    if kind == ConnectionKind::Spanner {
+        return Err(SPANNER_IN_THE_APP.into());
+    }
     if has_password(&uri) {
         return Err("the `uri` has a password in it; leave it out of the `uri` and give it as `password`".into());
     }
@@ -1091,6 +1112,21 @@ mod tests {
         })
         .unwrap();
         assert!(uri.starts_with("postgresql://a%2541@db.local:5432/d%2542"), "{uri}");
+    }
+
+    #[test]
+    fn a_spanner_connection_is_set_up_in_the_app_and_is_reached_at_its_endpoint() {
+        for new_connection in [
+            NewConnection { uri: Some("spanner://p/i/d".into()), ..new(ConnectionKind::Spanner) },
+            NewConnection { uri: Some("spanner://p/i/d?endpoint=http://localhost:9020".into()), ..new(ConnectionKind::Spanner) },
+            fields(ConnectionKind::Spanner),
+        ] {
+            assert!(build_record(&new_connection, ID, 0.0).unwrap_err().contains("in the tablex app"));
+        }
+        // The authority is a project; the server is Google's, or the endpoint.
+        assert_eq!(address_key("spanner://my-project/i/d"), "spanner.googleapis.com:443");
+        assert_eq!(address_key("spanner://p/i/d?endpoint=http%3A%2F%2F127.0.0.1%3A9020"), "localhost:9020");
+        assert_eq!(servers_of("spanner://p/i/d?endpoint=http://localhost:9020"), [("localhost".to_owned(), 9020)]);
     }
 
     #[test]

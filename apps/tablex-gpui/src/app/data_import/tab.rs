@@ -95,7 +95,7 @@ impl AppRoot {
                 return cx.notify();
             }
         };
-        let Some(dialect) = crate::sql_ddl::dialect_for(gate.kind) else { return };
+        let Some(dialect) = self.ddl_dialect_of(&origin.connection) else { return };
         let new_table = origin.object.is_empty();
         let namespace = if origin.schema.is_empty() { origin.database.clone() } else { origin.schema.clone() };
         let title = if new_table { t!("data_import.import_into_2", namespace = namespace).into_owned() } else { t!("data_import.import_into", p1 = origin.object).into_owned() };

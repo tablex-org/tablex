@@ -311,7 +311,8 @@ impl ProcessEngine {
             // N/A: Elasticsearch and OpenSearch list their running tasks as nested JSON (`GET _tasks`), not as rows of sessions, and a task
             // is stopped by a request of its own (`POST _tasks/<id>/_cancel`).
             // N/A: DynamoDB is a service with no sessions of clients.
-            ConnectionKind::Sqlite | ConnectionKind::Duckdb | ConnectionKind::Cassandra | ConnectionKind::Elasticsearch | ConnectionKind::Kafka | ConnectionKind::Nats | ConnectionKind::Dynamodb => None,
+            // N/A: Spanner has no sessions of users to list or end (its query statistics are `SPANNER_SYS` tables, queried in a tab).
+            ConnectionKind::Spanner | ConnectionKind::Sqlite | ConnectionKind::Duckdb | ConnectionKind::Cassandra | ConnectionKind::Elasticsearch | ConnectionKind::Kafka | ConnectionKind::Nats | ConnectionKind::Dynamodb => None,
         }
     }
 

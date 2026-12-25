@@ -12,7 +12,7 @@ use gpui_component::input::InputEvent;
 use super::super::structure_edit::apply::TableOrigin;
 use super::super::*;
 use super::{object_table, ObjectKind};
-use crate::sql_ddl::{checked_name, dialect_for, Change, DdlDialect, NamespaceKind};
+use crate::sql_ddl::{checked_name, Change, DdlDialect, NamespaceKind};
 
 /// What the name is for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -195,12 +195,7 @@ impl Render for NameDialog {
 impl AppRoot {
     /// `current` is the name a rename replaces (the object's, the namespace's, the column's).
     pub(super) fn open_name_dialog(&mut self, flow: NameFlow, current: String, origin: TableOrigin, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(dialect) = self
-            .saved_connections
-            .iter()
-            .find(|saved| saved.matches_id(&origin.connection))
-            .and_then(|saved| dialect_for(saved.kind))
-        else {
+        let Some(dialect) = self.ddl_dialect_of(&origin.connection) else {
             self.sidebar.notice = Some("This connection has no SQL structure to change.".to_owned());
             return cx.notify();
         };
@@ -327,6 +322,7 @@ impl AppRoot {
 mod tests {
     use super::*;
     use crate::connections::ConnectionKind;
+    use crate::sql_ddl::dialect_for;
 
     fn check(kind: ConnectionKind, flow: NameFlow, current: &str, taken: &[&str], name: &str) -> Result<(), String> {
         let taken: HashSet<String> = taken.iter().map(|name| (*name).to_owned()).collect();

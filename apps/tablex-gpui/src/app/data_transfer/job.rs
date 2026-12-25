@@ -79,6 +79,8 @@ pub(in crate::app) struct TransferSettings {
     /// Source and target are servers of one dialect: a date or timestamp the dialect wrote but this reader cannot parse
     /// (`0000-00-00`, `infinity`) goes through as it is.
     pub(in crate::app) same_dialect: bool,
+    /// The target is a Spanner database (see [`Hints::spanner`]).
+    pub(in crate::app) spanner_target: bool,
 }
 
 /// What the window reads while the transfer runs.
@@ -234,7 +236,7 @@ fn transfer_table<F: PageFeed, W: TableWriter>(
         plans.push(ColumnPlan { source, target: column.target.clone(), converter: Converter::new(&column.data_type) });
     }
     // A timestamp with an offset goes to a column without a zone as UTC: the servers differ in what they make of the offset.
-    let hints = Hints { offsets_to_utc: true, passthrough_temporal: run.settings.same_dialect, ..Hints::default() };
+    let hints = Hints { offsets_to_utc: true, passthrough_temporal: run.settings.same_dialect, spanner: run.settings.spanner_target, ..Hints::default() };
     let load = Load { columns: &plans, extras: &[], hints: &hints, settings: run.settings.load, progress, cancelled: run.cancelled, notify: run.notify };
     run::run(&load, &mut rows, writer)
 }
@@ -456,6 +458,7 @@ mod tests {
                 sql: SqlTarget { dialect: crate::sql_table::SqlDialect::POSTGRES, binary: crate::sql_table::BinaryLiteral::Postgres },
             },
             same_dialect: false,
+            spanner_target: false,
         }
     }
 

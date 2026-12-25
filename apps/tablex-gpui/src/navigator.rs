@@ -258,6 +258,8 @@ impl ObjectGroup {
             Some(ConnectionKind::Cassandra) => &[Tables, MaterializedViews, Types, Functions],
             // The topics, the consumer groups and the brokers are the tables of three schemas: no views, no routines.
             Some(ConnectionKind::Kafka) => &[Tables],
+            // Spanner has sequences beside them; no routines, triggers or types (indexes are in a table's properties).
+            Some(ConnectionKind::Spanner) => &[Tables, Views, Sequences],
             // DynamoDB has tables, and nothing else to list.
             Some(ConnectionKind::Dynamodb) => &[Tables],
             // DuckDB's navigator lists tables and views; it has no triggers or routines to browse.
@@ -316,6 +318,8 @@ impl TableFolder {
             Some(ConnectionKind::Clickhouse) if !view => &[Columns, Indexes],
             // The secondary indexes; a primary key is in the columns (its flags), and CQL has no foreign key, constraint or trigger.
             Some(ConnectionKind::Cassandra) if !view => &[Columns, Indexes],
+            // Primary key and check constraints, the interleaving and foreign keys; Spanner has no triggers.
+            Some(ConnectionKind::Spanner) if !view => &[Columns, Indexes, Constraints, ForeignKeys],
             // The global and local secondary indexes.
             Some(ConnectionKind::Dynamodb) if !view => &[Columns, Indexes],
             Some(
@@ -333,7 +337,8 @@ impl TableFolder {
                 | ConnectionKind::Cassandra
                 | ConnectionKind::Elasticsearch
                 | ConnectionKind::Kafka
-                | ConnectionKind::Dynamodb,
+                | ConnectionKind::Dynamodb
+                | ConnectionKind::Spanner,
             ) => &[Columns],
             _ => &[],
         }
@@ -2894,11 +2899,12 @@ pub fn driver_title(kind: ConnectionKind) -> &'static str {
         ConnectionKind::Kafka => "Apache Kafka",
         ConnectionKind::Nats => "NATS",
         ConnectionKind::Dynamodb => "DynamoDB",
+        ConnectionKind::Spanner => "Cloud Spanner",
     }
 }
 
 /// The order of the database-type sections.
-const DRIVER_SECTIONS: [ConnectionKind; 18] = [
+const DRIVER_SECTIONS: [ConnectionKind; 19] = [
     ConnectionKind::Postgres,
     ConnectionKind::Mysql,
     ConnectionKind::Mariadb,
@@ -2917,6 +2923,7 @@ const DRIVER_SECTIONS: [ConnectionKind; 18] = [
     ConnectionKind::Kafka,
     ConnectionKind::Nats,
     ConnectionKind::Dynamodb,
+    ConnectionKind::Spanner,
 ];
 
 pub fn quote_identifier(value: &str) -> String {

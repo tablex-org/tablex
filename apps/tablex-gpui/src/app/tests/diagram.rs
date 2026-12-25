@@ -640,7 +640,7 @@ fn diagram_schema_frame_times(cx: &mut TestAppContext) {
         use crate::app::structure_edit::EditContext;
         use crate::sql_ddl::draft::Draft;
         use crate::sql_ddl::{Change, ColumnSpec, TableId};
-        let scope = EditScope { kind: ConnectionKind::Postgres, database: "db".into(), schema: Some("public".into()) };
+        let scope = EditScope { kind: ConnectionKind::Postgres, database: "db".into(), schema: Some("public".into()), spanner_postgres: false };
         view.update(visual, |view, cx| {
             let context = EditContext { scope: scope.clone(), subject: "bench".into(), confirm_execute: false, disabled: None, sql_mode: None, catalog: None, catalog_error: None };
             view.set_edit_context(Some(context), cx)

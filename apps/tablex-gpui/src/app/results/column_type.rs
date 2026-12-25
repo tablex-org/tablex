@@ -48,6 +48,10 @@ pub(in crate::app) fn array_element_type(type_name: &str) -> Option<&str> {
     if lower.starts_with("array(") && lower.ends_with(')') {
         return Some(name["array(".len()..name.len() - 1].trim());
     }
+    // Spanner's GoogleSQL: `ARRAY<STRING(MAX)>`.
+    if lower.starts_with("array<") && lower.ends_with('>') {
+        return Some(name["array<".len()..name.len() - 1].trim());
+    }
     lower.strip_prefix('_').filter(|rest| !rest.is_empty()).map(|_| &name[1..])
 }
 
@@ -69,7 +73,7 @@ pub(in crate::app) fn column_type_category(type_name: &str) -> ColumnTypeCategor
     if has(&["uuid"]) {
         return Uuid;
     }
-    if has(&["bytea", "binary", "blob"]) {
+    if has(&["bytea", "binary", "blob", "bytes"]) {
         return Binary;
     }
     if (has(&["int"]) && !has(&["point"]))
@@ -155,7 +159,7 @@ pub(in crate::app) fn value_kind(type_name: &str) -> ValueKind {
         "bool" | "boolean" => ValueKind::Boolean,
         "date" | "date32" | "time" | "timetz" | "timestamp" | "timestamptz" | "datetime"
         | "datetime2" | "datetime64" | "smalldatetime" => ValueKind::Temporal,
-        "blob" | "tinyblob" | "mediumblob" | "longblob" | "binary" | "varbinary" => {
+        "blob" | "tinyblob" | "mediumblob" | "longblob" | "binary" | "varbinary" | "bytes" => {
             ValueKind::Binary
         }
         "json" | "jsonb" | "object" | "array" => ValueKind::Json,

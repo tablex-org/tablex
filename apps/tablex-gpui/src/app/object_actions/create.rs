@@ -22,6 +22,7 @@ impl CreateKind {
             Self::Index => t!("menu.new_index"),
             Self::Constraint => t!("menu.new_constraint"),
             Self::ForeignKey => t!("menu.new_foreign_key"),
+            Self::InterleavedTable => t!("menu.new_interleaved_table"),
         }
     }
 
@@ -34,7 +35,7 @@ impl CreateKind {
             Self::Index => "icons/list-ordered.svg",
             Self::Constraint => "icons/key-round.svg",
             Self::ForeignKey => "icons/link.svg",
-            Self::Sequence | Self::Type => "icons/circle-plus.svg",
+            Self::Sequence | Self::Type | Self::InterleavedTable => "icons/circle-plus.svg",
         };
         Icon::empty().path(path).size(px(12.0))
     }

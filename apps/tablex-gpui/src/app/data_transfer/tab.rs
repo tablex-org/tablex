@@ -542,6 +542,7 @@ impl AppRoot {
         let same_dialect = target_kind.is_some_and(|kind| super::typemap::same_family(source_kind, kind));
         let settings = TransferSettings {
             same_dialect,
+            spanner_target: target_kind == Some(crate::connections::ConnectionKind::Spanner),
             load: request.load,
             file: FileSettings {
                 format: request.format,

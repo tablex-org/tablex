@@ -95,6 +95,7 @@ fn kind_name(kind: ConnectionKind) -> &'static str {
         ConnectionKind::Kafka => "Kafka",
         ConnectionKind::Nats => "NATS",
         ConnectionKind::Dynamodb => "DynamoDB",
+        ConnectionKind::Spanner => "Spanner",
     }
 }
 
@@ -222,6 +223,11 @@ impl TunnelPlan {
             ConnectionKind::Dynamodb => {
                 return Err(PlanError::InvalidUri("DynamoDB requests are signed for the service's own host name, so they cannot go through a tunnel"))
             }
+            // The driver speaks HTTPS to Google's endpoint (plain HTTP to this computer only), and the certificate names that
+            // host, not the local end of a forward.
+            ConnectionKind::Spanner => {
+                return Err(PlanError::InvalidUri("the Spanner driver checks the certificate of Google's own host name, so it cannot go through a tunnel"))
+            }
             // Every bootstrap server is forwarded (the cluster hands out the addresses of its other brokers, which are only
             // reached when they are listed here too): see `kafka_targets`.
             ConnectionKind::Kafka => {
@@ -271,7 +277,7 @@ impl TunnelPlan {
                 return Err(PlanError::NoNetworkEndpoint(self.kind))
             }
             // Never planned.
-            ConnectionKind::Dynamodb => return Err(PlanError::RewriteMismatch),
+            ConnectionKind::Dynamodb | ConnectionKind::Spanner => return Err(PlanError::RewriteMismatch),
             // Rewritten above: it forwards several endpoints.
             ConnectionKind::Kafka => return Err(PlanError::RewriteMismatch),
         };
@@ -1294,6 +1300,13 @@ mod tests {
 
     fn refusal(kind: ConnectionKind, uri: &str) -> PlanError {
         TunnelPlan::new(kind, uri, None).expect_err(uri)
+    }
+
+    #[test]
+    fn a_spanner_connection_is_refused_a_tunnel_and_a_proxy_with_the_reason() {
+        let error = refusal(ConnectionKind::Spanner, "spanner://p/i/d");
+        assert!(error.explain(Route::Ssh).contains("certificate"), "{}", error.explain(Route::Ssh));
+        assert!(error.explain(Route::Proxy).contains("certificate"), "{}", error.explain(Route::Proxy));
     }
 
     // --- PostgreSQL -------------------------------------------------------------------------

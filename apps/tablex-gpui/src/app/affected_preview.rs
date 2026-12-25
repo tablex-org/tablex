@@ -341,6 +341,11 @@ impl AppRoot {
         if !self.settings.editor.preview_affected_rows {
             return None;
         }
+        // N/A on Spanner: the preview counts and reads the rows the filter matches, which Spanner bills (without an index on the
+        // filter, the whole table), and nothing was asked for.
+        if self.tab_connection_kind(tab_id) == Some(ConnectionKind::Spanner) {
+            return None;
+        }
         let dialect = self.explain_dialect_of(tab_id)?;
         let scan = scan(&self.sql_lex(tab_id), dialect);
         if scan.found.is_empty() {

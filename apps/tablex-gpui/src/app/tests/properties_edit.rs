@@ -2084,6 +2084,7 @@ mod live_properties {
                 kind,
                 database: if postgres { scratch.scratch.database.clone() } else { scratch.scratch.name.clone() },
                 schema: postgres.then(|| scratch.scratch.name.clone()),
+                spanner_postgres: false,
             },
             namespace: scratch.scratch.name.clone(),
         };

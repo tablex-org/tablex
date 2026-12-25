@@ -1831,6 +1831,7 @@ fn live_structure_apply_beside_a_transaction(
         kind,
         database: "tablex".into(),
         schema: postgres.then(|| namespace.to_owned()),
+        spanner_postgres: false,
     };
     let changes = vec![Change::CreateTable {
         table: TableId { schema: Some(namespace.to_owned()), name: MADE.into() },

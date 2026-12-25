@@ -976,6 +976,10 @@ grid:
     en: The key value cannot be written as SQL
     vi: Không thể viết giá trị khoá thành SQL
     zh-CN: 该键值无法写成 SQL
+  fk_spanner_schema:
+    en: "Spanner does not say whether this key points to a table of this schema or of the default one: not followed"
+    vi: "Spanner không cho biết khoá này trỏ tới bảng cùng schema hay bảng ở schema mặc định: không đi theo"
+    zh-CN: "Spanner 未说明该键指向当前模式还是默认模式中的表：无法跳转"
   copy:
     en: Copy
     vi: Sao chép

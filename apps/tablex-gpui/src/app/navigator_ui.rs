@@ -295,6 +295,7 @@ pub(super) fn connection_brand_asset(
         crate::connections::ConnectionKind::Kafka => Some("icons/kafka.svg"),
         crate::connections::ConnectionKind::Nats => Some("icons/nats.svg"),
         crate::connections::ConnectionKind::Dynamodb => Some("icons/dynamodb.svg"),
+        crate::connections::ConnectionKind::Spanner => Some("icons/cloud-spanner.svg"),
     }
 }
 

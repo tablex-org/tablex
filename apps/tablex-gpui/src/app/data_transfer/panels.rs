@@ -428,7 +428,7 @@ impl TransferView {
             let include = new.include;
             let source_name = source.as_ref().map(|column| column.name.clone()).unwrap_or_default();
             let source_type = source.map(|column| column.data_type).unwrap_or_default();
-            let types: Vec<&'static str> = self.dialect().map(|dialect| dialect.common_types().to_vec()).unwrap_or_default();
+            let types: Vec<&'static str> = self.dialect(cx).map(|dialect| dialect.common_types().to_vec()).unwrap_or_default();
             let Some((name_input, type_input)) = self.ensure_new_inputs(index, window, cx) else { return row.into_any_element() };
             let type_menu_input = type_input.clone();
             let type_note = self.jobs[selected].type_notes.get(index).copied().flatten();

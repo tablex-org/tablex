@@ -27,6 +27,7 @@ pub const DB_TYPE_ELASTICSEARCH: &str = "elasticsearch";
 pub const DB_TYPE_KAFKA: &str = "kafka";
 pub const DB_TYPE_NATS: &str = "nats";
 pub const DB_TYPE_DYNAMODB: &str = "dynamodb";
+pub const DB_TYPE_SPANNER: &str = "spanner";
 
 pub fn missing_password_error() -> String {
     format!(
@@ -82,12 +83,13 @@ pub enum ConnectionKind {
     Kafka,
     Nats,
     Dynamodb,
+    Spanner,
 }
 
 impl ConnectionKind {
     /// Every kind. The test of the agent tools walks it (a `match` there with no `_` arm fails to
     /// compile when a kind is added and left out).
-    pub const ALL: [Self; 18] = [
+    pub const ALL: [Self; 19] = [
         Self::Postgres,
         Self::Sqlite,
         Self::Mongodb,
@@ -106,6 +108,7 @@ impl ConnectionKind {
         Self::Kafka,
         Self::Nats,
         Self::Dynamodb,
+        Self::Spanner,
     ];
 
     pub fn from_persisted(db_type: &str) -> Option<Self> {
@@ -128,6 +131,7 @@ impl ConnectionKind {
             DB_TYPE_KAFKA => Some(Self::Kafka),
             DB_TYPE_NATS => Some(Self::Nats),
             DB_TYPE_DYNAMODB => Some(Self::Dynamodb),
+            DB_TYPE_SPANNER => Some(Self::Spanner),
             _ => None,
         }
     }
@@ -153,6 +157,7 @@ impl ConnectionKind {
             Self::Kafka => "kafka",
             Self::Nats => "nats",
             Self::Dynamodb => "dynamodb",
+            Self::Spanner => "spanner",
         }
     }
 
@@ -179,6 +184,7 @@ impl ConnectionKind {
             Self::Kafka => DB_TYPE_KAFKA,
             Self::Nats => DB_TYPE_NATS,
             Self::Dynamodb => DB_TYPE_DYNAMODB,
+            Self::Spanner => DB_TYPE_SPANNER,
         }
     }
 
@@ -203,6 +209,7 @@ impl ConnectionKind {
                 | Self::Kafka
                 | Self::Nats
                 | Self::Dynamodb
+                | Self::Spanner
         )
     }
 
@@ -249,8 +256,11 @@ impl SavedConnection {
             name: record.name.clone(),
             uri: record.uri.clone(),
             kind: ConnectionKind::from_persisted(&record.db_type).unwrap_or(ConnectionKind::Sqlite),
-            // After "Don't save passwords" no connection uses a saved one: each asks when connecting.
-            save_password: record.save_password && crate::key_home::passwords_saved(),
+            // After "Don't save passwords" no connection uses a saved one: each asks when connecting. A Spanner connection
+            // has no password at all (it signs in with a Google credential file).
+            save_password: record.save_password
+                && record.db_type != DB_TYPE_SPANNER
+                && crate::key_home::passwords_saved(),
             is_pinned: record.is_pinned,
             disabled: ConnectionKind::from_persisted(&record.db_type)
                 .is_none_or(|kind| !kind.is_supported()),
@@ -613,6 +623,9 @@ pub fn sanitized_uri(uri: &str) -> Result<String, String> {
     if url.scheme() == "dynamodb" && !is_dynamodb_address(&url) {
         return Err(DYNAMODB_URI_ENCODING.to_string());
     }
+    if url.scheme() == "spanner" && !is_spanner_address(&url) {
+        return Err(SPANNER_URI_SHAPE.to_string());
+    }
     if url.password().is_some() {
         url.set_password(None)
             .map_err(|_| "Invalid connection URI".to_string())?;
@@ -707,12 +720,29 @@ pub const NATS_SHAREABLE_OPTIONS: [&str; 8] = ["auth", "creds", "credentials", "
 /// credential.
 const DYNAMODB_SHAREABLE_OPTIONS: [&str; 2] = ["profile", "endpoint"];
 
+/// The options of a `spanner://` URI kept beside [`SHAREABLE_OPTIONS`]: the path of the credential file (never its content) and
+/// the endpoint, and that one only when [`is_spanner_endpoint_shareable`].
+const SPANNER_SHAREABLE_OPTIONS: [&str; 2] = ["credentials", "endpoint"];
+
+/// Whether a shared or imported Spanner URI may keep `endpoint`: the sign-in's token goes to that address, so only Google's
+/// own hosts and this computer (the emulator). A file from someone else must not say where the user's token is sent.
+fn is_spanner_endpoint_shareable(endpoint: &str) -> bool {
+    url::Url::parse(endpoint).is_ok_and(|url| {
+        let host = url.host_str().unwrap_or_default().trim_start_matches('[').trim_end_matches(']').to_ascii_lowercase();
+        let local = host == "localhost" || host.parse::<std::net::IpAddr>().is_ok_and(|ip| ip.is_loopback());
+        url.username().is_empty()
+            && url.password().is_none()
+            && (local && matches!(url.scheme(), "http" | "https") || url.scheme() == "https" && host.ends_with(".googleapis.com"))
+    })
+}
+
 /// Whether the option `key` (lowercase) of `uri` is a routing or TLS choice that a shared URI keeps.
 pub fn is_shareable_option(uri: &str, key: &str) -> bool {
     let is = |scheme: &str| uri.get(..scheme.len()).is_some_and(|written| written.eq_ignore_ascii_case(scheme));
     SHAREABLE_OPTIONS.contains(&key)
         || (is("nats://") && NATS_SHAREABLE_OPTIONS.contains(&key))
         || (is("dynamodb://") && DYNAMODB_SHAREABLE_OPTIONS.contains(&key))
+        || (is("spanner://") && SPANNER_SHAREABLE_OPTIONS.contains(&key))
 }
 
 /// A shareable URI: no userinfo password, secret-valued query option, or fragment.
@@ -753,6 +783,9 @@ pub fn public_connection_uri_keeping(uri: &str, keep: impl Fn(&str) -> bool) -> 
             continue;
         }
         if !keep(&key_lower) {
+            continue;
+        }
+        if key_lower == "endpoint" && sanitized.starts_with("spanner://") && !is_spanner_endpoint_shareable(&value) {
             continue;
         }
         safe.append_pair(&key, &value);
@@ -1384,6 +1417,7 @@ pub fn validate_uri(kind: ConnectionKind, uri: &str) -> Result<(), String> {
         ConnectionKind::Kafka => scheme == "kafka",
         ConnectionKind::Nats => scheme == "nats",
         ConnectionKind::Dynamodb => scheme == "dynamodb",
+        ConnectionKind::Spanner => scheme == "spanner",
     };
     if !scheme_ok {
         return Err(format!(
@@ -1393,8 +1427,29 @@ pub fn validate_uri(kind: ConnectionKind, uri: &str) -> Result<(), String> {
     if kind == ConnectionKind::Dynamodb && !is_dynamodb_address(&url) {
         return Err(DYNAMODB_URI_ENCODING.to_string());
     }
+    if kind == ConnectionKind::Spanner && !is_spanner_address(&url) {
+        return Err(SPANNER_URI_SHAPE.to_string());
+    }
     Ok(())
 }
+
+/// A `spanner://PROJECT/INSTANCE/DATABASE` address. It has no user, password, port or fragment: whatever stands there is a
+/// secret typed in the wrong place, or the rest of one, and must not be saved.
+fn is_spanner_address(url: &url::Url) -> bool {
+    let mut parts = url.path().trim_start_matches('/').split('/');
+    url.username().is_empty()
+        && url.password().is_none()
+        && url.port().is_none()
+        && url.fragment().is_none()
+        && url.host_str().is_some_and(|project| !project.is_empty())
+        && parts.next().is_some_and(|instance| !instance.is_empty())
+        && parts.next().is_some_and(|database| !database.is_empty())
+        && parts.all(str::is_empty)
+        // The endpoint is kept as written: a user or password in it (which the driver refuses) would be saved with it.
+        && !url.query_pairs().any(|(key, value)| key == "endpoint" && value.contains('@'))
+}
+
+const SPANNER_URI_SHAPE: &str = "a Spanner URI is spanner://PROJECT/INSTANCE/DATABASE, with no user, password or port";
 
 /// A `dynamodb://` address is a region: a port or a path is the rest of a secret whose `/`, `?` or `#`
 /// ended the address early, and it must not be saved as part of the address.
@@ -1830,7 +1885,7 @@ pub fn with_default_postgres_database(uri: String) -> String {
 }
 
 /// The URI schemes [`redact_secrets`] treats as the start of a connection string (lowercase).
-const URI_MARKERS: [&str; 25] = [
+const URI_MARKERS: [&str; 26] = [
     "postgres://",
     "postgresql://",
     "sqlite://",
@@ -1854,6 +1909,7 @@ const URI_MARKERS: [&str; 25] = [
     "kafka://",
     "nats://",
     "dynamodb://",
+    "spanner://",
     "http://",
     "https://",
 ];
@@ -3773,6 +3829,57 @@ mod tests {
         let mut proxied = profile("Prod");
         proxied.settings.proxy.enabled = true;
         assert_eq!(stage(&[proxied]).profile_id, None);
+    }
+
+    #[test]
+    fn a_spanner_uri_keeps_its_key_file_path_and_sends_a_shared_copy_to_google_or_this_computer_only() {
+        let uri = "spanner://example.com%3Aapp/main/orders?credentials=%2Fkeys%2Fsa.json&endpoint=http%3A%2F%2Flocalhost%3A9020";
+        assert!(validate_uri(ConnectionKind::Spanner, uri).is_ok());
+        assert_eq!(sanitized_uri(uri).unwrap(), uri);
+        assert_eq!(public_connection_uri(uri).unwrap(), uri);
+        for endpoint in ["https%3A%2F%2Fspanner.us-central1.rep.googleapis.com", "http%3A%2F%2F127.0.0.1%3A9020", "http%3A%2F%2F%5B%3A%3A1%5D%3A9020"] {
+            let shared = format!("spanner://p/i/d?endpoint={endpoint}");
+            assert_eq!(public_connection_uri(&shared).unwrap(), shared);
+        }
+        // The token goes to the endpoint: a file from someone else does not name a server of its own.
+        for endpoint in ["https://evil.example", "https://googleapis.com.evil.example", "https://evilgoogleapis.com", "http://spanner.googleapis.com", "nonsense"] {
+            let encoded: String = url::form_urlencoded::byte_serialize(endpoint.as_bytes()).collect();
+            let shared = public_connection_uri(&format!("spanner://p/i/d?credentials=%2Fk.json&endpoint={encoded}&password=hunter2&other=x")).unwrap();
+            assert_eq!(shared, "spanner://p/i/d?credentials=%2Fk.json", "{endpoint}");
+        }
+        assert_eq!(public_connection_uri("postgresql://u@h/db?credentials=x").unwrap(), "postgresql://u@h/db");
+        // What is no Spanner address (a secret typed in the wrong place) is neither saved nor accepted.
+        for broken in [
+            "spanner://user:hunter2@p/i/d",
+            "spanner://hunter2@p/i/d",
+            "spanner://p:12/hunter2/d",
+            "spanner://p/i",
+            "spanner://p/i/d/extra",
+            "spanner:///i/d",
+            "spanner://p/i/d#hunter2",
+            "spanner://p/i/d?endpoint=http%3A%2F%2Fu%3Ahunter2%40localhost%3A9020",
+        ] {
+            let error = sanitized_uri(broken).expect_err(broken);
+            assert!(!error.contains("hunter2") && validate_uri(ConnectionKind::Spanner, broken).is_err(), "{broken}: {error}");
+        }
+        assert!(validate_uri(ConnectionKind::Spanner, "postgresql://p/i/d").is_err());
+        assert!(!redact_secrets("failed spanner://p/i/d?credentials=%2Fsecret.json now").contains("secret.json"));
+    }
+
+    #[test]
+    fn a_spanner_record_loads_enabled_and_never_asks_for_a_password() {
+        assert_eq!(ConnectionKind::from_persisted("spanner"), Some(ConnectionKind::Spanner));
+        assert_eq!((ConnectionKind::Spanner.driver_id(), ConnectionKind::Spanner.expected_scheme()), ("spanner", "spanner"));
+        assert!(ConnectionKind::Spanner.applies_batches_atomically() && !ConnectionKind::Spanner.is_file_database());
+        let mut record = tests_record_for("0F8FAD5B-D9CB-469F-A165-70867728950E");
+        record.db_type = DB_TYPE_SPANNER.into();
+        record.uri = "spanner://p/i/d".into();
+        // A record that says it saves a password (a project file may) connects without one.
+        record.save_password = true;
+        let saved = SavedConnection::from_record(&record);
+        assert_eq!((saved.kind, saved.disabled, saved.save_password), (ConnectionKind::Spanner, false, false));
+        assert!(!saved.expects_password());
+        assert_eq!(resolve_runtime_uri_from(&saved, None).unwrap(), "spanner://p/i/d");
     }
 
     #[test]

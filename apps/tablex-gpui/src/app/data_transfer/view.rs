@@ -565,8 +565,14 @@ impl TransferView {
 
     // ---- the steps -------------------------------------------------------------------------------------
 
-    pub(super) fn dialect(&self) -> Option<&'static dyn DdlDialect> {
-        crate::sql_ddl::dialect_for(self.target_conn_kind)
+    pub(super) fn dialect(&self, cx: &gpui::App) -> Option<&'static dyn DdlDialect> {
+        let sql = self.root.read_with(cx, |root, _| root.sql_dialect_for_connection(&self.target.connection)).ok().flatten();
+        crate::sql_ddl::dialect_of(self.target_conn_kind, sql)
+    }
+
+    /// The target is a Spanner database in the PostgreSQL dialect.
+    fn target_spanner_postgres(&self, cx: &gpui::App) -> bool {
+        self.root.read_with(cx, |root, _| root.spanner_postgres(&self.target.connection)).unwrap_or(false)
     }
 
     pub(super) fn can_leave_source(&self, cx: &gpui::App) -> bool {
@@ -682,7 +688,7 @@ impl TransferView {
     fn leave_target(&self, cx: &gpui::App) -> Result<(), Problem> {
         match self.target_kind {
             TargetKind::Table => {
-                if self.dialect().is_none() {
+                if self.dialect(cx).is_none() {
                     return Err(Problem::NoTargetConnection);
                 }
                 if self.target.database.is_empty() && self.target.schema.is_empty() {
@@ -814,7 +820,7 @@ impl TransferView {
                     // sorting key, not a unique one.
                     let unique = kind != ConnectionKind::Clickhouse;
                     let select = crate::sql_table::base_select(dialect, Some(self.source.schema.as_str()), &job.source_table).unwrap_or_default();
-                    let target = super::super::results::copy::SqlTarget { dialect, binary: crate::sql_table::BinaryLiteral::for_kind(kind) };
+                    let target = super::super::results::copy::SqlTarget { dialect, binary: crate::sql_table::BinaryLiteral::of(kind, dialect) };
                     let key_pairs: Vec<(String, String)> = primary_key.iter().filter_map(|name| columns.iter().find(|column| column.name == *name)).map(|column| (column.name.clone(), column.data_type.clone())).collect();
                     match order::table_order(kind, &order_columns, &primary_key, unique, |name| dialect.checked_quote(name).ok()) {
                         Some((list, order)) => {
@@ -1104,13 +1110,18 @@ impl TransferView {
 
     /// The `CreateTable` of every table to create, checked the way the New table form checks its own.
     fn create_changes(&self, cx: &gpui::App) -> Result<Vec<(usize, crate::sql_ddl::Change)>, Problem> {
-        let dialect = self.dialect().ok_or(Problem::NoTargetConnection)?;
+        let dialect = self.dialect(cx).ok_or(Problem::NoTargetConnection)?;
         let taken = self.root.read_with(cx, |root, _| root.transfer_table_names(&self.target)).ok();
         let taken: std::collections::HashSet<String> = match taken {
             Some(TableNames::Loaded(names)) => names.into_iter().collect(),
             _ => Default::default(),
         };
-        let scope = EditScope { kind: self.target_conn_kind, database: self.target.database.clone(), schema: Some(self.target.schema.clone()).filter(|schema| !schema.is_empty()) };
+        let scope = EditScope {
+            kind: self.target_conn_kind,
+            database: self.target.database.clone(),
+            schema: Some(self.target.schema.clone()).filter(|schema| !schema.is_empty()),
+            spanner_postgres: self.target_spanner_postgres(cx),
+        };
         let mut changes = Vec::new();
         for (index, job) in self.jobs.iter().enumerate().filter(|(_, job)| job.action == Action::Create) {
             let table: TableId = scope.table_id(&self.target.database, Some(self.target.schema.as_str()).filter(|schema| !schema.is_empty()), &job.target_name);
@@ -1182,7 +1193,8 @@ impl TransferView {
     pub(super) fn transactions(&self) -> bool {
         match self.target_conn_kind {
             _ if self.target_kind == TargetKind::File => false,
-            ConnectionKind::Clickhouse => false,
+            // Spanner: no transaction a session holds open.
+            ConnectionKind::Clickhouse | ConnectionKind::Spanner => false,
             ConnectionKind::Mysql | ConnectionKind::Mariadb => {
                 self.jobs.iter().filter(|job| job.active()).all(|job| job.target.ready().and_then(|target| target.engine.as_deref()).is_some_and(mapping::is_transactional_engine))
             }
@@ -1195,7 +1207,7 @@ impl TransferView {
             return None;
         }
         Some(match self.target_conn_kind {
-            ConnectionKind::Clickhouse => t!("data_transfer.this_database_has_no_transactions_every").into_owned(),
+            ConnectionKind::Clickhouse | ConnectionKind::Spanner => t!("data_transfer.this_database_has_no_transactions_every").into_owned(),
             _ => t!("data_transfer.a_table_of_this_transfer_uses_a_storage").into_owned(),
         })
     }

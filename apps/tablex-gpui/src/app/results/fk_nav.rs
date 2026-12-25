@@ -232,6 +232,11 @@ impl AppRoot {
         move |direction, fk| {
             let (target_name, pairs) = target(direction, fk);
             let (qualifier, table) = split_qualified(target_name);
+            // The GoogleSQL driver writes a table of the default schema (which has no name) as it writes one of the key's own
+            // schema: from a named schema, which table is meant cannot be told, and the wrong one's rows would be shown.
+            if qualifier.is_none() && dialect.google && !from.schema.is_empty() {
+                return Err(Blocked::Failed(t!("grid.fk_spanner_schema").into_owned()));
+            }
             let parts = self.fk_parts(tab.id, data, &pairs, row)?;
             let filter = jump_filter(dialect, binary, &parts)?;
             Ok((FkJump { namespace: target_namespace(&from, kind, qualifier), table: table.to_owned(), filter }, parts))

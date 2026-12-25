@@ -64,6 +64,10 @@ pub struct SqlDialect {
     /// DynamoDB's PartiQL: there is no schema (a name with a dot is a table and its index), bytes are `0x` + hex, and a missing
     /// attribute is not NULL. Set by a connection's own kind, like `cql`.
     pub partiql: bool,
+    /// Spanner's GoogleSQL: a backslash escapes in strings and in backtick names (a quote is never doubled, and a string cannot hold
+    /// a raw line break), and bytes are `FROM_HEX('…')`. The driver cannot advertise it: a connection's own kind and its advertised
+    /// backtick quote set it (a Spanner database in the PostgreSQL dialect quotes with `"`).
+    pub google: bool,
 }
 
 impl SqlDialect {
@@ -79,6 +83,7 @@ impl SqlDialect {
         search: false,
         kafka: false,
         partiql: false,
+        google: false,
     };
     pub const SQLITE: Self = Self {
         identifier_quote: '"',
@@ -92,6 +97,7 @@ impl SqlDialect {
         search: false,
         kafka: false,
         partiql: false,
+        google: false,
     };
     pub const MYSQL: Self = Self {
         identifier_quote: '`',
@@ -105,6 +111,7 @@ impl SqlDialect {
         search: false,
         kafka: false,
         partiql: false,
+        google: false,
     };
     /// What the SQL Server driver advertises: `"…"` and `[…]` both name things (the session sets
     /// `QUOTED_IDENTIFIER ON`), a backslash is an ordinary character. Statements the app writes for it
@@ -121,6 +128,7 @@ impl SqlDialect {
         search: false,
         kafka: false,
         partiql: false,
+        google: false,
     };
     /// What the Oracle driver advertises: `"…"` names, a backslash is an ordinary character, `LIKE` takes any operand.
     pub const ORACLE: Self = Self { like_requires_text_cast: false, ..Self::POSTGRES };
@@ -140,6 +148,12 @@ impl SqlDialect {
     pub const KAFKA: Self = Self { search: true, kafka: true, ..Self::POSTGRES };
     /// What the DynamoDB driver advertises: `"…"` names, `''` strings with no escapes, no schemas, no `LIKE`.
     pub const DYNAMODB: Self = Self { like_requires_text_cast: false, partiql: true, ..Self::POSTGRES };
+    /// What the Spanner driver advertises for a GoogleSQL database: backticks, `"…"` a string, a backslash an escape, `LIKE` with no
+    /// `ESCAPE` clause. Also what is assumed before a connection says its database's dialect: a PostgreSQL database refuses the
+    /// backticks, so a statement written with the wrong one fails rather than doing something else.
+    pub const SPANNER: Self = Self { google: true, ..Self::MYSQL };
+    /// What the Spanner driver advertises for a PostgreSQL-dialect database.
+    pub const SPANNER_POSTGRES: Self = Self::POSTGRES;
     /// What the ClickHouse driver advertises: backticks, `"…"` a name too, a backslash an escape.
     pub const CLICKHOUSE: Self = Self { double_quote_identifiers: true, ..Self::MYSQL };
 
@@ -158,6 +172,7 @@ impl SqlDialect {
             ConnectionKind::Elasticsearch => Self::ELASTICSEARCH,
             ConnectionKind::Kafka => Self::KAFKA,
             ConnectionKind::Dynamodb => Self::DYNAMODB,
+            ConnectionKind::Spanner => Self::SPANNER,
             _ => Self::POSTGRES,
         }
     }
@@ -186,6 +201,7 @@ impl SqlDialect {
             search: false,
             kafka: false,
             partiql: false,
+            google: false,
         }
     }
 
@@ -210,8 +226,10 @@ impl SqlDialect {
         let mut out = String::with_capacity(name.len() + 2);
         out.push(quote);
         for ch in name.chars() {
-            if ch == quote {
-                out.push(quote);
+            match ch {
+                ch if self.google && (ch == quote || ch == '\\') => out.push('\\'),
+                ch if ch == quote => out.push(quote),
+                _ => {}
             }
             out.push(ch);
         }
@@ -264,6 +282,10 @@ pub enum BinaryLiteral {
     /// `X'DEADBEEF'`, and a date, a time and a timestamp as typed literals: Trino compares and inserts only what has the same type
     /// (`date_column = '2024-01-31'` is an error there).
     Trino,
+    /// `FROM_HEX('DEADBEEF')`: Spanner's GoogleSQL.
+    FromHex,
+    /// `'\xDEADBEEF'::bytea`: Spanner's PostgreSQL dialect, which has no `decode` (its strings take no backslash escapes, ever).
+    ByteaHex,
     /// `0xDEADBEEF`, a `uuid` and a `timeuuid` bare (a quoted one is refused), a timestamp with its `+0000` (a bare one is read in the
     /// server's time zone), a `NaN` or an infinity bare: CQL.
     Cql,
@@ -282,7 +304,16 @@ impl BinaryLiteral {
             ConnectionKind::Mssql | ConnectionKind::Dynamodb => Self::Hex0x,
             ConnectionKind::Oracle => Self::HexToRaw,
             ConnectionKind::Db2 => Self::Blob,
+            ConnectionKind::Spanner => Self::FromHex,
             _ => Self::Postgres,
+        }
+    }
+
+    /// [`Self::for_kind`] on a connection whose dialect is `dialect`: Spanner's depends on the database.
+    pub fn of(kind: ConnectionKind, dialect: SqlDialect) -> Self {
+        match kind {
+            ConnectionKind::Spanner if !dialect.google => Self::ByteaHex,
+            _ => Self::for_kind(kind),
         }
     }
 
@@ -302,6 +333,8 @@ impl BinaryLiteral {
             Self::Hex0x | Self::Cql => format!("0x{hex}"),
             Self::HexToRaw => format!("HEXTORAW('{hex}')"),
             Self::Blob => format!("BLOB(X'{hex}')"),
+            Self::FromHex => format!("FROM_HEX('{hex}')"),
+            Self::ByteaHex => format!("'\\x{hex}'::bytea"),
         }
     }
 }
@@ -363,7 +396,7 @@ pub fn validate_fragment(dialect: SqlDialect, label: &str, text: &str) -> Result
                     "{label}: a backslash inside {open}…{open} is not allowed (servers read it differently)"
                 ));
             }
-            if ch == '\\' && escapes && open != '`' {
+            if ch == '\\' && escapes && (open != '`' || dialect.google) {
                 chars.next(); // the escaped character, including a quote
             } else if ch == open {
                 if chars.peek().map(|(_, next)| *next) == Some(open) {
@@ -401,13 +434,16 @@ pub fn validate_fragment(dialect: SqlDialect, label: &str, text: &str) -> Result
             check_word(label, depth, text, start..at)?;
         }
         match ch {
+            '\'' | '"' if dialect.google && (text[at..].starts_with("'''") || text[at..].starts_with("\"\"\"")) => {
+                return Err(format!("{label}: a triple-quoted string is not allowed here"))
+            }
             '\'' | '"' | '`' => {
                 quote = Some(ch);
                 // `E'…'`: the word right in front is exactly the letter E.
                 let escape_string = postgres
                     && ch == '\''
                     && word.is_some_and(|start| text[start..at].eq_ignore_ascii_case("e"));
-                escapes = escape_string || (dialect.backslash_escapes && ch != '`');
+                escapes = escape_string || (dialect.backslash_escapes && (ch != '`' || dialect.google));
             }
             // `[name]` (SQLite, MariaDB `MSSQL`): `]]` escapes `]`, a backslash is plain.
             '[' if dialect.bracket_identifiers => {

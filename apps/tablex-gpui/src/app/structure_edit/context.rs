@@ -7,7 +7,7 @@ use super::apply::sqlite_is_in_memory;
 use crate::app::results::diagram::data::ContextEntry;
 use crate::app::AppRoot;
 use crate::connections::ConnectionKind;
-use crate::sql_ddl::{dialect_for, Change, DdlDialect, TableId};
+use crate::sql_ddl::{dialect_for, dialect_of, Change, DdlDialect, TableId, SPANNER_POSTGRES_MODE};
 
 /// What names a table in a change: the connection kind (dialect), the editor's
 /// database and schema.
@@ -17,12 +17,15 @@ pub(in crate::app) struct EditScope {
     pub(in crate::app) database: String,
     /// The schema new tables go to; `None` for engines without one.
     pub(in crate::app) schema: Option<String>,
+    /// A Spanner database in the PostgreSQL dialect (the kind alone does not say which).
+    pub(in crate::app) spanner_postgres: bool,
 }
 
 impl EditScope {
     pub(in crate::app) fn dialect(&self) -> &'static dyn DdlDialect {
         // Only SQL kinds get a scope.
-        dialect_for(self.kind).expect("a SQL connection kind")
+        let sql = self.spanner_postgres.then_some(crate::sql_table::SqlDialect::SPANNER_POSTGRES);
+        dialect_of(self.kind, sql).expect("a SQL connection kind")
     }
 
     /// The table as a change names it: dialects that qualify with the
@@ -80,7 +83,7 @@ impl PartialEq for EditContext {
 impl EditContext {
     /// The dialect of the connection, for the server's `sql_mode` when it is known.
     pub(in crate::app) fn dialect(&self) -> Box<dyn crate::sql_ddl::DdlDialect> {
-        let mode = self.sql_mode.as_deref().unwrap_or("");
+        let mode = if self.scope.spanner_postgres { SPANNER_POSTGRES_MODE } else { self.sql_mode.as_deref().unwrap_or("") };
         crate::sql_ddl::dialect_in_mode(self.scope.kind, mode).expect("a SQL connection kind")
     }
 }
@@ -147,7 +150,12 @@ impl AppRoot {
                 })
             });
         Some(EditContext {
-            scope: EditScope { kind, database: database.to_owned(), schema: schema.map(str::to_owned) },
+            scope: EditScope {
+                kind,
+                database: database.to_owned(),
+                schema: schema.map(str::to_owned),
+                spanner_postgres: self.spanner_postgres(connection),
+            },
             subject,
             confirm_execute,
             disabled,

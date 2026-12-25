@@ -80,6 +80,12 @@ pub enum TextCast {
     /// DynamoDB's PartiQL: `contains` and `begins_with` instead of `LIKE` (and no `ends_with`), `NOT (…)` around a negated
     /// `BETWEEN` or `IN`, `IS MISSING` for an attribute an item lacks, bytes bare as `0x` + hex.
     PartiQl,
+    /// Spanner's GoogleSQL: `CAST(col AS STRING)` (no JSON cast: `TO_JSON_STRING`; a date or a timestamp reads as its JSON text,
+    /// in UTC), no `ESCAPE` clause (a backslash escapes every pattern), and `'v' IN UNNEST(col)` for an array.
+    GoogleSql,
+    /// Spanner's PostgreSQL dialect: `col::text` as PostgreSQL, but a date or a timestamp through `to_jsonb` (its `::text` is in
+    /// America/Los_Angeles), and no escape character but the backslash.
+    SpannerPostgres,
 }
 
 impl TextCast {
@@ -98,6 +104,8 @@ impl TextCast {
             ConnectionKind::Trino => Self::Trino,
             ConnectionKind::Cassandra => Self::Cql,
             ConnectionKind::Dynamodb => Self::PartiQl,
+            ConnectionKind::Spanner if dialect.google => Self::GoogleSql,
+            ConnectionKind::Spanner => Self::SpannerPostgres,
             _ => Self::of_flags(dialect),
         }
     }
@@ -119,6 +127,13 @@ impl TextCast {
         match self {
             Self::None | Self::Cql | Self::PartiQl => col.to_string(),
             Self::Postgres => format!("{col}::text"),
+            Self::GoogleSql if matches!(kind, SqlFilterColumnKind::Temporal | SqlFilterColumnKind::Instant) => format!("JSON_VALUE(TO_JSON({col}))"),
+            Self::GoogleSql if kind == SqlFilterColumnKind::Json => format!("TO_JSON_STRING({col})"),
+            Self::GoogleSql => format!("CAST({col} AS STRING)"),
+            Self::SpannerPostgres if matches!(kind, SqlFilterColumnKind::Temporal | SqlFilterColumnKind::Instant) => {
+                format!("REPLACE(TRIM(BOTH '\"' FROM to_jsonb({col})::text), '+00:00', 'Z')")
+            }
+            Self::SpannerPostgres => format!("{col}::text"),
             Self::Trino if kind == SqlFilterColumnKind::Json => format!("json_format({col})"),
             Self::DuckDb | Self::Trino => format!("CAST({col} AS VARCHAR)"),
             Self::MySql => format!("CAST({col} AS CHAR)"),
@@ -137,7 +152,7 @@ impl TextCast {
     /// The character that escapes `%` and `_` in a pattern: written with `ESCAPE` everywhere, except
     /// on ClickHouse, which has no such clause and always takes a backslash.
     fn like_escape(self) -> char {
-        if self == Self::ClickHouse {
+        if matches!(self, Self::ClickHouse | Self::GoogleSql | Self::SpannerPostgres) {
             '\\'
         } else {
             LIKE_ESCAPE
@@ -147,14 +162,15 @@ impl TextCast {
     /// Whether a column of unknown type is cast too. Only where it always was: elsewhere the column
     /// is most likely text, and a cast would keep its index from being used.
     fn casts_unknown(self) -> bool {
-        self == Self::Postgres
+        matches!(self, Self::Postgres | Self::SpannerPostgres)
     }
 
     /// The test that `value` (a literal) is among the elements of the array `col`; `None` where the
     /// engine has none (the array is then matched as its text).
     fn element_match(self, col: &str, value: &str) -> Option<String> {
         match self {
-            Self::Postgres => Some(format!("{value} = ANY({col})")),
+            Self::Postgres | Self::SpannerPostgres => Some(format!("{value} = ANY({col})")),
+            Self::GoogleSql => Some(format!("{value} IN UNNEST({col})")),
             Self::ClickHouse => Some(format!("has({col}, {value})")),
             Self::Trino => Some(format!("contains({col}, {value})")),
             _ => None,
@@ -300,6 +316,9 @@ pub enum SqlFilterColumnKind {
     Number,
     Boolean,
     Temporal,
+    /// A Spanner `TIMESTAMP`: a literal with no zone is written as UTC, as the grid shows it (the server would read it in
+    /// America/Los_Angeles).
+    Instant,
     /// uuid, binary: always quoted, never blank-compared to `''`.
     Other,
     /// json: as `Other`, and Trino reads it as text with `json_format` (a `CAST` fails on an object or an array).
@@ -556,10 +575,19 @@ pub fn sql_string_literal(dialect: SqlDialect, text: &str) -> String {
     }
     out.push(quote);
     for ch in text.chars() {
-        if ch == quote {
-            out.push(quote);
-        } else if ch == '\\' && dialect.backslash_escapes {
-            out.push('\\');
+        // GoogleSQL never doubles a quote, and a string cannot hold a line break as it is.
+        match ch {
+            '\n' if dialect.google => {
+                out.push_str("\\n");
+                continue;
+            }
+            '\r' if dialect.google => {
+                out.push_str("\\r");
+                continue;
+            }
+            ch if ch == quote => out.push(if dialect.google { '\\' } else { quote }),
+            '\\' if dialect.backslash_escapes => out.push('\\'),
+            _ => {}
         }
         out.push(ch);
     }
@@ -591,8 +619,47 @@ fn literal_of_for(dialect: SqlDialect, cast: TextCast, kind: SqlFilterColumnKind
         (TextCast::PartiQl, SqlFilterColumnKind::Other) if is_hex_bytes(text) => text.trim().to_owned(),
         (TextCast::Cql, SqlFilterColumnKind::Temporal) => cql_timestamp(text).unwrap_or_else(|| sql_string_literal(dialect, text)),
         (TextCast::Trino, SqlFilterColumnKind::Temporal) => trino_temporal(text).unwrap_or_else(|| sql_string_literal(dialect, text)),
+        (_, SqlFilterColumnKind::Instant) => sql_string_literal(dialect, &utc_timestamp(text).unwrap_or_else(|| text.to_owned())),
+        // `'NaN'` is a string to GoogleSQL, and a NUMERIC compared with a bare literal is compared as a float.
+        (TextCast::GoogleSql, SqlFilterColumnKind::Number) if is_non_finite(text) => format!("CAST({} AS FLOAT64)", sql_string_literal(dialect, text.trim())),
         _ => literal_of(dialect, kind, text),
     }
+}
+
+/// A number as GoogleSQL compares it exactly: it reads `1.5` as a FLOAT64, and a NUMERIC column compared with one is compared as
+/// floats (two values can then be equal). A number with a fraction, or too large for an INT64, is written `NUMERIC '…'` where a
+/// NUMERIC holds it (29 digits before the point, 9 after); a FLOAT64 column compared with that still works.
+pub(crate) fn google_number(text: &str) -> String {
+    let text = text.trim();
+    let digits = text.strip_prefix(['+', '-']).unwrap_or(text);
+    let (whole, fraction) = digits.split_once('.').unwrap_or((digits, ""));
+    let plain = |part: &str| part.bytes().all(|byte| byte.is_ascii_digit());
+    let exact = plain(whole) && plain(fraction) && whole.len() <= 29 && fraction.len() <= 9 && (digits.contains('.') || text.parse::<i64>().is_err());
+    if exact { format!("NUMERIC '{text}'") } else { text.to_string() }
+}
+
+/// `NaN` or an infinity, as the grid shows a float that holds one.
+pub(crate) fn is_non_finite(text: &str) -> bool {
+    matches!(text.trim(), "NaN" | "Infinity" | "-Infinity")
+}
+
+/// A date or a timestamp as the RFC 3339 instant in UTC that Spanner takes (`2024-01-31T10:00:00.500Z`): one with no zone is in
+/// UTC, a date is its midnight. `None` for text that is neither.
+pub fn utc_timestamp(text: &str) -> Option<String> {
+    use chrono::{DateTime, NaiveDate, NaiveDateTime, Utc};
+    let text = text.trim();
+    let zoned = DateTime::parse_from_rfc3339(text)
+        .ok()
+        .or_else(|| ["%Y-%m-%d %H:%M:%S%.f%#z", "%Y-%m-%dT%H:%M:%S%.f%#z"].iter().find_map(|format| DateTime::parse_from_str(text, format).ok()))
+        .map(|moment| moment.with_timezone(&Utc).naive_utc());
+    let local = || {
+        let wall = text.strip_suffix(['Z', 'z']).unwrap_or(text).trim_end();
+        ["%Y-%m-%d %H:%M:%S%.f", "%Y-%m-%dT%H:%M:%S%.f", "%Y-%m-%d %H:%M", "%Y-%m-%dT%H:%M"]
+            .iter()
+            .find_map(|format| NaiveDateTime::parse_from_str(wall, format).ok())
+            .or_else(|| NaiveDate::parse_from_str(wall, "%Y-%m-%d").ok().and_then(|date| date.and_hms_opt(0, 0, 0)))
+    };
+    zoned.or_else(local).map(|moment| moment.format("%Y-%m-%dT%H:%M:%S%.fZ").to_string())
 }
 
 /// `8-4-4-4-12` hex digits: a `uuid` or `timeuuid`, which CQL takes bare.
@@ -686,7 +753,7 @@ fn trino_temporal(text: &str) -> Option<String> {
 fn literal_of(dialect: SqlDialect, kind: SqlFilterColumnKind, text: &str) -> String {
     match kind {
         SqlFilterColumnKind::Number | SqlFilterColumnKind::Unknown if is_numeric_literal(text) => {
-            text.to_string()
+            if dialect.google { google_number(text) } else { text.to_string() }
         }
         SqlFilterColumnKind::Boolean if text.eq_ignore_ascii_case("true") => "TRUE".into(),
         SqlFilterColumnKind::Boolean if text.eq_ignore_ascii_case("false") => "FALSE".into(),
