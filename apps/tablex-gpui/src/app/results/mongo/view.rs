@@ -198,10 +198,11 @@ impl AppRoot {
                         element = element.child(if expandable {
                             div()
                                 .w(px(12.0))
+                                .flex_shrink_0()
                                 .text_color(theme::text_muted())
                                 .child(if is_expanded { "v" } else { ">" })
                         } else {
-                            div().w(px(12.0))
+                            div().w(px(12.0)).flex_shrink_0()
                         });
                         let hit = row_hit.clone();
                         let press_path = path.clone();

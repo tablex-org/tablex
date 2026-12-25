@@ -1346,6 +1346,7 @@ impl AppRoot {
                                 .child(
                                     div()
                                         .w(px(12.0))
+                                        .flex_shrink_0()
                                         .flex()
                                         .items_center()
                                         .justify_center()
@@ -1372,7 +1373,8 @@ impl AppRoot {
                                     cx.notify();
                                 }));
                         } else {
-                            element = element.child(div().w(px(12.0)));
+                            // Keeps its width beside a long value, so the names of one level stay aligned.
+                            element = element.child(div().w(px(12.0)).flex_shrink_0());
                         }
                         if header {
                             // The top level of a sample is the documents: "Document 3", not the key "2".
