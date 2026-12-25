@@ -413,6 +413,15 @@ fn editable(batch: impl Fn(&Value, usize) -> Response + Send + Sync + 'static) -
     })
 }
 
+/// The app copies a row only when every column says whether the database fills it: `false`, not silence.
+#[test]
+fn every_column_says_whether_it_is_an_identity() {
+    let (kit, _, _server) = editable(|_, _| counts(&[1]));
+    let page = kit.navigate(json!({ "database": "db", "payload": { "object": "t" }, "limit": 100 })).expect("columns");
+    let identity: Vec<Value> = page["nodes"].as_array().expect("nodes").iter().map(|node| node["payload"]["auto_increment"].clone()).collect();
+    assert_eq!(identity, [json!(false), json!(false)], "{page}");
+}
+
 fn counts(rows: &[u64]) -> Response {
     let results: Vec<Value> = rows.iter().map(|count| json!({ "stats": { "rowCountExact": count.to_string() } })).collect();
     Response::json(200, json!({ "resultSets": results, "status": {} }))

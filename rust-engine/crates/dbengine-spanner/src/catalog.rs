@@ -106,7 +106,7 @@ pub(crate) fn columns(
                 nullable: yes(row, 2),
                 default_expression: text(row, 3).filter(|default| !default.is_empty()).map(str::to_owned),
                 is_generated: Some(text(row, 4) == Some("ALWAYS")),
-                auto_increment: yes(row, 5).then_some(true),
+                auto_increment: Some(yes(row, 5)),
                 comment: None,
                 attributes: None,
             }

@@ -457,6 +457,13 @@ impl Kit {
         let _ = envelope(unsafe { crate::__ENGINE_DRIVER_KIT.cancel_operation(self.id, request.as_ptr()) });
     }
 
+    /// One level of the navigator (`request` is a `NavigatorRequest`).
+    pub(crate) fn navigate(&self, request: Value) -> Result<Value, Value> {
+        let request = c_string(&request);
+        // SAFETY: as above.
+        envelope(unsafe { crate::__ENGINE_DRIVER_KIT.list_nav_nodes(self.id, request.as_ptr()) })
+    }
+
     pub(crate) fn mutate(&self, kind: &str, object: &str, schema: Option<&str>, payload: Value) -> Result<Value, Value> {
         let request = c_string(&json!({
             "operation_id": self.operation(), "kind": kind, "database": null, "object": object,
