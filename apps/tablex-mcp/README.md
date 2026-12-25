@@ -159,14 +159,14 @@ never a user, password or file path) is read from the saved address.
 Every connection kind tablex has is served by the tools. A new kind added to the app fails a test
 until it is mapped (or listed with the reason it is not).
 
-|  | PostgreSQL | MySQL, MariaDB | SQLite | DuckDB | ClickHouse | SQL Server | Oracle | Db2 | Firebird | Trino | Cassandra, ScyllaDB | Elasticsearch, OpenSearch | MongoDB | Redis | DynamoDB |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| list namespaces, tables, describe, routines | yes | yes | yes | yes | yes | yes | yes | yes | yes (no schemas) | yes (catalogs are the databases) | yes (keyspaces are the databases, no schemas) | yes (the cluster is the one database, indices and data streams are tables, aliases are views, no schemas) | collections | key scan | yes (the region is the one database, no schemas; no routines) |
-| `execute_query` read (runs read-only) | yes | yes | yes | yes (file access off) | yes | yes (text with a writing word is refused) | yes (`SET TRANSACTION READ ONLY`) | yes (unit of work rolled back) | yes (runs in a read-only transaction) | judged by the classifier and the denylist only: the driver has no read-only run, and the result says `read_only_enforced: false` | yes (runs read-only: the driver refuses anything but `SELECT`, `DESCRIBE` and `USE`; `LIST ROLES`, `LIST USERS` and `LIST PERMISSIONS` are reads too, run as they are and reported with `read_only_enforced: false`) | yes (SQL runs read-only; a console request such as `GET idx/_search {...}` is a read only when it is one of the known read APIs, anything else is a change) | shell reads | `execute_redis_command` | yes (runs read-only: `SELECT`, `SHOW TABLES`, `DESCRIBE`) |
-| `execute_query` change, approved by the user | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes (the connector may refuse it) | yes (a `DELETE` is always a dangerous change: the agent cannot tell a row from a partition) | yes (a document change; deleting an index, alias, data stream or template, `_delete_by_query`, `_reindex`, `_cluster/settings`, `_security`, a snapshot restore, a `_bulk` with deletes and a write to a dot index are dangerous changes) | `mongo_*` | yes | yes (`DELETE` and `DROP TABLE` are dangerous) |
-| `begin_transaction` | yes | yes | yes | yes | no (no transactions) | yes (`BEGIN TRANSACTION`) | yes (`SET TRANSACTION READ WRITE`; DDL is refused inside: it commits) | yes | yes (`SET TRANSACTION`) | no (a transaction depends on the connector) | no (CQL has none: a `BEGIN BATCH` is one change, not atomic across partitions) | no (a request is one call; a `_bulk` is validated, not atomic) | no | no | no (no interactive transaction) |
-| `explain_query` | yes | yes | yes | yes | yes | no (plans need `SET SHOWPLAN`) | yes, needs `read_write` and approval (the plan goes to `PLAN_TABLE`) | no (explain tables) | no (the plan is a driver call no tool makes yet) | yes | no (CQL has no plan) | no (`_sql/translate` shows the Query DSL, not a plan) | no | no | no (DynamoDB has no plan: a result says how it was read) |
-| `lock_timeout_secs` | yes | yes | no | no | no | no | no | no | no | no | no | no | no | no | no |
+|  | PostgreSQL | MySQL, MariaDB | SQLite | DuckDB | ClickHouse | SQL Server | Oracle | Db2 | Firebird | Trino | Cassandra, ScyllaDB | Elasticsearch, OpenSearch | MongoDB | Redis | DynamoDB | Spanner |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| list namespaces, tables, describe, routines | yes | yes | yes | yes | yes | yes | yes | yes | yes (no schemas) | yes (catalogs are the databases) | yes (keyspaces are the databases, no schemas) | yes (the cluster is the one database, indices and data streams are tables, aliases are views, no schemas) | collections | key scan | yes (the region is the one database, no schemas; no routines) | yes (one database; no routines) |
+| `execute_query` read (runs read-only) | yes | yes | yes | yes (file access off) | yes | yes (text with a writing word is refused) | yes (`SET TRANSACTION READ ONLY`) | yes (unit of work rolled back) | yes (runs in a read-only transaction) | judged by the classifier and the denylist only: the driver has no read-only run, and the result says `read_only_enforced: false` | yes (runs read-only: the driver refuses anything but `SELECT`, `DESCRIBE` and `USE`; `LIST ROLES`, `LIST USERS` and `LIST PERMISSIONS` are reads too, run as they are and reported with `read_only_enforced: false`) | yes (SQL runs read-only; a console request such as `GET idx/_search {...}` is a read only when it is one of the known read APIs, anything else is a change) | shell reads | `execute_redis_command` | yes (runs read-only: `SELECT`, `SHOW TABLES`, `DESCRIBE`) | yes (runs in a single-use read-only transaction) |
+| `execute_query` change, approved by the user | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes (the connector may refuse it) | yes (a `DELETE` is always a dangerous change: the agent cannot tell a row from a partition) | yes (a document change; deleting an index, alias, data stream or template, `_delete_by_query`, `_reindex`, `_cluster/settings`, `_security`, a snapshot restore, a `_bulk` with deletes and a write to a dot index are dangerous changes) | `mongo_*` | yes | yes (`DELETE` and `DROP TABLE` are dangerous) | yes (a `DELETE` or `UPDATE` whose `WHERE` is always true is dangerous) |
+| `begin_transaction` | yes | yes | yes | yes | no (no transactions) | yes (`BEGIN TRANSACTION`) | yes (`SET TRANSACTION READ WRITE`; DDL is refused inside: it commits) | yes | yes (`SET TRANSACTION`) | no (a transaction depends on the connector) | no (CQL has none: a `BEGIN BATCH` is one change, not atomic across partitions) | no (a request is one call; a `_bulk` is validated, not atomic) | no | no | no (no interactive transaction) | no (an idle transaction is aborted within seconds) |
+| `explain_query` | yes | yes | yes | yes | yes | no (plans need `SET SHOWPLAN`) | yes, needs `read_write` and approval (the plan goes to `PLAN_TABLE`) | no (explain tables) | no (the plan is a driver call no tool makes yet) | yes | no (CQL has no plan) | no (`_sql/translate` shows the Query DSL, not a plan) | no | no | no (DynamoDB has no plan: a result says how it was read) | queries only, not changes (the emulator returns no plan) |
+| `lock_timeout_secs` | yes | yes | no | no | no | no | no | no | no | no | no | no | no | no | no | no |
 
 On Trino a read is only as safe as the classifier and the allowlist: a table function other than the read-only built-ins
 (`exclude_columns`, `sequence`, `table_changes`) is refused at every access level (`TABLE(catalog.system.query(...))`, `raw_query`,
@@ -230,6 +230,20 @@ statistics tool, and each refusal says what to use instead. A page of items is a
 limit), and `update_connection` takes a DynamoDB connection by `connection_id` only. `add_connection` takes `dynamodb://ACCESS_KEY_ID@region` with the
 secret access key as `password`; an AWS profile, another endpoint and temporary keys are set up in the app.
 
+Google Cloud Spanner (GoogleSQL and PostgreSQL dialects, `spanner://PROJECT/INSTANCE/DATABASE`): the tools read every
+statement in the dialect the open database reports, never one guessed from the kind. A connection is one database (name it in
+`agent.production_databases` to close writes), `schema` may be left out for the default one, and there is no interactive
+transaction: `execute_batch` runs statements one by one, and says which were applied when one fails. A read runs in a
+read-only transaction and is billed by the data it reads. Dangerous changes are those of every SQL database, a `WHERE`
+that is always true (`true`, `1=1`, `NOT false`), a row deletion policy or TTL added to a table, `EXPORT DATA`,
+`CREATE MODEL` and a remote function; `spanner.ml_predict_row` is refused. A result `query.commit_unknown` (a commit or a
+schema change that got no answer, or a schema change that timed out) may or may not be saved: read before sending it again;
+nothing is retried. `explain_query` plans queries only, `object_dependencies`, routine, process list and statistics tools
+say why they do not apply. `add_connection` adds the emulator only
+(`spanner://PROJECT/INSTANCE/DATABASE?endpoint=http://localhost:9020`, no password): a connection that signs in to Google
+reads a key file or gcloud's credentials of this computer and is set up in the tablex app. The tools never show the key
+file's path, a copy keeps it, and `update_connection` changes no Spanner sign-in.
+
 On SQL Server, Oracle, Db2 and Firebird what reaches beyond the tables is refused at every access level
 (`OPENROWSET`, `OPENQUERY`, `UTL_*`, `DBMS_*` except a few that only compute, `name@link`,
 `BFILENAME`, `NEXT VALUE FOR` / `NEXTVAL`, `ADMIN_CMD`, Firebird's `GEN_ID` and `RDB$SET_CONTEXT`, Oracle's `q'..'` quoting) and what
@@ -269,7 +283,7 @@ table comments, column names and column comments (`%`, `_` and quotes are plain 
 agents may use, and searches every schema of the database unless `schema` names one; `tables` narrows it and `limit` is 30 (at most 100).
 When not everything was searched or shown, `complete` is false and `notes` says why.
 
-PostgreSQL, MySQL, MariaDB, SQLite, DuckDB, ClickHouse, SQL Server and Oracle are answered by one read of the catalog; the others
+PostgreSQL, MySQL, MariaDB, SQLite, DuckDB, ClickHouse, SQL Server, Oracle and Spanner are answered by one read of the catalog; the others
 (and any of these whose catalog read fails) by listing and describing the tables, at most 250 of them. MongoDB matches collection names, and
 with `read` the field names of a sample of documents; DynamoDB matches table names and the key attributes of tables and indexes
 and reads no item (`describe_table` shows the sampled attributes of one table); Kafka and NATS match the names of topics, streams
@@ -277,7 +291,7 @@ and buckets. Redis keys have no schema: use `SCAN` with `MATCH` through `execute
 
 ## Sessions of the server: `list_processes` and `kill_process`
 
-| | PostgreSQL | MySQL, MariaDB | ClickHouse | SQL Server | Oracle | Db2 | Firebird | Trino | Cassandra, ScyllaDB, Elasticsearch, OpenSearch, DynamoDB, SQLite, DuckDB, MongoDB, Redis |
+| | PostgreSQL | MySQL, MariaDB | ClickHouse | SQL Server | Oracle | Db2 | Firebird | Trino | Cassandra, ScyllaDB, Elasticsearch, OpenSearch, DynamoDB, Spanner, SQLite, DuckDB, MongoDB, Redis |
 |---|---|---|---|---|---|---|---|---|---|
 | `list_processes` (needs `read`) | `pg_stat_activity` | `PROCESSLIST` | `system.processes` | session and request views | `v$session` | `MON_GET_CONNECTION` with the longest activity (`MON_CURRENT_SQL`) and who holds the lock it waits for (`MON_LOCKWAITS`) | `MON$ATTACHMENTS` with the oldest active statement (`MON$STATEMENTS`) | `system.runtime.queries` (the queries that are not over: a Trino session lives in the client) | not available |
 | `kill_process` `cancel` | yes | yes | yes | no | yes | no | yes (`DELETE FROM MON$STATEMENTS`) | yes (`CALL system.runtime.kill_query`) | not available |
@@ -302,7 +316,7 @@ One snapshot of the numbers the Server Dashboard charts, as `name`, `value` and 
 `bytes`, `seconds`, `percent`, `counter`), with `sampled_at`. A name ending in `_total` is a counter
 since the server started: a rate is the difference of two calls over the difference of their
 `sampled_at`. PostgreSQL, MySQL, MariaDB, ClickHouse, SQL Server, Oracle, Db2, Firebird, Trino, MongoDB and Redis (a
-cluster: the masters' numbers added up, the uptime the shortest); SQLite, DuckDB, Cassandra, ScyllaDB, Elasticsearch and OpenSearch say why not (their counters are JMX and metrics-endpoint values of each node, or nested JSON, not rows a statement returns: send `GET _cluster/stats` with `execute_query` on a cluster; DynamoDB reports its load in CloudWatch). It needs
+cluster: the masters' numbers added up, the uptime the shortest); SQLite, DuckDB, Cassandra, ScyllaDB, Elasticsearch and OpenSearch say why not (their counters are JMX and metrics-endpoint values of each node, or nested JSON, not rows a statement returns: send `GET _cluster/stats` with `execute_query` on a cluster; DynamoDB reports its load in CloudWatch, Spanner in Cloud Monitoring and its `SPANNER_SYS` tables). It needs
 access `read`. On Db2 the numbers come from `MON_GET_DATABASE` and
 `MON_GET_TRANSACTION_LOG` (counters since the database was activated; the monitoring functions need
 `EXECUTE` and DATAACCESS, DBADM, SQLADM or WLMADM). On Firebird they come from the `MON$` tables (`MON$DATABASE`,
@@ -327,11 +341,11 @@ The statement that creates one object, as the driver prints it (the text of the 
 It needs access `schema_only` and reads the catalog, never data; the text is scrubbed of secrets and cut
 to a byte limit.
 
-|  | PostgreSQL | MySQL, MariaDB | SQLite, DuckDB | ClickHouse | SQL Server | Oracle | Db2 | Firebird | Trino | Cassandra, ScyllaDB | Elasticsearch, OpenSearch | MongoDB | Redis | DynamoDB |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| table, view | yes | yes | yes | yes | yes | yes | yes | yes | yes (`SHOW CREATE`), materialized views too | table, materialized view (`DESCRIBE`) | index, data stream, alias (the index as its `PUT` request: settings and mappings) | collection | not applicable | table (its `CreateTable` request as JSON) |
-| function, procedure, sequence, type, ... | the kinds the driver lists | function, procedure, trigger, event | triggers | no | function, sequence, ... | function, sequence, package, ... | the kinds the driver lists | function, procedure, trigger, sequence, package | no | function, aggregate, user-defined type | no | no | not applicable | no |
-| index | `CREATE INDEX` | the index clause of `CREATE TABLE` (`INDEX name (cols) USING BTREE`) | the stored SQL | in the table's DDL (data-skipping indexes) | `CREATE ... INDEX` | composed from its columns | the driver's text, else composed | the table's DDL (its `CREATE INDEX` statements follow the `CREATE TABLE`) | no (Trino has none) | in the table's DDL (its `CREATE INDEX` statements follow the `CREATE TABLE`) | no (the settings and mappings are in the `PUT` of the index) | in the collection's JSON | not applicable | the index's keys and projection |
+|  | PostgreSQL | MySQL, MariaDB | SQLite, DuckDB | ClickHouse | SQL Server | Oracle | Db2 | Firebird | Trino | Cassandra, ScyllaDB | Elasticsearch, OpenSearch | MongoDB | Redis | DynamoDB | Spanner |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| table, view | yes | yes | yes | yes | yes | yes | yes | yes | yes (`SHOW CREATE`), materialized views too | table, materialized view (`DESCRIBE`) | index, data stream, alias (the index as its `PUT` request: settings and mappings) | collection | not applicable | table (its `CreateTable` request as JSON) | table, view (the database's DDL statements) |
+| function, procedure, sequence, type, ... | the kinds the driver lists | function, procedure, trigger, event | triggers | no | function, sequence, ... | function, sequence, package, ... | the kinds the driver lists | function, procedure, trigger, sequence, package | no | function, aggregate, user-defined type | no | no | not applicable | no | sequence |
+| index | `CREATE INDEX` | the index clause of `CREATE TABLE` (`INDEX name (cols) USING BTREE`) | the stored SQL | in the table's DDL (data-skipping indexes) | `CREATE ... INDEX` | composed from its columns | the driver's text, else composed | the table's DDL (its `CREATE INDEX` statements follow the `CREATE TABLE`) | no (Trino has none) | in the table's DDL (its `CREATE INDEX` statements follow the `CREATE TABLE`) | no (the settings and mappings are in the `PUT` of the index) | in the collection's JSON | not applicable | the index's keys and projection | the database's `CREATE INDEX` statement |
 
 Where the driver gives no text for an index (Oracle) a `CREATE INDEX` is composed from the index's columns,
 and `note` says so. Checked against live servers: PostgreSQL 17, MySQL 8.4, MariaDB 11.4, SQL Server 2022,
@@ -359,7 +373,7 @@ them:
 It needs access `read` (it runs catalog queries on the server; it reads definitions, never data) and takes
 `min_grade` to keep only the surer items. A catalog view a server lacks (MySQL before 8.0.13, MariaDB:
 `VIEW_TABLE_USAGE`) is a `note` and the text search goes on. Redis has no dependencies and says so; SQLite and
-DuckDB are searched in their own catalogs. The app also searches its query history; here that is `query_history`.
+DuckDB are searched in their own catalogs. Spanner's dependency catalogs are not read yet, and the tool says so (`describe_table` shows foreign keys and the interleave parent). The app also searches its query history; here that is `query_history`.
 
 The statements and the grading are the app's, written again in `engine-agent` (`dependencies.rs`), because the
 dialog's own code is built on the app's connection kinds and SQL dialect types: a test in the app compares the
@@ -377,7 +391,7 @@ the columns the driver describes: `rust` (serde struct), `go` (struct with `db` 
 `schema_only`, reads columns and never data (on DynamoDB, with access `read`, the attributes that are no key are sampled
 from items), and uses the templates tablex ships (not the user's edited ones).
 
-| | SQL engines (PostgreSQL, MySQL, MariaDB, SQLite, DuckDB, ClickHouse, SQL Server, Oracle, Db2, Firebird, Trino, Cassandra, ScyllaDB, Elasticsearch, OpenSearch, DynamoDB) | MongoDB | Redis |
+| | SQL engines (PostgreSQL, MySQL, MariaDB, SQLite, DuckDB, ClickHouse, SQL Server, Oracle, Db2, Firebird, Trino, Cassandra, ScyllaDB, Elasticsearch, OpenSearch, DynamoDB, Spanner) | MongoDB | Redis |
 |---|---|---|---|
 | `generate_code` | yes | not applicable: a collection declares no columns (`get_schema_context` shows the fields found in a sample) | not applicable: keys have no columns |
 
@@ -407,7 +421,7 @@ writes.
   query are hidden and a long query is cut. A file that does not read is left out. Like the snippets they
   need no connection and can be switched off with `ai.mcp_tools`.
 
-| | PostgreSQL, MySQL, MariaDB, SQLite, DuckDB, ClickHouse, SQL Server, Oracle, Db2, Firebird, Trino, Cassandra, ScyllaDB, Elasticsearch, OpenSearch, DynamoDB | MongoDB | Redis |
+| | PostgreSQL, MySQL, MariaDB, SQLite, DuckDB, ClickHouse, SQL Server, Oracle, Db2, Firebird, Trino, Cassandra, ScyllaDB, Elasticsearch, OpenSearch, DynamoDB, Spanner | MongoDB | Redis |
 |---|---|---|---|
 | `query_history` | yes | yes (a find's filter is the statement) | yes (the commands) |
 | `list_snippets`, `get_snippet` | not about a connection | | |

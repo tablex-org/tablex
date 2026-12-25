@@ -26,6 +26,7 @@
 <img src="https://img.shields.io/badge/Cassandra-1287B1?logo=apachecassandra&logoColor=white" alt="Cassandra" />
 <img src="https://img.shields.io/badge/ScyllaDB-6CD5E7?logo=scylladb&logoColor=black" alt="ScyllaDB" />
 <img src="https://img.shields.io/badge/DynamoDB-5B6EE1" alt="Amazon DynamoDB" />
+<img src="https://img.shields.io/badge/Cloud%20Spanner-4285F4?logo=googlecloud&logoColor=white" alt="Google Cloud Spanner (GoogleSQL and PostgreSQL dialects)" />
 <img src="https://img.shields.io/badge/Elasticsearch-00A7A0?logo=elasticsearch&logoColor=white" alt="Elasticsearch" />
 <img src="https://img.shields.io/badge/OpenSearch-2F81D8?logo=opensearch&logoColor=white" alt="OpenSearch" />
 <img src="https://img.shields.io/badge/Kafka-231F20?logo=apachekafka&logoColor=white" alt="Apache Kafka" />
@@ -43,7 +44,7 @@
 <a href="https://tablex-org.github.io/docs/introduction.html#databases"><img src="https://img.shields.io/badge/and%20more-555555" alt="and more" /></a>
 </p>
 
-每种数据库都有各自的驱动，在应用内的**驱动管理器**（Driver Manager）中安装。[完整列表](https://tablex-org.github.io/docs/introduction.html#databases)还包括使用上述协议的各类服务器和云服务。
+每种数据库都有各自的驱动，在应用内的**驱动管理器**（Driver Manager）中安装。其中包括 Google Cloud Spanner（GoogleSQL 和 PostgreSQL 两种方言）。[完整列表](https://tablex-org.github.io/docs/introduction.html#databases)还包括使用上述协议的各类服务器和云服务。
 
 **国产及国内常用数据库**：tablex 为 TiDB、OceanBase、StarRocks、Apache Doris 和 Databend 提供了连接预设。它们沿用 MySQL 或 PostgreSQL 驱动：在“新建连接”（New Connection）对话框中点选对应的图标，端口和默认用户会自动填好；某个数据库缺少的功能（例如执行计划、进程列表、备份）会在应用中关闭，而不是弹出错误。
 
