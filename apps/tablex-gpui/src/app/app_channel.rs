@@ -196,8 +196,9 @@ impl AppRoot {
             // A driver without schemas has one schema named like its database.
             let schema = match schema.filter(|schema| !schema.is_empty()) {
                 Some(schema) => schema,
-                // Spanner's default schema needs no naming: GoogleSQL's has no name, the PostgreSQL dialect's is `public`.
-                None if saved.kind == ConnectionKind::Spanner => if self.spanner_postgres(&id) { "public".into() } else { String::new() },
+                // Spanner's default schema needs no naming. GoogleSQL's has no name; the PostgreSQL dialect's is `public`,
+                // which the locate puts in once the connection has said which dialect it has.
+                None if saved.kind == ConnectionKind::Spanner => String::new(),
                 None if !self.sql_supports_schemas(&id) && self.schema_is_database_of(&id) => database.clone(),
                 None if !self.sql_supports_schemas(&id) => String::new(),
                 None => return Err("this connection has schemas: `schema` is required".into()),

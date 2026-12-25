@@ -1906,11 +1906,13 @@ mod tests {
             database: Some("shop"),
             schema: None,
         };
-        let place = Place { schema: Some(""), ..place };
-        load_all(&mut nav, place, &["shop"], &[""], &["orders"]);
-        let found = candidates(&nav, CONN, place, true);
-        assert_eq!(texts_of(&nav, place, true), ["@orders"]);
-        assert_eq!(found[0].mention.schema.as_deref(), Some(""));
+        // The default schema's tables are loaded; the chat is on another schema, or names none.
+        load_all(&mut nav, Place { schema: Some(""), ..place }, &["shop"], &[""], &["orders"]);
+        for schema in [Some("app"), None] {
+            let chat = Place { schema, ..place };
+            assert_eq!(texts_of(&nav, chat, true), ["@orders"], "{schema:?}");
+            assert_eq!(candidates(&nav, CONN, chat, true)[0].mention.schema.as_deref(), Some(""));
+        }
     }
 
     #[test]

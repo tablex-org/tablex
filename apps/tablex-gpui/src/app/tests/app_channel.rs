@@ -134,6 +134,65 @@ fn open_object_reveals_the_table_in_the_sidebar_and_opens_its_data_tab(cx: &mut 
     assert_eq!(app.read_with(visual, |this, _| this.workspace.tabs().len()), tabs);
 }
 
+/// A Spanner connection that is not open yet has not said its dialect: an object named without a schema is looked for in
+/// the default schema of the dialect it then reports.
+#[gpui::test]
+fn open_object_without_a_schema_finds_spanners_default_one_of_either_dialect(cx: &mut TestAppContext) {
+    use crate::navigator::LoadRequest;
+    let (app, visual) = sidebar_test_app(cx);
+    settle(visual);
+    for (quote, schema) in [("\"", "public"), ("`", "")] {
+        let id = push_file_connection(&app, visual, ConnectionKind::Spanner, "spanner", "db");
+        // A connect already under way, so that the request starts none: the test answers in its place.
+        app.update(visual, |this, cx| {
+            this.navigator.set_connections(this.saved_connections.clone());
+            assert!(this.sessions.begin_connect(&id).is_some());
+            let reply = this.handle_channel_request(
+                Request::OpenObject {
+                    connection_id: id.clone(),
+                    database: Some("shop".into()),
+                    schema: None,
+                    object: "orders".into(),
+                    nonce: String::new(),
+                    mac: String::new(),
+                },
+                cx,
+            );
+            assert!(reply.ok, "{reply:?}");
+            assert!(!this.spanner_postgres(&id), "nothing has been reported yet");
+            let capabilities = serde_json::from_value(serde_json::json!({
+                "abi_version": 2, "driver": "spanner", "display_name": "Cloud Spanner", "uri_schemes": ["spanner"],
+                "features": [], "editors": [], "navigator_kinds": [], "single_connection_pool": false,
+                "sql_dialect": {"identifier_quote": quote, "string_literal_quote": "'", "supports_schemas": true, "database_qualified_names": false},
+            }))
+            .expect("capabilities parse");
+            this.driver_runtime.capabilities.insert(id.clone(), std::sync::Arc::new(capabilities));
+            for _ in 0..8 {
+                let Some((request, generation)) = this.navigator_ui.pending_loads.get_mut(&id).and_then(|loads| loads.pop()) else {
+                    break;
+                };
+                let children = match &request {
+                    LoadRequest::Databases { .. } => vec![crate::navigator::database_child(&id, "shop")],
+                    LoadRequest::Schemas { database, .. } => vec![crate::navigator::schema_child(&id, database, schema)],
+                    LoadRequest::Objects { database, schema, .. } => {
+                        vec![crate::navigator::object_child(&id, database, schema, "orders", crate::navigator::KindOfObject::Table)]
+                    }
+                    other => panic!("{other:?}"),
+                };
+                this.navigator.apply_load(&request, generation, Ok(children));
+                this.continue_sidebar_locate(cx);
+            }
+            assert_eq!(this.sidebar.locate_error, None, "{quote}");
+            assert!(
+                matches!(this.navigator.selected(), Some(NavigatorNodeId::Object { connection, schema: found, object, .. })
+                    if *connection == id && found == schema && object == "orders"),
+                "{quote}: {:?}",
+                this.navigator.selected()
+            );
+        });
+    }
+}
+
 #[gpui::test]
 fn open_object_opens_a_mongodb_collection(cx: &mut TestAppContext) {
     let (app, visual) = sidebar_test_app(cx);

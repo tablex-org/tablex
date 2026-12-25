@@ -601,6 +601,23 @@ impl AppRoot {
                 self.continue_sidebar_locate(cx);
                 return;
             }
+            // A Spanner object named without a schema: the schemas are listed, so the connection has said its dialect,
+            // and the PostgreSQL one calls its default schema `public`.
+            if let NavigatorNodeId::Schema { connection, schema, .. } = &pending.path[index] {
+                if schema.is_empty() && self.spanner_postgres(connection) {
+                    for id in &mut pending.path {
+                        if let NavigatorNodeId::Schema { schema, .. }
+                        | NavigatorNodeId::ObjectGroup { schema, .. }
+                        | NavigatorNodeId::Object { schema, .. } = id
+                        {
+                            "public".clone_into(schema);
+                        }
+                    }
+                    self.sidebar.pending_locate = Some(pending);
+                    self.continue_sidebar_locate(cx);
+                    return;
+                }
+            }
             self.sidebar.locate_error = Some(
                 t!("sidebar.locate_not_in_catalog").into_owned(),
             );
