@@ -553,7 +553,8 @@ fn split_reference<'a>(reference: &'a str, namespace: Option<&str>) -> (bool, Op
         return (true, None, table);
     }
     match reference.split_once('.') {
-        Some((schema, table)) => (false, Some(schema), table),
+        // `.table`: a table of the schema with no name.
+        Some((schema, table)) => (false, Some(schema).filter(|schema| !schema.is_empty()), table),
         None => (true, None, reference),
     }
 }
@@ -930,7 +931,7 @@ fn foreign_keys_diff(ctx: &Ctx<'_>, table: &TableId, source: &TableProperties, t
     let t_fks: Vec<&TableForeignKey> = target.foreign_keys.iter().flatten().collect();
     let targets = index_by_name(ctx, t_fks.iter().map(|fk| (fk.name.as_str(), *fk)));
     let sources = index_by_name(ctx, s_fks.iter().map(|fk| (fk.name.as_str(), *fk)));
-    let describe = |fk: &TableForeignKey| format!("({}) \u{2192} {}({})", fk.columns.join(", "), fk.referenced_table, fk.referenced_columns.join(", "));
+    let describe = |fk: &TableForeignKey| format!("({}) \u{2192} {}({})", fk.columns.join(", "), crate::sql_table::shown_reference(&fk.referenced_table), fk.referenced_columns.join(", "));
     for fk in &s_fks {
         let add = Change::AddForeignKey { table: table.clone(), foreign_key: fk_spec(fk, ctx, ctx.source_ns, ctx.target_ns) };
         match targets.get(&ctx.fold(&fk.name)) {

@@ -108,7 +108,7 @@ pub(in crate::app) fn build_foreign_key_rows(properties: &TableProperties, draft
         cells: vec![
             fk.name.clone().into(),
             join(&fk.columns).into(),
-            format!("{}({})", fk.referenced_table, join(&fk.referenced_columns)).into(),
+            format!("{}({})", crate::sql_table::shown_reference(&fk.referenced_table), join(&fk.referenced_columns)).into(),
             fk.on_update.clone().unwrap_or_default().into(),
             fk.on_delete.clone().unwrap_or_default().into(),
         ],

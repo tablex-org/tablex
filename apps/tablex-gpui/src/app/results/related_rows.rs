@@ -635,7 +635,7 @@ impl AppRoot {
         let line = |direction: Direction, fk: &TableForeignKey, peers: &[&TableForeignKey]| {
             let target_name = target(direction, fk).0;
             let (qualifier, table) = split_qualified(target_name);
-            let mut label = if target_namespace(&from, Some(kind), qualifier) == from { table.to_owned() } else { target_name.to_owned() };
+            let mut label = if target_namespace(&from, Some(kind), qualifier) == from { table.to_owned() } else { crate::sql_table::shown_reference(target_name).into_owned() };
             // Two keys to (or from) one table are told apart by their columns.
             if peers.iter().filter(|other| target(direction, other).0 == target_name).count() > 1 {
                 label = format!("{label} ({})", fk.columns.join(", "));

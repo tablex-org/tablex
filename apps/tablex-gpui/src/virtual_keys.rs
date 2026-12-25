@@ -133,12 +133,18 @@ pub fn qualified(schema: &str, table: &str) -> String {
     if schema.is_empty() { table.to_owned() } else { format!("{schema}.{table}") }
 }
 
+/// `schema.table` of one end of a key, seen from the other end's schema: `.table` for a table of the schema with no name seen from a
+/// named one (Spanner's default of GoogleSQL), as its driver writes it.
+fn seen_from(other_schema: &str, schema: &str, table: &str) -> String {
+    if schema.is_empty() && !other_schema.is_empty() { format!(".{table}") } else { qualified(schema, table) }
+}
+
 fn as_foreign_key(key: &VirtualKey) -> CatalogForeignKey {
     CatalogForeignKey {
         name: marked(&key.name),
-        table: qualified(&key.schema, &key.table),
+        table: seen_from(&key.ref_schema, &key.schema, &key.table),
         columns: key.columns.clone(),
-        referenced_table: qualified(&key.ref_schema, &key.ref_table),
+        referenced_table: seen_from(&key.schema, &key.ref_schema, &key.ref_table),
         referenced_columns: key.ref_columns.clone(),
         on_update: None,
         on_delete: None,
@@ -261,6 +267,17 @@ mod tests {
         for place in [Place { table: "x", ..EVENTS }, Place { database: "d", ..EVENTS }, Place { schema: "s", ..EVENTS }] {
             assert!(!apply_row_key(&mut table, &keys, place), "{place:?}");
         }
+    }
+
+    #[test]
+    fn an_end_in_the_schema_with_no_name_is_told_from_the_other_ends_schema() {
+        let keys = [VirtualKey { schema: "app".into(), ..foreign("c", &["p_id"], "", "p", &["id"]) }];
+        let (leaving, _) = foreign_keys(&keys, Place { database: "shop", schema: "app", table: "c" });
+        assert_eq!((leaving[0].table.as_str(), leaving[0].referenced_table.as_str()), ("app.c", ".p"));
+        // Where no table has a schema (both ends empty), the names stay bare.
+        let keys = [VirtualKey { schema: String::new(), ..foreign("c", &["p_id"], "", "p", &["id"]) }];
+        let (leaving, _) = foreign_keys(&keys, Place { database: "shop", schema: "", table: "c" });
+        assert_eq!((leaving[0].table.as_str(), leaving[0].referenced_table.as_str()), ("c", "p"));
     }
 
     #[test]

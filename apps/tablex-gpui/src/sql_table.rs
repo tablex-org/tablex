@@ -1532,6 +1532,16 @@ mod tests {
     }
 }
 
+/// A table a driver's foreign key names, as a label says it. A leading dot is the schema with no name (the Spanner driver's
+/// default schema of GoogleSQL, seen from a named schema, which the tree calls `(default)`): without it the label would read as a
+/// table of the reader's own schema.
+pub fn shown_reference(name: &str) -> std::borrow::Cow<'_, str> {
+    match name.strip_prefix('.') {
+        Some(table) => format!("(default).{table}").into(),
+        None => name.into(),
+    }
+}
+
 #[cfg(test)]
 mod spanner_tests {
     use super::*;

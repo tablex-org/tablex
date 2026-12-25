@@ -312,7 +312,7 @@ pub fn table_folder_children(parent: &NavigatorNodeId, properties: &TablePropert
             .iter()
             .flatten()
             .map(|fk| {
-                let detail = format!("\u{2192} {}({})", fk.referenced_table, join(&fk.referenced_columns));
+                let detail = format!("\u{2192} {}({})", crate::sql_table::shown_reference(&fk.referenced_table), join(&fk.referenced_columns));
                 (fk.name.as_str(), detail, fk.definition.as_deref())
             })
             .collect(),

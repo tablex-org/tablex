@@ -76,7 +76,7 @@ pub fn object_from(name: &str, kind: ObjectKind, properties: &TableProperties, n
             .map(|key| DictForeignKey {
                 name: key.name.clone(),
                 columns: key.columns.clone(),
-                parent: key.referenced_table.clone(),
+                parent: crate::sql_table::shown_reference(&key.referenced_table).into_owned(),
                 parent_columns: key.referenced_columns.clone(),
                 on_delete: key.on_delete.clone().filter(|action| !action.is_empty()),
                 on_update: key.on_update.clone().filter(|action| !action.is_empty()),

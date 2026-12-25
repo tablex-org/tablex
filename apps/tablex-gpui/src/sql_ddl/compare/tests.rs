@@ -632,3 +632,11 @@ fn the_ddl_pane_finds_each_side_by_the_name_the_compare_matched() {
     let result = run(&source, &target, &CompareOptions::default());
     assert_eq!((result.objects[0].name.as_str(), result.objects[0].target_name.as_deref()), ("Orders", Some("orders")));
 }
+
+#[test]
+fn a_reference_with_a_leading_dot_is_a_table_of_the_schema_with_no_name() {
+    assert_eq!(split_reference(".p", Some("app")), (false, None, "p"));
+    assert_eq!(split_reference("p", Some("app")), (true, None, "p"));
+    assert_eq!(split_reference("app.p", Some("app")), (true, None, "p"));
+    assert_eq!(split_reference("crm.p", Some("app")), (false, Some("crm"), "p"));
+}

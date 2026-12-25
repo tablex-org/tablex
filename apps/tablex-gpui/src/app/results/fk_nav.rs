@@ -102,8 +102,12 @@ pub(in crate::app) fn target(direction: Direction, fk: &TableForeignKey) -> (&st
 }
 
 /// `schema.table` (PostgreSQL always; SQL Server and MySQL only for another schema or database)
-/// as its qualifier and table. A table whose own name holds a dot is the one case this gets wrong.
+/// as its qualifier and table; `.table` is a table of the schema with no name (Spanner's default of GoogleSQL, seen from a named
+/// schema). A table whose own name holds a dot is the one case this gets wrong.
 pub(in crate::app) fn split_qualified(name: &str) -> (Option<&str>, &str) {
+    if let Some(table) = name.strip_prefix('.').filter(|table| !table.is_empty()) {
+        return (Some(""), table);
+    }
     match name.split_once('.') {
         Some((qualifier, table)) if !qualifier.is_empty() && !table.is_empty() => (Some(qualifier), table),
         _ => (None, name),
@@ -209,7 +213,7 @@ impl AppRoot {
                         Direction::Referenced => fk.referenced_columns.join(", "),
                         Direction::Referencing => fk.columns.join(", "),
                     };
-                    let label = t!("grid.fk_via", table = target(direction, fk).0, columns = columns, name = fk.name.as_str()).into_owned();
+                    let label = t!("grid.fk_via", table = crate::sql_table::shown_reference(target(direction, fk).0), columns = columns, name = fk.name.as_str()).into_owned();
                     FkEntry { label, jump: follow(direction, fk).map(|(jump, _)| jump) }
                 })
                 .collect()
@@ -232,11 +236,6 @@ impl AppRoot {
         move |direction, fk| {
             let (target_name, pairs) = target(direction, fk);
             let (qualifier, table) = split_qualified(target_name);
-            // The GoogleSQL driver writes a table of the default schema (which has no name) as it writes one of the key's own
-            // schema: from a named schema, which table is meant cannot be told, and the wrong one's rows would be shown.
-            if qualifier.is_none() && dialect.google && !from.schema.is_empty() {
-                return Err(Blocked::Failed(t!("grid.fk_spanner_schema").into_owned()));
-            }
             let parts = self.fk_parts(tab.id, data, &pairs, row)?;
             let filter = jump_filter(dialect, binary, &parts)?;
             Ok((FkJump { namespace: target_namespace(&from, kind, qualifier), table: table.to_owned(), filter }, parts))
@@ -427,7 +426,8 @@ mod tests {
         assert_eq!(split_qualified("public.customers"), (Some("public"), "customers"));
         assert_eq!(split_qualified("customers"), (None, "customers"));
         assert_eq!(split_qualified("sales.order.lines"), (Some("sales"), "order.lines"));
-        assert_eq!(split_qualified(".x"), (None, ".x"));
+        assert_eq!(split_qualified(".x"), (Some(""), "x"), "a table of the schema with no name");
+        assert_eq!(split_qualified("."), (None, "."));
         assert_eq!(split_qualified("x."), (None, "x."));
     }
 

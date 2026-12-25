@@ -113,7 +113,7 @@ fn referenced(fk: &CatalogForeignKey) -> String {
     if fk.referenced_table.is_empty() {
         return String::new();
     }
-    format!("{}({})", fk.referenced_table, join(&fk.referenced_columns))
+    format!("{}({})", crate::sql_table::shown_reference(&fk.referenced_table), join(&fk.referenced_columns))
 }
 
 /// Columns plus raw rows (cell texts + the full definition, if any).
@@ -226,7 +226,7 @@ fn raw_rows(
                     (
                         vec![
                             fk.name.clone(),
-                            fk.table.clone(),
+                            crate::sql_table::shown_reference(&fk.table).into_owned(),
                             join(&fk.columns),
                             join(&fk.referenced_columns),
                             opt(&fk.on_delete),
