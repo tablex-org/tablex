@@ -171,6 +171,11 @@ INSERT INTO items (id, name, price, data, tags, made, score) VALUES
     assert_eq!((loaded[0][2].as_str(), loaded[1][2].as_str()), (if postgres { "1.50" } else { "1.5" }, "123456789012345678901234567.123456789"));
     assert_eq!(loaded[5][1], "two\nlines 🙂");
 
+    // "Copy SQL" of the tree's row is in the database's dialect, the default schema left out.
+    let preview = rig.app.read_with(rig.visual, |this, _| this.preview_sql_of(&node));
+    let from = if postgres { "\"public\".\"items\"" } else { "`items`" };
+    assert_eq!(preview.as_deref(), Some(format!("SELECT *\nFROM {from}\nLIMIT 200;").as_str()));
+
     // 4. Pages, forward and back.
     rig.set_page_size(3);
     rig.rerun_table("", "id");
@@ -345,6 +350,34 @@ INSERT INTO items (id, name, price, data, tags, made, score) VALUES
         assert!(matches!(rig.status(), crate::query::QueryStatus::Failed(ref message) if message.contains("read-only")), "{write}: {:?}", rig.status());
     }
     assert_eq!(dt_select(&rig.session, "SELECT count(*) FROM items"), rows);
+
+    // 13. A table tab run while disconnected connects first, and its statement is in the dialect that connect reports.
+    // The app's own connect takes the driver from the installed ones.
+    let store_dir = std::env::temp_dir().join(format!("tablex-spanner-store-{}", uuid::Uuid::new_v4()));
+    let store = engine_driver_host::InstalledDriverStore::new(&store_dir);
+    let dylib = built_driver(SPANNER_DRIVER.0, SPANNER_DRIVER.1);
+    let record = engine_driver_host::InstalledDriverRecord {
+        id: "spanner".into(),
+        version: "0.0.0-test".into(),
+        sha256: driver_sha256(&dylib),
+        path: dylib,
+        team_id: "TEST".into(),
+        installed_at: "2026-12-25T00:00:00Z".into(),
+        app_abi_version: 2,
+        uri_schemes: vec!["spanner".into()],
+        license: "Apache-2.0".into(),
+        ..Default::default()
+    };
+    store.save(record).unwrap();
+    rig.app.update(rig.visual, |this, cx| {
+        this.driver_ui.store = std::sync::Arc::new(store.clone());
+        this.driver_ui.installed = crate::app::drivers::DriverManagerUi::installed_ids(&store);
+        this.disconnect_connection(&key, cx);
+    });
+    ddb_use(&mut rig, tab);
+    rig.rerun_table("", "id");
+    assert_eq!((rig.rows().to_string(), rig.app.read_with(rig.visual, |this, _| this.spanner_postgres(&key))), (rows, postgres), "{:?}", rig.log_text());
+    let _ = std::fs::remove_dir_all(store_dir);
 }
 
 #[gpui::test]

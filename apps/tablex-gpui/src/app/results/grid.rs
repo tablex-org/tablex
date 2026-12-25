@@ -2490,11 +2490,26 @@ pub(in crate::app) fn failed_query_text(error: &str) -> String {
             .unwrap_or(&error);
         return t!("grid.connection_lost", detail = detail).into_owned();
     }
+    // The write was sent and its answer never came (Spanner): it is not known to have failed, and must not be said to have.
+    if let Some(rejection) = crate::error_log::DriverRejection::parse(&error).filter(|rejection| rejection.code == "query.commit_unknown") {
+        return t!("grid.commit_unknown", detail = rejection.message_if_leading.unwrap_or(&error)).into_owned();
+    }
     let failed = t!("grid.query_failed", error = error);
     if crate::error_log::is_server_out_of_memory(&error) {
         return format!("{}\n{failed}", t!("grid.server_out_of_memory"));
     }
     failed.into_owned()
+}
+
+#[cfg(test)]
+mod commit_unknown_tests {
+    #[test]
+    fn a_write_with_no_answer_is_not_said_to_have_failed() {
+        let text = super::failed_query_text("driver rejected the request: query.commit_unknown: the reply never came");
+        assert!(text.contains("the reply never came") && text.contains("Reload"), "{text}");
+        assert!(!text.to_ascii_lowercase().contains("failed"), "{text}");
+        assert!(super::failed_query_text("driver rejected the request: query.failed: no such table").contains("failed"));
+    }
 }
 
 #[cfg(test)]

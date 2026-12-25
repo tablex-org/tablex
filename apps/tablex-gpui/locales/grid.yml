@@ -180,6 +180,10 @@ grid:
     en: "Query failed: %{error}"
     vi: "Truy vấn thất bại: %{error}"
     zh-CN: 查询失败：%{error}
+  commit_unknown:
+    en: "The server did not say whether the change was saved: %{detail}. Nothing is sent again by itself. Reload the table to see what is stored before you run it again."
+    vi: "Máy chủ không trả lời thay đổi đã được lưu hay chưa: %{detail}. Không có gì tự gửi lại. Hãy tải lại bảng để xem dữ liệu đang lưu trước khi chạy lại."
+    zh-CN: 服务器未说明更改是否已保存：%{detail}。不会自动重新发送。再次运行之前，请重新加载表以查看已存储的数据。
   server_out_of_memory:
     en: "The database server ran out of memory. This is a problem on the server (for example too many connections or its memory settings), not in tablex."
     vi: "Máy chủ cơ sở dữ liệu đã hết bộ nhớ. Đây là sự cố ở phía máy chủ (ví dụ quá nhiều kết nối hoặc cấu hình bộ nhớ), không phải do tablex."

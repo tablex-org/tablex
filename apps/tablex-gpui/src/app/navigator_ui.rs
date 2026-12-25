@@ -4101,8 +4101,19 @@ impl AppRoot {
         self.notify_chrome(cx);
     }
 
+    /// [`NavigatorState::preview_sql`] in the dialect of the row's database, which the tree does not know for Spanner.
+    pub(super) fn preview_sql_of(&self, id: &NavigatorNodeId) -> Option<String> {
+        if let NavigatorNodeId::Object { connection, schema, object, .. } = id {
+            if self.saved_connections.iter().any(|saved| saved.matches_id(connection) && saved.kind == crate::connections::ConnectionKind::Spanner) {
+                let table = crate::sql_table::qualified_table(self.sql_dialect_for_connection(connection)?, Some(schema), object).ok()?;
+                return Some(format!("SELECT *\nFROM {table}\nLIMIT 200;"));
+            }
+        }
+        self.navigator.preview_sql(id)
+    }
+
     pub(super) fn copy_navigator_sql(&self, row: &NavigatorRow, cx: &mut Context<Self>) {
-        let Some(sql) = self.navigator.preview_sql(&row.id) else {
+        let Some(sql) = self.preview_sql_of(&row.id) else {
             return;
         };
         cx.write_to_clipboard(gpui::ClipboardItem::new_string(sql));

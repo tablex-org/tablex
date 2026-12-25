@@ -1258,8 +1258,14 @@ impl AppRoot {
                     .flatten()
                     .filter(|(code, _)| *code == engine_driver_api::sql::codes::MUTATION_COMMIT_UNKNOWN)
                     .map(|(_, message)| message.to_owned());
+                // Spanner did not answer the commit: the changes may be saved. They stay staged, and nothing is sent again by itself.
+                let spanner_unknown = (self.tab_connection_kind(tab_id) == Some(ConnectionKind::Spanner))
+                    .then(|| driver_rejection(&error))
+                    .flatten()
+                    .filter(|(code, _)| *code == engine_driver_api::sql::codes::MUTATION_COMMIT_UNKNOWN)
+                    .map(|(_, message)| spanner_commit_unknown_message(message));
                 match unknown {
-                    None => self.view_mut(tab_id).detail_ui.error = Some(apply_failure_message(&error)),
+                    None => self.view_mut(tab_id).detail_ui.error = Some(spanner_unknown.unwrap_or_else(|| apply_failure_message(&error))),
                     Some(unknown) => {
                         let nothing_left = self.workspace.runtime_mut(tab_id).is_some_and(|runtime| {
                             reconcile_submitted_sql_batch(runtime, submitted_edits, submitted_rows);
@@ -2054,6 +2060,11 @@ pub(in crate::app) fn apply_failure_message(error: &str) -> String {
     }
 }
 
+/// What the status row says when Spanner did not say whether an Apply was committed: the draft is kept.
+fn spanner_commit_unknown_message(message: &str) -> String {
+    format!("The server did not say whether the changes were saved: {message}. They are still staged and nothing is sent again by itself: open the table in another tab to see what is stored, then discard them or apply them again.")
+}
+
 /// What the status row says when a search server did not say whether an Apply was written (`page_read`: nothing else is staged, so
 /// the page was read again).
 pub(in crate::app) fn commit_unknown_message(message: &str, page_read: bool) -> String {
@@ -2419,6 +2430,13 @@ pub(in crate::app) fn insert_values_from_json(
 #[cfg(test)]
 mod apply_failure_tests {
     use super::*;
+
+    #[test]
+    fn spanners_unknown_commit_keeps_the_draft_and_is_not_said_to_have_failed() {
+        let text = spanner_commit_unknown_message("the reply never came");
+        assert!(text.contains("did not say whether") && text.contains("still staged") && text.contains("reply never came"), "{text}");
+        assert!(!text.to_ascii_lowercase().contains("fail"), "{text}");
+    }
 
     #[test]
     fn a_commit_that_may_have_happened_says_the_changes_left_the_queue_and_what_became_of_the_page() {

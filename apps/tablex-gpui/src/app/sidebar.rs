@@ -1346,7 +1346,7 @@ impl AppRoot {
                 };
                 self.workspace
                     .open_query_tab_with_metadata("Query", metadata);
-                if let Some(sql) = self.navigator.preview_sql(id) {
+                if let Some(sql) = self.preview_sql_of(id) {
                     if let Some(tab) = self.workspace.active_tab_mut() {
                         tab.sql = sql;
                     }
