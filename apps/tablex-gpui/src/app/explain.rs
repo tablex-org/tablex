@@ -120,21 +120,12 @@ impl AppRoot {
     /// editor (Run's own choice, except that the "Run executes: whole script" setting does not
     /// apply, since a script cannot be explained).
     pub(super) fn explain_target(&self, tab_id: u64, cx: &gpui::App) -> String {
-        let Some(script) = self.workspace.tab(tab_id).map(|tab| tab.sql.clone()) else {
-            return String::new();
-        };
-        let Some(editor) = self.query_editors.by_tab.get(&tab_id) else {
-            return script;
-        };
-        let (selection, cursor) = {
-            let state = editor.read(cx);
-            (state.selected_value().to_string(), state.cursor())
-        };
-        if !selection.trim().is_empty() {
-            return selection;
-        }
-        crate::sql_script::statement_at(&script, cursor, &self.sql_lex(tab_id))
-            .map_or_else(|| script.clone(), |range| script[range].to_string())
+        self.explain_target_of(tab_id, &self.pressed(tab_id, cx))
+    }
+
+    /// What Explain reads of a press: the selection, else the statement at the cursor, else the whole text.
+    fn explain_target_of(&self, tab_id: u64, press: &super::workspace::Pressed) -> String {
+        press.explain_part(&self.sql_lex(tab_id))
     }
 
     /// The tab's driver capabilities and SQL dialect, when its driver is loaded.
@@ -267,12 +258,16 @@ impl AppRoot {
     }
 
     pub(super) fn explain_tab_query(&mut self, tab_id: u64, mode: ExplainMode, cx: &mut Context<Self>) {
-        if let Some(text) = self.workspace.tab(tab_id).map(|tab| tab.sql.clone()) {
-            if self.connect_before_preparing(tab_id, super::workspace::Again::Explain { text, mode }, cx) {
-                return;
-            }
+        let press = self.pressed(tab_id, cx);
+        if self.connect_before_preparing(tab_id, super::workspace::Again::Explain { press: press.clone(), mode }, cx) {
+            return;
         }
-        let sql = self.explain_target(tab_id, cx);
+        self.explain_pressed(tab_id, &press, mode, cx);
+    }
+
+    /// Explains what `press` chose of the editor: its parameters are asked for first.
+    pub(super) fn explain_pressed(&mut self, tab_id: u64, press: &super::workspace::Pressed, mode: ExplainMode, cx: &mut Context<Self>) {
+        let sql = self.explain_target_of(tab_id, press);
         if self.prompt_parameters(tab_id, &sql, AfterParams::Explain(mode), cx) {
             return;
         }
@@ -297,6 +292,9 @@ impl AppRoot {
 
     /// Starts the Explain the user confirmed.
     pub(super) fn explain_confirmed(&mut self, tab_id: u64, mode: ExplainMode, sql: &str, cx: &mut Context<Self>) {
+        if self.connect_before_preparing(tab_id, super::workspace::Again::Confirmed { sql: sql.to_owned(), explain: Some(mode) }, cx) {
+            return;
+        }
         if let Some(run) = self.explain_statement(tab_id, mode, sql, cx) {
             self.start_sql_run(tab_id, run.0, Some(0), Some(run.1), cx);
         }

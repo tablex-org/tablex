@@ -31,6 +31,11 @@ impl AppRoot {
     /// Runs the editor's text after its gates (read-only, production confirmation): one
     /// statement as it always ran; several as a script. Only plain SQL tabs split.
     pub(super) fn run_editor_sql(&mut self, tab_id: u64, sql: String, cx: &mut Context<Self>) {
+        // The connection may have closed while the execute confirmation was open: the text is cut in its database's dialect.
+        if self.connect_before_preparing(tab_id, super::workspace::Again::Confirmed { sql: sql.clone(), explain: None }, cx) {
+            self.drop_preview_handoff();
+            return;
+        }
         let splits = self
             .workspace
             .tab(tab_id)

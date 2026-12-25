@@ -1639,6 +1639,10 @@ impl AppRoot {
             });
             return;
         }
+        // A sort quotes the column in the database's dialect.
+        if sql_table && self.connect_first(&tab.connection_id, cx) {
+            return;
+        }
         let Some(column) = self.source_column_for_display(tab_id, display_column) else {
             return;
         };

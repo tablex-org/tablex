@@ -1280,27 +1280,7 @@ impl AppRoot {
             )
         });
         if live {
-            let mut request = request;
-            self.requote_table_run(&mut request);
             self.start_driver_sql_run(run, request, cx);
-        }
-    }
-
-    /// A table tab queued before its connection wrote its statement without knowing the database's dialect (Spanner has two,
-    /// and only the connect reply says which): it is written again now that it is known.
-    fn requote_table_run(&mut self, request: &mut SqlRun) {
-        let Some(tab) = self.workspace.tab(request.tab_id).filter(|tab| tab.query_mode.is_table_data()) else { return };
-        if self.tab_connection_kind(request.tab_id) != Some(crate::connections::ConnectionKind::Spanner) {
-            return;
-        }
-        let Ok(sql) = self.sql_table_statement(tab) else { return };
-        if let Some(runtime) = self.workspace.runtime_mut(request.tab_id) {
-            if runtime.pending_sql.as_deref() == Some(request.sql.as_str()) {
-                runtime.pending_sql = Some(sql.clone());
-                request.sql = sql;
-                // "Fix" and the history say what was sent.
-                runtime.query.amend_sql(&request.sql);
-            }
         }
     }
 

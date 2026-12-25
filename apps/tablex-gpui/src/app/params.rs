@@ -38,6 +38,8 @@ struct ParamRow {
 struct ParamDialog {
     root: WeakEntity<AppRoot>,
     tab_id: u64,
+    /// The connection the tab was on when the values were asked for.
+    connection: String,
     sql: String,
     parameters: Vec<Parameter>,
     rows: Vec<ParamRow>,
@@ -65,6 +67,12 @@ impl ParamDialog {
     /// not one) keeps it open and says why.
     fn submit(&mut self, cx: &mut Context<Self>) -> bool {
         let values = self.values(cx);
+        // The statement was asked of one connection: it is not sent to another.
+        if self.root.read_with(cx, |root, _| root.workspace.tab(self.tab_id).is_none_or(|tab| tab.connection_id != self.connection)).unwrap_or(true) {
+            self.error = Some(t!("app_dialogs.tab_changed_while_connecting").into_owned());
+            cx.notify();
+            return false;
+        }
         let outcome = self.root.update(cx, |root, cx| {
             root.submit_parameters(self.tab_id, &self.sql, &self.parameters, values, self.then, cx)
         });
@@ -197,16 +205,13 @@ impl AppRoot {
         then: AfterParams,
         cx: &mut Context<Self>,
     ) -> Result<(), BindError> {
-        // The connection was lost or closed while the values were typed: nothing is bound with a guessed dialect. The run starts
-        // again, connects, and asks again with what was typed.
+        // The connection was lost or closed while the values were typed: nothing is bound with a guessed dialect. The same
+        // statement and the same values go on once it is open again.
         if self.workspace.tab(tab_id).is_some_and(|tab| self.dialect_unknown(&tab.connection_id)) {
             if let Some(runtime) = self.workspace.runtime_mut(tab_id) {
-                runtime.param_values.extend(values);
+                runtime.param_values.extend(values.clone());
             }
-            match then {
-                AfterParams::Run => self.run_tab_query_explicit(tab_id, cx),
-                AfterParams::Explain(mode) => self.explain_tab_query(tab_id, mode, cx),
-            }
+            self.connect_before_preparing(tab_id, super::workspace::Again::Bind { sql: sql.to_owned(), then, values }, cx);
             return Ok(());
         }
         let national = self.tab_connection_kind(tab_id) == Some(ConnectionKind::Mssql);
@@ -222,6 +227,18 @@ impl AppRoot {
         Ok(())
     }
 
+    /// The statement whose values were typed, now that the connection is open again: bound with them, or asked for again when
+    /// the dialect reads other parameters in it.
+    pub(super) fn bind_again(&mut self, tab_id: u64, sql: &str, then: AfterParams, values: HashMap<String, Value>, cx: &mut Context<Self>) {
+        let parameters = sql_params::find(sql, &self.sql_lex(tab_id));
+        if parameters.iter().any(|parameter| !values.contains_key(&parameter.name)) && self.prompt_parameters(tab_id, sql, then, cx) {
+            return;
+        }
+        if let Err(error) = self.submit_parameters(tab_id, sql, &parameters, values, then, cx) {
+            self.refuse_statement(tab_id, sql, error.to_string(), cx);
+        }
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn open_parameter_dialog(
         &mut self,
@@ -234,6 +251,7 @@ impl AppRoot {
         cx: &mut Context<Self>,
     ) {
         let root = cx.entity().downgrade();
+        let connection = self.workspace.tab(tab_id).map(|tab| tab.connection_id.clone()).unwrap_or_default();
         let labels: Vec<&'static str> = ValueKind::ALL.iter().map(|kind| kind_label(*kind)).collect();
         let view = cx.new(|cx| {
             let mut subscriptions = Vec::new();
@@ -251,7 +269,7 @@ impl AppRoot {
                     ParamRow { name: parameter.name.clone(), input, kind }
                 })
                 .collect();
-            ParamDialog { root, tab_id, sql, parameters, rows, then, error: None, _subscriptions: subscriptions }
+            ParamDialog { root, tab_id, connection, sql, parameters, rows, then, error: None, _subscriptions: subscriptions }
         });
         let first = view.read(cx).rows.first().map(|row| row.input.clone());
         window.open_dialog(cx, move |dialog, _, _| {

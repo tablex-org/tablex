@@ -199,6 +199,18 @@ impl AppRoot {
         !self.driver_runtime.capabilities.contains_key(connection) && self.saved_connections.iter().any(|saved| saved.matches_id(connection) && saved.kind == crate::connections::ConnectionKind::Spanner)
     }
 
+    /// For an action of the tree or the grid that writes SQL: when the dialect of `connection` is not known yet, opens it and
+    /// says why nothing else happened. `true`: the caller does nothing more.
+    pub(in crate::app) fn connect_first(&mut self, connection: &str, cx: &mut Context<Self>) -> bool {
+        if !self.dialect_unknown(connection) {
+            return false;
+        }
+        self.ensure_connected(connection.to_owned(), None, cx);
+        self.sidebar.notice = Some(tstatic!("app_dialogs.dialect_not_known_yet").into());
+        cx.notify();
+        true
+    }
+
     /// The DDL dialect `connection` writes (see [`crate::sql_ddl::dialect_of`]); `None`: it has no SQL DDL.
     pub(in crate::app) fn ddl_dialect_of(&self, connection: &str) -> Option<&'static dyn crate::sql_ddl::DdlDialect> {
         let kind = self.saved_connections.iter().find(|saved| saved.matches_id(connection))?.kind;

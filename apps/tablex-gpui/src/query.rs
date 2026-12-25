@@ -380,13 +380,6 @@ impl QueryState {
         }
     }
 
-    /// The live run sends `sql` in place of the text it was described with.
-    pub fn amend_sql(&mut self, sql: &str) {
-        if let Some(running) = &mut self.running {
-            running.sql = sql.to_owned();
-        }
-    }
-
     /// The live `run` did not start (the driver asked for confirmation, or
     /// refused to page): the tab returns to what it showed before, which is
     /// not a failure. `false` when `run` is no longer the live run.

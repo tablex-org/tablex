@@ -905,3 +905,181 @@ fn live_verify_spanner_writes_no_value_before_the_dialect_is_known_googlesql(cx:
 fn live_verify_spanner_writes_no_value_before_the_dialect_is_known_postgresql(cx: &mut TestAppContext) {
     spanner_values_wait_for_the_dialect(cx, true);
 }
+
+/// A rig on a database with rows 1, 2 and 3 in `t`, whose editor tab holds `script`, with the connection closed: the next run
+/// has to open it first. The tab, its editor and the folder to remove at the end.
+fn spanner_closed_editor<'a>(cx: &'a mut TestAppContext, database: &SpannerDb, postgres: bool, script: &str) -> (SqlRig<'a>, gpui::Entity<EditorState>, std::path::PathBuf) {
+    let mut rig = spanner_rig(cx, &database.uri());
+    raw_sql(&rig, if postgres { "CREATE TABLE t (id bigint PRIMARY KEY)" } else { "CREATE TABLE t (id INT64 NOT NULL) PRIMARY KEY (id)" });
+    raw_sql(&rig, "INSERT INTO t (id) VALUES (1), (2), (3)");
+    let tab = rig.tab;
+    let app = rig.app.clone();
+    let editor = rig.visual.update(|window, cx| {
+        app.update(cx, |this, cx| {
+            this.workspace.tab_mut(tab).unwrap().sql = script.into();
+            let editor = this.editor_for_tab(tab, window, cx);
+            editor.update(cx, |state, cx| state.set_value(script, window, cx));
+            editor
+        })
+    });
+    settle(rig.visual);
+    let store_dir = spanner_install_and_disconnect(&mut rig);
+    (rig, editor, store_dir)
+}
+
+fn spanner_cursor_on_line(rig: &mut SqlRig<'_>, editor: &gpui::Entity<EditorState>, line: u32) {
+    rig.visual.update(|window, cx| editor.update(cx, |state, cx| state.set_cursor_position(gpui_component::input::Position::new(line, 3), window, cx)));
+}
+
+/// Waits for the run that had to open the connection first to end.
+fn spanner_wait_run(rig: &mut SqlRig<'_>) {
+    rig.wait_status("the run", |status| matches!(status, crate::query::QueryStatus::Ready { .. } | crate::query::QueryStatus::Failed(_) | crate::query::QueryStatus::Cancelled));
+}
+
+fn spanner_ids_left(rig: &SqlRig<'_>, key: &str) -> String {
+    let session = rig.app.read_with(rig.visual, |this, _| this.driver_runtime.sessions.get(key).cloned()).expect("a session");
+    dt_select(&session, "SELECT id FROM t ORDER BY id").replace('\n', ",")
+}
+
+fn spanner_runs_what_was_asked(cx: &mut TestAppContext, postgres: bool) {
+    let Some(endpoint) = vc_uri("TABLEX_TEST_SPANNER_ENDPOINT") else { return };
+    let database = SpannerDb::new(&endpoint, postgres);
+    let script = "DELETE FROM t WHERE id = 1;\nDELETE FROM t WHERE id = 2;";
+    let (mut rig, editor, store_dir) = spanner_closed_editor(cx, &database, postgres, script);
+    let (key, tab) = (rig.key.clone(), rig.tab);
+    rig.app.update(rig.visual, |this, _| {
+        let mut settings = (**this.settings).clone();
+        settings.editor.run_scope = crate::settings::RunScope::Current;
+        *this.settings = std::sync::Arc::new(settings);
+    });
+
+    // Run on the first line; the cursor moves to the second while the connection opens.
+    spanner_cursor_on_line(&mut rig, &editor, 0);
+    rig.app.update(rig.visual, |this, cx| this.run_active_tab_query(cx));
+    spanner_cursor_on_line(&mut rig, &editor, 1);
+    spanner_wait_run(&mut rig);
+    vl_ok(&mut rig, "the delete");
+    assert_eq!(spanner_ids_left(&rig, &key), "2,3", "the statement the cursor was on when Run was pressed");
+
+    // Explain is cut the same way.
+    rig.app.update(rig.visual, |this, cx| this.disconnect_connection(&key, cx));
+    settle(rig.visual);
+    spanner_cursor_on_line(&mut rig, &editor, 1);
+    rig.app.update(rig.visual, |this, cx| this.explain_tab_query(tab, engine_plan::ExplainMode::Estimate, cx));
+    spanner_cursor_on_line(&mut rig, &editor, 0);
+    spanner_wait_run(&mut rig);
+    let explained = rig.app.read_with(rig.visual, |this, _| this.workspace.runtime(tab).unwrap().query.failed_run().map(|run| run.sql.clone())).expect("the emulator has no plan");
+    assert!(explained.contains("id = 2"), "{explained}");
+
+    // A second press while the first still waits takes its place; the tab's text changed meanwhile is not what was asked.
+    rig.app.update(rig.visual, |this, cx| this.disconnect_connection(&key, cx));
+    settle(rig.visual);
+    spanner_cursor_on_line(&mut rig, &editor, 0);
+    rig.app.update(rig.visual, |this, cx| this.run_active_tab_query(cx));
+    spanner_cursor_on_line(&mut rig, &editor, 1);
+    rig.app.update(rig.visual, |this, cx| this.run_active_tab_query(cx));
+    rig.app.update(rig.visual, |this, _| this.workspace.tab_mut(tab).unwrap().sql = "DELETE FROM t WHERE id = 3".into());
+    spanner_wait_run(&mut rig);
+    vl_ok(&mut rig, "the second delete");
+    assert_eq!(spanner_ids_left(&rig, &key), "3", "the newer press, as it was");
+
+    // An agent's query is not run once its tab was edited: it would be sent as the user's own, not read-only.
+    rig.app.update(rig.visual, |this, cx| this.disconnect_connection(&key, cx));
+    settle(rig.visual);
+    spanner_cursor_on_line(&mut rig, &editor, 0);
+    rig.app.update(rig.visual, |this, cx| {
+        let asked = this.workspace.tab(tab).unwrap().sql.clone();
+        this.workspace.runtime_mut(tab).unwrap().agent_read_only_text = Some(asked);
+        this.run_active_tab_query(cx);
+        this.workspace.tab_mut(tab).unwrap().sql = "SELECT 1".into();
+    });
+    spanner_wait_run(&mut rig);
+    assert_eq!(rig.status(), crate::query::QueryStatus::Failed(rust_i18n::t!("app_dialogs.tab_changed_while_connecting").into_owned()));
+    assert_eq!(spanner_ids_left(&rig, &key), "3");
+    let _ = std::fs::remove_dir_all(store_dir);
+}
+
+fn spanner_keeps_the_prompted_statement(cx: &mut TestAppContext, postgres: bool) {
+    use crate::app::workspace::RunSpan;
+    let Some(endpoint) = vc_uri("TABLEX_TEST_SPANNER_ENDPOINT") else { return };
+    let database = SpannerDb::new(&endpoint, postgres);
+    // The value is bound as text, which each dialect has to be told to read as a number.
+    let script = format!("DELETE FROM t WHERE id > 0;\nSELECT id FROM t WHERE id = CAST(:wanted AS {})", if postgres { "bigint" } else { "INT64" });
+    let (mut rig, editor, store_dir) = spanner_closed_editor(cx, &database, postgres, &script);
+    let (key, tab) = (rig.key.clone(), rig.tab);
+    // Run Selection on the SELECT alone, with "Run executes" set to the whole script.
+    let second = script.find("SELECT").unwrap()..script.len();
+    rig.visual.update(|_, cx| editor.update(cx, |state, cx| state.set_selected_range(second.clone(), cx)));
+    rig.app.update(rig.visual, |this, cx| this.run_tab_span(tab, RunSpan::Selection, cx));
+    wait_until(rig.visual, "the parameter prompt", |visual| visual.debug_bounds("param-input-wanted").is_some());
+    // The connection closes while the value is typed.
+    rig.app.update(rig.visual, |this, cx| this.disconnect_connection(&key, cx));
+    settle(rig.visual);
+    oa_type(rig.visual, "param-input-wanted", "2");
+    rig.click("param-run");
+    // Should the values be asked for again, they are answered again, as a user would: what runs then is checked below.
+    std::thread::sleep(std::time::Duration::from_secs(1));
+    settle(rig.visual);
+    if rig.visual.debug_bounds("param-run").is_some() {
+        rig.click("param-run");
+    }
+    spanner_wait_run(&mut rig);
+    vl_ok(&mut rig, "the select");
+    assert_eq!(spanner_ids_left(&rig, &key), "1,2,3", "the DELETE was not selected");
+    assert_eq!(rig.grid_rows(), [["2".to_owned()]], "the value typed is the value bound");
+    let _ = std::fs::remove_dir_all(store_dir);
+}
+
+#[gpui::test]
+#[ignore = "needs TABLEX_SPANNER_ENDPOINT (a Cloud Spanner emulator of its own that may create databases)"]
+fn live_verify_spanner_runs_what_was_asked_while_connecting_googlesql(cx: &mut TestAppContext) {
+    spanner_runs_what_was_asked(cx, false);
+}
+
+#[gpui::test]
+#[ignore = "needs TABLEX_SPANNER_ENDPOINT (a Cloud Spanner emulator of its own that may create databases)"]
+fn live_verify_spanner_runs_what_was_asked_while_connecting_postgresql(cx: &mut TestAppContext) {
+    spanner_runs_what_was_asked(cx, true);
+}
+
+#[gpui::test]
+#[ignore = "needs TABLEX_SPANNER_ENDPOINT (a Cloud Spanner emulator of its own that may create databases)"]
+fn live_verify_spanner_keeps_the_prompted_statement_through_a_reconnect_googlesql(cx: &mut TestAppContext) {
+    spanner_keeps_the_prompted_statement(cx, false);
+}
+
+#[gpui::test]
+#[ignore = "needs TABLEX_SPANNER_ENDPOINT (a Cloud Spanner emulator of its own that may create databases)"]
+fn live_verify_spanner_keeps_the_prompted_statement_through_a_reconnect_postgresql(cx: &mut TestAppContext) {
+    spanner_keeps_the_prompted_statement(cx, true);
+}
+
+/// A production connection asks before it runs. The connection closes while the question is open: what was agreed to still runs
+/// as one statement, though the `;` inside its string would end it in the other dialect.
+#[gpui::test]
+#[ignore = "needs TABLEX_SPANNER_ENDPOINT (a Cloud Spanner emulator of its own that may create databases)"]
+fn live_verify_spanner_runs_the_confirmed_statement_after_a_reconnect_postgresql(cx: &mut TestAppContext) {
+    let Some(endpoint) = vc_uri("TABLEX_TEST_SPANNER_ENDPOINT") else { return };
+    let database = SpannerDb::new(&endpoint, true);
+    let script = "SELECT $$;DELETE FROM t WHERE id = 1;$$ AS said";
+    let (mut rig, _editor, store_dir) = spanner_closed_editor(cx, &database, true, script);
+    let (key, tab) = (rig.key.clone(), rig.tab);
+    rig.app.update(rig.visual, |this, cx| this.run_active_tab_query(cx));
+    spanner_wait_run(&mut rig);
+    vl_ok(&mut rig, "the first run, which connects");
+    rig.give_profile(typed(PRODUCTION));
+
+    rig.app.update(rig.visual, |this, cx| this.run_active_tab_query(cx));
+    rig.wait_rendered("execute-confirm-run");
+    rig.app.update(rig.visual, |this, cx| this.disconnect_connection(&key, cx));
+    settle(rig.visual);
+    rig.click("execute-confirm-run");
+    wait_until(rig.visual, "the confirmed run to end", {
+        let app = rig.app.clone();
+        move |visual| app.read_with(visual, |this, _| !this.query_tasks.pending_runs.contains_key(&tab) && this.workspace.runtime(tab).unwrap().query.can_run())
+    });
+    vl_ok(&mut rig, "the confirmed statement");
+    assert_eq!(rig.grid_rows(), [[";DELETE FROM t WHERE id = 1;".to_owned()]]);
+    assert_eq!(spanner_ids_left(&rig, &key), "1,2,3");
+    let _ = std::fs::remove_dir_all(store_dir);
+}

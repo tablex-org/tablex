@@ -163,14 +163,63 @@ pub(super) struct AutoRefreshState {
     pub(super) tasks: HashMap<u64, Task<()>>,
 }
 
-/// A run that starts once its connection opened (`epoch` is the connect
-/// attempt it waits for; a different attempt supersedes it).
+/// What a press of Run or Explain found in the tab's editor. A run that waits for its connection is cut from this, never from
+/// the editor again: the cursor and the selection may be elsewhere by then, and the text another.
+#[derive(Clone)]
+pub(super) struct Pressed {
+    /// The tab's whole text.
+    text: String,
+    /// The selection and the cursor; `None`: the tab has no editor.
+    editor: Option<(String, usize)>,
+    /// "Run executes", as it was set.
+    scope: crate::settings::RunScope,
+    /// The sorted form of the statement on screen, which a plain Run repeats in place of the text.
+    sorted: Option<String>,
+}
+
+/// What a table-data tab showed when its run was asked for: its statement is written from this once the dialect is known.
+#[derive(PartialEq, Eq)]
+pub(super) struct TableAsked {
+    database: String,
+    schema: Option<String>,
+    collection: String,
+    applied_where: String,
+    applied_order_by: String,
+}
+
+impl Pressed {
+    /// The selection, else the statement at the cursor as `lex` cuts it, else the whole text.
+    pub(super) fn explain_part(&self, lex: &engine_driver_kit::sql::SqlLexOptions) -> String {
+        let Some((selection, cursor)) = &self.editor else {
+            return self.text.clone();
+        };
+        if !selection.trim().is_empty() {
+            return selection.clone();
+        }
+        crate::sql_script::statement_at(&self.text, *cursor, lex).map_or_else(|| self.text.clone(), |range| self.text[range].to_string())
+    }
+}
+
+impl TableAsked {
+    fn of(tab: &crate::workspace::Tab) -> Self {
+        Self { database: tab.database.clone(), schema: tab.schema.clone(), collection: tab.collection.clone(), applied_where: tab.applied_where.clone(), applied_order_by: tab.applied_order_by.clone() }
+    }
+}
+
+/// A run that could not be prepared before its connection was open, as it was asked for.
 pub(super) enum Again {
-    /// Run, a page, a refresh. `text`: the editor's when it was asked for.
-    Tab { text: String, explicit: bool, span: Option<RunSpan> },
-    Explain { text: String, mode: engine_plan::ExplainMode },
+    /// Run in the editor of a query tab.
+    Editor { press: Pressed, span: Option<RunSpan> },
+    /// Run, Refresh or a page of a table-data tab, which still has to show what it showed then.
+    Table { asked: TableAsked, explicit: bool },
+    Explain { press: Pressed, mode: engine_plan::ExplainMode },
+    /// A statement and the values typed for its parameters: the connection closed while they were typed.
+    Bind { sql: String, then: AfterParams, values: HashMap<String, crate::sql_params::Value> },
     /// Text that was ready to send (a history entry, a script of an object action).
     Typed { sql: String, typed_in_editor: bool },
+    /// What the execute confirmation showed and the user agreed to (`explain`: the Analyze of it): the connection closed while
+    /// the question was open.
+    Confirmed { sql: String, explain: Option<engine_plan::ExplainMode> },
 }
 
 pub(super) struct PendingRun {
@@ -188,9 +237,9 @@ pub(super) enum PendingRunKind {
         selection: bool,
     },
     Sql(SqlRun),
-    /// A run that could not be prepared before the connection was open (see [`AppRoot::dialect_unknown`]): it starts again from
-    /// the top, so its parameters, its statement and its checks are all read in the database's dialect.
-    Again(Again),
+    /// A run that waits for the database's dialect (see [`AppRoot::dialect_unknown`]): its statement, parameters and checks are
+    /// read once the connection has said it. `read_only`: it is an agent's query, sent read-only.
+    Again { again: Again, read_only: bool },
     /// A Mongo find or aggregate page, as `run_active_mongo_request` takes it.
     MongoRequest {
         database: String,
@@ -1214,7 +1263,7 @@ impl AppRoot {
                     self.resume_pending_mongo_script(tab_id, connection, run, (sql, selection), cx);
                 }
                 PendingRunKind::Sql(request) => self.resume_pending_sql(run, request, cx),
-                PendingRunKind::Again(again) => self.resume_again(tab_id, run, again, cx),
+                PendingRunKind::Again { again, read_only } => self.resume_again(tab_id, connection, run, again, read_only, cx),
                 PendingRunKind::MongoRequest { database, collection, parts, aggregate } => {
                     self.run_active_mongo_request(tab_id, connection.to_string(), database, collection, parts, aggregate, Some(run), cx);
                 }
@@ -1256,7 +1305,7 @@ impl AppRoot {
     ) {
         match pending.kind {
             PendingRunKind::MongoScript { .. } => self.fail_mongo_script(tab_id, reason, cx),
-            PendingRunKind::Sql(_) | PendingRunKind::Again(_) => self.fail_pending_sql(tab_id, pending.run, reason, cx),
+            PendingRunKind::Sql(_) | PendingRunKind::Again { .. } => self.fail_pending_sql(tab_id, pending.run, reason, cx),
             // A run whose attempt another replaced (Save and Connect): nothing else says it did not run.
             PendingRunKind::MongoRequest { .. } if self.sessions.generation(&pending.connection).is_some_and(|now| now != pending.epoch) => {
                 self.fail_mongo_script(tab_id, reason, cx);
@@ -1273,12 +1322,20 @@ impl AppRoot {
     }
 
     /// When the dialect of `tab_id`'s database is not known yet, opens the connection and queues `again` to start once it is:
-    /// `true`, and the caller does nothing more.
+    /// `true`, and the caller does nothing more. `again` is all that will be run: what the user asked for, as it was then.
     pub(super) fn connect_before_preparing(&mut self, tab_id: u64, again: Again, cx: &mut Context<Self>) -> bool {
-        let Some(connection) = self.workspace.tab(tab_id).map(|tab| tab.connection_id.clone()) else { return false };
+        let Some(tab) = self.workspace.tab(tab_id) else { return false };
+        let connection = tab.connection_id.clone();
         if self.scenario_ui.service.is_some() || !self.dialect_unknown(&connection) {
             return false;
         }
+        let read_only = self.workspace.runtime(tab_id).is_some_and(|runtime| runtime.agent_read_only_text.as_deref() == Some(tab.sql.as_str()));
+        // A newer press takes the place of the one still waiting.
+        if let Some(PendingRunKind::Again { again: waiting, read_only: waiting_read_only }) = self.query_tasks.pending_runs.get_mut(&tab_id).map(|pending| &mut pending.kind) {
+            (*waiting, *waiting_read_only) = (again, read_only);
+            return true;
+        }
+        self.supersede_live_run(tab_id, cx);
         let Some(run) = self.workspace.runtime_mut(tab_id).and_then(|runtime| runtime.query.begin()) else { return true };
         self.recovery.queueing = Some(tab_id);
         self.ensure_connected(connection.clone(), None, cx);
@@ -1286,7 +1343,7 @@ impl AppRoot {
         let epoch = matches!(self.sessions.status(&connection), ConnectionStatus::Connecting).then(|| self.sessions.generation(&connection)).flatten();
         match epoch {
             Some(epoch) => {
-                self.query_tasks.pending_runs.insert(tab_id, PendingRun { connection, epoch, run, kind: PendingRunKind::Again(again) });
+                self.query_tasks.pending_runs.insert(tab_id, PendingRun { connection, epoch, run, kind: PendingRunKind::Again { again, read_only } });
             }
             None => self.fail_pending_sql(tab_id, run, "Could not connect the driver; check connection status", cx),
         }
@@ -1294,23 +1351,63 @@ impl AppRoot {
         true
     }
 
-    fn resume_again(&mut self, tab_id: u64, run: crate::query::QueryRunId, again: Again, cx: &mut Context<Self>) {
-        let typed = match &again {
-            Again::Tab { text, .. } | Again::Explain { text, .. } => Some(text),
-            Again::Typed { .. } => None,
-        };
-        if typed.is_some_and(|text| self.workspace.tab(tab_id).is_none_or(|tab| tab.sql != *text)) {
-            return self.fail_pending_sql(tab_id, run, tstatic!("app_dialogs.text_changed_while_connecting"), cx);
+    fn resume_again(&mut self, tab_id: u64, connection: &str, run: crate::query::QueryRunId, again: Again, read_only: bool, cx: &mut Context<Self>) {
+        // What was asked of one connection is not sent to another the tab has moved to, and a table tab that shows something else
+        // now is not run as if it were the one asked for. An agent's query is sent read-only only while its tab holds it: one
+        // that was edited is the user's now, and the agent's is not run.
+        let unchanged = self.workspace.tab(tab_id).zip(self.workspace.runtime(tab_id)).is_some_and(|(tab, runtime)| {
+            tab.connection_id == connection
+                && !matches!(&again, Again::Table { asked, .. } if *asked != TableAsked::of(tab))
+                && (!read_only || runtime.agent_read_only_text.as_deref() == Some(tab.sql.as_str()))
+        });
+        if !unchanged {
+            return self.fail_pending_sql(tab_id, run, tstatic!("app_dialogs.tab_changed_while_connecting"), cx);
         }
         // The waiting run steps aside for the one that starts now; a cancelled one is not started again.
         if !self.workspace.runtime_mut(tab_id).is_some_and(|runtime| runtime.query.withdraw(run)) {
             return;
         }
         match again {
-            Again::Tab { explicit, span, .. } => self.run_tab_query_as(tab_id, explicit, span, cx),
-            Again::Explain { mode, .. } => self.explain_tab_query(tab_id, mode, cx),
+            Again::Editor { press, span } => {
+                if !self.refuse_run_over_staged_changes(tab_id, cx) {
+                    self.run_pressed(tab_id, &press, span, cx);
+                }
+            }
+            Again::Table { explicit, .. } => self.run_tab_query_as(tab_id, explicit, None, cx),
+            Again::Explain { press, mode } => self.explain_pressed(tab_id, &press, mode, cx),
+            Again::Bind { sql, then, values } => self.bind_again(tab_id, &sql, then, values, cx),
             Again::Typed { sql, typed_in_editor } => self.run_typed_sql(tab_id, sql, typed_in_editor, cx),
+            Again::Confirmed { sql, explain: None } => self.run_editor_sql(tab_id, sql, cx),
+            Again::Confirmed { sql, explain: Some(mode) } => self.explain_confirmed(tab_id, mode, &sql, cx),
         }
+    }
+
+    /// What a press of Run or Explain finds in `tab_id` now.
+    pub(super) fn pressed(&self, tab_id: u64, cx: &gpui::App) -> Pressed {
+        let text = self.workspace.tab(tab_id).map(|tab| tab.sql.clone()).unwrap_or_default();
+        let editor = self.query_editors.by_tab.get(&tab_id).map(|editor| {
+            let state = editor.read(cx);
+            (state.selected_value().to_string(), state.cursor())
+        });
+        let sorted = self.workspace.runtime(tab_id).and_then(|runtime| runtime.context_sql_sort.as_ref()).filter(|sort| sort.base == text).map(|sort| sort.sorted.clone());
+        Pressed { text, editor, scope: self.settings.editor.run_scope, sorted }
+    }
+
+    /// Runs what `press` chose of the editor: its parameters are asked for first.
+    fn run_pressed(&mut self, tab_id: u64, press: &Pressed, span: Option<RunSpan>, cx: &mut Context<Self>) {
+        // An empty editor has nothing to run.
+        if press.text.trim().is_empty() {
+            return;
+        }
+        let (sql, from_scope) = match &press.sorted {
+            Some(sorted) if span.is_none() => (sorted.clone(), false),
+            _ => (self.cut_to_scope(tab_id, press, span), true),
+        };
+        // The text the user typed may have `:name` / `${name}` parameters: ask for them first.
+        if from_scope && self.prompt_parameters(tab_id, &sql, AfterParams::Run, cx) {
+            return;
+        }
+        self.run_typed_sql(tab_id, sql, true, cx);
     }
 
     /// Whether `connection` is opening and has no session yet: what needs one waits for it.
@@ -1674,8 +1771,12 @@ impl AppRoot {
         {
             return;
         }
-        if let Some(text) = self.workspace.tab(tab_id).map(|tab| tab.sql.clone()) {
-            if self.connect_before_preparing(tab_id, Again::Tab { text, explicit, span }, cx) {
+        if let Some(tab) = self.workspace.tab(tab_id) {
+            let again = match tab.query_mode.is_table_data() {
+                true => Again::Table { asked: TableAsked::of(tab), explicit },
+                false => Again::Editor { press: self.pressed(tab_id, cx), span },
+            };
+            if self.connect_before_preparing(tab_id, again, cx) {
                 return;
             }
         }
@@ -1752,7 +1853,6 @@ impl AppRoot {
             return;
         };
         let tab_connection = tab.connection_id.clone();
-        let tab_sql = tab.sql.clone();
         let tab_database = tab.database.clone();
         let tab_collection = tab.collection.clone();
 
@@ -1777,28 +1877,14 @@ impl AppRoot {
             return;
         }
 
-        // An empty editor has nothing to run.
-        if table_sql.is_none() && tab_sql.trim().is_empty() {
-            return;
+        match table_sql {
+            // SQL the user typed, as opposed to a table-data tab's own statement.
+            None => {
+                let press = self.pressed(tab_id, cx);
+                self.run_pressed(tab_id, &press, span, cx);
+            }
+            Some(sql) => self.run_typed_sql(tab_id, sql, false, cx),
         }
-        // SQL the user typed, as opposed to a table-data tab's own statement.
-        let typed_in_editor = table_sql.is_none();
-        let sorted = self
-            .workspace
-            .runtime(tab_id)
-            .and_then(|runtime| runtime.context_sql_sort.as_ref())
-            .filter(|sort| sort.base == tab_sql)
-            .map(|sort| sort.sorted.clone());
-        let (sql, from_scope) = match (table_sql, sorted) {
-            (Some(table_sql), _) => (table_sql, false),
-            (None, Some(sorted)) if span.is_none() => (sorted, false),
-            (None, _) => (self.sql_in_run_scope(tab_id, tab_sql, span, cx), true),
-        };
-        // The text the user typed may have `:name` / `${name}` parameters: ask for them first.
-        if typed_in_editor && from_scope && self.prompt_parameters(tab_id, &sql, AfterParams::Run, cx) {
-            return;
-        }
-        self.run_typed_sql(tab_id, sql, typed_in_editor, cx);
     }
 
     /// `sql` is the editor's text with its parameters bound. Statements typed in the editor honour
@@ -1825,48 +1911,46 @@ impl AppRoot {
         }
     }
 
-    /// The part of the editor's script that Run executes (the "Run executes"
-    /// setting). A selection wins unless the setting says the whole script;
-    /// without one, the statement at the cursor or the whole script.
-    ///
-    /// A `span` a shortcut asked for wins over the setting (and over what is selected): the
-    /// whole script, or the statements from the one at the cursor on.
+    /// The part of the editor's script that Run executes now (see [`Self::cut_to_scope`]).
     pub(super) fn sql_in_run_scope(&self, tab_id: u64, script: String, span: Option<RunSpan>, cx: &gpui::App) -> String {
+        let press = Pressed { text: script, ..self.pressed(tab_id, cx) };
+        self.cut_to_scope(tab_id, &press, span)
+    }
+
+    /// The part of the pressed script that Run executes (the "Run executes" setting). A selection wins unless the setting says the
+    /// whole script; without one, the statement at the cursor or the whole script.
+    ///
+    /// A `span` a shortcut asked for wins over the setting (and over what is selected): the whole script, or the statements from
+    /// the one at the cursor on.
+    fn cut_to_scope(&self, tab_id: u64, press: &Pressed, span: Option<RunSpan>) -> String {
         use crate::settings::RunScope;
+        let script = &press.text;
+        let at_cursor = |cursor: usize| self.statement_at_in(tab_id, script, cursor);
         match span {
-            Some(RunSpan::Script) => return script,
+            Some(RunSpan::Script) => return script.clone(),
             Some(RunSpan::Selection) => {
-                let Some(editor) = self.query_editors.by_tab.get(&tab_id) else {
-                    return script;
-                };
-                let (selection, cursor) = {
-                    let state = editor.read(cx);
-                    (state.selected_value().to_string(), state.cursor())
+                let Some((selection, cursor)) = &press.editor else {
+                    return script.clone();
                 };
                 if !selection.trim().is_empty() {
-                    return selection;
+                    return selection.clone();
                 }
-                return self.statement_at_in(tab_id, &script, cursor).map_or(script.clone(), |range| script[range].to_string());
+                return at_cursor(*cursor).map_or_else(|| script.clone(), |range| script[range].to_string());
             }
             Some(RunSpan::FromCursor) => {
-                let cursor = self.query_editors.by_tab.get(&tab_id).map_or(0, |editor| editor.read(cx).cursor());
-                return self.statement_at_in(tab_id, &script, cursor).map_or(script.clone(), |range| script[range.start..].to_string());
+                let cursor = press.editor.as_ref().map_or(0, |(_, cursor)| *cursor);
+                return at_cursor(cursor).map_or_else(|| script.clone(), |range| script[range.start..].to_string());
             }
             None => {}
         }
-        let scope = self.settings.editor.run_scope;
-        if scope == RunScope::All {
-            return script;
+        if press.scope == RunScope::All {
+            return script.clone();
         }
-        let Some(editor) = self.query_editors.by_tab.get(&tab_id) else {
-            return script;
-        };
-        let (selection, cursor) = {
-            let state = editor.read(cx);
-            (state.selected_value().to_string(), state.cursor())
+        let Some((selection, cursor)) = &press.editor else {
+            return script.clone();
         };
         if !selection.trim().is_empty() {
-            return selection;
+            return selection.clone();
         }
         // A Redis console runs one command per line: the line at the cursor.
         if self
@@ -1874,11 +1958,11 @@ impl AppRoot {
             .tab(tab_id)
             .is_some_and(|tab| tab.query_mode.is_redis_command())
         {
-            return crate::redis::line_at(&script, cursor).unwrap_or(script);
+            return crate::redis::line_at(script, *cursor).unwrap_or_else(|| script.clone());
         }
-        match scope {
-            RunScope::Current => self.statement_at_in(tab_id, &script, cursor).map_or(script.clone(), |range| script[range].to_string()),
-            RunScope::Selection | RunScope::All => script,
+        match press.scope {
+            RunScope::Current => at_cursor(*cursor).map_or_else(|| script.clone(), |range| script[range].to_string()),
+            RunScope::Selection | RunScope::All => script.clone(),
         }
     }
 
