@@ -389,6 +389,23 @@ pub(crate) fn spanner_key_path(uri: &str) -> Option<String> {
     uri_option(uri, "credentials")
 }
 
+/// The files the Spanner driver signs in with when an address names none, whether they are there or not:
+/// `GOOGLE_APPLICATION_CREDENTIALS`, and gcloud's application default credentials (`CLOUDSDK_CONFIG`, else its directory
+/// under `APPDATA` on Windows and the home elsewhere). As the driver's `config` finds them.
+pub(crate) fn google_sign_in_paths(env: &dyn Fn(&str) -> Option<String>, windows: bool) -> Vec<String> {
+    let env = |name: &str| env(name).filter(|value| !value.is_empty());
+    let directory = env("CLOUDSDK_CONFIG").map(std::path::PathBuf::from).or_else(|| {
+        let base = if windows {
+            std::path::PathBuf::from(env("APPDATA")?)
+        } else {
+            env("HOME").map(std::path::PathBuf::from).or_else(dirs::home_dir)?.join(".config")
+        };
+        Some(base.join("gcloud"))
+    });
+    let gcloud = directory.map(|directory| directory.join("application_default_credentials.json").to_string_lossy().into_owned());
+    env("GOOGLE_APPLICATION_CREDENTIALS").into_iter().chain(gcloud).collect()
+}
+
 /// The deployment a Redis URI names besides a single server: `"sentinel"` or `"cluster"` (`mode=`, any case).
 pub fn redis_mode_of_uri(uri: &str) -> Option<&'static str> {
     let mode = uri_option(uri, "mode")?;
@@ -3870,6 +3887,21 @@ mod tests {
         }
         assert!(validate_uri(ConnectionKind::Spanner, "postgresql://p/i/d").is_err());
         assert!(!redact_secrets("failed spanner://p/i/d?credentials=%2Fsecret.json now").contains("secret.json"));
+    }
+
+    #[test]
+    fn the_files_google_signs_in_with_unasked_are_found_as_the_driver_finds_them() {
+        let paths = |variables: &[(&str, &str)], windows| {
+            google_sign_in_paths(&|name| variables.iter().find(|(key, _)| *key == name).map(|(_, value)| (*value).to_owned()), windows)
+        };
+        let file = |directory: &str| std::path::Path::new(directory).join("application_default_credentials.json").to_string_lossy().into_owned();
+        assert_eq!(paths(&[("HOME", "/home/a")], false), [file("/home/a/.config/gcloud")]);
+        assert_eq!(
+            paths(&[("HOME", "/home/a"), ("GOOGLE_APPLICATION_CREDENTIALS", "/keys/env.json")], false),
+            ["/keys/env.json".to_owned(), file("/home/a/.config/gcloud")]
+        );
+        assert_eq!(paths(&[("HOME", "/home/a"), ("CLOUDSDK_CONFIG", "/own"), ("GOOGLE_APPLICATION_CREDENTIALS", "")], false), [file("/own")]);
+        assert_eq!(paths(&[("APPDATA", "/appdata")], true), [file(&std::path::Path::new("/appdata").join("gcloud").to_string_lossy())]);
     }
 
     #[test]

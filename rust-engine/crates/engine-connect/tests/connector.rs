@@ -1228,6 +1228,17 @@ fn the_key_path_of_a_spanner_connection_is_masked_from_an_agent() {
     let secrets = agent.mask_secrets(&ID.to_lowercase()).expect("read");
     let masked = engine_agent::redact::redact("no credential file at /keys/needle-key.json", &secrets);
     assert_eq!(masked, "no credential file at ***");
+
+    // The files the driver looks for by itself, as this process's environment places them (read, never set, and no file
+    // is opened).
+    let set = |name: &str| std::env::var(name).ok().filter(|value| !value.is_empty());
+    let gcloud = set("CLOUDSDK_CONFIG").map_or_else(
+        || std::path::PathBuf::from(set("APPDATA").filter(|_| cfg!(windows)).unwrap_or_else(|| format!("{}/.config", set("HOME").expect("a home")))).join("gcloud"),
+        std::path::PathBuf::from,
+    );
+    for path in [Some(gcloud.join("application_default_credentials.json").to_string_lossy().into_owned()), set("GOOGLE_APPLICATION_CREDENTIALS")].into_iter().flatten() {
+        assert_eq!(engine_agent::redact::redact(&format!("no credential file at {path}"), &secrets), "no credential file at ***");
+    }
 }
 
 #[test]
