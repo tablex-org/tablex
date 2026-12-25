@@ -3,8 +3,8 @@
 //! `spanner://PROJECT/INSTANCE/DATABASE[?credentials=PATH&endpoint=URL]`
 //!
 //! * One connection is one database. A project id with a `:` (`example.com:app`) is written `%3A`.
-//! * `credentials` is the path of a service account key or an `authorized_user` file. Without it:
-//!   `GOOGLE_APPLICATION_CREDENTIALS`, then gcloud's application default credentials
+//! * `credentials` is the path of a service account key or an `authorized_user` file. Without it, and
+//!   only for an https host under `googleapis.com`: `GOOGLE_APPLICATION_CREDENTIALS`, then gcloud's application default credentials
 //!   (`CLOUDSDK_CONFIG`, else `~/.config/gcloud`, on Windows `%APPDATA%\gcloud`). No key material goes
 //!   in the URI.
 //! * `endpoint` is `https://spanner.googleapis.com` unless given. Plain `http` only to this computer
@@ -95,6 +95,14 @@ fn endpoint_of(text: &str) -> Result<String, BackendError> {
     })
 }
 
+/// Whether `endpoint` (as [`endpoint_of`] writes it) is one of Google's own hosts over TLS.
+fn is_google(endpoint: &str) -> bool {
+    endpoint
+        .strip_prefix("https://")
+        .map(|host| host.split(':').next().unwrap_or_default())
+        .is_some_and(|host| host == "googleapis.com" || host.ends_with(".googleapis.com"))
+}
+
 /// gcloud's application default credentials file, where it would be.
 fn well_known(env: Env<'_>, windows: bool) -> Option<PathBuf> {
     if let Some(directory) = env("CLOUDSDK_CONFIG") {
@@ -146,6 +154,13 @@ impl Config {
             Some(path) => SignIn::File(PathBuf::from(path)),
             // `endpoint_of` allows plain http to this computer only.
             None if endpoint.starts_with("http://") => SignIn::None,
+            // The machine's own Google sign-in is not handed to whoever an address names.
+            None if !is_google(&endpoint) => {
+                return Err(invalid(
+                    "the default Google credentials go only to https hosts under googleapis.com: to sign in to this \
+                     endpoint, name the credential file with `credentials`",
+                ))
+            }
             None => SignIn::File(match env("GOOGLE_APPLICATION_CREDENTIALS") {
                 Some(path) => PathBuf::from(path),
                 None => well_known(env, cfg!(windows)).filter(|path| path.is_file()).ok_or_else(|| {
@@ -255,5 +270,33 @@ mod tests {
         let windows = well_known(&|name| (name == "APPDATA").then(|| "/appdata".to_owned()), true);
         assert_eq!(windows, Some(PathBuf::from("/appdata").join("gcloud").join(WELL_KNOWN)));
         std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn default_credentials_go_to_google_only() {
+        let env: &[(&str, &str)] = &[("GOOGLE_APPLICATION_CREDENTIALS", "/env.json")];
+        for endpoint in [
+            "https://spanner.googleapis.com",
+            "https://SPANNER.GOOGLEAPIS.COM:443/",
+            "https://spanner.us-central1.rep.googleapis.com",
+            "https://private.googleapis.com",
+        ] {
+            let config = resolve(&format!("spanner://p/i/d?endpoint={endpoint}"), env).expect(endpoint);
+            assert_eq!(config.sign_in, SignIn::File("/env.json".into()), "{endpoint}");
+        }
+        for endpoint in [
+            "https://spanner.example.com",
+            "https://spanner.googleapis.com.example.com",
+            "https://evilgoogleapis.com",
+            "https://googleapis.com.evil.test",
+            "https://localhost:9020",
+            "https://10.0.0.1",
+        ] {
+            let uri = format!("spanner://p/i/d?endpoint={endpoint}");
+            let error = resolve(&uri, env).expect_err(endpoint);
+            assert!(error.message.contains("`credentials`") && error.message.contains("googleapis.com"), "{}", error.message);
+            let named = resolve(&format!("{uri}&credentials=/k.json"), env).expect("named");
+            assert_eq!(named.sign_in, SignIn::File("/k.json".into()));
+        }
     }
 }
