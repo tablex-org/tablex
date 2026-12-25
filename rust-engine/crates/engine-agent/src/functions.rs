@@ -177,9 +177,6 @@ const ORACLE: &[Pattern] = &["bfilename", "httpuritype", "xdburitype", "dburityp
 /// modules that reach files and the network are judged by the module name, see [`package_blocked`].
 const DB2: &[Pattern] = &["admin_cmd"];
 
-/// Spanner: the PostgreSQL dialect's `spanner.ml_predict_row` sends what a query gives it to the model endpoint its first
-/// argument names, whoever's that is.
-const SPANNER: &[Pattern] = &["ml_predict_row"];
 
 /// Firebird: `GEN_ID` advances a generator for everybody, whatever the transaction does (`GEN_ID(g, 0)` only reads it, and
 /// is as good as refused: a script that needs the value reads `RDB$GENERATORS` / `RDB$GET_CONTEXT`'s catalog instead), and
@@ -241,7 +238,8 @@ fn table(kind: ConnectionKind) -> &'static [Pattern] {
         ConnectionKind::Nats => &[],
         // PartiQL has no function that reaches anything but the item it is applied to (`dynamodb` judges the text).
         ConnectionKind::Dynamodb => &[],
-        ConnectionKind::Spanner => SPANNER,
+        // Judged by `crate::spanner::model_call`, which reads with the lexer that knows the dialect.
+        ConnectionKind::Spanner => &[],
         ConnectionKind::ClickHouse => CLICKHOUSE,
         ConnectionKind::PostgreSql => POSTGRESQL,
         ConnectionKind::MySql | ConnectionKind::MariaDb => MYSQL,
@@ -560,6 +558,10 @@ pub fn blocked_function(
 ) -> Option<String> {
     if kind == ConnectionKind::DuckDb {
         return crate::duckdb::blocked(sql, options);
+    }
+    // This file's own tokens know neither GoogleSQL's strings, hints nor blanks.
+    if kind == ConnectionKind::Spanner {
+        return crate::spanner::model_call(sql, options);
     }
     if let Some(statement) = file_statement(sql, kind, options) {
         return Some(statement);

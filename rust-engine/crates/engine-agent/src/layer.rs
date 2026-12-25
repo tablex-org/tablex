@@ -2864,6 +2864,9 @@ impl ToolLayer {
             if slot.info.kind == ConnectionKind::Dynamodb {
                 crate::dynamodb::check(text, &classified).map_err(|error| Self::in_script(error, number))?;
             }
+            if slot.info.kind == ConnectionKind::Spanner {
+                crate::spanner::check(text, &lex).map_err(|error| Self::in_script(error, number))?;
+            }
             if in_transaction {
                 Self::check_in_transaction(slot.info.kind, &classified)
                     .map_err(|error| Self::in_script(error, number))?;
@@ -3277,6 +3280,9 @@ impl ToolLayer {
         let inner_class = classify_sql(inner, slot.info.kind, &lex);
         if inner_class.statements == 0 {
             return Err(AgentError::invalid("the SQL statement is empty"));
+        }
+        if slot.info.kind == ConnectionKind::Spanner {
+            crate::spanner::check(inner, &lex)?;
         }
         // Clauses that start a statement (`LOAD DATA`, `HANDLER`) are only
         // recognised there, so look at the statement before `EXPLAIN` is put in front.

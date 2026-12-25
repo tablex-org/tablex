@@ -218,6 +218,7 @@ pub fn classify_sql(sql: &str, kind: ConnectionKind, options: &SqlLexOptions) ->
         unsupported_clause: unicode_space
             .then(|| UNICODE_SPACE_CLAUSE.to_owned())
             .or_else(|| functions::unsupported_clause(sql, kind, options))
+            .or_else(|| (kind == ConnectionKind::Spanner && crate::spanner::unread_hint(sql, options)).then(|| crate::spanner::UNREAD_HINT.to_owned()))
             .or(split.refused),
         blocked_function: functions::blocked_function(sql, kind, options),
         verb,

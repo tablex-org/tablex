@@ -5,7 +5,7 @@
 
 use crate::error::AgentError;
 use engine_driver_api::SqlDialectInfo;
-use engine_driver_kit::sql::{classify, token_iter, where_changes_every_row, SqlLexOptions, SqlTokenKind};
+use engine_driver_kit::sql::{classify, hints, token_iter, tokens, where_changes_every_row, SqlLexOptions, SqlToken, SqlTokenKind};
 
 pub(crate) const NO_DIALECT: &str = "the Spanner driver did not say whether this database is GoogleSQL or PostgreSQL, and no statement is judged without knowing it: update the Spanner driver in Driver Manager";
 
@@ -71,12 +71,133 @@ pub(crate) fn cancelled_schema_change(timeout: Option<std::time::Duration>) -> A
     )
 }
 
-const EVERY_ROW: &str = "the WHERE is always true: every row of the table is changed";
+const EVERY_ROW: &str = "the WHERE names no column: it may change every row of the table";
 const ROW_DELETION: &str = "a row deletion policy (TTL) deletes the rows it matches for good";
-const PROCEDURE: &str = "CALL runs a system procedure of the service (cancel_query ends a running query)";
+const PROCEDURE: &str = "CALL runs a system procedure, which acts on the service itself (ending a running query is one such)";
 const EXPORT: &str = "EXPORT DATA writes rows out of this database";
 const MODEL: &str = "CREATE MODEL connects the database to a model endpoint that queries send rows to";
 const REMOTE_FUNCTION: &str = "a remote function sends what a query gives it to a service outside the database";
+
+/// The hint the tools do not take, as a refusal of a clause says it.
+pub(crate) const UNREAD_HINT: &str = "`@` hint other than `@{name=value, ...}` with words, numbers and plain strings";
+
+/// Whether `text` is one `[engine.]name=value, ...` hint in braces, the value a word, a number or a string with no quote,
+/// backslash or line break in it, and nothing but ASCII blanks between.
+fn is_plain_hint(text: &str) -> bool {
+    fn blank(text: &str) -> &str {
+        text.trim_start_matches(|c: char| c.is_ascii_whitespace())
+    }
+    fn word(text: &str) -> Option<&str> {
+        let rest = text.trim_start_matches(|c: char| c.is_ascii_alphanumeric() || c == '_');
+        (rest.len() < text.len()).then_some(rest)
+    }
+    fn value(text: &str) -> Option<&str> {
+        let Some(quote) = text.chars().next().filter(|c| matches!(c, '\'' | '"')) else {
+            return word(text);
+        };
+        let body = &text[1..];
+        let end = body.find([quote, '\\', '\n', '\r'])?;
+        (body[end..].starts_with(quote)).then(|| &body[end + 1..])
+    }
+    fn entry(text: &str) -> Option<&str> {
+        let mut rest = word(blank(text))?;
+        if let Some(name) = rest.strip_prefix('.') {
+            rest = word(name)?;
+        }
+        value(blank(blank(rest).strip_prefix('=')?)).map(blank)
+    }
+    let Some(mut rest) = text.strip_prefix("@{").and_then(|text| text.strip_suffix('}')) else {
+        return false;
+    };
+    loop {
+        match entry(rest) {
+            Some("") => return true,
+            Some(next) => match next.strip_prefix(',') {
+                Some(next) => rest = next,
+                None => return false,
+            },
+            None => return false,
+        }
+    }
+}
+
+/// Whether `sql`, GoogleSQL, has a hint the tools do not take: braces that hold more than names and values, a blank or a
+/// comment between `@` and `{`, a numbered hint (`@5`) or an `@name` where a statement begins. What a hint may hold is
+/// wide, and a reading of it that differs from the server's hides the statement after it.
+pub(crate) fn unread_hint(sql: &str, options: &SqlLexOptions) -> bool {
+    if !options.googlesql {
+        return false;
+    }
+    if !hints(sql, options).into_iter().all(|range| is_plain_hint(&sql[range])) {
+        return true;
+    }
+    let tokens = tokens(sql, options).tokens;
+    let mut begins = true;
+    tokens.iter().enumerate().any(|(at, token)| {
+        let text = &sql[token.range.clone()];
+        let at_sign = token.kind == SqlTokenKind::Other && text == "@";
+        let hint = at_sign && (begins || tokens.get(at + 1).is_some_and(|next| next.kind == SqlTokenKind::Number));
+        begins = token.kind == SqlTokenKind::Semicolon
+            || (begins && (text.eq_ignore_ascii_case("EXPLAIN") || text.eq_ignore_ascii_case("ANALYZE")));
+        hint
+    })
+}
+
+/// The name a token spells, quotes off, when the dialect reads it as a name.
+fn name_of<'a>(sql: &'a str, token: &SqlToken, options: &SqlLexOptions) -> Option<&'a str> {
+    let text = &sql[token.range.clone()];
+    match token.kind {
+        SqlTokenKind::Word => Some(text),
+        SqlTokenKind::Quoted if text.starts_with('`') || (options.double_quote_is_identifier && text.starts_with('"')) => {
+            Some(&text[1..text.len().max(2) - 1])
+        }
+        _ => None,
+    }
+}
+
+/// The call in `sql` that sends what a query gives it to a model, which is billed for it: GoogleSQL's `ML.PREDICT` and
+/// `AI.*`, and the PostgreSQL dialect's `spanner.ml_predict_row`, whose first argument names any endpoint. A name written
+/// with escapes is taken for one, as nothing says what it spells.
+pub(crate) fn model_call(sql: &str, options: &SqlLexOptions) -> Option<String> {
+    let tokens = tokens(sql, options).tokens;
+    let symbol = |at: usize, symbol: &str| tokens.get(at).is_some_and(|token| token.kind == SqlTokenKind::Other && &sql[token.range.clone()] == symbol);
+    let first_is_create = words(sql, options, 1).first().is_some_and(|word| word == "CREATE");
+    for (open, _) in tokens.iter().enumerate().filter(|(_, token)| token.kind == SqlTokenKind::Open) {
+        // The path `a.b.c` before the `(`.
+        let (mut start, mut path) = (open, Vec::new());
+        while let Some(name) = start.checked_sub(1).and_then(|at| name_of(sql, &tokens[at], options)) {
+            start -= 1;
+            path.push(name);
+            if !(start > 0 && symbol(start - 1, ".")) {
+                break;
+            }
+            start -= 1;
+        }
+        if path.is_empty() {
+            continue;
+        }
+        path.reverse();
+        let shown = crate::sanitize::clean_name(&path.join("."), crate::sanitize::MAX_NAME_CHARS);
+        let escaped = path.iter().any(|name| name.contains('\\'))
+            || (start >= 2 && symbol(start - 1, "&") && sql[tokens[start - 2].range.clone()].eq_ignore_ascii_case("U"));
+        if escaped {
+            return Some(shown);
+        }
+        // A table of a schema called `ai` or `ml`, before its column list, is no call.
+        let before = start.checked_sub(1).map(|at| sql[tokens[at].range.clone()].to_ascii_uppercase()).unwrap_or_default();
+        if matches!(before.as_str(), "INTO" | "INSERT" | "UPDATE" | "IGNORE" | "TABLE" | "VIEW" | "REFERENCES" | "EXISTS") || (before == "ON" && first_is_create) {
+            continue;
+        }
+        let parts: Vec<String> = path.iter().flat_map(|name| name.split('.')).map(|part| part.trim().to_ascii_lowercase()).collect();
+        let calls_a_model = parts.windows(2).any(|pair| pair[0] == "ml" && pair[1] == "predict")
+            || parts.iter().rev().skip(1).any(|part| part == "ai")
+            || parts.last().is_some_and(|part| part == "ml_predict_row");
+        if calls_a_model {
+            return Some(shown);
+        }
+    }
+    None
+}
 
 /// The lexer of the dialect a session reported; `None` when what it reported is neither of the two.
 pub(crate) fn lex_options(dialect: &SqlDialectInfo) -> Option<SqlLexOptions> {
@@ -124,9 +245,18 @@ fn statement_danger(statement: &str, options: &SqlLexOptions) -> Option<&'static
     }
 }
 
-/// Why the driver would refuse `statement`, said before anyone is asked about it: it plans a query (or, without running it,
-/// a change in a transaction a read does not open) and profiles a query only.
+/// Why `statement` is refused before anyone is asked about it: it calls a model, it has a hint the tools do not take, or
+/// the driver would not run it (it plans a query (or, without running it, a change in a transaction a read does not open)
+/// and profiles a query only).
 pub(crate) fn check(statement: &str, options: &SqlLexOptions) -> Result<(), AgentError> {
+    if let Some(call) = model_call(statement, options) {
+        return Err(AgentError::Unsupported(format!(
+            "`{call}` sends what a query gives it to a model, which is billed for it, so agents may not call it (the user can run the statement in tablex)"
+        )));
+    }
+    if unread_hint(statement, options) {
+        return Err(AgentError::Unsupported(format!("a {UNREAD_HINT} is not taken from agents: send the statement without it")));
+    }
     let words = words(statement, options, 3);
     let mut words = words.iter().map(String::as_str);
     if words.next() != Some("EXPLAIN") {
@@ -201,6 +331,11 @@ mod tests {
             ("dangerous", "DELETE FROM t WHERE (true)"),
             ("dangerous", "DELETE FROM t WHERE NOT false"),
             ("dangerous", "UPDATE t SET a = 1 WHERE id = 2 OR true"),
+            ("dangerous", "DELETE FROM t WHERE 1 < 2"),
+            ("dangerous", "DELETE FROM t WHERE TRUE IS TRUE"),
+            ("dangerous", "DELETE FROM t WHERE id = 1 OR 't'"),
+            ("dangerous", "DELETE FROM t WHERE EXISTS (SELECT 1)"),
+            ("write", "DELETE FROM t WHERE id IS NOT NULL"),
             ("dangerous", "EXPLAIN ANALYZE DELETE FROM t WHERE true"),
             ("dangerous", "EXPLAIN ANALYZE DELETE FROM t"),
             ("dangerous", "CALL cancel_query('1')"),
@@ -286,8 +421,107 @@ mod tests {
             for sql in ["INSERT INTO t (a) VALUES (1)", "DELETE FROM t WHERE true", "CALL cancel_query('1')"] {
                 assert!(!judged(sql, &options).schema, "{sql}");
             }
-            assert_eq!(judged("SELECT spanner.ml_predict_row('{}', '{}')", &options).blocked_function.as_deref(), Some("ml_predict_row"));
+            assert_eq!(judged("SELECT spanner.ml_predict_row('{}', '{}')", &options).blocked_function.as_deref(), Some("spanner.ml_predict_row"));
             assert_eq!(judged("SELECT 1", &options).class, StatementClass::Read);
+        }
+    }
+
+    #[test]
+    fn a_hint_that_is_more_than_names_and_values_is_refused() {
+        let [google, pg] = dialects();
+        // Each of these deletes every row on the server, and none of them needs a flag to be refused.
+        for sql in [
+            "@ {INSERT.x=1} DELETE FROM t WHERE true",
+            "@ /* c */ {x.y=1} DELETE FROM t WHERE true",
+            "@ -- c\n {x.y=1} DELETE FROM t WHERE true",
+            "@\u{a0}{x.y=1} DELETE FROM t WHERE true",
+            "@{x.y='''a'} DELETE FROM t WHERE id = 1 -- '''} DELETE FROM t WHERE true",
+            "@{x.y=1 /* ' */} DELETE FROM t WHERE true /* '} DELETE FROM t WHERE id = 1 -- */",
+            "@{x.y=1 -- '}\n} DELETE FROM t WHERE true",
+            "@{x.y=r'a\\'}'} DELETE FROM t WHERE true",
+            "@{x.y=b'''}'''} DELETE FROM t WHERE true",
+            "@{x.y=`a}`} DELETE FROM t WHERE true",
+            "@{x.y=@p} DELETE FROM t WHERE true",
+            "@{x.y=(1)} DELETE FROM t WHERE true",
+            "@{x.y=1+1} DELETE FROM t WHERE true",
+            "@{x.y={a:1}} DELETE FROM t WHERE true",
+            "@5 DELETE FROM t WHERE true",
+            "@ 5 SELECT 1",
+            "SELECT * FROM t @5",
+            "@p DELETE FROM t WHERE true",
+            "EXPLAIN @p SELECT 1",
+            "SELECT 1; @p DELETE FROM t WHERE true",
+            "DELETE FROM t @ {force_index=_BASE_TABLE} WHERE id = 1",
+            "SELECT * FROM t @{a=1,}",
+            "@{} SELECT 1",
+        ] {
+            let classified = judged(sql, &google);
+            assert_eq!(classified.unsupported_clause.as_deref(), Some(UNREAD_HINT), "{sql}: {classified:?}");
+            assert_eq!(verdict(sql, &google), "refused", "{sql}");
+            assert!(check(sql, &google).is_err(), "{sql}");
+        }
+        for (expected, sql) in [
+            ("read", "@{USE_ADDITIONAL_PARALLELISM=TRUE} SELECT 1"),
+            ("read", "@{ spanner.a = 1 , b='x y', c=\"}\" } SELECT 1"),
+            ("read", "SELECT * FROM t@{FORCE_INDEX=i} WHERE id = 1"),
+            ("read", "SELECT @p, @ q FROM t WHERE a = @p"),
+            ("write", "@{PDML_MAX_PARALLELISM=8} DELETE FROM t WHERE id = 1"),
+            ("write", "DELETE FROM t@{force_index=_BASE_TABLE} WHERE id = 1"),
+            ("dangerous", "@{pdml_max_parallelism=1} DELETE FROM t WHERE true"),
+            ("dangerous", "DELETE FROM t @{a=1} WHERE true"),
+        ] {
+            assert_eq!(verdict(sql, &google), expected, "{sql}");
+            assert!(check(sql, &google).is_ok(), "{sql}");
+        }
+        // The PostgreSQL dialect has no such hint: `@` is its absolute value.
+        assert_eq!(verdict("SELECT @ a FROM t", &pg), "read");
+    }
+
+    #[test]
+    fn a_call_that_sends_rows_to_a_model_is_refused_however_it_is_written() {
+        let [google, pg] = dialects();
+        for sql in [
+            "SELECT * FROM ML.PREDICT(MODEL m, TABLE t)",
+            "SELECT * FROM ML . PREDICT (MODEL m, TABLE t)",
+            "SELECT * FROM ml.predict\u{a0}(MODEL m, TABLE t)",
+            "SELECT * FROM SAFE.ML.PREDICT(MODEL m, TABLE t)",
+            "SELECT * FROM `ML`.`PREDICT`(MODEL m, TABLE t)",
+            "SELECT * FROM `ML.PREDICT`(MODEL m, TABLE t)",
+            "SELECT * FROM ML./* c */PREDICT/* d */(MODEL m, TABLE t)",
+            "SELECT * FROM ML.PREDICT@{remote_udf_max_rows_per_rpc=1}(MODEL m, TABLE t)",
+            "SELECT AI.IF('x')",
+            "SELECT ai . classify (name, ['a']) FROM t",
+            "SELECT `AI`.SCORE(name) FROM t",
+            "SELECT AI.IF\u{3000}(name) FROM t",
+            "SELECT '''a''', AI.GENERATE(name) FROM t",
+            "FROM t |> CALL AI.GENERATE_TABLE(MODEL m)",
+            "SELECT * FROM t WHERE AI.IF(name)",
+            "SELECT * FROM a JOIN b ON AI.IF(a.name)",
+            "SELECT * FROM `M\\x4c`.PREDICT(MODEL m, TABLE t)",
+            "EXPLAIN SELECT AI.IF('x')",
+            "UPDATE t SET a = AI.GENERATE(b) WHERE id = 1",
+        ] {
+            assert!(judged(sql, &google).blocked_function.is_some(), "{sql}");
+            assert_eq!(verdict(sql, &google), "refused", "{sql}");
+            let message = check(sql, &google).unwrap_err().to_string();
+            assert!(message.contains("to a model"), "{sql}: {message}");
+        }
+        for sql in [
+            "SELECT spanner.ml_predict_row('{}', '{}')",
+            "SELECT SPANNER . \"ml_predict_row\" ('{}', '{}')",
+            "SELECT spanner.U&\"ml\\005Fpredict_row\"('{}', '{}')",
+        ] {
+            assert_eq!(verdict(sql, &pg), "refused", "{sql}");
+        }
+        for sql in [
+            "SELECT 'AI.IF(x)' FROM t -- ML.PREDICT(",
+            "SELECT ai.name, ml.predict FROM t AS ai",
+            "SELECT * FROM t WHERE ai IN (1) AND predict(a) > 0",
+            "INSERT INTO ai.t (a) VALUES (1)",
+            "CREATE TABLE ai.t (a INT64) PRIMARY KEY (a)",
+            "CREATE INDEX i ON ai.t (a)",
+        ] {
+            assert_eq!(judged(sql, &google).blocked_function, None, "{sql}");
         }
     }
 

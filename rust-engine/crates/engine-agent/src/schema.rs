@@ -446,8 +446,8 @@ macro_rules! execute_query_dynamodb_text {
 macro_rules! execute_query_spanner_text {
     () => {
         " On a Spanner connection write the dialect its database has (GoogleSQL or PostgreSQL; get_schema_context \
-        says which): one database, each statement commits by itself, `schema` may be left out for the default one. A WHERE that is always \
-        true is dangerous like a missing one. A result `query.commit_unknown` may or may not be saved: read the data \
+        says which): one database, each statement commits by itself, `schema` may be left out for the default one. A WHERE that names \
+        no column (nor an OR branch of it) is dangerous like a missing one, and so is every CALL. A result `query.commit_unknown` may or may not be saved: read the data \
         before anything is sent again."
     };
 }
