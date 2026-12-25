@@ -1,8 +1,10 @@
 mod arrow;
 mod capability;
 mod cell_batch;
+pub mod catalog;
 mod models;
 pub mod mongo_shell;
+pub mod replication;
 mod page;
 pub mod sql;
 pub mod sql_format;
@@ -13,6 +15,7 @@ pub use arrow::{
     ARROW_FUNCTION_TABLE_HEADER_SIZE, ARROW_PAGE_ABI_VERSION,
 };
 pub use capability::{Capability, CapabilitySet, UnknownCapability};
+pub use catalog::{ReadError, TextRows};
 pub use cell_batch::{CCellText, CCellTextBatch, CELL_FLAG_NULL};
 pub use models::{
     BYTE_BOUND_METADATA, MISSING_CELLS_METADATA, NEXT_TOKEN_METADATA, READ_ONLY_CELLS_METADATA, READ_SUMMARY_METADATA,

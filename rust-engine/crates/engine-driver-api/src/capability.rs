@@ -116,6 +116,15 @@ capabilities! {
     // SQL drivers: `QueryRequest.payload.run_to_end == true` runs the one statement exactly as written, to its end (no
     // paging wrapper, no `LIMIT`), keeping at most `limit` rows and discarding the rest; used by a script run.
     QueryRunToEnd => "query.run_to_end",
+    // Replication management (the engine-replication operations): the read-only
+    // health reads and the link discovery scan. A driver declares a token only once
+    // that operation sits behind the driver API (dbengine-postgres advertises health
+    // and discovery). The tokens name no engine family: another family advertises the
+    // same token for its own operation, and the host resolves the family's export
+    // symbol. Topology kinds, limits and conflict policies are structured metadata,
+    // not more tokens.
+    ReplicationHealth => "replication.health",
+    ReplicationDiscovery => "replication.discovery",
 }
 
 const MUTATION_PREFIX: &str = "mutation.";
@@ -250,7 +259,7 @@ mod tests {
             assert_eq!(token.parse::<Capability>(), Ok(capability));
             assert_eq!(capability.to_string(), token);
         }
-        assert_eq!(Capability::ALL.len(), 57);
+        assert_eq!(Capability::ALL.len(), 59);
     }
 
     #[test]
@@ -279,6 +288,24 @@ mod tests {
         assert!(set.has_any_mutation() && !set.has_any_export());
         // `query.*` tokens are not part of the mutation family.
         assert!(!CapabilitySet::from_tokens(["query.redis_command"]).has_any_mutation());
+    }
+
+    #[test]
+    fn replication_tokens_parse_as_their_own_family() {
+        for (token, capability) in [
+            ("replication.health", Capability::ReplicationHealth),
+            ("replication.discovery", Capability::ReplicationDiscovery),
+        ] {
+            assert_eq!(Capability::parse(token), Some(capability));
+            assert_eq!(capability.as_str(), token);
+            assert_eq!(token.parse::<Capability>(), Ok(capability));
+        }
+        let set = CapabilitySet::from_tokens(["replication.health", "replication.discovery"]);
+        assert!(set.contains(Capability::ReplicationHealth));
+        assert!(set.contains(Capability::ReplicationDiscovery));
+        // Not a mutation or export: replication gates on its own tokens.
+        assert!(!set.has_any_mutation() && !set.has_any_export());
+        assert_eq!(Capability::for_mutation_kind("replication.health"), None);
     }
 
     #[test]
