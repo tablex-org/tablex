@@ -259,7 +259,8 @@ fn cass_live_verify(cx: &mut TestAppContext, uri: &str) {
     let placed = ca_column(&mut rig, "placed");
     mr_select_rows(&app, rig.visual, 0, 1);
     mr_right_click(rig.visual, 0, placed);
-    assert!(mr_shows(rig.visual, "clone-blocked-reason"));
+    let (reason, update) = mr_clone_blocked(&app, rig.visual).expect("several rows need their keys typed");
+    assert!(reason.contains("needs its own tenant, id") && !update, "{reason}");
     mr_click(rig.visual, "grid-menu-set-null");
     assert_eq!(mr_edits(&app, rig.visual), [(0, placed), (1, placed)]);
     rig.apply();
@@ -280,10 +281,34 @@ fn cass_live_verify(cx: &mut TestAppContext, uri: &str) {
     assert_eq!(rig.detail_error(), None);
     assert_eq!(dt_select(&rig.session, &format!("SELECT COUNT(*) FROM {ks}.orders WHERE tenant = 1")), "248");
     assert_eq!(dt_select(&rig.session, &format!("SELECT id FROM {ks}.orders WHERE tenant = 1 AND id IN (10, 11, 12)")), "12");
+    // One row is cloned through the draft, its key typed: the driver says nothing about generated columns, and CQL has none.
+    rig.rerun_table("tenant = 1 AND id IN (10, 11, 12)", "");
+    assert_eq!(rig.rows(), 1);
+    mr_right_click(rig.visual, 0, placed);
+    mr_click(rig.visual, "grid-menu-clone");
+    assert!(ddb_type_first(&mut rig, "\"tenant\": 8, \"id\": 2000"), "{:?}", rig.detail_error());
+    rig.apply();
+    rig.wait_apply_finished();
+    assert_eq!(rig.detail_error(), None, "{:?}", rig.log_text());
+    assert_eq!(dt_select(&rig.session, &format!("SELECT customer_id, total, placed FROM {ks}.orders WHERE tenant = 8 AND id = 2000")), "1|12|2024-01-01");
     rig.rerun_table("", "");
     // The collection columns of a table are read-only in the grid.
     ca_open(&mut rig, &ks, "customers");
     rig.wait_structure();
+    rig.rerun_table("id = 1", "");
+    // The SQL the cell menu copies runs as it is: one row's conditions, and the keys of several as `IN`.
+    let (name, id) = (ca_column(&mut rig, "name"), ca_column(&mut rig, "id"));
+    let copied = |rig: &mut SqlRig<'_>, first: (usize, usize), last: (usize, usize)| {
+        let app = rig.app.clone();
+        mr_select(&app, rig.visual, first, last);
+        app.update(rig.visual, |this, _| this.copy_context_selection(tab, crate::app::results::copy::CopyFormat::SqlSelect).expect("a SELECT"))
+    };
+    let one = copied(&mut rig, (0, name), (0, name));
+    assert!(dt_select(&rig.session, one.trim_end_matches(';')).contains("Ann"), "{one}");
+    rig.rerun_table("", "");
+    let several = copied(&mut rig, (0, id), (1, id));
+    assert!(several.contains(" IN (") && !several.contains(" OR "), "{several}");
+    assert_eq!(dt_select(&rig.session, several.trim_end_matches(';')).lines().count(), 2, "{several}");
     rig.rerun_table("id = 1", "");
     let (tags, home) = (ca_column(&mut rig, "tags"), ca_column(&mut rig, "home"));
     for column in [tags, home] {

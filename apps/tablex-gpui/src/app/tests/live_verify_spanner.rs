@@ -312,6 +312,26 @@ INSERT INTO items (id, name, price, data, tags, made, score) VALUES
     assert_eq!(serde_json::from_str::<serde_json::Value>(&changed[0][4]).unwrap(), serde_json::json!(["z", null, "y'\\"]), "{}", changed[0][4]);
     assert_eq!(changed[6][1..3], ["new 'row' \\", "0.000000001"]);
 
+    // Several rows cannot be copied at once, their keys being typed by hand; one row is, through the draft dialog.
+    rig.visual.simulate_resize(gpui::size(gpui::px(1400.0), gpui::px(900.0)));
+    settle(rig.visual);
+    let app = rig.app.clone();
+    mr_select_rows(&app, rig.visual, 0, 1);
+    mr_right_click(rig.visual, 0, name);
+    let (reason, update) = mr_clone_blocked(&app, rig.visual).expect("several rows need their keys typed");
+    assert!(reason.contains("needs its own id") && !update, "{reason}");
+    rig.visual.simulate_keystrokes("escape");
+    settle(rig.visual);
+    mr_select_rows(&app, rig.visual, 6, 6);
+    mr_right_click(rig.visual, 6, name);
+    mr_click(rig.visual, "grid-menu-clone");
+    assert!(ddb_type_first(&mut rig, "\"id\": 200"), "{:?}", rig.detail_error());
+    ddb_apply(&mut rig);
+    assert_eq!(rig.detail_error(), None, "{:?}", rig.log_text());
+    assert_eq!(dt_select(&rig.session, "SELECT name, price FROM items WHERE id = 200"), "new 'row' \\|0.000000001");
+    raw_sql(&rig, "DELETE FROM items WHERE id = 200");
+    rig.rerun_table("", "id");
+
     // 9. A row that is gone is not written over: the edit stays staged.
     raw_sql(&rig, "DELETE FROM items WHERE id = 3");
     rig.edit_cell(1, name, "gone");
