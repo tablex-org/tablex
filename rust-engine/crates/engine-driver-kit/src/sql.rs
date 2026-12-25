@@ -885,17 +885,35 @@ impl<'a> Condition<'a> {
             && tokens[at].range.end == tokens[at + 1].range.start
     }
 
-    /// Where the first `word` outside parentheses is.
+    /// Where the first `word` outside parentheses and braces is.
     fn position(&self, tokens: &[SqlToken], word: &str) -> Option<usize> {
         let mut depth = 0_u32;
         tokens.iter().position(|token| {
             match token.kind {
                 SqlTokenKind::Open => depth += 1,
                 SqlTokenKind::Close => depth = depth.saturating_sub(1),
+                SqlTokenKind::Other if self.text(token) == "{" => depth += 1,
+                SqlTokenKind::Other if self.text(token) == "}" => depth = depth.saturating_sub(1),
                 _ => return depth == 0 && self.is(token, word),
             }
             false
         })
+    }
+
+    /// The `}` that closes the `{` at `open`, else the end.
+    fn close_of_brace(&self, tokens: &[SqlToken], open: usize) -> usize {
+        let mut depth = 0_u32;
+        for (at, token) in tokens.iter().enumerate().skip(open) {
+            if self.is_symbol(Some(token), "{") {
+                depth += 1;
+            } else if self.is_symbol(Some(token), "}") {
+                depth = depth.saturating_sub(1);
+                if depth == 0 {
+                    return at;
+                }
+            }
+        }
+        tokens.len()
     }
 
     /// The statement's own `WHERE`: outside parentheses, and not the end of a path (`t.where`).
@@ -1043,7 +1061,7 @@ impl<'a> Condition<'a> {
     }
 
     fn starts_a_query(&self, token: &SqlToken) -> bool {
-        self.is_one_of(token, &["SELECT", "WITH", "FROM", "TABLE", "VALUES"])
+        self.is_one_of(token, &["SELECT", "WITH", "FROM", "TABLE", "VALUES", "GRAPH"])
     }
 
     /// The parameters of GoogleSQL's lambdas in `tokens` (`e -> ..`, `(e, i) -> ..`), in capitals: no columns.
@@ -1190,6 +1208,11 @@ impl<'a> Condition<'a> {
                     depth += 1;
                 }
                 SqlTokenKind::Close => depth = depth.saturating_sub(1),
+                // A graph subquery and a braced constructor: what is in there is not read, so it names nothing.
+                SqlTokenKind::Other if self.text(token) == "{" => {
+                    at = self.close_of_brace(tokens, at) + 1;
+                    continue;
+                }
                 // `x::type`
                 SqlTokenKind::Other if self.text(token) == ":" && self.is_symbol(tokens.get(at + 1), ":") => {
                     at += 2;
@@ -2594,6 +2617,10 @@ mod tests {
             "DELETE FROM t AS x WHERE EXISTS (SELECT 1 FROM u WHERE u.id = t.id)",
             "DELETE FROM t WHERE EXISTS (SELECT 1 FROM u WHERE u.id = other.id)",
             "DELETE FROM t WHERE EXISTS (TABLE u)",
+            "DELETE FROM t WHERE STRUCT{a: 1}.a = 1",
+            "DELETE FROM t WHERE STRUCT<a INT64>{a: 1}.a = 1",
+            "DELETE FROM t WHERE EXISTS {GRAPH gr MATCH (n)}",
+            "DELETE FROM t WHERE EXISTS {GRAPH gr MATCH (n) WHERE n.a = 1 OR n.b = 2 RETURN n}",
             "DELETE FROM t WHERE 1 IN (SELECT id FROM u)",
             "DELETE FROM t WHERE a = 1 OR (SELECT COUNT(*) FROM u) > 0",
             "DELETE FROM t WHERE CAST('true' AS BOOL)",
