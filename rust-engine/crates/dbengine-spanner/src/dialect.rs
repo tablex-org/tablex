@@ -1,7 +1,7 @@
 //! The two dialects of a Spanner database (GoogleSQL and PostgreSQL): quoting, what each statement
 //! of a text is, and how a read is cut into pages.
 //!
-//! The kit's lexer reads both, and judges a `WHERE` that is always true, as it does for the app and
+//! The kit's lexer reads both, and judges a `WHERE` that names no column, as it does for the app and
 //! its agent tools: one rule, so that none of them lets through what another asks about.
 
 use engine_driver_kit::api::SqlDialectInfo;
@@ -131,7 +131,7 @@ pub(crate) struct Script {
 }
 
 const RENAME_REASON: &str = "RENAME changes the name every query uses";
-const EVERY_ROW_REASON: &str = "the WHERE is always true: every row of the table is changed";
+const EVERY_ROW_REASON: &str = "the WHERE names no column: it may change every row of the table";
 
 pub(crate) fn split(sql: &str, dialect: Dialect) -> Result<Script, &'static str> {
     let options = dialect.lex();
@@ -345,6 +345,9 @@ mod tests {
             "UPDATE t SET a = 1 WHERE true -- every row",
             "UPDATE t SET a = 1 WHERE 1 = 1 THEN RETURN a",
             "SELECT 1; DELETE FROM t WHERE true",
+            "DELETE FROM t WHERE 1 < 2",
+            "DELETE FROM t WHERE 'a' = 'b' OR a = 1",
+            "DELETE FROM t WHERE TRUE IS TRUE",
         ] {
             assert!(danger(sql, Dialect::Google).is_some(), "{sql}");
             assert!(danger(sql, Dialect::Postgres).is_some() || sql.contains("THEN RETURN"), "{sql}");
@@ -360,12 +363,9 @@ mod tests {
         for (sql, dialect) in [
             ("DELETE FROM t WHERE a = 1", Dialect::Google),
             ("DELETE FROM t WHERE TRUE AND a = 1", Dialect::Google),
-            ("DELETE FROM t WHERE false OR a = 1", Dialect::Google),
-            ("DELETE FROM t WHERE 1 = 2", Dialect::Google),
             ("DELETE FROM t WHERE a = a", Dialect::Google),
             ("DELETE FROM t WHERE `a` = `a`", Dialect::Google),
             ("DELETE FROM t WHERE \"a\" = \"a\"", Dialect::Postgres),
-            ("DELETE FROM t WHERE '''a''' = '''b'''", Dialect::Google),
             ("DELETE FROM t WHERE x BETWEEN 1 AND 2", Dialect::Google),
             ("DELETE FROM t WHERE b = true", Dialect::Google),
             ("UPDATE t SET a = (SELECT b FROM u WHERE true) WHERE id = 1", Dialect::Google),
