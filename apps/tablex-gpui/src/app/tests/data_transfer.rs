@@ -2011,7 +2011,7 @@ fn perf_transfer_sqlite_to_postgresql(cx: &mut TestAppContext) {
 fn a_table_is_read_page_after_page_by_its_key_and_one_without_a_key_by_offset(cx: &mut TestAppContext) {
     // 6,000 rows (three pages) with a composite key of text and numbers whose text holds quotes; a table with no key; a table with a float key.
     let db = SqliteDb::new(
-        "CREATE TABLE kv(a TEXT, b INTEGER, v TEXT, PRIMARY KEY(a, b)); \
+        "CREATE TABLE kv(a TEXT NOT NULL, b INTEGER NOT NULL, v TEXT, PRIMARY KEY(a, b)); \
          WITH RECURSIVE c(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM c WHERE i < 6000) \
            INSERT INTO kv SELECT CASE i % 3 WHEN 0 THEN 'it''s ' || (i % 7) WHEN 1 THEN 'plain ' || (i % 11) ELSE 'ÉÀ ' || (i % 5) END, i, 'value ' || i FROM c; \
          CREATE TABLE loose(x INTEGER, y TEXT); \
@@ -2039,6 +2039,20 @@ fn a_table_is_read_page_after_page_by_its_key_and_one_without_a_key_by_offset(cx
         assert_eq!(db.sql(&format!("SELECT count(*) FROM (SELECT {columns} FROM {table} EXCEPT SELECT {columns} FROM {table}_copy)")), "0", "{table}");
         assert_eq!(db.sql(&format!("SELECT count(*) FROM {table}_copy")), db.sql(&format!("SELECT count(*) FROM {table}")), "{table}");
     }
+}
+
+#[gpui::test]
+fn a_key_that_may_hold_null_is_read_by_offset(cx: &mut TestAppContext) {
+    // SQLite lets a primary key that is not declared NOT NULL hold NULL, and no key comes "after" such a row.
+    let db = SqliteDb::new("CREATE TABLE maybe(a TEXT PRIMARY KEY, y TEXT); INSERT INTO maybe VALUES (NULL, 'n'), ('k', 'v');");
+    let mut rig = nav_rig_sqlite(cx, &db);
+    rig.expand_to_tables("main", "main");
+    let key = rig.key.clone();
+    dt_open(&mut rig, &schema_node(&key, "main", "main"), "object-menu-transfer");
+    dt_to_mapping(&mut rig);
+    let job = &dt_snapshot(&rig.app, rig.visual).jobs[0];
+    assert_eq!(job.keyset, None);
+    assert!(job.sql.ends_with("ORDER BY \"a\""), "{}", job.sql);
 }
 
 #[gpui::test]
