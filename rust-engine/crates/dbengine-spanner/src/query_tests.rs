@@ -508,3 +508,12 @@ fn a_write_whose_returned_rows_are_not_whole_is_not_committed() {
     assert_eq!(error["code"], "query.failed", "{error}");
     assert_eq!(verbs(&calls).last().unwrap(), "rollback");
 }
+
+#[test]
+fn a_double_is_shown_and_written_back_with_every_digit() {
+    let reply = r#"[{"metadata":{"rowType":{"fields":[{"name":"d","type":{"code":"FLOAT64"}},{"name":"a","type":{"code":"ARRAY","arrayElementType":{"code":"FLOAT64"}}}]}},"values":[907.3038322028689,[907.3038322028689]]}]"#;
+    let (kit, _, _server) = connect(move |_, _, _| Response::pieces(vec![reply.as_bytes().to_vec()]));
+    let grid = kit.query("SELECT d, a FROM t").expect("row");
+    assert_eq!(grid.rows, vec![vec![Some("907.3038322028689".into()), Some("[907.3038322028689]".into())]]);
+
+}

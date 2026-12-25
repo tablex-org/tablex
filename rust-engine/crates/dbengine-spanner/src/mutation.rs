@@ -440,4 +440,13 @@ mod tests {
             assert!(changes(&request(kind, payload)).is_err(), "{kind}");
         }
     }
+
+    #[test]
+    fn a_double_given_as_a_number_reaches_the_parameter_unchanged() {
+        let google = table(Dialect::Google, &COLUMNS, &["score"]);
+        // As a request's text arrives.
+        let delete = change(serde_json::from_str(r#"{"op":"delete","key":{"score":907.3038322028689}}"#).unwrap());
+        let sent = statement(Dialect::Google, &google, &delete).unwrap();
+        assert_eq!(sent["params"]["p1"].as_f64().map(f64::to_bits), Some(907.3038322028689_f64.to_bits()));
+    }
 }

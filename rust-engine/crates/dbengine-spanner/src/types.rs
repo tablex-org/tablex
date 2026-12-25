@@ -237,8 +237,13 @@ impl Ty {
             }
             (Ty::Int64 | Ty::Oid, Value::String(text)) if text.parse::<i64>().is_ok() => out.push_str(text),
             (Ty::Numeric, Value::String(text)) if serde_json::from_str::<Number>(text).is_ok() => out.push_str(text),
-            (Ty::Float64 | Ty::Float32, Value::Number(number)) => {
+            (Ty::Float64, Value::Number(number)) => {
                 let _ = write!(out, "{number}");
+            }
+            // Sent as the double it widens to: shown with the digits of its own width, as a column is.
+            (Ty::Float32, Value::Number(number)) => {
+                let narrow = number.as_f64().ok_or_else(|| mismatch(self))? as f32;
+                out.push_str(&serde_json::to_string(&narrow).map_err(|_| mismatch(self))?);
             }
             (Ty::Bytes | Ty::Proto(_), Value::String(text)) => {
                 let bytes = STANDARD.decode(text).map_err(|_| "bytes that are not base64")?;
@@ -487,5 +492,15 @@ mod tests {
         assert_eq!(Ty::parse(&json!({"code": "STRUCT"})).label(Dialect::Google), "STRUCT<> (read-only)");
         assert_eq!(Ty::parse(&code("TOKENLIST")).label(Dialect::Google), "TOKENLIST (read-only)");
         assert_eq!(Ty::parse(&json!({"code": "INT64", "typeAnnotation": "PG_OID"})).label(Dialect::Postgres), "oid");
+    }
+
+    #[test]
+    fn nested_floats_show_the_digits_of_their_width() {
+        let array = |code: &str| json!({"code": "ARRAY", "arrayElementType": {"code": code}});
+        // As the server sends a 32-bit float: the double it widens to.
+        assert_eq!(cell(&array("FLOAT32"), json!([f64::from(0.1_f32), f64::from(f32::MAX), "NaN", null])).0, r#"[0.1,3.4028235e+38,"NaN",null]"#);
+        assert_eq!(cell(&array("FLOAT64"), json!([907.3038322028689])).0, "[907.3038322028689]");
+        let structure = json!({"code": "STRUCT", "structType": {"fields": [{"name": "a", "type": {"code": "FLOAT32"}}]}});
+        assert_eq!(cell(&structure, json!([f64::from(0.1_f32)])).0, r#"{"a":0.1}"#);
     }
 }

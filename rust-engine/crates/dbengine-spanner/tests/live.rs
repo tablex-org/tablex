@@ -610,3 +610,69 @@ fn googlesql_navigator_and_properties() {
 fn postgresql_navigator_and_properties() {
     navigator_and_properties(true);
 }
+
+#[test]
+#[ignore = "needs TABLEX_SPANNER_ENDPOINT (the emulator)"]
+fn doubles_keep_every_digit_through_a_read_and_an_edit() {
+    let database = Database::new(
+        "float",
+        false,
+        &[
+            "CREATE TABLE kv (k FLOAT64 NOT NULL, v INT64) PRIMARY KEY (k)",
+            "CREATE TABLE d (id INT64 NOT NULL, x FLOAT64, y FLOAT32, xs ARRAY<FLOAT64>, ys ARRAY<FLOAT32>) PRIMARY KEY (id)",
+        ],
+    );
+    let fixture = database.fixture();
+    let ctx = Ctx::load_bare(&dylib(), &database.uri(), &fixture).expect("load");
+    let mut conn = ok(ctx.connect());
+
+    // A double a parser without exact rounding reads one digit off: its row is still found.
+    run(&mut conn, "INSERT INTO kv (k, v) VALUES (907.3038322028689, 1)");
+    let shown = read(&mut conn, "SELECT k FROM kv").cells[0][0].clone().unwrap();
+    assert_eq!(shown, "907.3038322028689");
+    for key in [json!(shown), json!(907.3038322028689_f64)] {
+        let update = json!({"op": "update", "key": {"k": key}, "values": {"v": 2}});
+        assert_eq!(mutate(&mut conn, None, "kv", "update", update).expect("found").affected_rows, 1);
+    }
+    let by_value = json!({"op": "delete", "key": {"k": 907.3038322028689_f64, "v": 2}});
+    mutate(&mut conn, None, "kv", "delete", by_value).expect("delete");
+
+    let mut seed = 0x2545_F491_4F6C_DD1D_u64;
+    let doubles: Vec<f64> = (0..300)
+        .map(|_| {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            ((seed >> 11) as f64 / (1_u64 << 53) as f64 - 0.5) * 100_000.0
+        })
+        .collect();
+    let changes: Vec<Value> = doubles
+        .iter()
+        .enumerate()
+        .map(|(id, double)| {
+            let narrow = *double as f32;
+            json!({"op": "insert", "values": {"id": id, "x": format!("{double:?}"), "y": format!("{narrow:?}"),
+                "xs": format!("[{double:?}]"), "ys": format!("[{narrow:?}]")}})
+        })
+        .collect();
+    mutate(&mut conn, None, "d", "batch", json!({ "changes": changes })).expect("insert");
+    let rows = read(&mut conn, "SELECT x, y, xs, ys FROM d ORDER BY id");
+    assert_eq!(rows.cells.len(), doubles.len());
+    let exact = |text: &str, double: f64| assert_eq!(text.parse::<f64>().unwrap().to_bits(), double.to_bits(), "{text} for {double:?}");
+    let exact32 = |text: &str, narrow: f32| assert_eq!(text.parse::<f32>().unwrap().to_bits(), narrow.to_bits(), "{text} for {narrow:?}");
+    for (row, double) in rows.cells.iter().zip(&doubles) {
+        let cell = |at: usize| row[at].as_deref().unwrap();
+        let inner = |at: usize| cell(at).trim_matches(['[', ']']);
+        exact(cell(0), *double);
+        exact(inner(2), *double);
+        let narrow = *double as f32;
+        exact32(cell(1), narrow);
+        exact32(inner(3), narrow);
+        // Shown with the digits of its own width, nested as at the top.
+        assert!(inner(3).len() <= 16, "{}", inner(3));
+    }
+    let nested = read(&mut conn, "SELECT ARRAY(SELECT AS STRUCT x, y FROM d WHERE id = 0) AS s").cells[0][0].clone().unwrap();
+    let value: Value = serde_json::from_str(&nested).unwrap();
+    exact(&value[0]["x"].to_string(), doubles[0]);
+    exact32(&value[0]["y"].to_string(), doubles[0] as f32);
+}

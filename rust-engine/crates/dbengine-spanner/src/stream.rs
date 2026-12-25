@@ -380,9 +380,44 @@ mod tests {
         for text in [
             r#"[{"values":["a"],"chunkedValue":true},{"values":[1]}]"#,
             r#"[{"values":[true],"chunkedValue":true},{"values":[false]}]"#,
-            r#"[{"values":[["a"]],"chunkedValue":true},{"values":[[null]]}]"#,
+            r#"[{"values":[null],"chunkedValue":true},{"values":["a"]}]"#,
+            r#"[{"values":["a"],"chunkedValue":true},{"values":[null]}]"#,
+            r#"[{"values":[["a"]],"chunkedValue":true},{"values":["b"]}]"#,
         ] {
             assert!(read(&[text.as_bytes()]).is_err(), "{text}");
+        }
+    }
+
+    /// Doubles a parser without exact rounding gets wrong in the last digit: one seen, and random ones.
+    fn doubles() -> Vec<f64> {
+        let mut doubles = vec![907.3038322028689, -0.0, f64::MAX, f64::MIN_POSITIVE, 5e-324];
+        let mut seed = 0x9E37_79B9_7F4A_7C15_u64;
+        while doubles.len() < 4000 {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            let any = f64::from_bits(seed);
+            if any.is_finite() {
+                doubles.push(any);
+            }
+            doubles.push((seed >> 11) as f64 / (1_u64 << 53) as f64 * 1000.0);
+        }
+        doubles
+    }
+
+    #[test]
+    fn every_double_arrives_as_the_one_that_was_sent() {
+        let doubles = doubles();
+        let text: Vec<String> = doubles.iter().map(|double| format!("{double:?}")).collect();
+        // Plain and nested, as arrays of values are.
+        let reply = format!("[{{\"values\":[{},[[{}]]]}}]", text.join(","), text.join(","));
+        let (values, _) = read(&[reply.as_bytes()]).unwrap();
+        let (plain, nested) = values.split_at(doubles.len());
+        let nested = nested[0][0].as_array().unwrap();
+        for (at, double) in doubles.iter().enumerate() {
+            for read in [&plain[at], &nested[at]] {
+                assert_eq!(read.as_f64().map(f64::to_bits), Some(double.to_bits()), "{double:?}");
+            }
         }
     }
 }
