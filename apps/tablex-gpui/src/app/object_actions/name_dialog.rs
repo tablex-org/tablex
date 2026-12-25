@@ -195,6 +195,9 @@ impl Render for NameDialog {
 impl AppRoot {
     /// `current` is the name a rename replaces (the object's, the namespace's, the column's).
     pub(super) fn open_name_dialog(&mut self, flow: NameFlow, current: String, origin: TableOrigin, window: &mut Window, cx: &mut Context<Self>) {
+        if self.connect_first(&origin.connection, cx) {
+            return;
+        }
         let Some(dialect) = self.ddl_dialect_of(&origin.connection) else {
             self.sidebar.notice = Some("This connection has no SQL structure to change.".to_owned());
             return cx.notify();

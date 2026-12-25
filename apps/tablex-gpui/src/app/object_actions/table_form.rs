@@ -343,6 +343,9 @@ impl AppRoot {
             cx.notify();
             return None;
         };
+        if self.connect_first(&origin.connection, cx) {
+            return None;
+        }
         let Some(dialect) = self.ddl_dialect_of(&origin.connection) else {
             self.sidebar.notice = Some("This connection has no SQL structure to change.".to_owned());
             cx.notify();

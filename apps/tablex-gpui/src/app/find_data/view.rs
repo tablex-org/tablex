@@ -586,16 +586,7 @@ impl FindDataView {
         let Some(Row::Hit(group, hit)) = self.rows.get(at).copied() else { return };
         let (Some(group), Some(namespace)) = (self.groups.get(group), self.current_namespace().cloned()) else { return };
         let connection = namespace.connection.clone();
-        let unknown = self.root.update(cx, |root, cx| {
-            let unknown = root.dialect_unknown(&connection);
-            if unknown {
-                root.ensure_connected(connection.clone(), None, cx);
-                root.sidebar.notice = Some(tstatic!("app_dialogs.dialect_not_known_yet").into());
-                cx.notify();
-            }
-            unknown
-        });
-        if unknown.unwrap_or(true) {
+        if self.root.update(cx, |root, cx| root.connect_first(&connection, cx)).unwrap_or(true) {
             return;
         }
         let Some(filter) = self.row_filter(group, &group.hits[hit], cx) else { return };

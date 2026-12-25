@@ -1083,3 +1083,33 @@ fn live_verify_spanner_runs_the_confirmed_statement_after_a_reconnect_postgresql
     assert_eq!(spanner_ids_left(&rig, &key), "1,2,3");
     let _ = std::fs::remove_dir_all(store_dir);
 }
+
+/// New Table, Import Data and Rename on a connection that is closed say that it has to open first, not that the connection has
+/// no such thing (or nothing at all).
+#[gpui::test]
+#[ignore = "needs TABLEX_SPANNER_ENDPOINT (a Cloud Spanner emulator of its own that may create databases)"]
+fn live_verify_spanner_structure_actions_on_a_closed_connection_say_why(cx: &mut TestAppContext) {
+    use crate::app::object_actions::{ObjectKind, ObjectMenuItem};
+    let Some(endpoint) = vc_uri("TABLEX_TEST_SPANNER_ENDPOINT") else { return };
+    let database = SpannerDb::new(&endpoint, true);
+    let (rig, _editor, store_dir) = spanner_closed_editor(cx, &database, true, "SELECT 1");
+    let (key, app) = (rig.key.clone(), rig.app.clone());
+    let table = object_node(&key, &database.name, "public", "t");
+    for item in [ObjectMenuItem::NewTable, ObjectMenuItem::ImportData, ObjectMenuItem::Rename(ObjectKind::Table)] {
+        rig.app.update(rig.visual, |this, cx| this.disconnect_connection(&key, cx));
+        settle(rig.visual);
+        rig.visual.update(|window, cx| {
+            app.update(cx, |this, cx| {
+                this.sidebar.notice = None;
+                this.run_object_menu_item(item, &table, window, cx);
+            })
+        });
+        let said = rig.app.read_with(rig.visual, |this, _| this.sidebar.notice.clone());
+        assert_eq!(said.as_deref(), Some(&*rust_i18n::t!("app_dialogs.dialect_not_known_yet")), "{item:?}");
+        wait_until(rig.visual, "the connection to open", {
+            let (app, key) = (app.clone(), key.clone());
+            move |visual| app.read_with(visual, |this, _| this.driver_runtime.sessions.contains_key(&key))
+        });
+    }
+    let _ = std::fs::remove_dir_all(store_dir);
+}
