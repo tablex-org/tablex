@@ -146,6 +146,12 @@ struct DriverSymbols {
     mongo_command: Option<unsafe extern "C" fn(u64, *const c_char) -> *mut c_char>,
     /// `dbengine_mongo_gridfs`, resolved when `mongo.gridfs` is advertised.
     mongo_gridfs: Option<unsafe extern "C" fn(u64, *const c_char) -> *mut c_char>,
+    /// `dbengine_postgres_replication_health`, resolved when `replication.health` is
+    /// advertised. Per-connection and read-only.
+    postgres_replication_health: Option<unsafe extern "C" fn(u64, *const c_char) -> *mut c_char>,
+    /// `dbengine_postgres_replication_discover`, resolved when
+    /// `replication.discovery` is advertised. Per-connection and read-only.
+    postgres_replication_discover: Option<unsafe extern "C" fn(u64, *const c_char) -> *mut c_char>,
     free_string: unsafe extern "C" fn(*mut c_char),
     free_cell_text_batch: unsafe extern "C" fn(*mut CCellTextBatch),
     page_function_table: Option<PageFunctionTableFn>,
@@ -847,6 +853,36 @@ impl DriverHandle {
         )
     }
 
+    /// `dbengine_postgres_replication_health`: the read-only replication health of
+    /// one connection's database, served by the driver.
+    fn postgres_replication_health_raw(
+        &self,
+        connection_id: u64,
+        request: &serde_json::Value,
+    ) -> Result<serde_json::Value, LoaderError> {
+        self.call_optional(
+            connection_id,
+            Capability::ReplicationHealth.as_str(),
+            self.symbols.postgres_replication_health,
+            request,
+        )
+    }
+
+    /// `dbengine_postgres_replication_discover`: the read-only discovery scan of
+    /// one connection's database, served by the driver.
+    fn postgres_replication_discover_raw(
+        &self,
+        connection_id: u64,
+        request: &serde_json::Value,
+    ) -> Result<serde_json::Value, LoaderError> {
+        self.call_optional(
+            connection_id,
+            Capability::ReplicationDiscovery.as_str(),
+            self.symbols.postgres_replication_discover,
+            request,
+        )
+    }
+
     /// `dbengine_mongo_command`: returns the driver's raw envelope text (the
     /// reply document's key order must reach the caller untouched, so it is not
     /// parsed into a `Value` here).
@@ -1226,6 +1262,25 @@ impl Drop for DriverOperation {
 impl DriverSession {
     pub fn connection_id(&self) -> u64 {
         self.connection_id
+    }
+
+    /// `dbengine_postgres_replication_health` (capability `replication.health`): the
+    /// read-only replication health of this session's database, served by the driver.
+    /// The request is `{}` for now; the reply value is the `NodeHealth` wire form of
+    /// `engine-replication::checks`. Without the capability:
+    /// [`LoaderError::UnsupportedFeature`].
+    pub fn postgres_replication_health(&self, request: &serde_json::Value) -> Result<serde_json::Value, LoaderError> {
+        self.handle.postgres_replication_health_raw(self.connection_id, request)
+    }
+
+    /// `dbengine_postgres_replication_discover` (capability `replication.discovery`):
+    /// the read-only discovery scan of this session's database, served by the driver.
+    /// The request is a `DiscoverRequest` (the node's identity and the configured
+    /// address the match signals use); the reply value is the `DiscoverReply` wire
+    /// form of `engine-replication::discover`. Without the capability:
+    /// [`LoaderError::UnsupportedFeature`].
+    pub fn postgres_replication_discover(&self, request: &serde_json::Value) -> Result<serde_json::Value, LoaderError> {
+        self.handle.postgres_replication_discover_raw(self.connection_id, request)
     }
 
     pub fn capabilities(&self) -> &DriverCapabilities {
@@ -1668,6 +1723,16 @@ fn resolve_symbols(
             library,
             capabilities.has(Capability::MongoGridfs),
             "dbengine_mongo_gridfs",
+        )?,
+        postgres_replication_health: load_optional_symbol(
+            library,
+            capabilities.has(Capability::ReplicationHealth),
+            "dbengine_postgres_replication_health",
+        )?,
+        postgres_replication_discover: load_optional_symbol(
+            library,
+            capabilities.has(Capability::ReplicationDiscovery),
+            "dbengine_postgres_replication_discover",
         )?,
         free_string: bootstrap.free_string,
         free_cell_text_batch: unsafe { load_symbol(library, "dbengine_free_cell_text_batch")? },
