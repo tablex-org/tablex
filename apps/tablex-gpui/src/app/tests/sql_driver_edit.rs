@@ -248,6 +248,32 @@ fn describe_columns(
 }
 
 #[gpui::test]
+fn a_column_the_database_computes_is_read_only_and_keys_and_defaults_stay_editable(cx: &mut TestAppContext) {
+    let db = SqliteDb::new(
+        "CREATE TABLE lines(id INTEGER PRIMARY KEY, qty INTEGER DEFAULT 1, doubled INTEGER GENERATED ALWAYS AS (qty * 2) STORED, half REAL GENERATED ALWAYS AS (qty / 2.0) VIRTUAL); \
+         INSERT INTO lines(qty) VALUES (4);",
+    );
+    let mut rig = SqlRig::sqlite(cx, &db);
+    rig.open_table("lines");
+    let tab = rig.tab;
+    let reasons = rig.app.read_with(rig.visual, |this, _| (0..4).map(|column| this.sql_column_read_only_reason(tab, column)).collect::<Vec<_>>());
+    let computed = Some(crate::app::results::editing::GENERATED_REASON);
+    assert_eq!(reasons, [None, None, computed, computed]);
+
+    // The computed cell opens no editor, and says why.
+    rig.app.update_in(rig.visual, |this, window, cx| this.begin_inline_edit(tab, 0, 2, window, cx));
+    settle(rig.visual);
+    assert_eq!((rig.editing(), rig.detail_error().as_deref()), (None, computed));
+
+    rig.edit_cell(0, 1, "6");
+    rig.stage_insert(r#"{"qty":10}"#);
+    rig.apply();
+    rig.wait_apply_finished();
+    assert_eq!(rig.detail_error(), None, "{:?}", rig.log_text());
+    assert_eq!(db.sql("SELECT group_concat(qty || ':' || doubled, '|') FROM (SELECT * FROM lines ORDER BY id)"), "6:12|10:20");
+}
+
+#[gpui::test]
 fn driver_route_apply_sends_edit_insert_and_delete_as_one_batch_and_persists(cx: &mut TestAppContext) {
     let db = SqliteDb::new(EDIT_ITEMS_SEED);
     let mut rig = SqlRig::sqlite(cx, &db);

@@ -141,6 +141,9 @@ pub(in crate::app) const DYNAMODB_NESTED_REASON: &str =
     "This map or list holds a set or binary value, which its text cannot say: it cannot be edited or cloned here. Change it with PartiQL.";
 
 /// Why a column the driver delivers as the server's text is read-only.
+pub(in crate::app) const GENERATED_REASON: &str =
+    "The database computes this column: it cannot be edited.";
+
 pub(in crate::app) const SERVER_TEXT_REASON: &str =
     "This column is shown as the server's text: it cannot be edited, cloned or used as a key.";
 
@@ -528,7 +531,8 @@ impl AppRoot {
         text: &str,
         catalog_type: &str,
     ) -> Result<MutationValue, SqlEditError> {
-        if let Some(reason) = self.sql_column_read_only_reason(tab_id, source_column) {
+        // A generated column can be part of a key: its value is read, never written.
+        if let Some(reason) = self.sql_column_text_reason(tab_id, source_column) {
             return Err(SqlEditError::KeyNotWritable(reason));
         }
         let data_type = match self.cell_class(tab_id, row, source_column) {
@@ -570,11 +574,26 @@ impl AppRoot {
             .map(|saved| saved.kind)
     }
 
-    /// Why no cell of `source_column` can be written back, whatever its value:
+    /// Why no cell of `source_column` can be edited: its values cannot be written back (see [`Self::sql_column_text_reason`]),
+    /// or the catalog says the database computes it (a generated or computed column), which every server refuses to take.
+    /// Identity, serial and columns with a default are not generated and stay editable.
+    pub(in crate::app) fn sql_column_read_only_reason(
+        &self,
+        tab_id: u64,
+        source_column: usize,
+    ) -> Option<&'static str> {
+        self.sql_column_text_reason(tab_id, source_column).or_else(|| {
+            let name = self.grid(tab_id).column_name(source_column)?;
+            let columns = &self.workspace.runtime(tab_id)?.structure_columns;
+            columns.iter().any(|column| column.name == name && column.is_generated == Some(true)).then_some(GENERATED_REASON)
+        })
+    }
+
+    /// Why no value of `source_column` can be written back to the server, in a change or in the key of one:
     /// a column the driver delivers as the server's text (label suffix
     /// `(read-only)`) and the ClickHouse composite kinds, which the driver
     /// refuses with `mutation.value_not_editable` for updates and keys.
-    pub(in crate::app) fn sql_column_read_only_reason(
+    fn sql_column_text_reason(
         &self,
         tab_id: u64,
         source_column: usize,
