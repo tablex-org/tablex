@@ -303,7 +303,7 @@ impl CloneBlocker {
 
 impl AppRoot {
     pub(in crate::app) fn sql_clone_available(&self, tab_id: u64) -> bool {
-        self.sql_sort_available(tab_id) && self.sql_clone_blocker(tab_id).is_none()
+        self.sql_table_connected(tab_id) && self.sql_clone_blocker(tab_id).is_none()
     }
 
     /// What keeps a clone of a row of this table result from being staged, if anything. A table
@@ -456,7 +456,7 @@ impl AppRoot {
             .tab(tab_id)
             .ok_or(SqlEditError::NoActiveTab)?;
         let grid = self.grid(tab_id);
-        if !self.sql_sort_available(tab_id) || row >= grid.row_count() {
+        if !self.sql_table_connected(tab_id) || row >= grid.row_count() {
             return Err(SqlEditError::NotDeletable);
         }
         let runtime = self
@@ -503,7 +503,7 @@ impl AppRoot {
     ) -> Result<CloneSqlRow, String> {
         let tab = self.workspace.tab(tab_id).ok_or("No active SQL table")?;
         let grid = self.grid(tab_id);
-        if !self.sql_sort_available(tab_id) || row >= grid.row_count() {
+        if !self.sql_table_connected(tab_id) || row >= grid.row_count() {
             return Err("SQL clone requires a connected table result".into());
         }
         let runtime = self
@@ -996,7 +996,7 @@ impl AppRoot {
             self.open_mongo_insert_row_editor(tab, window, cx);
             return;
         }
-        if !self.sql_sort_available(tab_id) {
+        if !self.sql_table_connected(tab_id) {
             window.open_alert_dialog(cx, |dialog, _, _| {
                 dialog
                     .title("Insert unavailable")

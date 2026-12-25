@@ -1046,3 +1046,20 @@ fn copy_reads_the_values_of_a_staged_row_and_export_leaves_it_out(cx: &mut TestA
         assert_eq!(copy.format(CopyFormat::Csv).unwrap().lines().nth(1).unwrap(), "\"\",row 11,", "{insert}");
     });
 }
+
+/// CQL orders by no column a user picks, yet its rows are deleted and cloned like any table's (the rig's SQLite stands in for
+/// the server: what is offered is decided by the connection's kind).
+#[gpui::test]
+fn a_cassandra_row_can_be_deleted_and_cloned_though_cql_cannot_sort_it(cx: &mut TestAppContext) {
+    let db = SqliteDb::new("CREATE TABLE codes(code TEXT PRIMARY KEY, label TEXT); INSERT INTO codes VALUES ('a', 'x');");
+    let mut rig = SqlRig::sqlite(cx, &db);
+    rig.open_restored_table(("main", "main"), "codes", "", "");
+    rig.wait_structure();
+    let (app, tab, key) = (rig.app.clone(), rig.tab, rig.key.clone());
+    app.update(rig.visual, |this, _| {
+        this.saved_connections.iter_mut().find(|saved| saved.matches_id(&key)).unwrap().kind = ConnectionKind::Cassandra;
+        assert!(!this.sql_table_sortable(tab));
+        assert!(this.prepare_sql_delete(tab, 0).is_ok(), "{:?}", this.prepare_sql_delete(tab, 0).err());
+        assert!(this.prepare_sql_clone(tab, 0).is_ok(), "{:?}", this.prepare_sql_clone(tab, 0).err());
+    });
+}

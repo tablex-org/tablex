@@ -1613,7 +1613,7 @@ impl AppRoot {
         let find_bar = self.render_grid_find_bar(tab_id, cx);
         let layout = &view.grid_ui.layout;
         let content_width = layout.content_width();
-        let can_sql_database_sort = self.sql_sort_available(tab_id);
+        let can_sql_database_sort = self.sql_table_connected(tab_id);
         // DynamoDB orders by the sort key of a query only: its header alone offers a database sort.
         let partiql = self.workspace.tab(tab_id).is_some_and(|tab| tab.query_mode.is_sql_table() && self.sql_table_dialect(tab).partiql);
         let sort_key = partiql.then(|| self.partiql_sort_column(tab_id)).flatten();

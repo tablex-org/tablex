@@ -1265,7 +1265,7 @@ impl AppRoot {
         column: &str,
     ) -> Result<(), String> {
         let tab = self.workspace.tab(tab_id).ok_or("No active result tab")?;
-        if !self.sql_sort_available(tab_id) || tab.collection.is_empty() {
+        if !self.sql_table_connected(tab_id) || tab.collection.is_empty() {
             return Err("SQL copy requires a connected, unambiguous table result".into());
         }
         super::context_menu::sorted_sql_query(

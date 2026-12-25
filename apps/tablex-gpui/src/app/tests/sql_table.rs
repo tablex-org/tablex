@@ -545,7 +545,7 @@ fn the_sort_button_sorts_asc_desc_default_and_reruns_while_a_header_click_only_p
 fn table_data_tab_keeps_editing_properties_and_footer(cx: &mut TestAppContext) {
     let (app, visual, tab_id) = sql_table_app(cx);
     app.update(visual, |this, cx| {
-        assert!(this.sql_sort_available(this.active_id()), "row editing/copy/sort are enabled");
+        assert!(this.sql_table_connected(this.active_id()), "row editing/copy/sort are enabled");
         this.select_grid_cell(this.active_id(), crate::grid::CellPosition { row: 0, column: 1 });
         let edits = this.prepare_context_edits(this.active_id(), Some("renamed")).expect("editable name cell");
         let staged = this.stage_context_edits(this.active_id(), edits, Some("renamed"), cx).expect("staged");

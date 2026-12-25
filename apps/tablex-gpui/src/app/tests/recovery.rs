@@ -680,7 +680,7 @@ fn a_database_sort_on_a_lost_connection_stays_offered_and_reconnects(cx: &mut Te
     });
     settle(rig.visual);
     rig.app.read_with(rig.visual, |this, _| {
-        assert!(!this.sql_sort_available(tab), "edits still need the open connection");
+        assert!(!this.sql_table_connected(tab), "edits still need the open connection");
         assert!(this.sql_table_sortable(tab), "a database sort is still offered");
     });
     let app = rig.app.clone();

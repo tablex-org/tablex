@@ -995,9 +995,9 @@ impl AppRoot {
                 })
         });
     }
-    /// A SQL table result whose connection is open: edits, clones and exports go through it.
-    pub(in crate::app) fn sql_sort_available(&self, tab_id: u64) -> bool {
-        self.sql_table_sortable(tab_id)
+    /// A SQL table result whose connection is open: edits, clones, Copy As SQL and SQL export go through it.
+    pub(in crate::app) fn sql_table_connected(&self, tab_id: u64) -> bool {
+        self.sql_table_of(tab_id, |_| true)
             && (self.scenario_ui.service.is_some()
                 || self.workspace.tab(tab_id).is_some_and(|tab| {
                     self.sessions.is_connected(&tab.connection_id)
@@ -1052,6 +1052,12 @@ impl AppRoot {
     /// A SQL table result that a database sort can re-read. The connection may be closed or
     /// lost: the sorted query opens it again first, as Run does.
     pub(in crate::app) fn sql_table_sortable(&self, tab_id: u64) -> bool {
+        // N/A on Cassandra and ScyllaDB: CQL orders a read by its clustering columns only (an `ORDER BY` of any other is an error).
+        self.sql_table_of(tab_id, |kind| kind != crate::connections::ConnectionKind::Cassandra)
+    }
+
+    /// Whether the tab shows a table of a SQL connection whose kind passes `kind`.
+    fn sql_table_of(&self, tab_id: u64, kind: impl Fn(crate::connections::ConnectionKind) -> bool) -> bool {
         let Some(tab) = self.workspace.tab(tab_id) else {
             return false;
         };
@@ -1064,8 +1070,7 @@ impl AppRoot {
         self.saved_connections
             .iter()
             .find(|saved| saved.matches_id(&tab.connection_id))
-            // N/A on Cassandra and ScyllaDB: CQL orders a read by its clustering columns only (an `ORDER BY` of any other is an error).
-            .is_some_and(|saved| crate::navigator::sql_driver::is_sql_kind(saved.kind) && saved.kind != crate::connections::ConnectionKind::Cassandra)
+            .is_some_and(|saved| crate::navigator::sql_driver::is_sql_kind(saved.kind) && kind(saved.kind))
     }
     pub(in crate::app) fn prepare_context_edits(
         &self,

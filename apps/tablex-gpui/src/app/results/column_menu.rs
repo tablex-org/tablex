@@ -155,7 +155,7 @@ impl AppRoot {
                 first_frozen: self.first_column_frozen(tab_id),
             },
             edit_blocker: self.column_edit_blocker(tab_id),
-            sql_export: self.sql_sort_available(tab_id),
+            sql_export: self.sql_table_connected(tab_id),
             time: self.time_menu_of(tab_id, clicked),
             profile: self.profile_target_of_tab(tab_id).is_some(),
             tint,

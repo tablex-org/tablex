@@ -674,7 +674,7 @@ impl AppRoot {
             .filter(|stages| !stages.is_empty())
             .map(|stages| timing_text(&stages, last_query_ms));
         let root = cx.entity().downgrade();
-        let can_sql_export = self.sql_sort_available(tab_id);
+        let can_sql_export = self.sql_table_connected(tab_id);
         let refresh_button = DropdownButton::new(("result-refresh", tab_id))
             .small()
             .button(

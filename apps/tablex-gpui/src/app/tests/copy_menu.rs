@@ -119,7 +119,7 @@ fn copy_as_sql_is_a_disabled_row_when_the_result_is_no_table(cx: &mut TestAppCon
         assert!(this.sql_copy_offered(tab_id), "a SQL connection");
         this.workspace.tab_mut(tab_id).unwrap().query_mode = None;
         assert!(this.sql_copy_offered(tab_id), "still a SQL connection");
-        assert!(!this.sql_sort_available(tab_id), "but no connected table");
+        assert!(!this.sql_table_connected(tab_id), "but no connected table");
     });
     copy_menu_open(&app, visual);
     // The disabled row is skipped: the key after Copy As lands on Configure DSV…, which opens its dialog.
