@@ -3120,7 +3120,8 @@ impl ConnectionDialogInputs {
             .child(config_row(
                 t!("connection_dialog.spanner_sign_in"),
                 "connection-config-spanner-sign-in",
-                div().w(px(300.0)).child(Select::new(&self.spanner_sign_in_select)),
+                // As wide as the fields under it.
+                div().debug_selector(|| "connection-config-spanner-sign-in-select".into()).w_full().child(Select::new(&self.spanner_sign_in_select)),
             ));
         if self.spanner_key_file.get() {
             let key = self.spanner_key_path.clone();
@@ -6755,6 +6756,11 @@ mod tests {
         let form = cx.read(|app| inputs.read_form(app, ConnectionFormState::new(ConnectionKind::Spanner)));
         assert_eq!((form.host.as_str(), form.spanner_instance.as_str(), form.database.as_str(), form.spanner_key_file, form.spanner_key_path.as_str(), form.spanner_endpoint.as_str()), ("p2", "i2", "d2", true, "/k.json", "http://localhost:9020"));
         assert_eq!(form.ssh.as_ref().map(|ssh| ssh.enabled), Some(false));
+
+        // The sign-in select is as wide as the fields under it (the key file's row ends with its browse button).
+        let (select, key_row) = (cx.debug_bounds("connection-config-spanner-sign-in-select").expect("the select"), cx.debug_bounds("connection-config-spanner-key").expect("the key row"));
+        let browse = cx.debug_bounds("connection-browse-spanner-key").expect("the browse button");
+        assert_eq!((select.right(), select.right()), (key_row.right(), browse.right()));
 
         // A pasted resource name fills the ids and keeps the sign-in.
         paste_in(cx, &inputs.uri, "projects/p3/instances/i3/databases/d3");
