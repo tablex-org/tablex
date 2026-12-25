@@ -1215,6 +1215,21 @@ fn mask_secrets_hands_over_the_saved_secrets_and_keeps_nothing_for_the_next_open
     );
 }
 
+/// A Spanner connection has no password, but its errors name the key file: an agent is not told where it is.
+#[test]
+fn the_key_path_of_a_spanner_connection_is_masked_from_an_agent() {
+    const ID: &str = "7A1B2C3D-0000-4000-8000-000000000033";
+    let mut record = postgres_record(ID, "{}");
+    record.db_type = "spanner".into();
+    record.uri = "spanner://project/instance/shop?credentials=%2Fkeys%2Fneedle-key.json".into();
+    upsert_connection(&record).unwrap();
+    let (agent, _) = agent_over(Arc::new(Keys::default()), Arc::clone(&env().drivers), "mask-spanner.json");
+
+    let secrets = agent.mask_secrets(&ID.to_lowercase()).expect("read");
+    let masked = engine_agent::redact::redact("no credential file at /keys/needle-key.json", &secrets);
+    assert_eq!(masked, "no credential file at ***");
+}
+
 #[test]
 fn mask_secrets_fails_when_the_store_or_the_record_cannot_be_read() {
     const LOCKED_FOR_TEXT: &str = "7A1B2C3D-0000-4000-8000-000000000032";
