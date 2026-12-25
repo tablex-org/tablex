@@ -126,6 +126,12 @@ fn not_found(name: &str) -> BackendError {
     BackendError::with_code(codes::DESCRIBE_NOT_FOUND, format!("no such object: {name}"))
 }
 
+/// `SEARCH`, a vector index's own type ...; `None` for an ordinary index and the key.
+fn index_method(kind: &str) -> Option<String> {
+    // PostgreSQL's catalog calls an ordinary index `LOCAL` (interleaved) or `GLOBAL`.
+    (!matches!(kind, "" | "INDEX" | "PRIMARY_KEY" | "LOCAL" | "GLOBAL")).then(|| kind.to_owned())
+}
+
 fn indexes(
     connection: &Connection,
     schema: &str,
@@ -183,8 +189,7 @@ fn indexes(
                 columns: keys,
                 unique: yes(row, 2),
                 primary: kind == "PRIMARY_KEY",
-                // `SEARCH`, a vector index's own type ...
-                method: (!matches!(kind, "INDEX" | "PRIMARY_KEY")).then(|| kind.to_owned()),
+                method: index_method(kind),
                 definition: Some(definition),
             }
         })
@@ -384,5 +389,14 @@ mod tests {
         for other in ["CREATE SCHEMA app", "CREATE CHANGE STREAM cs FOR ALL", "GRANT SELECT ON TABLE t TO ROLE r", "CREATE DATABASE d"] {
             assert_eq!(read(other, google), None, "{other}");
         }
+    }
+
+    #[test]
+    fn only_a_special_index_names_its_method() {
+        for kind in ["INDEX", "PRIMARY_KEY", "LOCAL", "GLOBAL", ""] {
+            assert_eq!(index_method(kind), None, "{kind}");
+        }
+        assert_eq!(index_method("SEARCH").as_deref(), Some("SEARCH"));
+        assert_eq!(index_method("VECTOR").as_deref(), Some("VECTOR"));
     }
 }
