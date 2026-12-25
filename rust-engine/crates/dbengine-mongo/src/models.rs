@@ -88,6 +88,13 @@ mod tests {
     use super::*;
     use bson::{doc, oid::ObjectId, DateTime};
 
+    /// A double the fast parser of `serde_json` reads one unit off (its `float_roundtrip` feature is needed).
+    #[test]
+    fn a_double_in_json_text_keeps_its_last_digit() {
+        let value: serde_json::Value = serde_json::from_str("907.3038322028689").unwrap();
+        assert_eq!(bson::Bson::try_from(value).unwrap(), bson::Bson::Double(907.3038322028689));
+    }
+
     #[test]
     fn preserves_object_id_and_datetime_as_extended_json() {
         let id = ObjectId::parse_str("66d4f84d0000000000000003").expect("valid object id");

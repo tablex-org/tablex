@@ -66,7 +66,8 @@ serde = { version = "1", features = ["derive"] }
 # XLSX workbooks of several sheets (the result sets of a script run, the SQL sheet): `engine-export` writes one sheet, and
 # links this same crate (same version and feature, so the binary holds one copy).
 rust_xlsxwriter = { version = "0.100", features = ["constant_memory"] }
-serde_json = { version = "1", features = ["raw_value"] }
+# float_roundtrip: without it the last digit of about one double in ten is read wrong.
+serde_json = { version = "1", features = ["float_roundtrip", "raw_value"] }
 smol = "2"
 url = "2"
 percent-encoding = "2"

@@ -1335,6 +1335,13 @@ mod tests {
     use super::*;
     use serde_json::json;
 
+    /// Tool arguments and results are JSON: a double keeps its last digit (`float_roundtrip` of `serde_json`).
+    #[test]
+    fn a_double_in_a_tool_argument_keeps_its_last_digit() {
+        let value: serde_json::Value = serde_json::from_str(r#"{"price":907.3038322028689}"#).unwrap();
+        assert_eq!(value.to_string(), r#"{"price":907.3038322028689}"#);
+    }
+
     fn request<'a>(statement: &'a str, database: Option<&'a str>) -> WriteApproval<'a> {
         WriteApproval {
             connection_id: "c1",

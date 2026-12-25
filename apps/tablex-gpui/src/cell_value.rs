@@ -336,6 +336,13 @@ mod tests {
     use super::*;
     use serde_json::json;
 
+    /// A double the fast parser of `serde_json` reads one unit off (its `float_roundtrip` feature is needed).
+    #[test]
+    fn a_double_in_json_text_keeps_its_last_digit() {
+        let value: serde_json::Value = serde_json::from_str("907.3038322028689").unwrap();
+        assert_eq!(value.to_string(), "907.3038322028689");
+    }
+
     #[test]
     fn relaxed_ejson_flattens_dates_and_numbers_only() {
         let canonical = json!({

@@ -62,7 +62,8 @@ hyper = { version = "1", features = ["server", "http1"], optional = true }
 hyper-util = { version = "0.1", features = ["tokio"], optional = true }
 getrandom = { version = "0.3", optional = true }
 subtle = { version = "2", optional = true }
-serde_json = "1"
+# float_roundtrip: without it the last digit of about one double in ten is read wrong.
+serde_json = { version = "1", features = ["float_roundtrip"] }
 thiserror = "2"
 # Only what rmcp already needs plus the standard streams and signals (and, with `http`, sockets): a
 # current-thread runtime (see `main.rs`), no `rt-multi-thread`, no `fs`, no `process`.
