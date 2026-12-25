@@ -750,7 +750,34 @@ impl CopyData {
             .collect()
     }
 
+    /// CQL has no `OR`, no `IS NULL` and no parentheses around a condition: one row is its `AND` chain, several are an
+    /// `IN` over the key, when the key is what is copied.
+    fn cql_where_clause(&self) -> Result<String, String> {
+        if self.rows.iter().flatten().any(CopyCell::is_null) {
+            return Err(t!("grid.cql_no_null_condition").into_owned());
+        }
+        if let [row] = self.rows.as_slice() {
+            let terms = self
+                .columns
+                .iter()
+                .zip(row)
+                .map(|(column, cell)| cell.condition(self.target, column))
+                .collect::<Result<Vec<_>, _>>()?;
+            return Ok(terms.join(" AND "));
+        }
+        match self.columns.as_slice() {
+            [column] if self.key_column.as_ref() == Some(column) => {
+                let values = self.rows.iter().map(|row| row[0].sql(self.target)).collect::<Result<Vec<_>, _>>()?;
+                Ok(format!("{} IN ({})", self.target.quote(column)?, values.join(", ")))
+            }
+            _ => Err(t!("grid.cql_no_or").into_owned()),
+        }
+    }
+
     fn where_clause(&self) -> Result<String, String> {
+        if self.target.binary == crate::sql_table::BinaryLiteral::Cql {
+            return self.cql_where_clause();
+        }
         // DynamoDB: one row's conditions are a plain `AND` chain, which its driver reads itself (a binary value included);
         // more rows need `OR`, where a binary value has no literal.
         let partiql = self.target.dialect.partiql;
@@ -875,6 +902,9 @@ impl CopyData {
             CopyFormat::SqlInsert | CopyFormat::SqlInsertNoPk if target.dialect.partiql => {
                 return Err(t!("grid.dynamodb_no_sql_insert").into_owned())
             }
+            CopyFormat::SqlInsertNoPk if target.binary == crate::sql_table::BinaryLiteral::Cql => {
+                return Err(t!("grid.cql_insert_needs_key").into_owned())
+            }
             CopyFormat::SqlInsert | CopyFormat::SqlInsertNoPk => {
                 let selected = self
                     .columns
@@ -972,9 +1002,11 @@ impl CopyData {
             }
             CopyFormat::SqlWhere => self.where_clause()?,
             CopyFormat::SqlSelect => format!(
-                "SELECT * FROM {} WHERE {};",
+                "SELECT * FROM {} WHERE {}{};",
                 self.qualified_sql_table()?,
-                self.where_clause()?
+                self.where_clause()?,
+                // As a table tab does: CQL reads by a column that is no key only when asked to.
+                if target.binary == crate::sql_table::BinaryLiteral::Cql { " ALLOW FILTERING" } else { "" }
             ),
             CopyFormat::Markdown => {
                 let escaped = |text: &str| {
@@ -1257,6 +1289,29 @@ impl AppRoot {
             .then(|| renamed_columns_notice(&data.json_columns().1))
             .flatten();
         Ok(CopyOutput { text, notice })
+    }
+
+    /// The SQL forms CQL cannot run for the selection: the cell menu does not offer them.
+    pub(in crate::app) fn hidden_copy_formats(&self, tab_id: u64) -> &'static [CopyFormat] {
+        use CopyFormat::{SqlInsertNoPk, SqlSelect, SqlUpdate, SqlWhere};
+        if !self.workspace.tab(tab_id).is_some_and(|tab| self.sql_table_dialect(tab).cql) {
+            return &[];
+        }
+        let blocks = self.selection_blocks(tab_id);
+        let several = blocks.first().is_some_and(|block| block.end.row > block.start.row);
+        let Ok(key) = self.single_sql_primary_key(tab_id) else {
+            return if several { &[SqlInsertNoPk, SqlUpdate, SqlSelect, SqlWhere] } else { &[SqlInsertNoPk, SqlUpdate] };
+        };
+        let key_alone = matches!(blocks.as_slice(), [block] if block.start.column == block.end.column
+            && self
+                .source_column_for_display(tab_id, block.start.column)
+                .and_then(|source| self.grid(tab_id).column_name(source))
+                == Some(key.name.as_str()));
+        if several && !key_alone {
+            &[SqlInsertNoPk, SqlSelect, SqlWhere]
+        } else {
+            &[SqlInsertNoPk]
+        }
     }
 
     pub(in crate::app) fn validate_sql_copy_context(
@@ -1936,6 +1991,34 @@ mod tests {
             CopyCell::new("", "text", false).left_to_server(),
         ]]);
         assert!(nothing.format(CopyFormat::SqlInsert).is_err());
+    }
+
+    /// CQL has no `OR`, no `IS NULL`, no parentheses around a condition and no insert without the key.
+    #[test]
+    fn cql_copies_only_what_cql_runs() {
+        let text = |value: &str| CopyCell::new(value, "text", false);
+        let mut data = CopyData {
+            columns: vec!["code".into()],
+            rows: vec![vec![text("a")], vec![text("b")]],
+            table: "codes".into(),
+            schema: Some("ks".into()),
+            key_column: Some("code".into()),
+            keys: vec![text("a"), text("b")],
+            target: SqlTarget { dialect: SqlDialect::CASSANDRA, binary: crate::sql_table::BinaryLiteral::Cql },
+        };
+        assert_eq!(data.format(CopyFormat::SqlWhere).unwrap(), r#""code" IN ('a', 'b')"#);
+        assert_eq!(data.format(CopyFormat::SqlSelect).unwrap(), r#"SELECT * FROM "ks"."codes" WHERE "code" IN ('a', 'b') ALLOW FILTERING;"#);
+        assert!(data.format(CopyFormat::SqlInsertNoPk).is_err());
+        data.columns.push("label".into());
+        data.rows = vec![vec![text("a"), text("x")], vec![text("b"), text("y")]];
+        for format in [CopyFormat::SqlWhere, CopyFormat::SqlSelect] {
+            assert!(data.format(format).unwrap_err().contains("CQL"), "{format:?}");
+        }
+        data.rows.truncate(1);
+        data.keys.truncate(1);
+        assert_eq!(data.format(CopyFormat::SqlWhere).unwrap(), r#""code" = 'a' AND "label" = 'x'"#);
+        data.rows = vec![vec![text("a"), CopyCell::new("NULL", "text", true)]];
+        assert!(data.format(CopyFormat::SqlWhere).unwrap_err().contains("CQL"));
     }
 
     #[test]

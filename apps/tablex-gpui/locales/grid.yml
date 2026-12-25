@@ -1048,6 +1048,18 @@ grid:
     en: "The rows changed while this was open: nothing was done."
     vi: "Các dòng đã thay đổi khi menu hoặc hộp thoại đang mở: chưa làm gì."
     zh-CN: "打开期间这些行已改变：未执行任何操作。"
+  cql_no_or:
+    en: "CQL has no OR: copy one row, or only the key column of several."
+    vi: "CQL không có OR: sao chép một dòng, hoặc chỉ cột khóa của nhiều dòng."
+    zh-CN: "CQL 没有 OR：请复制一行，或只复制多行的键列。"
+  cql_no_null_condition:
+    en: "CQL cannot match NULL in a condition."
+    vi: "CQL không so khớp được NULL trong điều kiện."
+    zh-CN: "CQL 的条件无法匹配 NULL。"
+  cql_insert_needs_key:
+    en: "A CQL insert needs the whole primary key."
+    vi: "Lệnh insert của CQL cần đủ khóa chính."
+    zh-CN: "CQL 插入需要完整的主键。"
   clone_partial_documents:
     en: "The query returns only some fields: a copy would lack the others."
     vi: "Truy vấn chỉ trả về một số trường: bản sao sẽ thiếu các trường còn lại."

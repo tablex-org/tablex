@@ -1190,10 +1190,11 @@ impl AppRoot {
                             });
                             // The formats apply to the selection; the list is long, so
                             // text and SQL formats each get a scrolling submenu.
+                            let hidden = copy_root.read_with(&*cx, |this, _| this.hidden_copy_formats(tab_id)).unwrap_or_default();
                             let format_menu = {
                                 let copy_root = copy_root.clone();
                                 move |submenu: gpui_component::menu::PopupMenu, sql: bool| {
-                                    CopyFormat::ALL.iter().filter(|(format, _)| format.is_sql() == sql).fold(
+                                    CopyFormat::ALL.iter().filter(|(format, _)| format.is_sql() == sql && !hidden.contains(format)).fold(
                                         submenu.scrollable(true),
                                         |submenu, (format, label)| {
                                             let root = copy_root.clone();

@@ -842,3 +842,23 @@ fn the_footer_duplicates_every_selected_document(cx: &mut TestAppContext) {
     assert!(!mr_shows(visual, "document-editor"));
     assert_eq!(mr_mutations(&app, visual).iter().map(|(kind, _)| kind.as_str()).collect::<Vec<_>>(), ["insert"; 3]);
 }
+
+#[gpui::test]
+fn the_menu_offers_only_the_sql_forms_cql_runs(cx: &mut TestAppContext) {
+    use crate::app::results::copy::CopyFormat::{SqlInsertNoPk, SqlSelect, SqlWhere};
+    let db = SqliteDb::new(MR_KEYED);
+    let mut rig = mr_rig(cx, &db, "codes");
+    let app = rig.app.clone();
+    let tab = rig.tab;
+    let hidden = |visual: &mut gpui::VisualTestContext| app.read_with(visual, |this, _| this.hidden_copy_formats(tab).to_vec());
+    mr_select_rows(&app, rig.visual, 0, 1);
+    assert_eq!(hidden(rig.visual), [], "every form on another database");
+    mr_as_kind(&mut rig, ConnectionKind::Cassandra);
+    mr_select_rows(&app, rig.visual, 0, 1);
+    assert_eq!(hidden(rig.visual), [SqlInsertNoPk, SqlSelect, SqlWhere], "whole rows would need OR");
+    // The key column of several rows is an `IN`.
+    mr_select(&app, rig.visual, (0, 0), (1, 0));
+    assert_eq!(hidden(rig.visual), [SqlInsertNoPk]);
+    mr_select_rows(&app, rig.visual, 1, 1);
+    assert_eq!(hidden(rig.visual), [SqlInsertNoPk]);
+}
