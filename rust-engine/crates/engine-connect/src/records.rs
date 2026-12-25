@@ -3894,14 +3894,15 @@ mod tests {
         let paths = |variables: &[(&str, &str)], windows| {
             google_sign_in_paths(&|name| variables.iter().find(|(key, _)| *key == name).map(|(_, value)| (*value).to_owned()), windows)
         };
-        let file = |directory: &str| std::path::Path::new(directory).join("application_default_credentials.json").to_string_lossy().into_owned();
-        assert_eq!(paths(&[("HOME", "/home/a")], false), [file("/home/a/.config/gcloud")]);
+        // Joined part by part, as the code does: Windows puts its own separator between them.
+        let file = |parts: &[&str]| parts.iter().chain(&["application_default_credentials.json"]).collect::<std::path::PathBuf>().to_string_lossy().into_owned();
+        assert_eq!(paths(&[("HOME", "/home/a")], false), [file(&["/home/a", ".config", "gcloud"])]);
         assert_eq!(
             paths(&[("HOME", "/home/a"), ("GOOGLE_APPLICATION_CREDENTIALS", "/keys/env.json")], false),
-            ["/keys/env.json".to_owned(), file("/home/a/.config/gcloud")]
+            ["/keys/env.json".to_owned(), file(&["/home/a", ".config", "gcloud"])]
         );
-        assert_eq!(paths(&[("HOME", "/home/a"), ("CLOUDSDK_CONFIG", "/own"), ("GOOGLE_APPLICATION_CREDENTIALS", "")], false), [file("/own")]);
-        assert_eq!(paths(&[("APPDATA", "/appdata")], true), [file(&std::path::Path::new("/appdata").join("gcloud").to_string_lossy())]);
+        assert_eq!(paths(&[("HOME", "/home/a"), ("CLOUDSDK_CONFIG", "/own"), ("GOOGLE_APPLICATION_CREDENTIALS", "")], false), [file(&["/own"])]);
+        assert_eq!(paths(&[("APPDATA", "/appdata")], true), [file(&["/appdata", "gcloud"])]);
     }
 
     #[test]
