@@ -517,3 +517,33 @@ fn a_double_is_shown_and_written_back_with_every_digit() {
     assert_eq!(grid.rows, vec![vec![Some("907.3038322028689".into()), Some("[907.3038322028689]".into())]]);
 
 }
+
+#[test]
+fn only_an_aborted_transaction_of_this_session_is_named_as_the_previous_one() {
+    let gone = || Response::json(404, json!({"error": {"code": 404, "status": "NOT_FOUND", "message": "Session not found: x"}}));
+    let previous = |calls: &Calls| -> Vec<Value> {
+        calls
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(verb, _)| verb == "beginTransaction")
+            .map(|(_, body)| body["options"]["readWrite"]["multiplexedSessionPreviousTransactionId"].clone())
+            .collect()
+    };
+    // The session is gone in the middle of the transaction.
+    let (kit, calls, _server) = transactional(move |_, number| if number == 0 { gone() } else { changed(1, 1) }, |_, _| committed());
+    kit.query("UPDATE t SET a = 1 WHERE b").expect("again");
+    assert_eq!(previous(&calls), [Value::Null, Value::Null]);
+    // Aborted, and the session is gone when the next attempt begins.
+    let aborted = error_reply(409, "ABORTED", "Transaction was aborted.");
+    let (kit, calls, _server) = connect(move |verb, _, number| match (verb, number) {
+        ("beginTransaction", 1) => gone(),
+        ("beginTransaction", _) => Response::json(200, json!({ "id": format!("t{number}") })),
+        ("executeStreamingSql", 0) => aborted.clone(),
+        ("executeStreamingSql", _) => changed(1, 1),
+        ("commit", _) => committed(),
+        _ => Response::json(200, json!({})),
+    });
+    kit.query("UPDATE t SET a = 1 WHERE b").expect("again");
+    assert_eq!(previous(&calls), [Value::Null, json!("t0"), Value::Null]);
+}

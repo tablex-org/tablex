@@ -180,15 +180,20 @@ pub(crate) fn run<T>(
 ) -> Result<T, TxnError> {
     let stopped = |error: ApiError| TxnError::Stopped(Stop::Api(error));
     let started = Instant::now();
-    let mut previous: Option<String> = None;
+    // The attempt Spanner aborted, and the session it was of.
+    let mut previous: Option<(String, String)> = None;
+    let aborted = |error: &ApiError, session: &str, id: &str| {
+        (error.status() == "ABORTED").then(|| (session.to_owned(), id.to_owned()))
+    };
     for attempt in 0.. {
         let last = attempt + 1 >= ATTEMPTS || started.elapsed() >= DEADLINE;
-        let options = match &previous {
-            Some(id) => json!({ "options": { "readWrite": { "multiplexedSessionPreviousTransactionId": id } } }),
-            None => json!({ "options": { "readWrite": {} } }),
-        };
         let (session, begun) = api
             .in_session(cancelled, |session| {
+                // Named only to the session it ran in: not after that one was made again.
+                let options = match previous.as_ref().filter(|(of, _)| of == session) {
+                    Some((_, id)) => json!({ "options": { "readWrite": { "multiplexedSessionPreviousTransactionId": id } } }),
+                    None => json!({ "options": { "readWrite": {} } }),
+                };
                 let path = format!("{session}:beginTransaction");
                 Ok((session.to_owned(), api.call("POST", &path, Some(&options), SHORT, cancelled)?))
             })
@@ -207,7 +212,7 @@ pub(crate) fn run<T>(
             Err(Stop::Api(error)) if !last && !cancelled() && again(api, &session, &error) => {
                 rollback(api, &session, &txn.id);
                 pause(attempt, &error, cancelled).map_err(stopped)?;
-                previous = Some(txn.id);
+                previous = aborted(&error, &session, &txn.id);
                 continue;
             }
             Err(stop) => {
@@ -227,7 +232,7 @@ pub(crate) fn run<T>(
             Ok(()) => return Ok(value),
             Err(error) if !last && !cancelled() && again(api, &session, &error) => {
                 pause(attempt, &error, cancelled).map_err(stopped)?;
-                previous = Some(txn.id);
+                previous = aborted(&error, &session, &txn.id);
             }
             Err(error) if error.outcome_unknown() => return Err(TxnError::CommitUnknown(error)),
             Err(error) => {
