@@ -970,3 +970,31 @@ fn a_second_commit_while_one_runs_sends_nothing(cx: &mut TestAppContext) {
         mongo_commit_status(&app, visual, tab) != crate::mongo_result::MongoCommitStatus::Running
     });
 }
+
+/// A find that lands through the driver records whether its projection cut the documents (what several-row Clone asks).
+#[gpui::test]
+fn a_driver_find_records_whether_its_documents_are_partial(cx: &mut TestAppContext) {
+    let (app, visual, tab, _session) = script_tab_on_real_session(cx, &["navigator", "query.find"]);
+    visual.dispatcher.allow_parking();
+    app.update(visual, |this, _| {
+        let tab = this.workspace.tab_mut(tab).unwrap();
+        tab.query_mode = Some(QueryMode::MongoFind);
+        tab.collection = "orders".into();
+    });
+    for (projection, partial) in [("{ \"name\": 1 }", true), ("", false), ("{ \"_id\": 0 }", false)] {
+        let before = app.update(visual, |this, cx| {
+            this.workspace.runtime_mut(tab).unwrap().mongo.project = projection.into();
+            let before = this.workspace.runtime(tab).unwrap().driver_page_id;
+            this.run_tab_query(tab, cx);
+            before
+        });
+        wait_until(visual, "the find to land", |visual| {
+            settle(visual);
+            app.read_with(visual, |this, _| {
+                let page = this.workspace.runtime(tab).unwrap().driver_page_id;
+                page.is_some() && page != before
+            })
+        });
+        assert_eq!(app.read_with(visual, |this, _| this.workspace.runtime(tab).unwrap().mongo.page_is_partial), partial, "{projection}");
+    }
+}
