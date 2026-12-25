@@ -196,6 +196,10 @@ connection_form:
     en: "Enter the project ID, instance ID and database ID"
     vi: "Nhập project ID, instance ID và database ID"
     zh-CN: "请填写项目 ID、实例 ID 和数据库 ID"
+  spanner_option_unknown:
+    en: "A Spanner address takes the options credentials and endpoint only. Remove from the URL: %{name}"
+    vi: "Địa chỉ Spanner chỉ nhận tuỳ chọn credentials và endpoint. Hãy bỏ khỏi URL: %{name}"
+    zh-CN: "Spanner 地址只接受 credentials 和 endpoint 选项。请从 URL 中删除：%{name}"
   spanner_id_invalid:
     en: "An ID has letters, digits, '-', '_' and '.' only"
     vi: "ID chỉ gồm chữ, số, '-', '_' và '.'"

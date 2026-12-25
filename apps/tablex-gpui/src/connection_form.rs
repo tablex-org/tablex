@@ -1956,6 +1956,11 @@ impl ConnectionFormState {
         if self.kind != ConnectionKind::Spanner || self.use_uri || !self.has_address() {
             return Ok(());
         }
+        // The address takes `credentials` and `endpoint` only; anything else of a pasted one has no field to be seen in.
+        let unknown: Vec<&str> = self.uri_options.split('&').filter_map(|part| part.split('=').next()).map(str::trim).filter(|name| !name.is_empty()).collect();
+        if !unknown.is_empty() {
+            return Err(t!("connection_form.spanner_option_unknown", name = unknown.join(", ")).into_owned());
+        }
         let (project, instance, database) = self.spanner_ids();
         // What Google's ids have: they go into the request's path.
         let id = |text: &str| !text.is_empty() && text.len() <= 128 && text.chars().all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '-' | '_' | '.' | ':'));
@@ -3892,6 +3897,10 @@ mod tests {
         }
         let keyed = ConnectionFormState { kind: ConnectionKind::Spanner, host: "p".into(), spanner_instance: "i".into(), database: "d".into(), spanner_endpoint: "https://proxy.example.com".into(), spanner_key_file: true, spanner_key_path: "/k.json".into(), ..ConnectionFormState::new(ConnectionKind::Spanner) };
         assert!(keyed.validate().is_ok());
+        // An option the address does not take (a misspelt one above all) is refused by its name, not carried along unseen.
+        let mut pasted = ConnectionFormState { use_uri: true, uri: "spanner://p/i/d?credentails=%2Fk.json&timeout=3".into(), ..ConnectionFormState::new(ConnectionKind::Spanner) };
+        pasted.parse_uri_fields();
+        assert_eq!(pasted.validate().unwrap_err(), t!("connection_form.spanner_option_unknown", name = "credentails, timeout"));
         assert_eq!(ConnectionFormState::new(ConnectionKind::Spanner).validate().unwrap_err(), t!("connection_form.uri_required"));
         assert!(crate::connection_tls::TlsFamily::of(ConnectionKind::Spanner).is_none());
     }
