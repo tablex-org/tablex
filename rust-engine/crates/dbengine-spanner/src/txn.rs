@@ -138,9 +138,9 @@ fn commit(api: &Api, session: &str, id: &str, mut token: Option<Value>, cancelle
             None => return Err(ApiError::Protocol("the server answered the commit without saying it committed".into())),
         }
     }
-    // Each reply said "not committed yet".
+    // Each reply said "not committed yet". Spanner did not abort it, so it is not run again as if it had.
     Err(ApiError::Server(Box::new(crate::api::ServerError {
-        status: "ABORTED",
+        status: "FAILED_PRECONDITION",
         message: "the server kept asking for the commit again".into(),
         ..Default::default()
     })))

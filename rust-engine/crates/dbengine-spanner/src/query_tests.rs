@@ -617,3 +617,17 @@ fn a_server_may_name_sessions_and_operations_in_its_own_way() {
         assert!(Kit::connect(&format!("spanner://p/i/db?endpoint={}", server.url)).is_err(), "{name}");
     }
 }
+
+#[test]
+fn a_commit_asked_for_again_and_again_is_given_up_not_called_aborted() {
+    let (kit, calls, _server) = transactional(
+        |_, _| changed(1, 1),
+        |_, number| Response::json(200, json!({ "precommitToken": { "precommitToken": "n", "seqNum": number } })),
+    );
+    let error = kit.query("UPDATE t SET a = 1 WHERE b").expect_err("never committed");
+    assert_eq!(error["code"], "query.failed", "{error}");
+    let verbs = verbs(&calls);
+    // No second transaction that would name this one as aborted, and its locks are let go.
+    assert_eq!(verbs.iter().filter(|verb| *verb == "beginTransaction").count(), 1, "{verbs:?}");
+    assert_eq!(verbs.last().unwrap(), "rollback");
+}
