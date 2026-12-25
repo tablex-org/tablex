@@ -39,9 +39,14 @@ pub(crate) fn dialect_name(options: &SqlLexOptions) -> &'static str {
     }
 }
 
-/// What a schema digest says of the database before its tables; `interleaved` are the tables stored inside a parent.
-pub(crate) fn schema_note(interleaved: &[String]) -> String {
+/// What a schema digest says of the database before its tables: how to write for its dialect, and `interleaved`, the
+/// tables stored inside a parent.
+pub(crate) fn schema_note(options: Option<&SqlLexOptions>, interleaved: &[String]) -> String {
     let mut note = "-- One database, no transaction across statements; a read is billed by the data it reads, so filter on the primary key or an index.\n".to_owned();
+    note.push_str(match options {
+        Some(options) if options.double_quote_is_identifier => "-- PostgreSQL syntax: \"names\", '' for a quote in a string.\n",
+        _ => "-- GoogleSQL syntax: `names`, \\' for a quote in a string; UPDATE and DELETE need a WHERE.\n",
+    });
     for line in interleaved {
         note.push_str("-- ");
         note.push_str(line);

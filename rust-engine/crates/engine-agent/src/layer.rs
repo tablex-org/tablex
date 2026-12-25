@@ -2603,7 +2603,7 @@ impl ToolLayer {
         let note = if dynamodb {
             crate::dynamodb::schema_note(access, selected.as_ref().map(Vec::len), late)
         } else if spanner {
-            crate::spanner::schema_note(&interleaved)
+            crate::spanner::schema_note(slot.info.lex.as_ref(), &interleaved)
         } else {
             String::new()
         };

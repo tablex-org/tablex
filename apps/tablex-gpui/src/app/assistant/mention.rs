@@ -175,13 +175,15 @@ pub(in crate::app) fn candidates(
             .zip(place.database)
             .is_some_and(|(own, chat)| own != chat);
         // A Kafka cluster's topics are under a schema nobody writes.
-        let other_schema = !kafka && schema.is_some_and(|own| place.schema != Some(own));
+        // Nor one that has no name (Spanner's default schema in GoogleSQL).
+        let named = schema.filter(|schema| !schema.is_empty());
+        let other_schema = !kafka && named.is_some_and(|own| place.schema != Some(own));
         let mut qualifier = Vec::new();
         if other_database {
             qualifier.extend(database.map(str::to_owned));
-            qualifier.extend(schema.map(str::to_owned));
+            qualifier.extend(named.map(str::to_owned));
         } else if other_schema {
-            qualifier.extend(schema.map(str::to_owned));
+            qualifier.extend(named.map(str::to_owned));
         }
         let in_scope =
             !other_database && (kafka || place.schema.is_none_or(|chat| schema.is_none_or(|own| own == chat)));
@@ -563,8 +565,8 @@ pub(super) fn definitions(
     cancel: &CancelToken,
 ) -> Option<Attached> {
     let shown = |mention: &Mention| match &mention.schema {
-        Some(schema) => format!("{schema}.{}", mention.name),
-        None => mention.name.clone(),
+        Some(schema) if !schema.is_empty() => format!("{schema}.{}", mention.name),
+        _ => mention.name.clone(),
     };
     let mut names = Vec::new();
     let mut left_out = Vec::new();
@@ -689,6 +691,16 @@ impl AppRoot {
             })
     }
 
+    /// The schema whose tables a chat of `scope` lists. A chat on Spanner's default schema names none (GoogleSQL's has no
+    /// name), so it is told here which that is.
+    fn mention_schema<'a>(&self, scope: &'a Scope) -> Option<&'a str> {
+        let spanner = self.saved_connections.iter().any(|saved| {
+            saved.matches_id(&scope.connection_id) && saved.kind == crate::connections::ConnectionKind::Spanner
+        });
+        let default = || spanner.then(|| if self.spanner_postgres(&scope.connection_id) { "public" } else { "" });
+        scope.schema.as_deref().or_else(default)
+    }
+
     /// The cached tables of the chat's connection.
     pub(super) fn assistant_mention_candidates(&self, scope: &Scope) -> Vec<Candidate> {
         candidates(
@@ -696,7 +708,7 @@ impl AppRoot {
             &scope.connection_id,
             Place {
                 database: scope.database.as_deref(),
-                schema: scope.schema.as_deref(),
+                schema: self.mention_schema(scope),
             },
             self.mention_schemas(&scope.connection_id),
         )
@@ -765,7 +777,7 @@ impl AppRoot {
             &self.navigator,
             connection,
             scope.database.as_deref(),
-            scope.schema.as_deref(),
+            self.mention_schema(&scope),
             self.mention_schemas(connection),
         );
         let mut requests = Vec::new();
@@ -1885,6 +1897,20 @@ mod tests {
         assert_eq!(found.len(), 1);
         assert_eq!((found[0].kind, found[0].text().as_str()), (TableKind::Topic, "@\"orders.v1\""));
         assert_eq!(found[0].mention.schema.as_deref(), Some("topics"));
+    }
+
+    #[test]
+    fn a_table_of_a_schema_with_no_name_is_mentioned_by_its_own() {
+        let mut nav = server(ConnectionKind::Spanner);
+        let place = Place {
+            database: Some("shop"),
+            schema: None,
+        };
+        let place = Place { schema: Some(""), ..place };
+        load_all(&mut nav, place, &["shop"], &[""], &["orders"]);
+        let found = candidates(&nav, CONN, place, true);
+        assert_eq!(texts_of(&nav, place, true), ["@orders"]);
+        assert_eq!(found[0].mention.schema.as_deref(), Some(""));
     }
 
     #[test]
