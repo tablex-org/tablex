@@ -553,8 +553,7 @@ fn split_reference<'a>(reference: &'a str, namespace: Option<&str>) -> (bool, Op
         return (true, None, table);
     }
     match reference.split_once('.') {
-        // `.table`: a table of the schema with no name.
-        Some((schema, table)) => (false, Some(schema).filter(|schema| !schema.is_empty()), table),
+        Some((schema, table)) => (false, Some(schema), table),
         None => (true, None, reference),
     }
 }

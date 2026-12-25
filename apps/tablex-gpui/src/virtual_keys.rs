@@ -133,10 +133,10 @@ pub fn qualified(schema: &str, table: &str) -> String {
     if schema.is_empty() { table.to_owned() } else { format!("{schema}.{table}") }
 }
 
-/// `schema.table` of one end of a key, seen from the other end's schema: `.table` for a table of the schema with no name seen from a
-/// named one (Spanner's default of GoogleSQL), as its driver writes it.
+/// `schema.table` of one end of a key, seen from the other end's schema: a table of the schema with no name seen from a named one
+/// (Spanner's default of GoogleSQL) is marked, as that database's own keys are ([`crate::sql_table::UNNAMED_SCHEMA`]).
 fn seen_from(other_schema: &str, schema: &str, table: &str) -> String {
-    if schema.is_empty() && !other_schema.is_empty() { format!(".{table}") } else { qualified(schema, table) }
+    if schema.is_empty() && !other_schema.is_empty() { format!("{}{table}", crate::sql_table::UNNAMED_SCHEMA) } else { qualified(schema, table) }
 }
 
 fn as_foreign_key(key: &VirtualKey) -> CatalogForeignKey {
@@ -273,7 +273,7 @@ mod tests {
     fn an_end_in_the_schema_with_no_name_is_told_from_the_other_ends_schema() {
         let keys = [VirtualKey { schema: "app".into(), ..foreign("c", &["p_id"], "", "p", &["id"]) }];
         let (leaving, _) = foreign_keys(&keys, Place { database: "shop", schema: "app", table: "c" });
-        assert_eq!((leaving[0].table.as_str(), leaving[0].referenced_table.as_str()), ("app.c", ".p"));
+        assert_eq!((leaving[0].table.as_str(), leaving[0].referenced_table.as_str()), ("app.c", "\u{E000}p"));
         // Where no table has a schema (both ends empty), the names stay bare.
         let keys = [VirtualKey { schema: String::new(), ..foreign("c", &["p_id"], "", "p", &["id"]) }];
         let (leaving, _) = foreign_keys(&keys, Place { database: "shop", schema: "", table: "c" });

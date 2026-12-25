@@ -289,11 +289,15 @@ impl AppRoot {
         // The driver's describe has no operation id to cancel it by: a server that does not answer is given up on (the thread
         // ends when the driver does), with a message, instead of waiting for ever.
         let timer = cx.background_executor().timer(super::super::stuck::DESCRIBE_TIMEOUT);
+        let unnamed_schema = self.sql_dialect_for_connection(&key.connection).is_some_and(|dialect| dialect.google);
         Ok(cx.background_executor().spawn(async move {
             let describe = smol::unblock(move || -> Result<TableProperties, DescribeError> {
                 let described = session.describe_object(&request)?;
-                serde_json::from_value::<TableProperties>(described)
-                    .map_err(DescribeError::Unreadable)
+                let mut properties = serde_json::from_value::<TableProperties>(described).map_err(DescribeError::Unreadable)?;
+                if unnamed_schema {
+                    crate::sql_table::mark_unnamed_schema(&mut properties);
+                }
+                Ok(properties)
             });
             let timeout = async {
                 timer.await;

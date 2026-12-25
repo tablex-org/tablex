@@ -102,10 +102,10 @@ pub(in crate::app) fn target(direction: Direction, fk: &TableForeignKey) -> (&st
 }
 
 /// `schema.table` (PostgreSQL always; SQL Server and MySQL only for another schema or database)
-/// as its qualifier and table; `.table` is a table of the schema with no name (Spanner's default of GoogleSQL, seen from a named
-/// schema). A table whose own name holds a dot is the one case this gets wrong.
+/// as its qualifier and table; a marked name is a table of the schema with no name (see [`crate::sql_table::UNNAMED_SCHEMA`]).
+/// A table whose own name holds a dot is the one case this gets wrong.
 pub(in crate::app) fn split_qualified(name: &str) -> (Option<&str>, &str) {
-    if let Some(table) = name.strip_prefix('.').filter(|table| !table.is_empty()) {
+    if let Some(table) = name.strip_prefix(crate::sql_table::UNNAMED_SCHEMA) {
         return (Some(""), table);
     }
     match name.split_once('.') {
@@ -430,8 +430,8 @@ mod tests {
         assert_eq!(split_qualified("public.customers"), (Some("public"), "customers"));
         assert_eq!(split_qualified("customers"), (None, "customers"));
         assert_eq!(split_qualified("sales.order.lines"), (Some("sales"), "order.lines"));
-        assert_eq!(split_qualified(".x"), (Some(""), "x"), "a table of the schema with no name");
-        assert_eq!(split_qualified("."), (None, "."));
+        assert_eq!(split_qualified(".x"), (None, ".x"), "a name of another engine may start with a dot");
+        assert_eq!(split_qualified("\u{E000}x"), (Some(""), "x"), "a marked table of the schema with no name");
         assert_eq!(split_qualified("x."), (None, "x."));
     }
 

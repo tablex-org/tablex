@@ -623,7 +623,7 @@ impl ForeignKeyCache {
 /// `schema.table` / `"schema"."table"` as the bare table name.
 pub(super) fn bare_name(name: &str) -> &str {
     let last = name.rsplit('.').next().unwrap_or(name).trim();
-    last.trim_matches(|c| matches!(c, '"' | '`' | '[' | ']'))
+    last.trim_matches(|c| matches!(c, '"' | '`' | '[' | ']' | crate::sql_table::UNNAMED_SCHEMA))
 }
 
 /// What a table's properties say about its keys: the ones it declares and the ones that point at it.

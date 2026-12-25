@@ -208,6 +208,8 @@ struct DriverReader {
     bulk: bool,
     /// A description may read items of the table: not on DynamoDB, which bills each one.
     read_items: bool,
+    /// Spanner's GoogleSQL: the descriptions' tables of the schema with no name are marked.
+    unnamed_schema: bool,
     /// This session's own SSH tunnel; declared last, it goes after the session has disconnected through it.
     _tunnel: Option<engine_connect::connect::LiveTunnel>,
 }
@@ -217,7 +219,8 @@ impl DriverReader {
         let (session, tunnel) = spec.open()?;
         let supports_schemas = supports_schemas(&session, kind);
         let bulk = session.capabilities().has(engine_driver_api::Capability::MetadataSchemaProperties);
-        Ok(Self { session, namespace, supports_schemas, bulk, read_items: kind != ConnectionKind::Dynamodb, _tunnel: tunnel })
+        let unnamed_schema = kind == ConnectionKind::Spanner && session.connection_dialect().is_some_and(|dialect| dialect.identifier_quote == "`");
+        Ok(Self { session, namespace, supports_schemas, bulk, read_items: kind != ConnectionKind::Dynamodb, unnamed_schema, _tunnel: tunnel })
     }
 }
 
@@ -309,7 +312,11 @@ impl SchemaReader for DriverReader {
     }
 
     fn describe(&mut self, name: &str) -> Result<Option<TableProperties>, String> {
-        describe_reading(&self.session, &self.namespace, self.supports_schemas, name, self.read_items)
+        let mut described = describe_reading(&self.session, &self.namespace, self.supports_schemas, name, self.read_items)?;
+        if let Some(properties) = described.as_mut().filter(|_| self.unnamed_schema) {
+            crate::sql_table::mark_unnamed_schema(properties);
+        }
+        Ok(described)
     }
 
     fn describe_all(&mut self, page: &mut dyn FnMut(Vec<(String, TableProperties)>) -> bool) -> Result<(), String> {

@@ -1532,11 +1532,26 @@ mod tests {
     }
 }
 
-/// A table a driver's foreign key names, as a label says it. A leading dot is the schema with no name (the Spanner driver's
-/// default schema of GoogleSQL, seen from a named schema, which the tree calls `(default)`): without it the label would read as a
-/// table of the reader's own schema.
+/// The mark of a table of the schema with no name (Spanner's default of GoogleSQL) in a foreign key seen from a named schema. Its
+/// driver writes such a table `.table`; a name of another engine may start with a dot, so the app marks the Spanner ones where
+/// their descriptions are read, and only the mark is read as "no name".
+pub const UNNAMED_SCHEMA: char = '\u{E000}';
+
+/// Marks the `.table` names of the foreign keys a Spanner database in the GoogleSQL dialect described.
+pub fn mark_unnamed_schema(properties: &mut engine_driver_api::sql::TableProperties) {
+    for key in properties.foreign_keys.iter_mut().chain(properties.references.iter_mut()).flatten() {
+        for name in [&mut key.table, &mut key.referenced_table] {
+            if let Some(table) = name.strip_prefix('.') {
+                *name = format!("{UNNAMED_SCHEMA}{table}");
+            }
+        }
+    }
+}
+
+/// A table a foreign key names, as a label says it: one of the schema with no name is `(default).table`, as the tree calls
+/// that schema, and is not read as a table of the reader's own schema.
 pub fn shown_reference(name: &str) -> std::borrow::Cow<'_, str> {
-    match name.strip_prefix('.') {
+    match name.strip_prefix(UNNAMED_SCHEMA) {
         Some(table) => format!("(default).{table}").into(),
         None => name.into(),
     }
@@ -1545,6 +1560,19 @@ pub fn shown_reference(name: &str) -> std::borrow::Cow<'_, str> {
 #[cfg(test)]
 mod spanner_tests {
     use super::*;
+
+    #[test]
+    fn only_a_marked_table_is_of_the_schema_with_no_name() {
+        use engine_driver_api::sql::{TableForeignKey, TableProperties};
+        let key = |table: &str, referenced: &str| TableForeignKey { name: "k".into(), table: table.into(), columns: vec![], referenced_table: referenced.into(), referenced_columns: vec![], on_update: None, on_delete: None, definition: None };
+        let mut properties = TableProperties { foreign_keys: Some(vec![key("c", ".p")]), references: Some(vec![key(".d", "app.c")]), ..TableProperties::default() };
+        // Another engine's table that starts with a dot is shown as it is.
+        assert_eq!(shown_reference(".x"), ".x");
+        mark_unnamed_schema(&mut properties);
+        let (own, onto) = (&properties.foreign_keys.as_ref().unwrap()[0], &properties.references.as_ref().unwrap()[0]);
+        assert_eq!((shown_reference(&own.referenced_table).into_owned(), shown_reference(&onto.table).into_owned()), ("(default).p".to_owned(), "(default).d".to_owned()));
+        assert_eq!((own.table.as_str(), onto.referenced_table.as_str()), ("c", "app.c"));
+    }
 
     #[test]
     fn names_and_bytes_are_written_as_each_of_spanners_dialects_reads_them() {

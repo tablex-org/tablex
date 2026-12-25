@@ -126,6 +126,8 @@ enum Source {
         /// A driver without `metadata.table_properties` is never called: its
         /// tables just have no relations.
         describes: bool,
+        /// Spanner's GoogleSQL: the descriptions' tables of the schema with no name are marked.
+        unnamed_schema: bool,
     },
     Fixture {
         kind: crate::ui_scenario::FixtureKind,
@@ -140,7 +142,8 @@ impl Source {
     fn fetch(&self, table: &TableRef, cx: &App) -> Task<Result<TableProperties, DiagramFetchError>> {
         let schema = table.schema.clone().unwrap_or_default();
         match self {
-            Self::Driver { session, describes } => {
+            Self::Driver { session, describes, unnamed_schema } => {
+                let unnamed_schema = *unnamed_schema;
                 if !describes {
                     return Task::ready(Ok(TableProperties::default()));
                 }
@@ -154,8 +157,11 @@ impl Source {
                 cx.background_executor().spawn(async move {
                     smol::unblock(move || {
                         let described = session.describe_object(&request?)?;
-                        serde_json::from_value::<TableProperties>(described)
-                            .map_err(DiagramFetchError::Unreadable)
+                        let mut properties = serde_json::from_value::<TableProperties>(described).map_err(DiagramFetchError::Unreadable)?;
+                        if unnamed_schema {
+                            crate::sql_table::mark_unnamed_schema(&mut properties);
+                        }
+                        Ok(properties)
                     })
                     .await
                 })
@@ -933,7 +939,8 @@ impl AppRoot {
             .is_some_and(|capabilities| {
                 capabilities.has(engine_driver_api::Capability::MetadataTableProperties)
             });
-        Ok(Source::Driver { session, describes })
+        Ok(Source::Driver {
+            unnamed_schema: self.sql_dialect_for_connection(connection).is_some_and(|dialect| dialect.google), session, describes })
     }
 
     /// Starts the queued fetches that fit under `MAX_CONCURRENT`.

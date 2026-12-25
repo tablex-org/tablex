@@ -175,11 +175,13 @@ impl TableRef {
     /// quoted with `"…"` / `` `…` `` / `[…]`) relative to `focus`: same
     /// database, schema from the qualifier else the focus schema.
     pub(in crate::app) fn resolve(raw: &str, focus: &TableRef) -> Self {
+        // A table of the schema with no name, which a `TableRef` holds as none.
+        if let Some(table) = raw.strip_prefix(crate::sql_table::UNNAMED_SCHEMA) {
+            return Self { database: focus.database.clone(), schema: None, table: table.to_owned() };
+        }
         let mut parts = split_qualified_name(raw);
         let table = parts.pop().unwrap_or_default();
         let schema = match parts.pop() {
-            // `.table`: the schema with no name, which a `TableRef` holds as none.
-            Some(qualifier) if qualifier.is_empty() => None,
             // Database-as-schema engines may qualify with the database name.
             Some(qualifier) if focus.schema.is_none() && qualifier == focus.database => None,
             Some(qualifier) => Some(qualifier),
@@ -613,7 +615,7 @@ impl DiagramGraph {
         };
         let label_of = |t: &TableRef| match &t.schema {
             Some(schema) if t.schema != focus.schema => format!("{schema}.{}", t.table),
-            None if focus.schema.is_some() => crate::sql_table::shown_reference(&format!(".{}", t.table)).into_owned(),
+            None if focus.schema.is_some() => crate::sql_table::shown_reference(&format!("{}{}", crate::sql_table::UNNAMED_SCHEMA, t.table)).into_owned(),
             _ => t.table.clone(),
         };
 

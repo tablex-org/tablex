@@ -2371,13 +2371,14 @@ fn the_initial_fit_centres_the_content_in_the_area() {
 }
 
 #[test]
-fn a_leading_dot_is_the_schema_with_no_name_and_is_never_shown() {
+fn a_marked_name_is_the_schema_with_no_name_and_a_leading_dot_alone_is_not() {
     let focus = TableRef { database: "db".into(), schema: Some("app".into()), table: "c".into() };
-    assert_eq!(TableRef::resolve(".p", &focus), TableRef { database: "db".into(), schema: None, table: "p".into() });
+    assert_eq!(TableRef::resolve("\u{E000}p", &focus), TableRef { database: "db".into(), schema: None, table: "p".into() });
+    assert_eq!(TableRef::resolve(".p", &focus).schema.as_deref(), Some(""), "another engine's dot is read as it always was");
     assert_eq!(TableRef::resolve("p", &focus).schema.as_deref(), Some("app"), "a bare name stays in the reader's schema");
     // A table `p` of the default schema and one beside the focus are two tables, and their labels say which is which.
     let mut properties = simple(&["a_id", "b_id"]);
-    properties.foreign_keys = Some(vec![fk("fk_default", "c", &["a_id"], ".p", &["id"]), fk("fk_own", "c", &["b_id"], "p", &["id"])]);
+    properties.foreign_keys = Some(vec![fk("fk_default", "c", &["a_id"], "\u{E000}p", &["id"]), fk("fk_own", "c", &["b_id"], "p", &["id"])]);
     let graph = DiagramGraph::build(&focus, &properties, &|_| RelatedProperties::Loading);
     let mut labels: Vec<&str> = graph.entities.iter().map(|entity| entity.label.as_str()).collect();
     labels.sort_unstable();
