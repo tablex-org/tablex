@@ -1281,6 +1281,9 @@ impl AppRoot {
                     "SQL INSERT without PK requires exactly one identifiable primary key".into(),
                 );
             }
+            if format == CopyFormat::SqlInsert && self.cql_insert_lacks_keys(tab_id, blocks) {
+                return Err(t!("grid.cql_insert_needs_key").into_owned());
+            }
         }
         let data = self.collect_copy_context_blocks(tab_id, blocks, COPY_MAX_BYTES, false)?;
         let text = data.format(format)?;
@@ -1291,16 +1294,40 @@ impl AppRoot {
         Ok(CopyOutput { text, notice })
     }
 
-    /// The SQL forms CQL cannot run for the selection: the cell menu does not offer them.
-    pub(in crate::app) fn hidden_copy_formats(&self, tab_id: u64) -> &'static [CopyFormat] {
-        use CopyFormat::{SqlInsertNoPk, SqlSelect, SqlUpdate, SqlWhere};
+    /// A CQL insert names every key column: whether the cells of `blocks` leave one out (or the keys are not known).
+    pub(in crate::app) fn cql_insert_lacks_keys(&self, tab_id: u64, blocks: &[crate::grid::CellRange]) -> bool {
         if !self.workspace.tab(tab_id).is_some_and(|tab| self.sql_table_dialect(tab).cql) {
-            return &[];
+            return false;
+        }
+        let selected: std::collections::HashSet<&str> = blocks
+            .iter()
+            .flat_map(|block| block.start.column..=block.end.column)
+            .filter_map(|column| self.source_column_for_display(tab_id, column))
+            .filter_map(|source| self.grid(tab_id).column_name(source))
+            .collect();
+        let structure = self.workspace.runtime(tab_id).map_or(&[][..], |runtime| runtime.structure_columns.as_slice());
+        let mut keys = structure.iter().filter(|column| column.primary_key).peekable();
+        keys.peek().is_none() || keys.any(|key| !selected.contains(key.name.as_str()))
+    }
+
+    /// The SQL forms CQL cannot run for the selection: the cell menu does not offer them.
+    pub(in crate::app) fn hidden_copy_formats(&self, tab_id: u64) -> Vec<CopyFormat> {
+        use CopyFormat::{SqlInsert, SqlInsertNoPk, SqlSelect, SqlUpdate, SqlWhere};
+        if !self.workspace.tab(tab_id).is_some_and(|tab| self.sql_table_dialect(tab).cql) {
+            return Vec::new();
         }
         let blocks = self.selection_blocks(tab_id);
         let several = blocks.first().is_some_and(|block| block.end.row > block.start.row);
+        let mut hidden = vec![SqlInsertNoPk];
+        if self.cql_insert_lacks_keys(tab_id, &blocks) {
+            hidden.push(SqlInsert);
+        }
         let Ok(key) = self.single_sql_primary_key(tab_id) else {
-            return if several { &[SqlInsertNoPk, SqlUpdate, SqlSelect, SqlWhere] } else { &[SqlInsertNoPk, SqlUpdate] };
+            hidden.push(SqlUpdate);
+            if several {
+                hidden.extend([SqlSelect, SqlWhere]);
+            }
+            return hidden;
         };
         let key_alone = matches!(blocks.as_slice(), [block] if block.start.column == block.end.column
             && self
@@ -1308,10 +1335,9 @@ impl AppRoot {
                 .and_then(|source| self.grid(tab_id).column_name(source))
                 == Some(key.name.as_str()));
         if several && !key_alone {
-            &[SqlInsertNoPk, SqlSelect, SqlWhere]
-        } else {
-            &[SqlInsertNoPk]
+            hidden.extend([SqlSelect, SqlWhere]);
         }
+        hidden
     }
 
     pub(in crate::app) fn validate_sql_copy_context(

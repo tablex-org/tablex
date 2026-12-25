@@ -1020,3 +1020,29 @@ fn an_index_copy_leaves_out_what_the_document_does_not_hold(cx: &mut TestAppCont
         assert_eq!(names, ["name", "price"], "neither the NULL nor the absent field is sent");
     });
 }
+
+#[gpui::test]
+fn a_cql_insert_is_copied_only_with_every_key_column(cx: &mut TestAppContext) {
+    use crate::app::results::copy::CopyFormat;
+    use crate::app::results::export::ContextExportFormat;
+    let db = SqliteDb::new("CREATE TABLE orders(tenant INTEGER, id INTEGER, total TEXT, PRIMARY KEY(tenant, id)); INSERT INTO orders VALUES (1, 1, 'a'), (1, 2, 'b');");
+    let mut rig = mr_rig(cx, &db, "orders");
+    let (app, tab) = (rig.app.clone(), rig.tab);
+    mr_as_kind(&mut rig, ConnectionKind::Cassandra);
+    // `id` and `total`, without the partition key.
+    mr_select(&app, rig.visual, (0, 1), (1, 2));
+    app.update(rig.visual, |this, _| {
+        assert!(this.hidden_copy_formats(tab).contains(&CopyFormat::SqlInsert));
+        assert!(this.copy_context_selection(tab, CopyFormat::SqlInsert).is_err());
+    });
+    app.update_in(rig.visual, |this, window, cx| this.export_context_selection(tab, ContextExportFormat::Sql, false, window, cx));
+    settle(rig.visual);
+    assert!(!rig.visual.did_prompt_for_new_path(), "no file is written");
+    rig.visual.simulate_keystrokes("escape");
+    settle(rig.visual);
+    mr_select_rows(&app, rig.visual, 0, 1);
+    app.update(rig.visual, |this, _| {
+        assert!(!this.hidden_copy_formats(tab).contains(&CopyFormat::SqlInsert));
+        assert!(this.copy_context_selection(tab, CopyFormat::SqlInsert).is_ok());
+    });
+}

@@ -280,6 +280,9 @@ impl AppRoot {
             if blocks.is_empty() {
                 return Err("Select cells to export".into());
             }
+            if format == ContextExportFormat::Sql && self.cql_insert_lacks_keys(tab_id, &blocks) {
+                return Err(t!("grid.cql_insert_needs_key").into_owned());
+            }
             // What is stored: a row staged for insert is not saved data yet.
             let data = self.collect_copy_context_blocks(tab_id, &blocks, usize::MAX, true)?;
             if format == ContextExportFormat::Sql {
