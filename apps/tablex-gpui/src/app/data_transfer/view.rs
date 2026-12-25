@@ -570,6 +570,13 @@ impl TransferView {
         crate::sql_ddl::dialect_of(self.target_conn_kind, sql)
     }
 
+    /// For a transfer into Spanner: whether a Spanner source is in the PostgreSQL dialect, and whether the target is.
+    fn spanner_dialects(&self, cx: &gpui::App) -> (Option<bool>, Option<bool>) {
+        let source = (self.source_kind == ConnectionKind::Spanner).then(|| !self.source_dialect.google);
+        let target = (self.target_conn_kind == ConnectionKind::Spanner).then(|| self.target_spanner_postgres(cx));
+        (source, target)
+    }
+
     /// The target is a Spanner database in the PostgreSQL dialect.
     fn target_spanner_postgres(&self, cx: &gpui::App) -> bool {
         self.root.read_with(cx, |root, _| root.spanner_postgres(&self.target.connection)).unwrap_or(false)
@@ -846,7 +853,7 @@ impl TransferView {
         self.widgets.remove(&index);
         cx.notify();
         let (target_kind, to) = (self.target_kind, self.target_conn_kind);
-        let spanner_postgres = self.target_spanner_postgres(cx);
+        let (spanner_source, spanner_target) = self.spanner_dialects(cx);
         let job = self.jobs.get_mut(index)?;
         if target_kind == TargetKind::File || job.columns.ready().is_none() {
             return None;
@@ -861,8 +868,8 @@ impl TransferView {
             Some(TableNames::Loaded(names)) if !names.contains(&name) => {
                 job.exists = Some(false);
                 job.create_as(kind_from, to);
-                if spanner_postgres {
-                    job.write_spanner_postgres();
+                if let Some(to_postgres) = spanner_target {
+                    job.write_spanner_types(spanner_source, to_postgres);
                 }
                 self.widgets.remove(&index);
                 None
@@ -880,7 +887,7 @@ impl TransferView {
     /// that was typed over since is dropped.
     fn target_described(&mut self, index: usize, epoch: u64, described: Described, cx: &mut Context<Self>) {
         let (from, to) = (self.source_kind, self.target_conn_kind);
-        let spanner_postgres = self.target_spanner_postgres(cx);
+        let (spanner_source, spanner_target) = self.spanner_dialects(cx);
         let Some(job) = self.jobs.get_mut(index) else { return };
         if job.epoch != epoch {
             return;
@@ -893,8 +900,8 @@ impl TransferView {
             Described::Missing => {
                 job.exists = Some(false);
                 job.create_as(from, to);
-                if spanner_postgres {
-                    job.write_spanner_postgres();
+                if let Some(to_postgres) = spanner_target {
+                    job.write_spanner_types(spanner_source, to_postgres);
                 }
             }
             Described::Failed(message) => {
@@ -1008,15 +1015,15 @@ impl TransferView {
 
     fn set_action(&mut self, index: usize, action: Action, cx: &mut Context<Self>) {
         let (from, to) = (self.source_kind, self.target_conn_kind);
-        let spanner_postgres = self.target_spanner_postgres(cx);
+        let (spanner_source, spanner_target) = self.spanner_dialects(cx);
         let Some(job) = self.jobs.get_mut(index) else { return };
         match action {
             Action::Leave => job.action = Action::Leave,
             Action::Create => {
                 if job.new_columns.is_empty() {
                     job.create_as(from, to);
-                    if spanner_postgres {
-                        job.write_spanner_postgres();
+                    if let Some(to_postgres) = spanner_target {
+                        job.write_spanner_types(spanner_source, to_postgres);
                     }
                 }
                 job.action = Action::Create;
@@ -1137,6 +1144,14 @@ impl TransferView {
         let mut changes = Vec::new();
         for (index, job) in self.jobs.iter().enumerate().filter(|(_, job)| job.action == Action::Create) {
             let table: TableId = scope.table_id(&self.target.database, Some(self.target.schema.as_str()).filter(|schema| !schema.is_empty()), &job.target_name);
+            // A Spanner type with no counterpart was left empty (`write_spanner_types`): said before anything is created.
+            if self.target_conn_kind == ConnectionKind::Spanner {
+                let sources = job.columns.ready().map(Vec::as_slice).unwrap_or_default();
+                if let Some((source, column)) = sources.iter().zip(&job.new_columns).find(|(_, column)| column.include && column.data_type.trim().is_empty()) {
+                    let reason = t!("data_transfer.no_spanner_counterpart", column = column.name.as_str(), data_type = source.data_type.as_str()).into_owned();
+                    return Err(Problem::CreateRefused { table: job.label.to_string(), reason });
+                }
+            }
             let change = mapping::create_table_change(dialect, table, &taken, &job.new_columns, &job.primary_key).map_err(|reason| Problem::CreateRefused { table: job.label.to_string(), reason })?;
             changes.push((index, change));
         }

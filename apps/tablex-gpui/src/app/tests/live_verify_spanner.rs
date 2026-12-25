@@ -348,7 +348,7 @@ INSERT INTO items (id, name, price, data, tags, made, score) VALUES
 
     // The types a data transfer gives a new table are types this dialect has.
     {
-        use crate::app::data_transfer::typemap::{render, spanner_postgres_type, Family};
+        use crate::app::data_transfer::typemap::{render, spanner_type, Family};
         let families = [
             Family::Integer { bits: 64, unsigned: false },
             Family::Integer { bits: 64, unsigned: true },
@@ -369,7 +369,7 @@ INSERT INTO items (id, name, price, data, tags, made, score) VALUES
             .enumerate()
             .map(|(index, family)| {
                 let data_type = render(family, ConnectionKind::Spanner);
-                format!("c{index} {}", if postgres { spanner_postgres_type(&data_type) } else { data_type })
+                format!("c{index} {}", if postgres { spanner_type(&data_type, true).expect("a type of both dialects") } else { data_type })
             })
             .collect();
         let columns = columns.join(", ");
@@ -430,4 +430,105 @@ fn live_verify_spanner_googlesql(cx: &mut TestAppContext) {
 #[ignore = "needs TABLEX_TEST_SPANNER_ENDPOINT (a Cloud Spanner emulator of its own that may create databases)"]
 fn live_verify_spanner_postgresql(cx: &mut TestAppContext) {
     spanner_verify(cx, true);
+}
+
+/// A second Spanner connection beside the rig's, with its database's dialect recorded as the app's connect does.
+fn spanner_add(rig: &mut SqlRig<'_>, uri: &str, name: &str) -> (String, std::sync::Arc<engine_driver_host::SharedDriverSession>) {
+    let (key, session) = dt_add_connection(rig, ConnectionKind::Spanner, SPANNER_DRIVER, uri, name);
+    let dialect = session.lock().unwrap().connection_dialect().cloned();
+    let (handle, wanted) = (rig.handle.clone(), key.clone());
+    rig.app.update(rig.visual, |this, _| {
+        let capabilities = crate::app::connection_ui::connection_capabilities(handle.capabilities(), dialect);
+        this.driver_runtime.capabilities.insert(wanted, std::sync::Arc::new(capabilities));
+    });
+    (key, session)
+}
+
+/// The wizard on the table `table` of the connection `key`.
+fn spanner_transfer(rig: &mut SqlRig<'_>, key: &str, database: &str, schema: &str, table: &str) {
+    let source = crate::app::structure_edit::apply::TableOrigin { connection: key.into(), database: database.into(), schema: schema.into(), object: table.into() };
+    dt_live_open(rig, source, false);
+}
+
+#[gpui::test]
+#[ignore = "needs TABLEX_SPANNER_ENDPOINT (a Cloud Spanner emulator of its own that may create databases)"]
+fn live_verify_spanner_transfers_a_new_table_across_dialects_both_ways(cx: &mut TestAppContext) {
+    let Some(endpoint) = vc_uri("TABLEX_TEST_SPANNER_ENDPOINT") else { return };
+    let (google, pg) = (SpannerDb::new(&endpoint, false), SpannerDb::new(&endpoint, true));
+    let mut rig = spanner_rig(cx, &google.uri());
+    let (google_key, google_session) = (rig.key.clone(), rig.session.clone());
+    let (pg_key, pg_session) = spanner_add(&mut rig, &pg.uri(), "the postgres one");
+    raw_sql(&rig, "CREATE TABLE src (id INT64 NOT NULL, tk TOKENLIST AS (TOKENIZE_FULLTEXT(s)) HIDDEN, s STRING(MAX), s12 STRING(12), b BYTES(MAX), ok BOOL, f FLOAT64, f32 FLOAT32, n NUMERIC, d DATE, ts TIMESTAMP, j JSON, a ARRAY<STRING(MAX)>, ai ARRAY<INT64>, u UUID) PRIMARY KEY (id)");
+    raw_sql(
+        &rig,
+        "INSERT INTO src (id, s, s12, b, ok, f, f32, n, d, ts, j, a, ai, u) VALUES \
+         (1, 'it\\'s a \\\\ back\\nline 🙂', 'twelve chars', FROM_HEX('00ff10'), true, 1.5, 2.25, NUMERIC '12345678901234567890123456789.123456789', '2024-02-29', '2024-02-29T13:14:15.123456789Z', JSON '{\"k\":[1,2]}', ['a', NULL, ''], [9223372036854775807, NULL], CAST('123e4567-e89b-12d3-a456-426614174000' AS UUID)), \
+         (2, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL), \
+         (3, '', '', FROM_HEX(''), false, CAST('NaN' AS FLOAT64), 0, -0.000000001, '0001-01-01', '0001-01-01T00:00:00Z', JSON '[]', [], [], CAST('00000000-0000-0000-0000-000000000000' AS UUID))",
+    );
+    let original = dt_select(&google_session, "SELECT * FROM src ORDER BY id");
+
+    for (key, database) in [(&google_key, &google.name), (&pg_key, &pg.name)] {
+        rig.expand(&connection_node(key));
+        rig.expand(&database_node(key, database));
+    }
+    rig.expand(&schema_node(&google_key, &google.name, ""));
+    rig.expand(&schema_node(&pg_key, &pg.name, "public"));
+
+    // GoogleSQL -> PostgreSQL. A TOKENLIST has no counterpart: said before anything is created.
+    spanner_transfer(&mut rig, &google_key, &google.name, "", "src");
+    dt_choose_target(&mut rig, 1, &format!("{}.public", pg.name));
+    dt_next(&mut rig);
+    dt_wait(&mut rig, "the columns", |s| s.jobs.len() == 1 && s.jobs[0].columns.is_some() && s.jobs[0].exists == Some(false));
+    let job = &dt_snapshot(&rig.app, rig.visual).jobs[0];
+    let types: Vec<(&str, &str)> = job.new_columns.iter().map(|(_, name, data_type, _)| (name.as_str(), data_type.as_str())).collect();
+    assert_eq!(
+        types,
+        [("id", "bigint"), ("tk", ""), ("s", "character varying"), ("s12", "character varying(12)"), ("b", "bytea"), ("ok", "boolean"), ("f", "double precision"), ("f32", "real"), ("n", "numeric"), ("d", "date"), ("ts", "timestamptz"), ("j", "jsonb"), ("a", "character varying[]"), ("ai", "bigint[]"), ("u", "uuid")]
+    );
+    dt_next(&mut rig);
+    rig.click("transfer-start");
+    let message = dt_snapshot(&rig.app, rig.visual).message.unwrap_or_default();
+    assert!(message.contains("tk") && message.contains("TOKENLIST") && message.contains("Nothing was created"), "{message}");
+    assert!(rig.visual.debug_bounds("changes-subject").is_none(), "no review was opened");
+    assert_eq!(dt_select(&pg_session, "SELECT count(*) FROM information_schema.tables WHERE table_name = 'src'"), "0");
+    // The column is left out, on the mapping step.
+    rig.click("transfer-back");
+    rig.click("transfer-include-1");
+    dt_next(&mut rig);
+    let report = dt_run(&mut rig);
+    assert_eq!((report.outcome.clone(), dt_rows(&report)), (DtTransfer::Completed, vec![(3, 3)]), "{:?}", rig.log_text());
+    let copied = dt_select(&pg_session, "SELECT * FROM src ORDER BY id");
+    assert_eq!(spanner_same_values(&copied), spanner_same_values(&original), "{copied}\n{original}");
+    dt_close(&mut rig);
+
+    // PostgreSQL -> GoogleSQL, into a table of another name.
+    spanner_transfer(&mut rig, &pg_key, &pg.name, "public", "src");
+    dt_next(&mut rig);
+    di_choose(&mut rig, "transfer-target-connection", -1);
+    dt_next(&mut rig);
+    dt_wait(&mut rig, "the columns", |s| s.jobs.len() == 1 && s.jobs[0].columns.is_some());
+    assert_eq!(dt_snapshot(&rig.app, rig.visual).target.connection, google_key);
+    oa_type(rig.visual, "transfer-job-name", "back");
+    rig.visual.simulate_keystrokes("enter");
+    dt_wait(&mut rig, "the table to be looked for", |s| s.jobs[0].action == "create" && s.jobs[0].exists == Some(false));
+    let job = &dt_snapshot(&rig.app, rig.visual).jobs[0];
+    let types: Vec<(&str, &str)> = job.new_columns.iter().map(|(_, name, data_type, _)| (name.as_str(), data_type.as_str())).collect();
+    assert_eq!(
+        types,
+        [("id", "INT64"), ("s", "STRING(MAX)"), ("s12", "STRING(12)"), ("b", "BYTES(MAX)"), ("ok", "BOOL"), ("f", "FLOAT64"), ("f32", "FLOAT32"), ("n", "NUMERIC"), ("d", "DATE"), ("ts", "TIMESTAMP"), ("j", "JSON"), ("a", "ARRAY<STRING(MAX)>"), ("ai", "ARRAY<INT64>"), ("u", "UUID")]
+    );
+    let report = {
+        dt_next(&mut rig);
+        dt_run(&mut rig)
+    };
+    assert_eq!((report.outcome.clone(), dt_rows(&report)), (DtTransfer::Completed, vec![(3, 3)]), "{:?}", rig.log_text());
+    let back = dt_select(&google_session, "SELECT * FROM back ORDER BY id");
+    assert_eq!(spanner_same_values(&back), spanner_same_values(&original), "{back}\n{original}");
+    dt_close(&mut rig);
+}
+
+/// The rows of [`dt_select`] without the spaces the PostgreSQL dialect's `jsonb` puts in its text.
+fn spanner_same_values(rows: &str) -> String {
+    rows.replace("\": ", "\":").replace(", ", ",")
 }

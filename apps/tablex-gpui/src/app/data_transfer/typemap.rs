@@ -472,7 +472,7 @@ pub(in crate::app) fn render(family: Family, kind: ConnectionKind) -> String {
         (Trino, Family::Json) => "json".into(),
         (Trino, Family::Uuid) => "uuid".into(),
 
-        // Spanner, in GoogleSQL's words ([`spanner_postgres_type`] says them in the other dialect's): `INT64` is its one integer,
+        // Spanner, in GoogleSQL's words ([`spanner_type`] says them in the other dialect's): `INT64` is its one integer,
         // `NUMERIC` holds 29 digits before the point and 9 after, and what has no counterpart travels as text.
         (Spanner, Family::Integer { bits, unsigned }) if bits < 64 || (bits == 64 && !unsigned) => "INT64".into(),
         (Spanner, Family::Integer { bits: 64, .. }) => "NUMERIC".into(),
@@ -495,22 +495,60 @@ pub(in crate::app) fn render(family: Family, kind: ConnectionKind) -> String {
     }
 }
 
-/// A GoogleSQL type of [`render`] in the words of Spanner's PostgreSQL dialect; any other text as it is.
-pub(in crate::app) fn spanner_postgres_type(data_type: &str) -> String {
-    let fixed = match data_type {
-        "INT64" => "bigint",
-        "NUMERIC" => "numeric",
-        "FLOAT32" => "real",
-        "FLOAT64" => "double precision",
-        "BOOL" => "boolean",
-        "DATE" => "date",
-        "TIMESTAMP" => "timestamptz",
-        "STRING(MAX)" => "text",
-        "BYTES(MAX)" => "bytea",
-        "JSON" => "jsonb",
-        _ => return data_type.strip_prefix("STRING(").map_or_else(|| data_type.to_owned(), |length| format!("character varying({length}")),
+/// A column type of a Spanner database, in either of its dialects (as its catalog or a result names it), in the words of the
+/// dialect `postgres` says. [`render`]'s GoogleSQL names are read too. `None`: the other dialect has no such type (`TOKENLIST`,
+/// `INTERVAL`, a proto or an enum of GoogleSQL, `oid`).
+pub(in crate::app) fn spanner_type(data_type: &str, postgres: bool) -> Option<String> {
+    let text = data_type.trim().to_ascii_lowercase();
+    // A vector's length goes with its array: `ARRAY<FLOAT32>(vector_length=>3)`, `real[] vector length 3`.
+    let (text, length) = match text.split_once("(vector_length=>").or_else(|| text.split_once(" vector length ")) {
+        Some((array, length)) => (array.trim(), Some(length.trim_end_matches(')').parse::<u32>().ok()?)),
+        None => (text.as_str(), None),
     };
-    fixed.to_owned()
+    let element = text.strip_prefix("array<").and_then(|rest| rest.strip_suffix('>')).or_else(|| text.strip_suffix("[]"));
+    if let Some(element) = element {
+        let element = spanner_type(element, postgres)?;
+        return Some(match (postgres, length) {
+            (true, Some(length)) => format!("{element}[] vector length {length}"),
+            (true, None) => format!("{element}[]"),
+            (false, Some(length)) => format!("ARRAY<{element}>(vector_length=>{length})"),
+            (false, None) => format!("ARRAY<{element}>"),
+        });
+    }
+    let (head, size) = match text.split_once('(') {
+        Some((head, size)) => (head.trim(), Some(size.strip_suffix(')')?)),
+        None => (text, None),
+    };
+    // `MAX` and no size at all (a result's label) are the longest there is.
+    let size = match size {
+        None | Some("max") => None,
+        Some(size) => Some(size.parse::<u32>().ok()?),
+    };
+    let fixed = |google: &str, pg: &str| Some(if postgres { pg } else { google }.to_owned());
+    match head {
+        "int64" | "bigint" => fixed("INT64", "bigint"),
+        "float64" | "double precision" => fixed("FLOAT64", "double precision"),
+        "float32" | "real" => fixed("FLOAT32", "real"),
+        "bool" | "boolean" => fixed("BOOL", "boolean"),
+        "numeric" => fixed("NUMERIC", "numeric"),
+        "date" => fixed("DATE", "date"),
+        "timestamp" | "timestamptz" | "timestamp with time zone" => fixed("TIMESTAMP", "timestamptz"),
+        "spanner.commit_timestamp" => fixed("TIMESTAMP", "spanner.commit_timestamp"),
+        "json" | "jsonb" => fixed("JSON", "jsonb"),
+        "uuid" => fixed("UUID", "uuid"),
+        "string" | "character varying" | "varchar" | "text" => Some(match (postgres, size) {
+            (true, Some(size)) => format!("character varying({size})"),
+            (true, None) => "character varying".to_owned(),
+            (false, Some(size)) => format!("STRING({size})"),
+            (false, None) => "STRING(MAX)".to_owned(),
+        }),
+        "bytes" | "bytea" => Some(match (postgres, size) {
+            (true, _) => "bytea".to_owned(),
+            (false, Some(size)) => format!("BYTES({size})"),
+            (false, None) => "BYTES(MAX)".to_owned(),
+        }),
+        _ => None,
+    }
 }
 
 /// A type for a new column, and what the user should know about it.
@@ -1127,13 +1165,45 @@ mod spanner_tests {
     use ConnectionKind::{Mysql, Postgres, Spanner};
 
     #[test]
+    fn spanners_types_are_said_in_the_other_dialects_words() {
+        for (google, postgres) in [
+            ("INT64", "bigint"),
+            ("FLOAT64", "double precision"),
+            ("FLOAT32", "real"),
+            ("BOOL", "boolean"),
+            ("NUMERIC", "numeric"),
+            ("DATE", "date"),
+            ("TIMESTAMP", "timestamptz"),
+            ("JSON", "jsonb"),
+            ("UUID", "uuid"),
+            ("STRING(MAX)", "character varying"),
+            ("STRING(12)", "character varying(12)"),
+            ("BYTES(MAX)", "bytea"),
+            ("ARRAY<STRING(MAX)>", "character varying[]"),
+            ("ARRAY<STRING(8)>", "character varying(8)[]"),
+            ("ARRAY<INT64>", "bigint[]"),
+            ("ARRAY<FLOAT32>(vector_length=>3)", "real[] vector length 3"),
+        ] {
+            assert_eq!(spanner_type(google, true).as_deref(), Some(postgres), "{google}");
+            assert_eq!(spanner_type(postgres, false).as_deref(), Some(google), "{postgres}");
+        }
+        // What one dialect has and the other has no column type for, and labels of a result (no size).
+        for google_only in ["TOKENLIST", "INTERVAL", "examples.shop.Book", "STRUCT<a INT64>", "ARRAY<examples.shop.Genre>", "oid"] {
+            assert_eq!(spanner_type(google_only, true), None, "{google_only}");
+        }
+        assert_eq!((spanner_type("STRING", false).as_deref(), spanner_type("ARRAY<BYTES>", false).as_deref()), (Some("STRING(MAX)"), Some("ARRAY<BYTES(MAX)>")));
+        assert_eq!(spanner_type("bytea", false).as_deref(), Some("BYTES(MAX)"));
+        assert_eq!(spanner_type("spanner.commit_timestamp", false).as_deref(), Some("TIMESTAMP"));
+    }
+
+    #[test]
     fn a_new_spanner_table_gets_types_that_keep_the_values() {
         for (from, data_type, google, postgres) in [
             (Postgres, "bigint", "INT64", "bigint"),
             (Mysql, "bigint unsigned", "NUMERIC", "numeric"),
             (Postgres, "numeric(12,2)", "NUMERIC", "numeric"),
-            (Postgres, "numeric(40,2)", "STRING(MAX)", "text"),
-            (Postgres, "numeric(20,12)", "STRING(MAX)", "text"),
+            (Postgres, "numeric(40,2)", "STRING(MAX)", "character varying"),
+            (Postgres, "numeric(20,12)", "STRING(MAX)", "character varying"),
             (Postgres, "numeric", "NUMERIC", "numeric"),
             (Postgres, "real", "FLOAT32", "real"),
             (Postgres, "double precision", "FLOAT64", "double precision"),
@@ -1141,14 +1211,14 @@ mod spanner_tests {
             (Postgres, "timestamp", "TIMESTAMP", "timestamptz"),
             (Postgres, "timestamptz", "TIMESTAMP", "timestamptz"),
             (Postgres, "varchar(12)", "STRING(12)", "character varying(12)"),
-            (Postgres, "text", "STRING(MAX)", "text"),
+            (Postgres, "text", "STRING(MAX)", "character varying"),
             (Postgres, "bytea", "BYTES(MAX)", "bytea"),
             (Postgres, "jsonb", "JSON", "jsonb"),
             (Postgres, "uuid", "STRING(36)", "character varying(36)"),
-            (Postgres, "integer[]", "STRING(MAX)", "text"),
+            (Postgres, "integer[]", "STRING(MAX)", "character varying"),
         ] {
             let mapped = map_type(from, data_type, Spanner);
-            assert_eq!((mapped.as_str(), spanner_postgres_type(&mapped).as_str()), (google, postgres), "{data_type}");
+            assert_eq!((mapped.as_str(), spanner_type(&mapped, true).as_deref()), (google, Some(postgres)), "{data_type}");
         }
         // Spanner's own names read back as what they hold.
         assert_eq!(family_of(Spanner, "TIMESTAMP"), Family::Timestamp { zoned: true });

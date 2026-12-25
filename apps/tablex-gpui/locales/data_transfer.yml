@@ -8,6 +8,10 @@ data_transfer:
     en: "The query returned no columns."
     vi: "Truy vấn không trả về cột nào."
     zh-CN: 查询没有返回任何列。
+  no_spanner_counterpart:
+    en: "Column %{column}: the type %{data_type} has no counterpart in the target's dialect. Leave the column out, or type a type for it. Nothing was created."
+    vi: "Cột %{column}: kiểu %{data_type} không có kiểu tương ứng trong dialect của đích. Bỏ cột này, hoặc nhập một kiểu cho nó. Chưa có gì được tạo."
+    zh-CN: "列 %{column}：类型 %{data_type} 在目标方言中没有对应类型。请排除该列，或为它填写一个类型。尚未创建任何内容。"
   there_is_no_session_to_write_to:
     en: "There is no session to write to."
     vi: "Không có phiên nào để ghi."

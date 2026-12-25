@@ -187,10 +187,37 @@ impl Job {
         self.action = Action::Create;
     }
 
-    /// The columns [`Self::create_as`] proposed for a Spanner table, for a database in the PostgreSQL dialect.
-    pub(super) fn write_spanner_postgres(&mut self) {
-        for column in &mut self.new_columns {
-            column.data_type = typemap::spanner_postgres_type(&column.data_type);
+    /// The types [`Self::create_as`] proposed for a Spanner table, in the words of the target database's dialect. `from_postgres`
+    /// is the dialect of a Spanner source (`None`: another engine, whose types were already mapped to GoogleSQL's). Between two
+    /// databases of one dialect a table's types are kept as the server reports them. A type the other dialect has no counterpart
+    /// of is left empty: the table is not created until it is given one or the column is left out.
+    pub(super) fn write_spanner_types(&mut self, from_postgres: Option<bool>, to_postgres: bool) {
+        let same_dialect = from_postgres == Some(to_postgres);
+        // A result's labels have no sizes (`STRING`): they are written out even within one dialect.
+        if same_dialect && !self.source_table.is_empty() {
+            return;
+        }
+        let sources = self.columns.ready().cloned().unwrap_or_default();
+        for (index, column) in self.new_columns.iter_mut().enumerate() {
+            let source = from_postgres.and(sources.get(index)).map_or(column.data_type.as_str(), |source| source.data_type.as_str());
+            let written = match typemap::spanner_type(source, to_postgres) {
+                Some(written) => written,
+                None if same_dialect => continue,
+                None => String::new(),
+            };
+            let note = if written.is_empty() {
+                Some("This type has no counterpart in the target's dialect: leave the column out, or type a type for it.")
+            } else if !to_postgres && from_postgres != Some(false) && written.contains("JSON") {
+                Some("A number with more digits than a double holds loses some in GoogleSQL's JSON: use STRING(MAX) to keep every digit.")
+            } else if !to_postgres && from_postgres == Some(true) && written.contains("NUMERIC") {
+                Some("GoogleSQL's NUMERIC holds 29 digits before the point and 9 after: a value past that is refused.")
+            } else {
+                None
+            };
+            column.data_type = written;
+            if let Some(slot) = self.type_notes.get_mut(index).filter(|_| note.is_some()) {
+                *slot = note;
+            }
         }
     }
 
