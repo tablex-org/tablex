@@ -343,7 +343,7 @@ impl AppRoot {
         };
         let saved = self.saved_connections.iter().find(|saved| saved.matches_id(connection))?;
         let kind = saved.kind;
-        (!saved.has_quirk(engine_connect::preset::Quirk::NoDependencies) && dialect_for(kind).is_some() && self.schema_compare_supported(connection)).then(|| Origin { connection: connection.clone(), kind, database: database.clone(), schema: schema.clone(), object: object.clone(), column })
+        (!saved.has_quirk(engine_connect::preset::Quirk::NoDependencies) && dialect_for(kind).is_some() && self.schema_compare_supported(connection) && self.compares_structure(connection)).then(|| Origin { connection: connection.clone(), kind, database: database.clone(), schema: schema.clone(), object: object.clone(), column })
     }
 
     /// Whether the row `id` is a view or a materialized view (its columns are not a table's).

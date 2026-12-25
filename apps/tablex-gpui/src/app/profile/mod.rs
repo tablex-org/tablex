@@ -45,7 +45,8 @@ impl AppRoot {
     /// describes tables).
     pub(in crate::app) fn profile_target_of(&self, id: &NavigatorNodeId) -> Option<ProfileTarget> {
         let NavigatorNodeId::Object { connection, database, schema, object } = id else { return None };
-        if !self.find_data_supported(connection) {
+        // N/A on Spanner for now: a profile reads the whole table (billed) with functions written for a kind's one dialect.
+        if !self.find_data_supported(connection) || !self.compares_structure(connection) {
             return None;
         }
         let kind = self.saved_connections.iter().find(|saved| saved.matches_id(connection))?.kind;

@@ -67,7 +67,8 @@ impl AppRoot {
     /// A SQL connection whose driver describes tables. ClickHouse is one: its key is a sorting key, so several rows can share it, and a
     /// key that does that is reported by the walk (a repeated key) instead of compared wrongly.
     pub(in crate::app) fn data_compare_supported(&self, connection: &str) -> bool {
-        self.schema_compare_supported(connection)
+        // N/A on Spanner for now: the rows' literals and keys are written from a kind's one dialect.
+        self.schema_compare_supported(connection) && self.compares_structure(connection)
     }
 
     fn data_compare_connected(&self, connection: &str) -> bool {

@@ -79,10 +79,16 @@ impl AppRoot {
         self.scenario_ui.service.is_some() || self.driver_runtime.sessions.contains_key(connection)
     }
 
+    /// N/A on Spanner for now: a comparison writes DDL in one dialect per kind, and Spanner cannot change a key or rename a column.
+    /// Find Data, virtual keys and related rows, which share [`Self::schema_compare_supported`], are offered.
+    pub(in crate::app) fn compares_structure(&self, connection: &str) -> bool {
+        !self.saved_connections.iter().any(|saved| saved.matches_id(connection) && saved.kind == ConnectionKind::Spanner)
+    }
+
     /// The open connections a schema of `source`'s kind can be compared with.
     pub(in crate::app) fn schema_compare_targets(&self, source: &Namespace) -> Vec<TargetConnection> {
         let Some(kind) = self.schema_compare_kind(&source.connection) else { return Vec::new() };
-        self.transfer_connections().into_iter().filter(|connection| comparable_kinds(kind, connection.kind) && self.schema_compare_supported(&connection.id)).collect()
+        self.transfer_connections().into_iter().filter(|connection| comparable_kinds(kind, connection.kind) && self.schema_compare_supported(&connection.id) && self.compares_structure(&connection.id)).collect()
     }
 
     /// The schemas of `connection` the navigator has loaded, without the source itself.
@@ -129,6 +135,9 @@ impl AppRoot {
             return None;
         }
         let (a, b) = (self.schema_compare_namespace_of(&selected[0])?, self.schema_compare_namespace_of(&selected[1])?);
+        if !self.compares_structure(&a.connection) || !self.compares_structure(&b.connection) {
+            return None;
+        }
         let (kind_a, kind_b) = (self.schema_compare_kind(&a.connection)?, self.schema_compare_kind(&b.connection)?);
         compare_refusal(&a, kind_a, &b, kind_b).is_none().then_some((a, b))
     }
@@ -147,7 +156,7 @@ impl AppRoot {
 
     /// "Compare Schema With…" and friends: a tab for `source`, with `target` chosen when it is known.
     pub(in crate::app) fn open_schema_compare(&mut self, source: Namespace, target: Option<Namespace>, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(source_kind) = self.schema_compare_kind(&source.connection).filter(|_| self.schema_compare_supported(&source.connection)) else {
+        let Some(source_kind) = self.schema_compare_kind(&source.connection).filter(|_| self.schema_compare_supported(&source.connection) && self.compares_structure(&source.connection)) else {
             self.sidebar.notice = Some(t!("schema_compare.notice_sql_only").into_owned());
             return cx.notify();
         };

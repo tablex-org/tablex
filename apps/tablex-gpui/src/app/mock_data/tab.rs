@@ -72,6 +72,10 @@ impl AppRoot {
         }
         let saved = self.saved_connections.iter().find(|saved| saved.matches_id(connection))?;
         crate::sql_ddl::dialect_for(saved.kind)?;
+        // N/A on Spanner for now: the generated rows are written as literals of a kind's one dialect.
+        if saved.kind == crate::connections::ConnectionKind::Spanner {
+            return None;
+        }
         if self.effective_for(connection).read_only {
             return None;
         }

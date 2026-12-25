@@ -400,6 +400,14 @@ impl AppRoot {
                 )
             });
         }
+        // N/A on Spanner: it has no `CREATE TABLE .. LIKE` to duplicate with, and cannot rename a column.
+        let spanner = match id {
+            NavigatorNodeId::Object { connection, .. } | NavigatorNodeId::Column { connection, .. } => self.saved_connections.iter().any(|saved| saved.matches_id(connection) && saved.kind == crate::connections::ConnectionKind::Spanner),
+            _ => false,
+        };
+        if spanner {
+            items.retain(|item| !matches!(item, ObjectMenuItem::DuplicateTable | ObjectMenuItem::RenameColumn));
+        }
         items
     }
 
@@ -431,7 +439,7 @@ impl AppRoot {
         let virtual_keys = self.virtual_keys_target_of(id).map(|_| ObjectMenuItem::VirtualKeys);
         let dependencies = self.dependencies_origin_of(id).map(|_| ObjectMenuItem::Dependencies);
         let data_dictionary = self.data_dictionary_scope_of(id).map(|_| ObjectMenuItem::DataDictionary);
-        let compare_schema = self.schema_compare_namespace_of(id).map(|_| if self.schema_compare_pair(id).is_some() { ObjectMenuItem::CompareSchemas } else { ObjectMenuItem::CompareSchemaWith });
+        let compare_schema = self.schema_compare_namespace_of(id).filter(|namespace| self.compares_structure(&namespace.connection)).map(|_| if self.schema_compare_pair(id).is_some() { ObjectMenuItem::CompareSchemas } else { ObjectMenuItem::CompareSchemaWith });
         // The namespace's own Rename and Drop, where the dialect has them for this kind of row.
         let namespace_kind = match id {
             NavigatorNodeId::Schema { .. } => Some(NamespaceKind::Schema),

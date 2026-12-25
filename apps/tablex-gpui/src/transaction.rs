@@ -79,6 +79,7 @@ pub fn manual_unavailable(kind: ConnectionKind, read_only: bool, in_memory: bool
         ConnectionKind::Elasticsearch => Some("Elasticsearch and OpenSearch have no transactions: each request is one atomic call, and each statement of a tab runs on its own."),
         ConnectionKind::Kafka => Some("Kafka has no transactions here: each command of a tab runs on its own."),
         ConnectionKind::Dynamodb => Some("DynamoDB has no transactions a tab can hold open: each statement runs on its own (Apply sends staged rows as one)."),
+        ConnectionKind::Spanner => Some("Spanner tabs run each statement on its own: an idle transaction loses its locks within seconds (Apply sends staged rows as one)."),
         ConnectionKind::Redis => Some("Redis commands run one at a time; there is no commit mode."),
         ConnectionKind::Mongodb => Some("MongoDB tabs do not use SQL transactions."),
         _ if read_only => Some(
