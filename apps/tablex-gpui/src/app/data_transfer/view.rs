@@ -839,9 +839,7 @@ impl TransferView {
                             job.query.order = RowOrder::Unordered(t!("data_transfer.no_column_can_be_ordered"));
                         }
                     }
-                    // A key column that may hold NULL (Spanner and SQLite allow it in a primary key) has no "after" for those rows: offset.
-                    let nullable_key = columns.iter().any(|column| column.nullable && primary_key.contains(&column.name));
-                    job.query.keyset = super::reader::Keyset::for_table(&select, &key_pairs, unique, target, kind).filter(|_| !nullable_key);
+                    job.query.keyset = super::reader::Keyset::for_table(&select, &key_pairs, unique, target, kind);
                     if job.query.keyset.is_some() {
                         job.query.order = RowOrder::Key;
                     }

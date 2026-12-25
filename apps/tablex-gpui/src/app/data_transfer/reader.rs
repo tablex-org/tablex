@@ -339,7 +339,8 @@ pub(in crate::app) struct Cursor {
     /// Rows read so far.
     read: u64,
     limit: u64,
-    /// The key of the last row of the last page (a keyset read).
+    /// The key of the last row of the last page (a keyset read). `None` after a page: that key holds a NULL, which nothing
+    /// comes "after", so the next page is read by offset in the same order.
     after: Option<Vec<String>>,
     started: bool,
     more: bool,
@@ -374,11 +375,11 @@ impl Cursor {
                 let query = Query { database: self.query.database.clone(), sql: keyset.after(after, target)?, keyset: None, order: RowOrder::Key };
                 feed.fetch(&query, 0, self.limit)?
             }
-            (Some(keyset), None) => {
+            (Some(keyset), None) if !self.started => {
                 let query = Query { database: self.query.database.clone(), sql: keyset.first(), keyset: None, order: RowOrder::Key };
                 feed.fetch(&query, 0, self.limit)?
             }
-            (None, _) => feed.fetch(&self.query, self.read, self.limit)?,
+            _ => feed.fetch(&self.query, self.read, self.limit)?,
         };
         let rows = page.batch.num_rows();
         // The last row's key is needed only for a page that follows.
@@ -388,11 +389,9 @@ impl Cursor {
                 // key is the same, so the pages go on by offset in its order.
                 self.by_offset = true;
             } else {
-                self.after = Some(
-                    keyset
-                        .key_of(&page.batch, &page.columns, rows - 1)
-                        .ok_or_else(|| ReadError::Refused("A primary key value is NULL or missing from the result: the table cannot be read by key.".to_owned()))?,
-                );
+                // SQLite and Spanner's GoogleSQL let a primary key hold NULL. They order it first, so the comparison with a later
+                // key leaves no such row out, and the read is by key again as soon as a page ends in a whole one.
+                self.after = keyset.key_of(&page.batch, &page.columns, rows - 1);
             }
         }
         self.read += rows as u64;
@@ -1032,13 +1031,14 @@ mod tests {
     }
 
     #[test]
-    fn a_null_key_ends_a_keyset_read_with_why() {
-        // More rows than one page: the last row's key is what the next page would start after.
+    fn a_page_that_ends_in_a_null_key_is_followed_by_offset() {
         let mut feed = MemoryFeed::new(5_000);
         feed.null_every = 1; // the name is NULL in every row: a key on it is
-        let keyset = keyset(ConnectionKind::Postgres, &[("name", "text")]).unwrap();
-        let mut rows = QueryRows::new(&mut feed, Query { database: None, sql: "SELECT * FROM t".into(), keyset: Some(keyset), order: RowOrder::Key }, Arc::default());
-        assert!(matches!(rows.open(), Err(ReadError::Refused(message)) if message.contains("NULL")));
+        let keyset = keyset(ConnectionKind::Sqlite, &[("name", "text")]).unwrap();
+        let mut rows = QueryRows::new(&mut feed, Query { database: None, sql: "SELECT * FROM t ORDER BY \"name\"".into(), keyset: Some(keyset), order: RowOrder::Key }, Arc::default());
+        let ids: std::collections::HashSet<_> = drain(&mut rows).into_iter().map(|row| row.cells[0].clone()).collect();
+        assert_eq!(ids.len(), 5_000, "every row once");
+        assert_eq!(feed.calls.iter().map(|(offset, _)| *offset).take(2).collect::<Vec<_>>(), [0, 2_000]);
     }
 
     #[test]
