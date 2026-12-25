@@ -1244,6 +1244,59 @@ fn live_verify_spanner_reads_no_editor_text_before_the_dialect_is_known(cx: &mut
     let _ = std::fs::remove_dir_all(store_dir);
 }
 
+/// A press whose connection could not be opened is what Refresh runs (the tab has shown no result yet); a press with nothing in
+/// the editor leaves the run that waits for the connection as it is.
+fn spanner_keeps_the_waiting_press(cx: &mut TestAppContext, postgres: bool) {
+    let Some(endpoint) = vc_uri("TABLEX_TEST_SPANNER_ENDPOINT") else { return };
+    let database = SpannerDb::new(&endpoint, postgres);
+    let (mut rig, editor, store_dir) = spanner_closed_editor(cx, &database, postgres, "DELETE FROM t WHERE id = 1");
+    let (key, tab) = (rig.key.clone(), rig.tab);
+    let set_uri = |rig: &mut SqlRig<'_>, uri: &str| {
+        let (key, uri) = (rig.key.clone(), uri.to_owned());
+        rig.app.update(rig.visual, |this, _| this.saved_connections.iter_mut().find(|saved| saved.matches_id(&key)).unwrap().uri = uri);
+    };
+    spanner_cursor_on_line(&mut rig, &editor, 0);
+
+    // The server cannot be reached, then it can: Refresh runs what was pressed, though the tab's text has changed since.
+    set_uri(&mut rig, &database.uri().replace(&endpoint, "http://127.0.0.1:1"));
+    rig.app.update(rig.visual, |this, cx| this.run_active_tab_query(cx));
+    spanner_wait_run(&mut rig);
+    assert!(matches!(rig.status(), crate::query::QueryStatus::Failed(_)), "{:?}", rig.status());
+    set_uri(&mut rig, &database.uri());
+    rig.app.update(rig.visual, |this, cx| {
+        this.workspace.tab_mut(tab).unwrap().sql = "DELETE FROM t WHERE id = 3".into();
+        this.rerun_shown_result(tab, false, cx);
+    });
+    spanner_wait_run(&mut rig);
+    vl_ok(&mut rig, "the refreshed delete");
+    assert_eq!(spanner_ids_left(&rig, &key), "2,3");
+
+    rig.app.update(rig.visual, |this, cx| this.disconnect_connection(&key, cx));
+    settle(rig.visual);
+    rig.app.update(rig.visual, |this, cx| {
+        this.workspace.tab_mut(tab).unwrap().sql = "DELETE FROM t WHERE id = 2".into();
+        this.run_active_tab_query(cx);
+        this.workspace.tab_mut(tab).unwrap().sql = String::new();
+        this.run_active_tab_query(cx);
+    });
+    spanner_wait_run(&mut rig);
+    vl_ok(&mut rig, "the delete");
+    assert_eq!(spanner_ids_left(&rig, &key), "3", "the waiting run still ran");
+    let _ = std::fs::remove_dir_all(store_dir);
+}
+
+#[gpui::test]
+#[ignore = "needs TABLEX_SPANNER_ENDPOINT (a Cloud Spanner emulator of its own that may create databases)"]
+fn live_verify_spanner_keeps_the_waiting_press_googlesql(cx: &mut TestAppContext) {
+    spanner_keeps_the_waiting_press(cx, false);
+}
+
+#[gpui::test]
+#[ignore = "needs TABLEX_SPANNER_ENDPOINT (a Cloud Spanner emulator of its own that may create databases)"]
+fn live_verify_spanner_keeps_the_waiting_press_postgresql(cx: &mut TestAppContext) {
+    spanner_keeps_the_waiting_press(cx, true);
+}
+
 /// A run on several connections judges a target's statements in its database's dialect: in PostgreSQL this UPDATE has no WHERE (in
 /// GoogleSQL the `\'` would carry the string on and leave one). A target whose dialect is unknown is not run on.
 #[gpui::test]

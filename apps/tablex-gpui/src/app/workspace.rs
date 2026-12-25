@@ -178,7 +178,7 @@ pub(super) struct Pressed {
 }
 
 /// What a table-data tab showed when its run was asked for: its statement is written from this once the dialect is known.
-#[derive(PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub(super) struct TableAsked {
     database: String,
     schema: Option<String>,
@@ -207,6 +207,7 @@ impl TableAsked {
 }
 
 /// A run that could not be prepared before its connection was open, as it was asked for.
+#[derive(Clone)]
 pub(super) enum Again {
     /// Run in the editor of a query tab.
     Editor { press: Pressed, span: Option<RunSpan> },
@@ -220,6 +221,26 @@ pub(super) enum Again {
     /// What the execute confirmation showed and the user agreed to (`explain`: the Analyze of it): the connection closed while
     /// the question was open.
     Confirmed { sql: String, explain: Option<engine_plan::ExplainMode> },
+}
+
+impl Again {
+    /// A press that has nothing to run.
+    fn is_blank(&self) -> bool {
+        match self {
+            Self::Editor { press, .. } | Self::Explain { press, .. } => press.text.trim().is_empty(),
+            Self::Typed { sql, .. } => sql.trim().is_empty(),
+            _ => false,
+        }
+    }
+}
+
+/// A press whose connection never opened. Refresh runs it, as it does the statement of another engine that is still in
+/// `pending_sql`; a later run of the tab makes it stale (`generation`).
+pub(super) struct Unstarted {
+    generation: u64,
+    connection: String,
+    again: Again,
+    read_only: bool,
 }
 
 pub(super) struct PendingRun {
@@ -263,6 +284,8 @@ pub(super) struct QueryTaskState {
     pub(super) paging: HashMap<u64, (crate::query::QueryRunId, bool)>,
     /// One timer per tab that shows its run's elapsed time (see `results::running`); it ends with the run.
     pub(super) tickers: HashMap<u64, Task<()>>,
+    /// The press of a tab that failed to connect (see [`Unstarted`]).
+    pub(super) unstarted: HashMap<u64, Unstarted>,
 }
 
 impl QueryTaskState {
@@ -1251,7 +1274,7 @@ impl AppRoot {
             if self.sessions.generation(connection) != Some(pending.epoch) {
                 self.fail_pending_run(
                     tab_id,
-                    &pending,
+                    pending,
                     tstatic!("app_dialogs.connection_changed_while_connecting"),
                     cx,
                 );
@@ -1291,7 +1314,7 @@ impl AppRoot {
             .collect();
         for tab_id in tabs {
             if let Some(pending) = self.query_tasks.pending_runs.remove(&tab_id) {
-                self.fail_pending_run(tab_id, &pending, reason, cx);
+                self.fail_pending_run(tab_id, pending, reason, cx);
             }
         }
     }
@@ -1299,13 +1322,14 @@ impl AppRoot {
     fn fail_pending_run(
         &mut self,
         tab_id: u64,
-        pending: &PendingRun,
+        pending: PendingRun,
         reason: &str,
         cx: &mut Context<Self>,
     ) {
         match pending.kind {
             PendingRunKind::MongoScript { .. } => self.fail_mongo_script(tab_id, reason, cx),
-            PendingRunKind::Sql(_) | PendingRunKind::Again { .. } => self.fail_pending_sql(tab_id, pending.run, reason, cx),
+            PendingRunKind::Sql(_) => self.fail_pending_sql(tab_id, pending.run, reason, cx),
+            PendingRunKind::Again { again, read_only } => self.fail_unstarted(tab_id, pending.run, Unstarted { generation: 0, connection: pending.connection, again, read_only }, reason, cx),
             // A run whose attempt another replaced (Save and Connect): nothing else says it did not run.
             PendingRunKind::MongoRequest { .. } if self.sessions.generation(&pending.connection).is_some_and(|now| now != pending.epoch) => {
                 self.fail_mongo_script(tab_id, reason, cx);
@@ -1332,7 +1356,9 @@ impl AppRoot {
         let read_only = self.workspace.runtime(tab_id).is_some_and(|runtime| runtime.agent_read_only_text.as_deref() == Some(tab.sql.as_str()));
         // A newer press takes the place of the one still waiting.
         if let Some(PendingRunKind::Again { again: waiting, read_only: waiting_read_only }) = self.query_tasks.pending_runs.get_mut(&tab_id).map(|pending| &mut pending.kind) {
-            (*waiting, *waiting_read_only) = (again, read_only);
+            if !again.is_blank() {
+                (*waiting, *waiting_read_only) = (again, read_only);
+            }
             return true;
         }
         self.supersede_live_run(tab_id, cx);
@@ -1345,10 +1371,40 @@ impl AppRoot {
             Some(epoch) => {
                 self.query_tasks.pending_runs.insert(tab_id, PendingRun { connection, epoch, run, kind: PendingRunKind::Again { again, read_only } });
             }
-            None => self.fail_pending_sql(tab_id, run, "Could not connect the driver; check connection status", cx),
+            None => self.fail_unstarted(tab_id, run, Unstarted { generation: 0, connection, again, read_only }, "Could not connect the driver; check connection status", cx),
         }
         cx.notify();
         true
+    }
+
+    /// The waiting run `run` never got its connection: the tab says why, and keeps the press for Refresh.
+    fn fail_unstarted(&mut self, tab_id: u64, run: crate::query::QueryRunId, mut press: Unstarted, reason: &str, cx: &mut Context<Self>) {
+        self.fail_pending_sql(tab_id, run, reason, cx);
+        // Not an Explain, which Refresh never repeats, nor a table tab, whose Refresh builds its statement itself.
+        if matches!(press.again, Again::Explain { .. } | Again::Confirmed { explain: Some(_), .. } | Again::Table { .. }) {
+            return;
+        }
+        let Some(generation) = self.workspace.runtime(tab_id).map(|runtime| runtime.query.generation()) else { return };
+        press.generation = generation;
+        self.query_tasks.unstarted.insert(tab_id, press);
+    }
+
+    /// Refresh after a connect that failed: the press runs again, unless the tab has run something since or moved.
+    fn run_unstarted(&mut self, tab_id: u64, cx: &mut Context<Self>) {
+        let current = self.query_tasks.unstarted.get(&tab_id).is_some_and(|press| {
+            self.workspace.tab(tab_id).zip(self.workspace.runtime(tab_id)).is_some_and(|(tab, runtime)| {
+                runtime.query.generation() == press.generation
+                    && tab.connection_id == press.connection
+                    && (!press.read_only || runtime.agent_read_only_text.as_deref() == Some(tab.sql.as_str()))
+            })
+        });
+        if !current || self.refuse_run_over_staged_changes(tab_id, cx) {
+            return;
+        }
+        let Some(press) = self.query_tasks.unstarted.remove(&tab_id) else { return };
+        if !self.connect_before_preparing(tab_id, press.again.clone(), cx) {
+            self.start_again(tab_id, press.again, cx);
+        }
     }
 
     fn resume_again(&mut self, tab_id: u64, connection: &str, run: crate::query::QueryRunId, again: Again, read_only: bool, cx: &mut Context<Self>) {
@@ -1367,6 +1423,11 @@ impl AppRoot {
         if !self.workspace.runtime_mut(tab_id).is_some_and(|runtime| runtime.query.withdraw(run)) {
             return;
         }
+        self.start_again(tab_id, again, cx);
+    }
+
+    /// Runs what was asked for, now that the dialect is known.
+    fn start_again(&mut self, tab_id: u64, again: Again, cx: &mut Context<Self>) {
         match again {
             Again::Editor { press, span } => {
                 if !self.refuse_run_over_staged_changes(tab_id, cx) {
@@ -1673,6 +1734,8 @@ impl AppRoot {
                 },
             ))
         }) else {
+            // Nothing was sent yet: the press that never got its connection.
+            self.run_unstarted(tab_id, cx);
             return;
         };
         if self.refuse_run_over_staged_changes(tab_id, cx) {
