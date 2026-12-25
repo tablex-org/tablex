@@ -55,6 +55,9 @@ fn search_open(rig: &mut SqlRig<'_>, cluster: &str, index: &str) {
         target.query_mode = Some(QueryMode::SqlTable);
         target.applied_where.clear();
         target.applied_order_by.clear();
+        let target = target.clone();
+        let sql = crate::sql_table::base_select(this.sql_table_dialect(&target), target.schema.as_deref(), &index).unwrap();
+        this.workspace.tab_mut(tab).unwrap().sql = sql;
         this.workspace.runtime_mut(tab).unwrap().structure_columns.clear();
         this.workspace.runtime_mut(tab).unwrap().pagination.reset();
         this.run_active_tab_query(cx);
@@ -162,6 +165,33 @@ fn search_live_verify(cx: &mut TestAppContext, uri: &str) {
     // A key column is the row's address: it is not edited.
     rig.edit_cell(0, id_column, "other");
     assert_eq!(rig.staged(), (0, 0), "the `_id` is not an editable cell");
+
+    // A document copied from the cell menu: the server makes its `_id`, and the fields the document lacks stay out of the copy.
+    rig.visual.simulate_resize(gpui::size(gpui::px(1400.0), gpui::px(900.0)));
+    settle(rig.visual);
+    let new = search_cells(&rig, "name").iter().position(|name| name == "new").unwrap();
+    let refused = rig.app.read_with(rig.visual, |this, _| (this.sql_clone_blocker(tab).map(|blocker| blocker.reason().into_owned()), this.prepare_sql_clone(tab, new).err()));
+    assert_eq!(refused, (None, None));
+    mr_right_click(rig.visual, new, qty);
+    mr_click(rig.visual, "grid-menu-clone");
+    assert_eq!(rig.staged(), (0, 1), "the copy: {:?}", rig.detail_error());
+    let copy = rig.batch_request();
+    eprintln!("--- copy ---\n{}", copy.payload);
+    assert!(!copy.payload.to_string().contains("loc") && !copy.payload.to_string().contains("parts"), "{}", copy.payload);
+    rig.apply();
+    rig.wait_apply_finished();
+    assert_eq!(rig.detail_error(), None, "{:?}", rig.log_text());
+    assert_eq!(rig.staged(), (0, 0));
+    assert_eq!(dt_select(&rig.session, &format!("SELECT name, qty FROM {index} WHERE name = 'new'")), "new|7\nnew|7");
+    // A document with a nested field cannot be copied whole, so it is not copied at all.
+    rig.rerun_table("name:alpha", "");
+    assert_eq!(rig.rows(), 1);
+    mr_right_click(rig.visual, 0, qty);
+    mr_click(rig.visual, "grid-menu-clone");
+    assert_eq!(rig.staged(), (0, 0), "nothing is staged");
+    rig.visual.simulate_keystrokes("escape");
+    settle(rig.visual);
+    rig.rerun_table("", "");
 
     // 5. A request in the editor: a read runs as it is, a write asks first (and writes when it is confirmed). The tab is an editor tab
     // again: a table tab runs its own table when asked to run text.
