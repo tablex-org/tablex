@@ -35,10 +35,10 @@ pub extern "C" fn dbengine_capabilities() -> *mut c_char {
         r#"["navigator", "query.find", "mutation.update", "operation.cancel", "export.json", "query.page_lease", "query.arrow_c_data"]"#;
     #[cfg(feature = "full")]
     let features =
-        r#"["navigator", "query.find", "mutation.update", "operation.cancel", "export.json", "query.page_lease", "query.arrow_c_data"]"#;
+        r#"["navigator", "query.find", "mutation.update", "mutation.insert", "operation.cancel", "export.json", "query.page_lease", "query.arrow_c_data"]"#;
     // Pair with `full` (`full,describe`): the `full` list plus the capability.
     #[cfg(any(feature = "describe", feature = "describe-missing-symbol"))]
-    let features = r#"["navigator", "query.find", "mutation.update", "operation.cancel", "export.json", "metadata.table_properties", "query.page_lease", "query.arrow_c_data"]"#;
+    let features = r#"["navigator", "query.find", "mutation.update", "mutation.insert", "operation.cancel", "export.json", "metadata.table_properties", "query.page_lease", "query.arrow_c_data"]"#;
     alloc_string(&format!(
         r#"{{
         "abi_version": 2,

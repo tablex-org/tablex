@@ -998,3 +998,56 @@ fn a_driver_find_records_whether_its_documents_are_partial(cx: &mut TestAppConte
         assert_eq!(app.read_with(visual, |this, _| this.workspace.runtime(tab).unwrap().mongo.page_is_partial), partial, "{projection}");
     }
 }
+
+/// A Mongo find tab on the mock session, one change of `kind` staged and being committed; the driver keeps it in flight.
+fn commit_in_flight<'a>(cx: &'a mut TestAppContext, kind: &str) -> (gpui::Entity<AppRoot>, &'a mut gpui::VisualTestContext, u64) {
+    let (app, visual, tab, _session) = script_tab_on_real_session(cx, &["navigator", "query.find", "mutation.insert", "mutation.update"]);
+    visual.dispatcher.allow_parking();
+    app.update(visual, |this, cx| {
+        let tab = this.workspace.tab_mut(tab).unwrap();
+        tab.query_mode = Some(QueryMode::MongoFind);
+        tab.collection = "orders".into();
+        cx.notify();
+    });
+    let mut request = mongo_update_request(serde_json::json!({"block_until_cancelled": true}));
+    request.kind = kind.into();
+    app.update(visual, |this, cx| {
+        let document = serde_json::json!({"a": 1});
+        let change = match request.kind.as_str() {
+            "insert" => PendingMongoMutation::Insert { request, document },
+            _ => PendingMongoMutation::Update { request, row: 0, field: "a".into(), value: document, display_text: "1".into() },
+        };
+        this.stage_mongo_mutation(this.active_id(), change, cx);
+        this.commit_mongo_mutations(this.active_id(), cx);
+    });
+    settle(visual);
+    assert_eq!(mongo_commit_status(&app, visual, tab), crate::mongo_result::MongoCommitStatus::Running);
+    (app, visual, tab)
+}
+
+/// Ends the commit with `cancel` and returns what the status row says of it.
+fn cancelled_commit(app: &gpui::Entity<AppRoot>, visual: &mut gpui::VisualTestContext, tab: u64) -> String {
+    wait_until(visual, "the cancelled commit to end", |visual| {
+        mongo_commit_status(app, visual, tab) != crate::mongo_result::MongoCommitStatus::Running
+    });
+    match mongo_commit_status(app, visual, tab) {
+        crate::mongo_result::MongoCommitStatus::Partial { error, .. } => error,
+        other => panic!("{other:?}"),
+    }
+}
+
+#[gpui::test]
+fn a_running_commit_is_cancelled_from_the_footer_and_an_insert_may_have_been_saved(cx: &mut TestAppContext) {
+    let (app, visual, tab) = commit_in_flight(cx, "insert");
+    click_debug_button(visual, "mongo-rollback");
+    let error = cancelled_commit(&app, visual, tab);
+    assert!(error.contains("may have been saved"), "{error}");
+}
+
+#[gpui::test]
+fn a_cancelled_update_is_not_said_to_have_been_saved(cx: &mut TestAppContext) {
+    let (app, visual, tab) = commit_in_flight(cx, "update");
+    app.update(visual, |this, cx| this.cancel_tab_query(tab, cx));
+    let error = cancelled_commit(&app, visual, tab);
+    assert!(!error.contains("may have been saved"), "{error}");
+}

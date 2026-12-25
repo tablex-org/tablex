@@ -875,11 +875,20 @@ impl AppRoot {
                 .debug_selector(|| "mongo-commit".into())
                 .disabled(pending == 0 || commit_running)
                 .on_click(cx.listener(move |this, _, window, cx| this.request_commit_mongo(tab_id, window, cx)));
-            let rollback = ui::action_button("mongo-rollback", tab_id, t!("grid.rollback"))
+            // A Commit on a driver is a cancellable operation of the tab, as a SQL Apply is: its Rollback turns into Cancel.
+            let cancellable = self.mongo_commit_running(tab_id) && self.driver_runtime.query_operations.contains_key(&tab_id);
+            let rollback = ui::action_button("mongo-rollback", tab_id, if cancellable { t!("common.cancel") } else { t!("grid.rollback") })
                 .small()
                 .debug_selector(|| "mongo-rollback".into())
-                .disabled(pending == 0 || commit_running)
-                .on_click(cx.listener(move |this, _, _, cx| this.rollback_mongo_mutations(tab_id, cx)));
+                .disabled(!cancellable && (pending == 0 || commit_running))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    if cancellable {
+                        this.cancel_tab_query(tab_id, cx);
+                        this.notify_tab(tab_id, cx);
+                    } else {
+                        this.rollback_mongo_mutations(tab_id, cx);
+                    }
+                }));
             div()
                 .debug_selector(|| "result-group-commit".into())
                 .flex()

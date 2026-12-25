@@ -1072,6 +1072,10 @@ grid:
     en: "The query returns only some fields: a copy would lack the others."
     vi: "Truy vấn chỉ trả về một số trường: bản sao sẽ thiếu các trường còn lại."
     zh-CN: "查询只返回部分字段：副本会缺少其他字段。"
+  insert_may_be_saved:
+    en: "That insert may have been saved: check before committing again."
+    vi: "Lệnh insert đó có thể đã được lưu: hãy kiểm tra trước khi Commit lại."
+    zh-CN: "该插入可能已保存：再次提交前请先检查。"
   wait_for_commit:
     en: "Wait for the Commit to finish."
     vi: "Chờ Commit xong."

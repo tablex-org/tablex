@@ -194,6 +194,7 @@ impl AppRoot {
             }
         };
         let operation_id = operation.operation_id;
+        let inserting = request.kind == "insert";
         self.driver_runtime.query_operations.insert(tab_id, operation);
         let work = cx.background_executor().spawn(async move {
             smol::unblock(move || {
@@ -217,7 +218,13 @@ impl AppRoot {
                 }
                 match result {
                     Err(error) => {
-                        this.finish_mongo_commit(tab_id, &connection, Err((committed, error)), cx)
+                        // Cut off with no answer: the server may hold the insert, and a second Commit would add it again.
+                        let unsure = inserting && (cancelled || error.is_cancelled() || error.is_connection_lost());
+                        this.finish_mongo_commit(tab_id, &connection, Err((committed, error)), cx);
+                        let status = this.workspace.runtime_mut(tab_id).map(|runtime| &mut runtime.mongo.commit_status);
+                        if let Some(crate::mongo_result::MongoCommitStatus::Partial { error, .. }) = status.filter(|_| unsure) {
+                            *error = format!("{error} {}", t!("grid.insert_may_be_saved"));
+                        }
                     }
                     Ok(done) => {
                         // Other tabs of the connection may show pages this
