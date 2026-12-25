@@ -1352,7 +1352,7 @@ impl AppRoot {
                     })
                 };
                 let delete = |menu: PopupMenu| {
-                    let Some(rows) = state.delete else {
+                    let Some((rows, ready)) = state.delete else {
                         return menu;
                     };
                     // Danger treatment keeps the standard item
@@ -1367,6 +1367,7 @@ impl AppRoot {
                                 .child(super::mutations::delete_rows_label(rows))
                         })
                         .icon(cell_menu_icon("icons/trash.svg").text_color(theme::danger()))
+                        .disabled(!ready)
                         .on_click(act(AppRoot::menu_delete)),
                     )
                 };

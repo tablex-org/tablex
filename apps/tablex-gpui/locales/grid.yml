@@ -1048,6 +1048,10 @@ grid:
     en: "The rows changed while this was open: nothing was done."
     vi: "Các dòng đã thay đổi khi menu hoặc hộp thoại đang mở: chưa làm gì."
     zh-CN: "打开期间这些行已改变：未执行任何操作。"
+  wait_for_commit:
+    en: "Wait for the Commit to finish."
+    vi: "Chờ Commit xong."
+    zh-CN: "请等待提交完成。"
   clone_rows:
     en: "Clone %{count} Rows"
     vi: "Nhân bản %{count} dòng"

@@ -1,8 +1,15 @@
 use super::super::super::*;
 
 impl AppRoot {
+    /// A Commit of the tab's staged changes is on its way to the server.
+    pub(in crate::app) fn mongo_commit_running(&self, tab_id: u64) -> bool {
+        self.workspace
+            .runtime(tab_id)
+            .is_some_and(|runtime| runtime.mongo.commit_status == crate::mongo_result::MongoCommitStatus::Running)
+    }
+
     pub(in crate::app) fn rollback_mongo_mutations(&mut self, tab_id: u64, cx: &mut Context<Self>) {
-        if self.refuse_while_editing_mongo_document(tab_id, cx) {
+        if self.mongo_commit_running(tab_id) || self.refuse_while_editing_mongo_document(tab_id, cx) {
             return;
         }
         if let Some(runtime) = self.workspace.runtime_mut(tab_id) {
@@ -14,7 +21,7 @@ impl AppRoot {
     }
 
     pub(in crate::app) fn undo_mongo_mutation(&mut self, tab_id: u64, cx: &mut Context<Self>) {
-        if self.refuse_while_editing_mongo_document(tab_id, cx) {
+        if self.mongo_commit_running(tab_id) || self.refuse_while_editing_mongo_document(tab_id, cx) {
             return;
         }
         if let Some(runtime) = self.workspace.runtime_mut(tab_id) {
@@ -25,7 +32,7 @@ impl AppRoot {
     }
 
     pub(in crate::app) fn redo_mongo_mutation(&mut self, tab_id: u64, cx: &mut Context<Self>) {
-        if self.refuse_while_editing_mongo_document(tab_id, cx) {
+        if self.mongo_commit_running(tab_id) || self.refuse_while_editing_mongo_document(tab_id, cx) {
             return;
         }
         if let Some(runtime) = self.workspace.runtime_mut(tab_id) {
@@ -72,7 +79,8 @@ impl AppRoot {
     }
 
     pub(in crate::app) fn commit_mongo_mutations(&mut self, tab_id: u64, cx: &mut Context<Self>) {
-        if self.refuse_while_editing_mongo_document(tab_id, cx) {
+        // One Commit at a time: a second would send the same changes again.
+        if self.mongo_commit_running(tab_id) || self.refuse_while_editing_mongo_document(tab_id, cx) {
             return;
         }
         let Some(tab) = self.workspace.tab(tab_id).cloned() else {

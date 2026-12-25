@@ -109,8 +109,8 @@ pub(in crate::app) struct CellMenu {
     /// `None`: the result can never be edited.
     pub edit: Option<EditItems>,
     pub clone: Option<CloneItem>,
-    /// The rows Delete takes; `None`: not offered.
-    pub delete: Option<usize>,
+    /// The rows Delete takes and whether it can run now; `None`: not offered.
+    pub delete: Option<(usize, bool)>,
 }
 
 pub(in crate::app) struct EditItems {
@@ -287,11 +287,12 @@ impl AppRoot {
             edit: self.edit_items(tab_id, cell),
             clone: changeable.then(|| self.clone_item(tab_id, several)),
             delete: changeable.then(|| {
-                if self.selected_rows_include(tab_id, cell) {
+                let rows = if self.selected_rows_include(tab_id, cell) {
                     self.rows_to_delete(tab_id).len()
                 } else {
                     1
-                }
+                };
+                (rows, !self.mongo_commit_running(tab_id))
             }),
         })
     }
@@ -356,7 +357,9 @@ impl AppRoot {
     fn clone_item(&self, tab_id: u64, several: Option<RangeInclusive<usize>>) -> CloneItem {
         let rows = several.as_ref().map_or(1, |rows| rows.end() - rows.start() + 1);
         let mongo = self.workspace.tab(tab_id).is_some_and(|tab| tab.query_mode.is_mongo_find());
-        let blocked = if mongo {
+        let blocked = if self.mongo_commit_running(tab_id) {
+            Some((t!("grid.wait_for_commit"), false))
+        } else if mongo {
             // The documents of a selection are read up to this many.
             let most = crate::mongo_result::RowFieldsCache::CAPACITY;
             (rows > most).then(|| (t!("grid.clone_blocked_too_many", count = most), false))

@@ -945,3 +945,28 @@ fn quitting_takes_the_sessions_out_and_drops_them_off_the_main_thread(cx: &mut T
     visual.cx.foreground_executor().spawn(quit).detach();
     wait_until(visual, "the session to be dropped", |_| weak.upgrade().is_none());
 }
+
+#[gpui::test]
+fn a_second_commit_while_one_runs_sends_nothing(cx: &mut TestAppContext) {
+    let (app, visual, tab, _session) =
+        script_tab_on_real_session(cx, &["navigator", "query.find", "mutation.update"]);
+    visual.dispatcher.allow_parking();
+    // The mock driver keeps this mutation in flight until it is cancelled.
+    stage_and_commit_mongo_update(&app, visual, tab, serde_json::json!({"block_until_cancelled": true}));
+    settle(visual);
+    let operation = |visual: &mut gpui::VisualTestContext| {
+        app.read_with(visual, |this, _| this.driver_runtime.query_operations.get(&tab).map(|operation| operation.operation_id))
+    };
+    let sent = operation(visual).expect("the commit owns an operation");
+    app.update_in(visual, |this, window, cx| {
+        this.request_commit_mongo(tab, window, cx);
+        this.commit_mongo_mutations(tab, cx);
+    });
+    settle(visual);
+    assert_eq!(operation(visual), Some(sent), "nothing was sent again");
+    assert_eq!(mongo_commit_status(&app, visual, tab), crate::mongo_result::MongoCommitStatus::Running);
+    app.update(visual, |this, cx| this.cancel_tab_query(tab, cx));
+    wait_until(visual, "the cancelled commit to end", |visual| {
+        mongo_commit_status(&app, visual, tab) != crate::mongo_result::MongoCommitStatus::Running
+    });
+}

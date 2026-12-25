@@ -272,6 +272,10 @@ impl AppRoot {
         if self.tab_connection_kind(tab_id) == Some(ConnectionKind::Kafka) {
             return Some(t!("app_text.kafka_messages_are_not_edited").into_owned());
         }
+        // What a running Commit sent is still listed: a change to the list now could send one of its inserts twice.
+        if self.mongo_commit_running(tab_id) {
+            return Some(t!("grid.wait_for_commit").into_owned());
+        }
         self.read_only_message(tab_id, tstatic!("app_text.editing_is"))
     }
 

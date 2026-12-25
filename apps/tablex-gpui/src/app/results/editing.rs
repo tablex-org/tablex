@@ -1010,7 +1010,9 @@ impl AppRoot {
             }
             InlineEditPayload::Mongo { field, .. } => {
                 if text == edit.original_text {
-                    if let Some(runtime) = self.workspace.runtime_mut(tab_id) {
+                    // Nothing is taken out of a list a Commit is sending.
+                    let sending = self.mongo_commit_running(tab_id);
+                    if let Some(runtime) = self.workspace.runtime_mut(tab_id).filter(|_| !sending) {
                         runtime.mongo.mutations.remove_updates_for(row, field);
                         rebuild_mongo_pending_overlay(runtime);
                     }

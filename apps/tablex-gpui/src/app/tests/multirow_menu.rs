@@ -420,7 +420,7 @@ fn edits_are_disabled_on_a_read_only_connection_and_on_deleted_rows(cx: &mut Tes
 fn mr_menu(app: &gpui::Entity<AppRoot>, visual: &mut gpui::VisualTestContext) -> (Option<String>, usize, usize, bool) {
     app.read_with(visual, |this, _| {
         let menu = this.cell_menu(this.active_id()).expect("a menu");
-        (menu.edit.and_then(|edit| edit.target), menu.clone.map_or(0, |clone| clone.rows), menu.delete.unwrap_or(0), menu.several)
+        (menu.edit.and_then(|edit| edit.target), menu.clone.map_or(0, |clone| clone.rows), menu.delete.map_or(0, |(rows, _)| rows), menu.several)
     })
 }
 
@@ -758,4 +758,39 @@ fn generate_null_is_disabled_where_set_null_is(cx: &mut TestAppContext) {
     mr_into_submenu(rig.visual, 6);
     mr_click(rig.visual, "grid-generate-null");
     assert_eq!(mr_edits(&app, rig.visual), [(0, MR_NOTE), (1, MR_NOTE), (2, MR_NOTE)]);
+}
+
+#[gpui::test]
+fn a_running_commit_disables_row_changes_and_refuses_a_second_one(cx: &mut TestAppContext) {
+    let (app, visual) = mr_mongo(cx);
+    let name = mr_column(&app, visual, "name");
+    mr_select_rows(&app, visual, 0, 0);
+    mr_right_click(visual, 0, name);
+    mr_click(visual, "grid-menu-set-null");
+    let staged = mr_mutations(&app, visual);
+    assert_eq!(staged.len(), 1);
+    let tab = app.read_with(visual, |this, _| this.active_id());
+    let status = |visual: &mut gpui::VisualTestContext| {
+        app.read_with(visual, |this, _| this.workspace.runtime(tab).unwrap().mongo.commit_status.clone())
+    };
+    app.update(visual, |this, cx| {
+        this.workspace.runtime_mut(tab).unwrap().mongo.commit_status = crate::mongo_result::MongoCommitStatus::Running;
+        cx.notify();
+    });
+    for item in ["grid-menu-set-null", "grid-menu-bulk-edit", "grid-menu-clone", "grid-menu-delete-row"] {
+        mr_select_rows(&app, visual, 0, 2);
+        mr_right_click(visual, 1, name);
+        mr_click(visual, item);
+        assert!(!mr_shows(visual, "dialog-layer"), "{item} is disabled");
+        assert_eq!(mr_mutations(&app, visual), staged, "{item}");
+        visual.simulate_keystrokes("escape");
+        settle(visual);
+    }
+    app.update(visual, |this, cx| {
+        this.commit_mongo_mutations(tab, cx);
+        this.undo_mongo_mutation(tab, cx);
+        this.rollback_mongo_mutations(tab, cx);
+    });
+    assert_eq!(mr_mutations(&app, visual), staged, "what was sent stays as it was sent");
+    assert_eq!(status(visual), crate::mongo_result::MongoCommitStatus::Running);
 }
