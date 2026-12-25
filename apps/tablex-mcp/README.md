@@ -236,7 +236,7 @@ statement in the dialect the open database reports, never one guessed from the k
 transaction: `execute_batch` runs statements one by one, and says which were applied when one fails. A read runs in a
 read-only transaction and is billed by the data it reads. Dangerous changes are those of every SQL database, a `WHERE`
 that is always true (`true`, `1=1`, `NOT false`), a row deletion policy or TTL added to a table, `EXPORT DATA`,
-`CREATE MODEL` and a remote function; `spanner.ml_predict_row` is refused. A result `query.commit_unknown` (a commit or a
+`CREATE MODEL`, a remote function and every `CALL`; `spanner.ml_predict_row` is refused. A result `query.commit_unknown` (a commit or a
 schema change that got no answer, or a schema change that timed out) may or may not be saved: read before sending it again;
 nothing is retried. `explain_query` plans queries only, `object_dependencies`, routine, process list and statistics tools
 say why they do not apply. `add_connection` adds the emulator only

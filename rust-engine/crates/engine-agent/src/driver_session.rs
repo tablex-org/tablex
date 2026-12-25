@@ -888,6 +888,21 @@ mod tests {
         assert_eq!(session_lex(ConnectionKind::Redis, Some(&ansi), None), None);
     }
 
+    /// A Spanner database is read in the dialect its connect reply names, and in none when there is none to go by: the
+    /// session is then not used (see `DriverSessionAdapter::new`).
+    #[test]
+    fn a_spanner_session_is_lexed_only_by_the_dialect_it_reports() {
+        let kind = ConnectionKind::Spanner;
+        let reported = |quote: &str, backslash, double| {
+            let dialect = SqlDialectInfo { identifier_quote: quote.into(), ..dialect(backslash, double, false) };
+            session_lex(kind, Some(&dialect), None)
+        };
+        assert_eq!(reported("`", true, false), Some(SqlLexOptions::googlesql()));
+        assert_eq!(reported("\"", false, true), Some(SqlLexOptions::postgres()));
+        assert_eq!(reported("\"", true, false), None);
+        assert_eq!(session_lex(kind, None, None), None);
+    }
+
     #[test]
     fn ansi_quotes_unhide_a_function_the_default_lexer_reads_as_a_string() {
         // To an ANSI_QUOTES server `"a\"` is an identifier, so `load_file(...)` is code;

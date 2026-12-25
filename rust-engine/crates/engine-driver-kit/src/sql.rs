@@ -116,8 +116,9 @@ pub struct SqlLexOptions {
     /// Firebird: a PSQL block (`EXECUTE BLOCK`, `CREATE [OR ALTER] PROCEDURE | FUNCTION | TRIGGER | PACKAGE ... AS ... BEGIN ... END`)
     /// holds `;` of its own and is one statement. The lexer does not read it (a token is a token); a script splitter does.
     pub psql_blocks: bool,
-    /// Spanner's GoogleSQL: `'''…'''` and `"""…"""` strings, in which quotes need no escape, and `@{…}` hints (which may stand
-    /// before a statement's first keyword) read as comments.
+    /// Spanner's GoogleSQL: `'''…'''` and `"""…"""` strings, in which quotes need no escape, `@{…}` hints (which may stand
+    /// before a statement's first keyword) read as comments, and the characters it takes for a space beside the ASCII ones
+    /// (measured on the emulator: backspace, vertical tab, U+00A0, U+2000 to U+200A, U+202F, U+205F, U+3000).
     pub googlesql: bool,
 }
 
@@ -1170,6 +1171,10 @@ impl<'a> Lexer<'a> {
                 return self.token(TokenKind::End, self.bytes.len());
             };
             let start = self.pos;
+            if let Some(length) = self.googlesql_space() {
+                self.pos += length;
+                continue;
+            }
             match byte {
                 b if b.is_ascii_whitespace() || (b == 0x0b && self.options.duckdb_tokenizer) => {
                     self.pos += 1;
@@ -1246,7 +1251,7 @@ impl<'a> Lexer<'a> {
                 }
                 b if self.is_word_start(b) => {
                     self.pos += 1;
-                    while self.peek(0).is_some_and(|b| self.is_word_continue(b)) {
+                    while self.peek(0).is_some_and(|b| self.is_word_continue(b)) && self.googlesql_space().is_none() {
                         self.pos += 1;
                     }
                     // `E'…'`: a PostgreSQL escape string. The `E` is its prefix.
@@ -1280,6 +1285,21 @@ impl<'a> Lexer<'a> {
                     return self.token(TokenKind::Other, start);
                 }
             }
+        }
+    }
+
+    /// The length of the space at the current position that only GoogleSQL takes for one (see [`SqlLexOptions::googlesql`]):
+    /// read as part of a word, `true` followed by one would not be `true`.
+    fn googlesql_space(&self) -> Option<usize> {
+        if !self.options.googlesql {
+            return None;
+        }
+        match self.peek(0)? {
+            0x08 | 0x0b => Some(1),
+            0xc2 if self.peek(1) == Some(0xa0) => Some(2),
+            0xe2 => matches!((self.peek(1)?, self.peek(2)?), (0x80, 0x80..=0x8a | 0xaf) | (0x81, 0x9f)).then_some(3),
+            0xe3 if self.peek(1) == Some(0x80) && self.peek(2) == Some(0x80) => Some(3),
+            _ => None,
         }
     }
 
@@ -2124,6 +2144,22 @@ mod tests {
     }
 
     // ---------------------------------------------------------- pageable
+
+    #[test]
+    fn googlesql_takes_more_than_the_ascii_blanks_for_a_space() {
+        let google = SqlLexOptions::googlesql();
+        for space in ['\u{8}', '\u{b}', '\u{a0}', '\u{2000}', '\u{2003}', '\u{200a}', '\u{202f}', '\u{205f}', '\u{3000}'] {
+            assert!(where_changes_every_row(&format!("DELETE FROM t WHERE true{space}"), &google), "{space:?}");
+            assert!(where_changes_every_row(&format!("DELETE{space}FROM t WHERE a = 1 OR{space}TRUE"), &google), "{space:?}");
+            assert!(classify(&format!("DROP{space}TABLE t"), &google).danger.is_some(), "{space:?}");
+            assert_eq!(tokens(&format!("a{space}b"), &google).tokens.len(), 2, "{space:?}");
+        }
+        // Not spaces there: they stay part of the word, as do the letters that share their first bytes.
+        for other in ['\u{200b}', '\u{2028}', '\u{feff}', 'é', '€', '中'] {
+            assert_eq!(tokens(&format!("a{other}b"), &google).tokens.len(), 1, "{other:?}");
+        }
+        assert_eq!(tokens("a\u{a0}b", &SqlLexOptions::postgres()).tokens.len(), 1, "PostgreSQL does not");
+    }
 
     #[test]
     fn a_where_that_is_always_true_changes_every_row() {

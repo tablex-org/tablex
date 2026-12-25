@@ -73,6 +73,7 @@ pub(crate) fn cancelled_schema_change(timeout: Option<std::time::Duration>) -> A
 
 const EVERY_ROW: &str = "the WHERE is always true: every row of the table is changed";
 const ROW_DELETION: &str = "a row deletion policy (TTL) deletes the rows it matches for good";
+const PROCEDURE: &str = "CALL runs a system procedure of the service (cancel_query ends a running query)";
 const EXPORT: &str = "EXPORT DATA writes rows out of this database";
 const MODEL: &str = "CREATE MODEL connects the database to a model endpoint that queries send rows to";
 const REMOTE_FUNCTION: &str = "a remote function sends what a query gives it to a service outside the database";
@@ -112,6 +113,8 @@ fn statement_danger(statement: &str, options: &SqlLexOptions) -> Option<&'static
     let has = |run: &[&str]| words.windows(run.len()).any(|window| window.iter().zip(run).all(|(word, part)| word == part));
     let starts = |run: &[&str]| words.len() >= run.len() && words.iter().zip(run).all(|(word, part)| word == part);
     match words.first().map(String::as_str) {
+        // Spanner has no procedures of a user: what there is to call acts on the service.
+        Some("CALL") => Some(PROCEDURE),
         Some("EXPORT") => Some(EXPORT),
         Some("CREATE") if starts(&["CREATE", "MODEL"]) || starts(&["CREATE", "OR", "REPLACE", "MODEL"]) => Some(MODEL),
         Some("CREATE") if has(&["FUNCTION"]) && has(&["REMOTE"]) => Some(REMOTE_FUNCTION),
@@ -200,6 +203,7 @@ mod tests {
             ("dangerous", "UPDATE t SET a = 1 WHERE id = 2 OR true"),
             ("dangerous", "EXPLAIN ANALYZE DELETE FROM t WHERE true"),
             ("dangerous", "EXPLAIN ANALYZE DELETE FROM t"),
+            ("dangerous", "CALL cancel_query('1')"),
             ("dangerous", "DROP TABLE t"),
             ("dangerous", "DROP CHANGE STREAM s"),
             ("dangerous", "ALTER DATABASE d SET OPTIONS (version_retention_period = '7d')"),
@@ -244,6 +248,10 @@ mod tests {
             ("refused", "SELECT 1 # x\r; DROP TABLE t"),
             ("dangerous", "@{PDML_MAX_PARALLELISM=1} DELETE FROM t WHERE true"),
             ("dangerous", "@{a='}'} DELETE FROM t"),
+            // Characters GoogleSQL reads as a space.
+            ("dangerous", "DELETE FROM t WHERE true\u{a0}"),
+            ("dangerous", "DROP\u{3000}TABLE t"),
+            ("dangerous", "UPDATE t SET a = 1 WHERE a = 2 OR\u{b}true"),
             ("dangerous", "DELETE FROM t # WHERE a = 1"),
             ("dangerous", "DELETE FROM t WHERE true THEN RETURN *"),
             ("dangerous", "DELETE FROM t WHERE \"x\" = \"x\""),
