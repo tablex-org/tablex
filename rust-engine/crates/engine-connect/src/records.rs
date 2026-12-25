@@ -384,6 +384,11 @@ fn uri_option(uri: &str, name: &str) -> Option<String> {
         .map(|(_, value)| value.into_owned())
 }
 
+/// The path of the credential file a `spanner://` URI names.
+pub(crate) fn spanner_key_path(uri: &str) -> Option<String> {
+    uri_option(uri, "credentials")
+}
+
 /// The deployment a Redis URI names besides a single server: `"sentinel"` or `"cluster"` (`mode=`, any case).
 pub fn redis_mode_of_uri(uri: &str) -> Option<&'static str> {
     let mode = uri_option(uri, "mode")?;
@@ -726,7 +731,7 @@ const SPANNER_SHAREABLE_OPTIONS: [&str; 2] = ["credentials", "endpoint"];
 
 /// Whether a shared or imported Spanner URI may keep `endpoint`: the sign-in's token goes to that address, so only Google's
 /// own hosts and this computer (the emulator). A file from someone else must not say where the user's token is sent.
-fn is_spanner_endpoint_shareable(endpoint: &str) -> bool {
+pub(crate) fn is_spanner_endpoint_shareable(endpoint: &str) -> bool {
     url::Url::parse(endpoint).is_ok_and(|url| {
         let host = url.host_str().unwrap_or_default().trim_start_matches('[').trim_end_matches(']').to_ascii_lowercase();
         let local = host == "localhost" || host.parse::<std::net::IpAddr>().is_ok_and(|ip| ip.is_loopback());
@@ -1323,6 +1328,7 @@ pub fn sign_in_refusal(kind: ConnectionKind, uri: &str, new_user: bool) -> Optio
     let has_certificate = ["client_cert", "sslcert", "ssl-cert", "tlscertificatekeyfile"].iter().any(|name| option(name).is_some());
     let has_user = user_of_uri(uri).is_some();
     match kind {
+        ConnectionKind::Spanner => return Some("it signs in with Google credentials of this computer (a key file or gcloud), not a user name and password"),
         ConnectionKind::Nats => match option("auth").as_deref() {
             Some("token" | "nkey" | "creds" | "credentials") => {
                 return Some("it signs in with a token, an NKey or a credentials file, not a user name and password")
@@ -3864,6 +3870,20 @@ mod tests {
         }
         assert!(validate_uri(ConnectionKind::Spanner, "postgresql://p/i/d").is_err());
         assert!(!redact_secrets("failed spanner://p/i/d?credentials=%2Fsecret.json now").contains("secret.json"));
+    }
+
+    #[test]
+    fn a_spanner_copy_keeps_its_key_path_and_its_sign_in_is_not_a_user_name() {
+        let mut record = tests_record_for("0F8FAD5B-D9CB-469F-A165-70867728950E");
+        record.db_type = DB_TYPE_SPANNER.into();
+        record.uri = "spanner://p/i/d?credentials=%2Fkeys%2Fsa+1.json".into();
+        let copy = duplicate_record(&record, "7b1d3f0e-3a55-4d8e-9a54-0c6f2f4e9a11", 0.0).unwrap();
+        assert_eq!(spanner_key_path(&copy.uri).as_deref(), Some("/keys/sa 1.json"));
+        assert_eq!(spanner_key_path(&record.uri), spanner_key_path(&copy.uri));
+        assert_eq!(spanner_key_path("spanner://p/i/d"), None);
+        for new_user in [false, true] {
+            assert!(sign_in_refusal(ConnectionKind::Spanner, &record.uri, new_user).unwrap().contains("Google credentials"));
+        }
     }
 
     #[test]

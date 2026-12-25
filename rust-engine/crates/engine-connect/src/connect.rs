@@ -1375,8 +1375,13 @@ impl AgentConnections {
             .connector
             .read_saved_secrets(&record)
             .map_err(ReadFailure::Credentials)?;
+        let mut masks = saved.mask_texts();
+        // A Spanner sign-in is a file of this computer, which the driver's errors name: an agent is not told where it is.
+        if record.db_type == crate::records::DB_TYPE_SPANNER {
+            masks.extend(crate::records::spanner_key_path(&record.uri).map(SecretText::new));
+        }
         Ok(Prefetched {
-            masks: saved.mask_texts(),
+            masks,
             record,
             saved,
         })

@@ -554,6 +554,13 @@ pub fn endpoint_of(uri: &str) -> Option<String> {
     if hosts.is_empty() || hosts.chars().any(|ch| ch.is_whitespace() || ch.is_control()) {
         return None;
     }
+    // A Spanner address is `project/instance/database`, read as the driver reads it: the database is the last part, which is
+    // what a "Production databases" entry names.
+    if scheme.eq_ignore_ascii_case("spanner") {
+        let whole = format!("{hosts}/{}", path.trim_end_matches('/'));
+        let decoded = percent_encoding::percent_decode_str(&whole).decode_utf8_lossy();
+        return Some(decoded.chars().filter(|ch| !ch.is_control()).take(400).collect());
+    }
     // Firebird's database is a path or an alias after the first `/` (an absolute one starts with a second `/`): the navigator calls it by
     // the last part, so does the endpoint.
     let database = if scheme.eq_ignore_ascii_case("firebird") {
@@ -2960,8 +2967,17 @@ mod tests {
     /// A kind added to `records::ConnectionKind` must be added to
     /// `engine_agent::ConnectionKind` (classification, read-only scope, explain, transactions,
     /// blocked functions), or listed here so that leaving it out is a decision, not an oversight.
-    const NOT_SERVED_BY_AGENTS: &[(ConnectionKind, &str)] =
-        &[(ConnectionKind::Spanner, "the agent tools do not judge its two SQL dialects yet")];
+    const NOT_SERVED_BY_AGENTS: &[(ConnectionKind, &str)] = &[];
+
+    #[test]
+    fn a_spanner_endpoint_ends_in_its_database_and_shows_no_key_path() {
+        for (uri, shown) in [
+            ("spanner://my-project/main/orders?credentials=%2Fkeys%2Fsa.json", "my-project/main/orders"),
+            ("spanner://example.com%3Aapp/main/ord%65rs/?endpoint=http://localhost:9020", "example.com:app/main/orders"),
+        ] {
+            assert_eq!(endpoint_of(uri).as_deref(), Some(shown), "{uri}");
+        }
+    }
 
     #[test]
     fn every_connection_kind_of_the_app_is_served_by_the_agent_tools_or_listed_as_unsupported() {

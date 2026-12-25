@@ -657,7 +657,19 @@ fn has_password(uri: &str) -> bool {
     }
 }
 
-const SPANNER_IN_THE_APP: &str = "a Spanner connection signs in with Google credentials of this computer, so it is set up in the tablex app";
+const SPANNER_IN_THE_APP: &str = "a Spanner connection signs in with Google credentials of this computer, so it is set up in the tablex app; only the emulator, which takes none, is added here, with a `uri` such as spanner://PROJECT/INSTANCE/DATABASE?endpoint=http://localhost:9020";
+
+/// Whether `uri` (a valid `spanner://` one) is the emulator on this computer and nothing else: plain http to loopback and no
+/// other option, so the driver reads no file and sends no token.
+fn is_spanner_emulator(uri: &str) -> bool {
+    let Ok(url) = url::Url::parse(uri) else {
+        return false;
+    };
+    let options: Vec<_> = url.query_pairs().collect();
+    matches!(options.as_slice(), [(key, endpoint)] if key == "endpoint"
+        && records::is_spanner_endpoint_shareable(endpoint)
+        && url::Url::parse(endpoint).is_ok_and(|endpoint| endpoint.scheme() == "http"))
+}
 
 fn from_uri(kind: ConnectionKind, uri: &str) -> Result<String, String> {
     let uri = records::normalize_uri_scheme(&check_text("uri", uri, URI_MAX_CHARS)?);
@@ -677,9 +689,10 @@ fn from_uri(kind: ConnectionKind, uri: &str) -> Result<String, String> {
         return Err("`uri` has a fragment (#), which is not accepted".into());
     }
     records::validate_uri(kind, &uri)?;
-    // Every Spanner sign-in is read from this machine (a key file, or gcloud's credentials).
+    // Every Spanner sign-in but the emulator's is read from this machine (a key file, which an agent may not choose, or
+    // gcloud's credentials), and an endpoint says where it is sent.
     if kind == ConnectionKind::Spanner {
-        return Err(SPANNER_IN_THE_APP.into());
+        return if is_spanner_emulator(&uri) { records::sanitized_uri(&uri) } else { Err(SPANNER_IN_THE_APP.into()) };
     }
     if has_password(&uri) {
         return Err("the `uri` has a password in it; leave it out of the `uri` and give it as `password`".into());
@@ -1116,13 +1129,35 @@ mod tests {
 
     #[test]
     fn a_spanner_connection_is_set_up_in_the_app_and_is_reached_at_its_endpoint() {
-        for new_connection in [
-            NewConnection { uri: Some("spanner://p/i/d".into()), ..new(ConnectionKind::Spanner) },
-            NewConnection { uri: Some("spanner://p/i/d?endpoint=http://localhost:9020".into()), ..new(ConnectionKind::Spanner) },
-            fields(ConnectionKind::Spanner),
+        let add = |uri: &str| build_record(&NewConnection { uri: Some(uri.into()), ..new(ConnectionKind::Spanner) }, ID, 0.0).map(|record| record.uri);
+        for uri in [
+            "spanner://p/i/d?endpoint=http://localhost:9020",
+            "spanner://p/i/d?endpoint=http%3A%2F%2F127.0.0.1%3A9020",
+            "spanner://p/i/d?endpoint=http://[::1]:9020",
         ] {
-            assert!(build_record(&new_connection, ID, 0.0).unwrap_err().contains("in the tablex app"));
+            assert_eq!(add(uri).unwrap(), uri);
         }
+        for uri in [
+            "spanner://p/i/d",
+            "spanner://p/i/d?credentials=/keys/sa.json",
+            "spanner://p/i/d?endpoint=http://localhost:9020&credentials=/keys/sa.json",
+            "spanner://p/i/d?endpoint=http://localhost:9020&CREDENTIALS=/keys/sa.json",
+            "spanner://p/i/d?endpoint=http://localhost:9020&endpoint=https://spanner.googleapis.com",
+            "spanner://p/i/d?endpoint=https://spanner.googleapis.com&endpoint=http://localhost:9020",
+            "spanner://p/i/d?endpoint=",
+            "spanner://p/i/d?Endpoint=http://localhost:9020",
+            "spanner://p/i/d?endpoint=https://spanner.googleapis.com",
+            "spanner://p/i/d?endpoint=https://localhost:9020",
+            "spanner://p/i/d?endpoint=http://example.com:9020",
+            "spanner://p/i/d?endpoint=http://localhost.example.com",
+            "spanner://p/i/d?endpoint=http://10.0.0.1:9020",
+            "spanner://p/i/d?endpoint=http://0.0.0.0:9020",
+            "spanner://p/i/d?end%70oint=https://example.com",
+        ] {
+            assert!(add(uri).unwrap_err().contains("tablex app"), "{uri}");
+        }
+        assert!(add("spanner://p/i/d?endpoint=http://localhost@example.com").is_err(), "a user in the endpoint is no address at all");
+        assert!(build_record(&fields(ConnectionKind::Spanner), ID, 0.0).unwrap_err().contains("in the tablex app"));
         // The authority is a project; the server is Google's, or the endpoint.
         assert_eq!(address_key("spanner://my-project/i/d"), "spanner.googleapis.com:443");
         assert_eq!(address_key("spanner://p/i/d?endpoint=http%3A%2F%2F127.0.0.1%3A9020"), "localhost:9020");
