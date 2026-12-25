@@ -161,6 +161,8 @@ pub(super) enum RunSpan {
 #[derive(Default)]
 pub(super) struct AutoRefreshState {
     pub(super) tasks: HashMap<u64, Task<()>>,
+    /// The grid menu that is open, if one is.
+    grid_menu: Option<gpui::WeakEntity<gpui_component::menu::PopupMenu>>,
 }
 
 /// What a press of Run or Explain found in the tab's editor. A run that waits for its connection is cut from this, never from
@@ -2298,6 +2300,21 @@ impl AppRoot {
         }
     }
 
+    /// A grid menu was opened: the refresh waits until it is closed, so what it was built on stays put.
+    pub(super) fn hold_refresh_for_menu(&mut self, menu: &gpui::Entity<gpui_component::menu::PopupMenu>, cx: &mut Context<Self>) {
+        cx.subscribe(menu, |this, _, _: &gpui::DismissEvent, _| this.auto_refresh.grid_menu = None).detach();
+        self.auto_refresh.grid_menu = Some(menu.downgrade());
+    }
+
+    /// A grid menu or a dialog (the ones a menu opens among them) is up.
+    fn menu_or_dialog_open(&self, cx: &mut Context<Self>) -> bool {
+        self.auto_refresh.grid_menu.as_ref().is_some_and(|menu| menu.upgrade().is_some())
+            || cx.windows().into_iter().any(|window| {
+                window.downcast::<gpui_component::Root>().is_some()
+                    && window.update(cx, |_, window, cx| window.has_active_dialog(cx)).unwrap_or(false)
+            })
+    }
+
     fn auto_refresh_tick(&mut self, tab_id: u64, cx: &mut Context<Self>) -> bool {
         let Some(_tab) = self.workspace.tabs().iter().find(|tab| tab.id == tab_id) else {
             self.auto_refresh.tasks.remove(&tab_id);
@@ -2305,6 +2322,7 @@ impl AppRoot {
         };
         let active = self.workspace.active_tab().map(|active| active.id) == Some(tab_id);
         let connected = self.tab_is_connected(tab_id);
+        let held = self.menu_or_dialog_open(cx);
         let view = self.view(tab_id);
         let draft_active = view.grid_ui.inline_edit.is_some()
             || view.detail_ui.edit.is_some()
@@ -2338,7 +2356,7 @@ impl AppRoot {
             !runtime.query.can_run(),
             runtime.has_staged_changes(),
             runtime.mongo.has_pending_mutations(),
-            draft_active || query_editor_draft || !query_is_unchanged,
+            held || draft_active || query_editor_draft || !query_is_unchanged,
             read_only_query,
         );
         if eligible {

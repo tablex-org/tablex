@@ -1150,3 +1150,51 @@ fn mongo_document_edit_commits_set_and_unset(cx: &mut TestAppContext) {
         assert_eq!(document["_id"], serde_json::json!({"$oid": "66d4f84d0000000000000003"}));
     });
 }
+
+#[gpui::test]
+fn auto_refresh_waits_while_a_grid_menu_or_its_dialog_is_open(cx: &mut TestAppContext) {
+    let (app, visual, tab_id) = document_edit_app(cx);
+    app.update(visual, |this, cx| {
+        let connection = this.workspace.tab(tab_id).unwrap().connection_id.clone();
+        let epoch = this.sessions.begin_connect(&connection).unwrap();
+        this.sessions.finish_connect(&connection, epoch, Ok(()));
+        let runtime = this.workspace.runtime_mut(tab_id).unwrap();
+        // The grid, not the document view the rig opens.
+        runtime.mongo.view = crate::mongo_result::MongoResultView::Table;
+        runtime.last_executed_query = Some(mongo_query_signature(runtime));
+        this.set_auto_refresh_interval(tab_id, Some(1), cx);
+    });
+    settle(visual);
+    let right_click = |visual: &mut gpui::VisualTestContext| {
+        visual.update(|window, _| {
+            window.activate_window();
+            window.refresh();
+        });
+        visual.run_until_parked();
+        let cell = visual.debug_bounds("grid-body-cell-0-1").expect("a grid cell");
+        visual.simulate_event(gpui::MouseDownEvent { button: MouseButton::Right, position: cell.center(), modifiers: Default::default(), click_count: 1, first_mouse: false });
+        visual.run_until_parked();
+        assert!(visual.debug_bounds("grid-menu-cell-details").is_some(), "the menu is open");
+    };
+    right_click(visual);
+    let before = query_generation(&app, visual, tab_id);
+    let_the_refresh_timer_run(visual, 3);
+    assert_eq!(query_generation(&app, visual, tab_id), before, "no refresh under the menu");
+    // The menu's dialog holds it too.
+    let bulk = visual.debug_bounds("grid-menu-bulk-edit").expect("Bulk Edit").center();
+    visual.simulate_click(bulk, Default::default());
+    visual.run_until_parked();
+    let_the_refresh_timer_run(visual, 3);
+    assert_eq!(query_generation(&app, visual, tab_id), before, "no refresh under the dialog");
+    visual.simulate_keystrokes("escape");
+    visual.run_until_parked();
+    let_the_refresh_timer_run(visual, 3);
+    assert!(query_generation(&app, visual, tab_id) > before, "it goes on once both are closed");
+    // A menu closed without a choice lets it go on as well.
+    right_click(visual);
+    visual.simulate_keystrokes("escape");
+    visual.run_until_parked();
+    let before = query_generation(&app, visual, tab_id);
+    let_the_refresh_timer_run(visual, 3);
+    assert!(query_generation(&app, visual, tab_id) > before);
+}

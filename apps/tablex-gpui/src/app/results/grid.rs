@@ -1088,6 +1088,8 @@ impl AppRoot {
                 let Some(state) = gate_root.read_with(&*cx, |this, _| this.cell_menu(tab_id)).ok().flatten() else {
                     return menu;
                 };
+                let shown = cx.entity();
+                let _ = gate_root.update(cx, |this, cx| this.hold_refresh_for_menu(&shown, cx));
                 let act = |act: fn(&mut AppRoot, u64, &mut Window, &mut Context<AppRoot>)| {
                     on_target(gate_root.clone(), tab_id, state.target.clone(), act)
                 };
@@ -2010,7 +2012,11 @@ impl AppRoot {
                     // Read when the menu opens, not on every render.
                     let model = root.read_with(&*cx, |this, _| this.column_menu(tab_id, root.clone())).ok().flatten();
                     match model {
-                        Some(model) => model.build(crate::ui::fit_menu_to_window(menu, window), window, cx),
+                        Some(model) => {
+                            let shown = cx.entity();
+                            let _ = root.update(cx, |this, cx| this.hold_refresh_for_menu(&shown, cx));
+                            model.build(crate::ui::fit_menu_to_window(menu, window), window, cx)
+                        }
                         None => menu,
                     }
                 }
