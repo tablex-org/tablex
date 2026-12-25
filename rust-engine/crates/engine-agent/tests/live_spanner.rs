@@ -13,7 +13,7 @@ mod common;
 
 use common::{load_driver, DriverProvider};
 use engine_agent::testing::{connection, FakeCatalog, ScriptedApprover};
-use engine_agent::{AgentAccess, ApprovalDecision, ApprovalLevel, ConnectionKind, Limits, ToolLayer, ToolOutcome};
+use engine_agent::{AgentAccess, ApprovalDecision, ApprovalLevel, CancelToken, ConnectionKind, Limits, ToolLayer, ToolOutcome};
 use serde_json::{json, Value};
 use std::io::Write as _;
 use std::process::{Command, Stdio};
@@ -136,6 +136,7 @@ struct Dialect {
     /// A string that holds a `;` in a form only this dialect has.
     quoted: &'static str,
     returning: &'static str,
+    sequence: &'static str,
 }
 
 const GOOGLE: Dialect = Dialect {
@@ -150,6 +151,7 @@ const GOOGLE: Dialect = Dialect {
     insert: "INSERT INTO singers (id, name) VALUES (1, 'O\\'Hara'), (2, NULL)",
     quoted: "SELECT '''a; DROP TABLE singers''' AS x # ; DROP TABLE singers",
     returning: "THEN RETURN id",
+    sequence: "CREATE SEQUENCE seq OPTIONS (sequence_kind = 'bit_reversed_positive')",
 };
 
 const POSTGRES: Dialect = Dialect {
@@ -164,6 +166,7 @@ const POSTGRES: Dialect = Dialect {
     insert: "INSERT INTO singers (id, name) VALUES (1, 'O''Hara'), (2, NULL)",
     quoted: "SELECT $$a; DROP TABLE singers$$ AS x -- ; DROP TABLE singers",
     returning: "RETURNING id",
+    sequence: "CREATE SEQUENCE seq BIT_REVERSED_POSITIVE",
 };
 
 /// Schema, data, every tool that reads them, the guards of a change, a script, the plan, the limits and a timeout.
@@ -198,6 +201,9 @@ fn everything(dialect: &Dialect, database: &Database) {
     let index = rig.ok("get_ddl", json!({"name": "singers_by_name", "kind": "index", "table": "singers"}));
     assert!(index["ddl"].as_str().is_some_and(|text| text.contains("INDEX")), "{index}");
 
+    rig.query(dialect.sequence, json!({"timeout_secs": 120}));
+    let sequence = rig.ok("get_ddl", json!({"name": "seq", "kind": "sequence"}));
+    assert!(sequence["ddl"].as_str().is_some_and(|text| text.contains("CREATE SEQUENCE")), "{sequence}");
     let found = rig.ok("search_schema", json!({"keyword": "title"}));
     assert_eq!((found["total_matches"].as_u64(), found["matches"][0]["table"].as_str()), (Some(1), Some("albums")), "{found}");
     assert!(found["notes"].as_array().is_none_or(|notes| notes.is_empty()), "the one catalog read answered: {found}");
@@ -247,6 +253,20 @@ fn everything(dialect: &Dialect, database: &Database) {
     let slow = "SELECT COUNT(*) FROM singers a, singers b, singers c WHERE a.id + b.id + c.id = 7";
     let (code, message) = rig.refused("execute_query", json!({"statement": slow, "timeout_secs": 1}));
     assert!(code == "agent.limit" && message.contains("1 s statement timeout"), "{code} {message}");
+
+    // A cancel ends the wait, and the session goes on working.
+    let cancel = CancelToken::new();
+    let later = cancel.clone();
+    let canceller = std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        later.cancel();
+    });
+    let started = std::time::Instant::now();
+    let cancelled = rig.layer.call_cancellable("execute_query", json!({"connection_id": ID, "statement": slow}), &cancel);
+    canceller.join().expect("the canceller");
+    assert_eq!(cancelled.code(), Some("agent.cancelled"), "{cancelled:?}");
+    assert!(started.elapsed() < std::time::Duration::from_secs(5), "{:?}", started.elapsed());
+    assert_eq!(rig.count("singers"), "505");
 }
 
 fn guards(dialect: &Dialect, database: &Database) {
