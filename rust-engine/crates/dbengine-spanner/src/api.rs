@@ -305,7 +305,7 @@ impl Api {
             }
             if reply.status == 401 && !renewed {
                 if let (Some(tokens), Some(token)) = (&self.tokens, &token) {
-                    tokens.rejected(token.generation);
+                    tokens.rejected(token.generation, cancelled);
                     renewed = true;
                     continue;
                 }

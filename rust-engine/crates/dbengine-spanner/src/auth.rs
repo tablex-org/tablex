@@ -210,8 +210,11 @@ impl TokenSource {
     }
 
     /// The server refused `generation`'s token: forget it, unless another caller already renewed.
-    pub(crate) fn rejected(&self, generation: u64) {
-        let mut cache = self.cache.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    pub(crate) fn rejected(&self, generation: u64, cancelled: &dyn Fn() -> bool) {
+        // Another caller may be at the token server: this wait ends with a cancel too.
+        let Ok(mut cache) = self.lock(cancelled) else {
+            return;
+        };
         if cache.generation == generation {
             cache.token = None;
         }
