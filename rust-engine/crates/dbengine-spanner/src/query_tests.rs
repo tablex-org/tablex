@@ -547,3 +547,24 @@ fn only_an_aborted_transaction_of_this_session_is_named_as_the_previous_one() {
     kit.query("UPDATE t SET a = 1 WHERE b").expect("again");
     assert_eq!(previous(&calls), [Value::Null, json!("t0"), Value::Null]);
 }
+
+#[test]
+fn a_change_without_a_row_count_is_not_committed() {
+    for sql in ["UPDATE t SET a = 1 WHERE b", "DELETE FROM t WHERE b", "INSERT INTO t (a) VALUES (1) THEN RETURN a"] {
+        let returns = sql.contains("RETURN");
+        let (kit, calls, _server) = transactional(
+            move |_, _| match returns {
+                true => stream(vec![json!({ "metadata": metadata(&[("a", "INT64")]), "values": ["1"] })]),
+                false => stream(vec![json!({ "metadata": { "rowType": {} }, "stats": {} })]),
+            },
+            |_, _| panic!("committed"),
+        );
+        let error = kit.query(sql).expect_err(sql);
+        assert_eq!(error["code"], "query.failed", "{error}");
+        assert!(error["message"].as_str().unwrap().contains("how many rows"), "{error}");
+        assert_eq!(verbs(&calls).last().unwrap(), "rollback");
+    }
+    // A `CALL` changes no rows of its own.
+    let (kit, _, _server) = transactional(|_, _| stream(vec![json!({ "metadata": { "rowType": {} } })]), |_, _| committed());
+    assert_eq!(kit.query("CALL cancel_query('1')").expect("call").page["total_count"], 0);
+}

@@ -242,7 +242,12 @@ fn write(connection: &Connection, statement: &Statement, take: usize, cancelled:
         let mut stream = txn.execute(request.clone())?;
         let rows = collect(&mut stream, 0, take, false, cancelled)?;
         txn.finished(&stream);
-        let changed = txn::row_count(&stream.summary().stats).unwrap_or(0);
+        let changed = match txn::row_count(&stream.summary().stats) {
+            Some(count) => count,
+            // A `CALL` changes no rows itself, and a `WITH` that returns columns may only be a locking read.
+            None if statement.verb == "CALL" || (statement.verb == "WITH" && rows.width() > 0) => 0,
+            None => return Err(Stop::Api(ApiError::Protocol("the server did not say how many rows changed".into()))),
+        };
         Ok((rows, changed))
     })
     .map_err(|error| txn_error(error, cancelled()))?;
