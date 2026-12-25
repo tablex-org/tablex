@@ -235,7 +235,7 @@ impl AppRoot {
         let (started_at, started) = (self.tasks_now(), Instant::now());
         self.tasks.running.insert(id.to_owned(), Running { control: control.clone(), started, progress: progress.clone() });
         self.tasks_refresh_view(cx);
-        let connections = run::connections_of(&task);
+        let connections = run::connections_of(&task, &self.tasks_db());
         for connection in &connections {
             if self.scenario_ui.service.is_none() && !self.sessions.is_connected(connection) && self.saved_connections.iter().any(|saved| saved.matches_id(connection)) {
                 self.without_prompts(|this| this.ensure_connected(connection.clone(), None, cx));
@@ -272,7 +272,7 @@ impl AppRoot {
             let launched = match ready {
                 Ok(()) => this.update(cx, |this, cx| {
                     *progress.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = t!("tasks.progress_running").into_owned();
-                    this.launch_task(&task, &control, &progress, notify, cx)
+                    this.launch_task(&task, by, &control, &progress, notify, cx)
                 }),
                 Err(message) => Ok(Err(message)),
             };
@@ -467,6 +467,7 @@ impl AppRoot {
             TaskKind::CompareSchema => task.body::<spec::CompareBody>().ok().map(|body| self.edit_schema_compare(&task, &body, window, cx)),
             TaskKind::CompareData => task.body::<spec::CompareBody>().ok().map(|body| self.edit_data_compare(&task, &body, window, cx)),
             TaskKind::Backup | TaskKind::Restore => task.body::<spec::BackupBody>().ok().map(|body| self.edit_backup(&task, &body, window, cx)),
+            TaskKind::ReplicationHealth => None,
         };
         if opened.is_none() {
             let draft = TaskDraft {

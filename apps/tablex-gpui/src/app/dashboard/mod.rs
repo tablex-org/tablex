@@ -12,7 +12,7 @@
 
 mod engine;
 mod plot;
-mod replication;
+pub(in crate::app) mod replication; // read by the replication group health checks too
 mod series;
 mod session;
 mod view;
@@ -33,16 +33,23 @@ pub(in crate::app) use plot::TOOLTIP;
 pub(in crate::app) use replication::{Level, Replication, Status, Table};
 #[cfg(all(test, feature = "bench"))]
 pub(in crate::app) use series::Raw;
-pub(in crate::app) use session::{cancel_off_thread, Cancel};
-use session::SessionSource;
+pub(in crate::app) use session::{cancel_off_thread, release, with_session, Cancel, SessionSource, Slot};
+pub(in crate::app) use session::DashSession;
 #[cfg(test)]
-pub(in crate::app) use session::{DashSession, Injected};
+pub(in crate::app) use session::Injected;
 pub(in crate::app) use view::DashboardView;
 #[cfg(test)]
 pub(in crate::app) use view::{ChartSnapshot, Snapshot};
 
 /// The entity of each Server Dashboard tab.
 pub(in crate::app) type DashboardViews = HashMap<u64, Entity<DashboardView>>;
+
+/// Why a read source is unavailable: the connection is merely closed (replication opens
+/// it on demand) or something refuses it outright (gone, wrong driver, tunnel down).
+pub(super) enum SourceUnavailable {
+    Closed,
+    Refused(String),
+}
 
 impl AppRoot {
     fn dashboard_family(&self, connection: &str) -> Option<Family> {
@@ -56,27 +63,54 @@ impl AppRoot {
 
     /// The connection is open (a fixture's has no driver session to look for: Redis reads its status, the others take it as open).
     fn dashboard_connected(&self, connection: &str, family: Family) -> bool {
+        #[cfg(test)]
+        if let Some(override_) = &self.connected_override {
+            return override_(connection);
+        }
         if family == Family::Redis { self.redis_panel_connected(connection) } else { self.scenario_ui.service.is_some() || self.driver_runtime.sessions.contains_key(connection) }
     }
 
     /// Where the tab of `connection` gets its session: a second one of the connection (never a SQL tab's). A connection that is not
     /// open has none, so nothing is read through a tab after Disconnect.
     pub(super) fn dashboard_source(&self, connection: &str) -> Result<SessionSource, String> {
-        let family = self.dashboard_family(connection).ok_or_else(|| t!("dashboard.this_connection_no_longer_exists").into_owned())?;
+        self.source_unavailable(connection).map_err(|unavailable| match unavailable {
+            SourceUnavailable::Closed => t!("dashboard.connection_closed").into_owned(),
+            SourceUnavailable::Refused(message) => message,
+        })
+    }
+
+    /// Whether `connection` is open enough for a replication read to build its source:
+    /// the same connected test `dashboard_source` gates on.
+    pub(super) fn replication_connected(&self, connection: &str) -> bool {
+        self.dashboard_family(connection).is_some_and(|family| self.dashboard_connected(connection, family))
+    }
+
+    /// `dashboard_source` with the closed connection distinguished from a real refusal:
+    /// replication opens a closed connection itself, but honors a refusal.
+    pub(super) fn source_unavailable(&self, connection: &str) -> Result<SessionSource, SourceUnavailable> {
+        let family = self
+            .dashboard_family(connection)
+            .ok_or_else(|| SourceUnavailable::Refused(t!("dashboard.this_connection_no_longer_exists").into_owned()))?;
         if !self.dashboard_connected(connection, family) {
-            return Err(t!("dashboard.connection_closed").into_owned());
+            return Err(SourceUnavailable::Closed);
         }
         #[cfg(test)]
         if let Some(injected) = &self.dashboard_injected {
             return Ok(SessionSource::Injected(std::sync::Arc::clone(injected)));
         }
-        let saved = self.saved_connections.iter().find(|saved| saved.matches_id(connection)).cloned().ok_or_else(|| t!("dashboard.this_connection_no_longer_exists").into_owned())?;
+        let saved = self
+            .saved_connections
+            .iter()
+            .find(|saved| saved.matches_id(connection))
+            .cloned()
+            .ok_or_else(|| SourceUnavailable::Refused(t!("dashboard.this_connection_no_longer_exists").into_owned()))?;
         let spec = match family {
             Family::Redis => self.secondary_session_spec_needing(&saved, connection, engine_driver_api::Capability::QueryRedisCommand, &t!("dashboard.redis_driver_too_old")),
             Family::Mongo => self.secondary_session_spec_needing(&saved, connection, engine_driver_api::Capability::MongoCommand, &t!("dashboard.mongo_driver_too_old")),
             _ => self.secondary_session_spec(&saved, connection),
         };
         spec.map(|spec| SessionSource::Driver { spec: Box::new(spec), family })
+            .map_err(SourceUnavailable::Refused)
     }
 
     /// "Server Dashboard" of a connection: its tab (one per connection), sampling from the first moment.

@@ -296,6 +296,7 @@ pub(super) fn tab_label_parts(tab: &Tab, compact: bool) -> (std::borrow::Cow<'_,
         TabKind::ErrorLog => t!("menu.error_log"),
         TabKind::History => t!("history.title"),
         TabKind::Tasks => t!("tasks.title"),
+        TabKind::ReplicationGroups => t!("replication.groups_title"),
         // A new query tab is called "Query" whatever the language it was opened in.
         TabKind::Query if tab.title == "Query" => t!("tab_bar.query"),
         _ => Cow::Borrowed(tab.title.as_str()),
@@ -488,6 +489,7 @@ impl AppRoot {
             TabKind::ErrorLog => TabIcon::Plain("icons/triangle-alert.svg"),
             TabKind::History => TabIcon::Plain("icons/list-ordered.svg"),
             TabKind::Tasks => TabIcon::Plain("icons/calendar-clock.svg"),
+            TabKind::ReplicationGroups => TabIcon::Plain("icons/network.svg"),
             // The sidebar's glyph of the kind of object it shows.
             TabKind::Source => TabIcon::Plain(
                 match tab.source.as_ref().map(|source| source.kind) {
@@ -545,7 +547,7 @@ fn tab_width(tab: &Tab, compact: bool) -> f32 {
         TabKind::Settings => 140.0,
         TabKind::Diagram => 200.0,
         TabKind::Source => 220.0,
-        TabKind::Import | TabKind::Transfer | TabKind::SqlFile | TabKind::MockData | TabKind::DataDictionary | TabKind::Backup | TabKind::Restore | TabKind::Accounts | TabKind::ProcessList | TabKind::Dashboard | TabKind::UserDashboard | TabKind::GridFs | TabKind::RedisSlowlog | TabKind::RedisPubSub | TabKind::Nats | TabKind::Compare | TabKind::SchemaCompare | TabKind::FindData | TabKind::MultiRun | TabKind::Profile | TabKind::DataCompare | TabKind::Results | TabKind::CellDetail | TabKind::ErrorLog | TabKind::History | TabKind::Tasks | TabKind::QueryBuilder => 220.0,
+        TabKind::Import | TabKind::Transfer | TabKind::SqlFile | TabKind::MockData | TabKind::DataDictionary | TabKind::Backup | TabKind::Restore | TabKind::Accounts | TabKind::ProcessList | TabKind::Dashboard | TabKind::UserDashboard | TabKind::GridFs | TabKind::RedisSlowlog | TabKind::RedisPubSub | TabKind::Nats | TabKind::Compare | TabKind::SchemaCompare | TabKind::FindData | TabKind::MultiRun | TabKind::Profile | TabKind::DataCompare | TabKind::Results | TabKind::CellDetail | TabKind::ErrorLog | TabKind::History | TabKind::Tasks | TabKind::ReplicationGroups | TabKind::QueryBuilder => 220.0,
     };
     if compact {
         (full - 40.0f32).max(120.0)

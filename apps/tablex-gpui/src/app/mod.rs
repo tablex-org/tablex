@@ -78,6 +78,7 @@ mod file_changed;
 mod file_run;
 mod generate_code;
 mod data_transfer;
+mod replication_group;
 mod driver_manager;
 mod drivers;
 mod editor_status;
@@ -318,6 +319,10 @@ pub struct AppRoot {
     /// Test double: where the Server Dashboard tabs get their session and their clock from.
     #[cfg(test)]
     dashboard_injected: Option<Arc<dashboard::Injected>>,
+    /// Test double: overrides the connected test every read gate uses, so the auto-open
+    /// of a closed connection can be exercised without a real connect.
+    #[cfg(test)]
+    pub(in crate::app) connected_override: Option<Arc<dyn Fn(&str) -> bool + Send + Sync>>,
     /// The tabs of each Redis connection's Slowlog and Pub/Sub.
     redis_slowlogs: redis_slowlog::SlowlogViews,
     redis_pubsubs: redis_pubsub::PubSubViews,
@@ -476,6 +481,7 @@ pub struct AppRoot {
     history: history::HistoryUi,
     /// Saved tasks, their runs and the scheduler (see `tasks`).
     tasks: tasks::TasksUi,
+    replication_groups: replication_group::ReplicationGroupsUi,
     /// Command palette (Cmd+K / Cmd+P): list entity, recents, catalog cache.
     palette: command_palette::PaletteState,
     /// The applied settings: a cheap snapshot, replaced whole by
@@ -705,6 +711,8 @@ impl AppRoot {
             completion_tabs: HashMap::new(),
             #[cfg(test)]
             dashboard_injected: None,
+            #[cfg(test)]
+            connected_override: None,
             redis_slowlogs: HashMap::new(),
             redis_pubsubs: HashMap::new(),
             nats_tabs: HashMap::new(),
@@ -819,6 +827,7 @@ impl AppRoot {
             error_log: error_log_view::ErrorLogUi::new(cx),
             history: history::HistoryUi::default(),
             tasks: Default::default(),
+            replication_groups: Default::default(),
             palette: Default::default(),
             settings: sidebar_epoch.watch(Arc::new(crate::settings::Settings::default())),
             grid_display: settings_state::GridDisplay::from_settings(
@@ -1238,6 +1247,10 @@ mod tests {
         use super::*;
         include!("tests/dashboard.rs");
         include!("tests/live_verify_firebird_user_dashboard.rs");
+    }
+    mod replication_group_ui {
+        use super::*;
+        include!("tests/replication_group.rs");
     }
     mod user_dashboard_ui {
         use super::*;

@@ -1185,6 +1185,7 @@ pub(super) fn build_connection_menu(
     let can_redis_panels = menu_root.update(cx, |this, _| this.redis_panels_supported(&connection_id)).unwrap_or_default();
     let can_nats = menu_root.update(cx, |this, _| this.nats_supported(&connection_id)).unwrap_or_default();
     let can_dashboard = menu_root.update(cx, |this, _| this.dashboard_supported(&connection_id)).unwrap_or_default();
+    let can_replication = menu_root.update(cx, |this, _| this.replication_supported(&connection_id)).unwrap_or_default();
 
     // Pin / Unpin leads the menu.
     let menu = super::sidebar_pins::pin_menu_head(
@@ -1526,6 +1527,25 @@ pub(super) fn build_connection_menu(
             },
             move |window, app| {
                 let _ = root.update(app, |this, cx| this.open_dashboard(&id, window, cx));
+            },
+        ))
+    } else {
+        menu
+    };
+
+    // Replication (PostgreSQL): the health checks and the link detection, read-only.
+    let menu = if can_replication {
+        let (root, id) = (menu_root.clone(), connection_id.clone());
+        menu.item(super::mongo_admin_view::entry_item(
+            super::mongo_admin_view::Entry {
+                selector: "connection-menu-replication",
+                label: t!("menu.replication"),
+                icon: Icon::empty().path("icons/refresh-cw.svg").size(px(12.0)),
+                disabled: None,
+                destructive: false,
+            },
+            move |window, app| {
+                let _ = root.update(app, |this, cx| this.open_replication(&id, window, cx));
             },
         ))
     } else {

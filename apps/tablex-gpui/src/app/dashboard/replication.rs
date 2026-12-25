@@ -38,9 +38,9 @@ pub(super) const CLUSTER_MASTERS: &str = "tablex_cluster_masters";
 /// A lag from here on is a warning, and from here on critical (seconds).
 pub(in crate::app) const LAG_WARN: f64 = 10.0;
 pub(in crate::app) const LAG_CRIT: f64 = 60.0;
-/// WAL a replication slot holds back from here on is a warning, and from here on critical (bytes).
-pub(in crate::app) const SLOT_WARN_BYTES: f64 = 1024.0 * 1024.0 * 1024.0;
-pub(in crate::app) const SLOT_CRIT_BYTES: f64 = 10.0 * 1024.0 * 1024.0 * 1024.0;
+pub(in crate::app) use engine_replication::{retained_level, Level};
+#[cfg(test)]
+pub(in crate::app) use engine_replication::{SLOT_CRIT_BYTES, SLOT_WARN_BYTES};
 /// The oplog's window is read at most this often (seconds): two `find`s and a `collStats`, and it moves slowly.
 const OPLOG_EVERY: f64 = 10.0;
 /// The most rows a table of the section shows.
@@ -48,29 +48,10 @@ const MAX_ROWS: usize = 50;
 
 // ---- the model ---------------------------------------------------------------------------------------------------------------
 
-/// How worrying a value is.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default)]
-pub(in crate::app) enum Level {
-    #[default]
-    Normal,
-    Warn,
-    Crit,
-}
-
 pub(in crate::app) fn lag_level(seconds: f64) -> Level {
     if seconds >= LAG_CRIT {
         Level::Crit
     } else if seconds >= LAG_WARN {
-        Level::Warn
-    } else {
-        Level::Normal
-    }
-}
-
-pub(in crate::app) fn retained_level(bytes: f64) -> Level {
-    if bytes >= SLOT_CRIT_BYTES {
-        Level::Crit
-    } else if bytes >= SLOT_WARN_BYTES {
         Level::Warn
     } else {
         Level::Normal

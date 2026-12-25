@@ -212,3 +212,8 @@ error_log:
     en: "Occurrences"
     vi: "Số lần"
     zh-CN: 出现次数
+
+  area_replication:
+    en: "Replication"
+    vi: "Sao chép"
+    zh-CN: 复制

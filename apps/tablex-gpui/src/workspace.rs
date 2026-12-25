@@ -115,6 +115,9 @@ pub enum TabKind {
     History,
     /// The saved tasks and their runs (singleton; the app keeps the one view). Never persisted: it opens again on demand.
     Tasks,
+    /// The saved replication groups and their status map (singleton; the app keeps the
+    /// one view). Never persisted: it opens again on demand.
+    ReplicationGroups,
     /// A query drawn as tables, joins and a design grid: the connection, database and schema it starts in are in the tab's
     /// identity fields, the builder is a `QueryBuilderView` entity of the app and the tab's SQL is what it generated. Never
     /// persisted: the drawing cannot be read back from SQL.
@@ -789,7 +792,7 @@ enum Slot<'a> {
 /// the start of the tabs row whatever group is shown. Connection-less query
 /// tabs stay in the "Other" chip.
 fn is_global_tab(tab: &Tab) -> bool {
-    tab.is_pinned || matches!(tab.kind, TabKind::Welcome | TabKind::DriverManager | TabKind::Settings | TabKind::History | TabKind::Tasks)
+    tab.is_pinned || matches!(tab.kind, TabKind::Welcome | TabKind::DriverManager | TabKind::Settings | TabKind::History | TabKind::Tasks | TabKind::ReplicationGroups)
 }
 
 /// Where a dragged tab is being dropped.
@@ -840,7 +843,7 @@ fn session_tab(tab: &Tab, runtime: Option<&TabRuntime>) -> Option<crate::gpui_se
         // Singleton utility tab; reopened on demand.
         TabKind::DriverManager | TabKind::Settings => return None,
         // A wizard over a file and a load in flight: nothing to restore.
-        TabKind::Import | TabKind::Transfer | TabKind::SqlFile | TabKind::MockData | TabKind::DataDictionary | TabKind::Backup | TabKind::Restore | TabKind::Accounts | TabKind::ProcessList | TabKind::Dashboard | TabKind::UserDashboard | TabKind::GridFs | TabKind::RedisSlowlog | TabKind::RedisPubSub | TabKind::Nats | TabKind::Compare | TabKind::SchemaCompare | TabKind::FindData | TabKind::Profile | TabKind::DataCompare | TabKind::MultiRun | TabKind::Results | TabKind::CellDetail | TabKind::ErrorLog | TabKind::History | TabKind::Tasks | TabKind::QueryBuilder => return None,
+        TabKind::Import | TabKind::Transfer | TabKind::SqlFile | TabKind::MockData | TabKind::DataDictionary | TabKind::Backup | TabKind::Restore | TabKind::Accounts | TabKind::ProcessList | TabKind::Dashboard | TabKind::UserDashboard | TabKind::GridFs | TabKind::RedisSlowlog | TabKind::RedisPubSub | TabKind::Nats | TabKind::Compare | TabKind::SchemaCompare | TabKind::FindData | TabKind::Profile | TabKind::DataCompare | TabKind::MultiRun | TabKind::Results | TabKind::CellDetail | TabKind::ErrorLog | TabKind::History | TabKind::Tasks | TabKind::ReplicationGroups | TabKind::QueryBuilder => return None,
     };
     Some(SessionTab {
         kind: kind.into(),
@@ -1279,6 +1282,16 @@ impl WorkspaceState {
             return id;
         }
         self.open_tab_with_kind(TabKind::Tasks, title.to_string())
+    }
+
+    /// Opens the Replication groups tab, or shows the one that is open.
+    pub fn open_replication_groups_tab(&mut self, title: &str) -> u64 {
+        if let Some(tab) = self.tabs.iter().find(|tab| tab.kind == TabKind::ReplicationGroups) {
+            let id = tab.id;
+            self.activate_tab(id);
+            return id;
+        }
+        self.open_tab_with_kind(TabKind::ReplicationGroups, title.to_string())
     }
 
     /// "Open data tabs next to the active tab": a new data tab sits right

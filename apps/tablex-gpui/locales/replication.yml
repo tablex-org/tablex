@@ -513,3 +513,284 @@ replication:
     en: "Replicas"
     vi: "Replica"
     zh-CN: 副本
+  not_supported:
+    en: "Replication covers PostgreSQL connections."
+    vi: "Sao chép chỉ hỗ trợ kết nối PostgreSQL."
+    zh-CN: 复制仅支持 PostgreSQL 连接。
+  group_name_placeholder:
+    en: "Group name"
+    vi: "Tên nhóm"
+    zh-CN: 组名称
+  window_closing:
+    en: "The window is closing."
+    vi: "Cửa sổ đang đóng."
+    zh-CN: 窗口正在关闭。
+  detect_needs_two:
+    en: "Check at least two connections to detect links between them."
+    vi: "Chọn ít nhất hai kết nối để phát hiện liên kết giữa chúng."
+    zh-CN: 至少勾选两个连接才能检测它们之间的复制链接。
+  opening_connections:
+    en: "Opening the closed connections — the action runs once they answer."
+    vi: "Đang mở các kết nối đã đóng — thao tác chạy khi chúng sẵn sàng."
+    zh-CN: 正在打开已关闭的连接 — 操作将在连接就绪后执行。
+  save_needs_detection:
+    en: "Run the detection first: only a detected set of links can be saved."
+    vi: "Hãy chạy phát hiện trước: chỉ lưu được bộ liên kết đã phát hiện."
+    zh-CN: 请先运行检测：只能保存检测到的复制链接。
+  save_needs_name:
+    en: "Name the group before saving it."
+    vi: "Hãy đặt tên nhóm trước khi lưu."
+    zh-CN: 保存前请先为组命名。
+  group_saved:
+    en: "Group saved."
+    vi: "Đã lưu nhóm."
+    zh-CN: 组已保存。
+  save_failed:
+    en: "The group could not be saved"
+    vi: "Không thể lưu nhóm"
+    zh-CN: 无法保存组
+  running:
+    en: "Running…"
+    vi: "Đang chạy…"
+    zh-CN: 正在运行…
+  not_run:
+    en: "Not run yet."
+    vi: "Chưa chạy."
+    zh-CN: 尚未运行。
+  detection:
+    en: "Link detection"
+    vi: "Phát hiện liên kết"
+    zh-CN: 链接检测
+  detect_links:
+    en: "Detect links"
+    vi: "Phát hiện liên kết"
+    zh-CN: 检测链接
+  save_group:
+    en: "Save as group"
+    vi: "Lưu thành nhóm"
+    zh-CN: 保存为组
+  enabled:
+    en: "enabled"
+    vi: "đã bật"
+    zh-CN: 已启用
+  disabled:
+    en: "disabled"
+    vi: "đã tắt"
+    zh-CN: 已禁用
+  no_links:
+    en: "No links detected between the checked connections."
+    vi: "Không phát hiện liên kết nào giữa các kết nối đã chọn."
+    zh-CN: 所选连接之间未检测到复制链接。
+  topology:
+    en: "Topology"
+    vi: "Tô pô"
+    zh-CN: 拓扑
+  unmatched:
+    en: "Unmatched subscription"
+    vi: "Subscription không khớp"
+    zh-CN: 未匹配的订阅
+  level_normal:
+    en: "OK"
+    vi: "OK"
+    zh-CN: 正常
+  level_warn:
+    en: "Warning"
+    vi: "Cảnh báo"
+    zh-CN: 警告
+  level_crit:
+    en: "Critical"
+    vi: "Nghiêm trọng"
+    zh-CN: 严重
+  via_conninfo:
+    en: "matched by conninfo"
+    vi: "khớp theo conninfo"
+    zh-CN: 按 conninfo 匹配
+  via_conninfo_host:
+    en: "matched by host and database"
+    vi: "khớp theo host và database"
+    zh-CN: 按主机和数据库匹配
+  via_slot:
+    en: "matched by slot name"
+    vi: "khớp theo tên slot"
+    zh-CN: 按 slot 名称匹配
+  via_sender:
+    en: "matched by sender address"
+    vi: "khớp theo địa chỉ người gửi"
+    zh-CN: 按发送方地址匹配
+  topology_full_mesh:
+    en: "full mesh"
+    vi: "lưới đầy đủ (full mesh)"
+    zh-CN: 全互联（full mesh）
+  topology_ring:
+    en: "ring"
+    vi: "vòng (ring)"
+    zh-CN: 环形（ring）
+  topology_custom:
+    en: "custom"
+    vi: "tùy chỉnh"
+    zh-CN: 自定义
+  cancel:
+    en: "Cancel"
+    vi: "Hủy"
+    zh-CN: 取消
+  group_delete:
+    en: "Delete"
+    vi: "Xóa"
+    zh-CN: "删除"
+  group_delete_confirm:
+    en: "Delete the group %{name} and its run history?"
+    vi: "Xóa nhóm %{name} và lịch sử chạy của nó?"
+    zh-CN: "删除组 %{name} 及其运行历史？"
+  group_deleted:
+    en: "The group and its run history are deleted."
+    vi: "Nhóm và lịch sử chạy của nó đã bị xóa."
+    zh-CN: "组及其运行历史已删除。"
+  status_ongoing:
+    en: "ongoing"
+    vi: "đang chạy"
+    zh-CN: "正在进行"
+  status_unused:
+    en: "unused"
+    vi: "không dùng"
+    zh-CN: "未使用"
+  publication_all_tables:
+    en: "all tables"
+    vi: "tất cả các bảng"
+    zh-CN: "所有表"
+  publication_tables:
+    en: "%{count} tables"
+    vi: "%{count} bảng"
+    zh-CN: "%{count} 个表"
+  monitor:
+    en: "Monitor every 5 min"
+    vi: "Giám sát mỗi 5 phút"
+    zh-CN: 每 5 分钟监控
+  monitor_needs_save:
+    en: "Save the group first: the monitor names it by id."
+    vi: "Hãy lưu nhóm trước: trình giám sát gọi nhóm theo id."
+    zh-CN: 请先保存组：监控任务按 id 引用组。
+  monitor_default_name:
+    en: "Replication health"
+    vi: "Sức khỏe sao chép"
+    zh-CN: 复制健康检查
+  monitoring:
+    en: "Monitoring saved: the Tasks tab runs the health checks every 5 minutes."
+    vi: "Đã lưu giám sát: tab Tác vụ chạy kiểm tra sức khỏe mỗi 5 phút."
+    zh-CN: 监控已保存：任务标签每 5 分钟运行一次健康检查。
+
+  groups_title:
+    en: "Replication groups"
+    vi: "Nhóm sao chép"
+    zh-CN: 复制组
+  groups_load_failed:
+    en: "The groups could not be loaded: %{error}"
+    vi: "Không tải được các nhóm: %{error}"
+    zh-CN: "无法加载组：%{error}"
+  groups_empty:
+    en: "No replication group is saved yet. Detect links in a connection's Replication tab and save them as a group."
+    vi: "Chưa có nhóm sao chép nào được lưu. Phát hiện liên kết trong tab Sao chép của một kết nối rồi lưu thành nhóm."
+    zh-CN: "尚未保存任何复制组。请在连接的“复制”标签中检测链接并保存为组。"
+  groups_refresh:
+    en: "Refresh"
+    vi: "Làm mới"
+    zh-CN: 刷新
+  groups_never_run:
+    en: "never run"
+    vi: "chưa chạy"
+    zh-CN: 从未运行
+  map_title:
+    en: "Status map"
+    vi: "Bản đồ trạng thái"
+    zh-CN: "状态地图"
+  map_check:
+    en: "Check now"
+    vi: "Kiểm tra ngay"
+    zh-CN: "立即检查"
+  map_not_checked:
+    en: "not checked"
+    vi: "chưa kiểm tra"
+    zh-CN: "未检查"
+  map_never_run:
+    en: "Not checked yet — Check now reads every node and colors the map."
+    vi: "Chưa kiểm tra — bấm Kiểm tra ngay để đọc mọi nút và tô màu bản đồ."
+    zh-CN: "尚未检查 — 点击“立即检查”读取所有节点并为地图着色。"
+  map_last_run:
+    en: "Last check: %{message} · %{by}"
+    vi: "Lần kiểm tra cuối: %{message} · %{by}"
+    zh-CN: "上次检查：%{message} · %{by}"
+  map_empty:
+    en: "Save a group to see its map here."
+    vi: "Lưu một nhóm để xem bản đồ ở đây."
+    zh-CN: "保存组后即可在此查看地图。"
+  map_problems:
+    en: "Problems from the last check"
+    vi: "Vấn đề từ lần kiểm tra cuối"
+    zh-CN: "上次检查发现的问题"
+  map_problem_missing:
+    en: "no result was recorded for this node in the last check"
+    vi: "lần kiểm tra cuối không ghi nhận kết quả cho nút này"
+    zh-CN: "上次检查未记录此节点的结果"
+  problems_node:
+    en: "Node"
+    vi: "Nút"
+    zh-CN: "节点"
+  problems_message:
+    en: "Message"
+    vi: "Thông báo"
+    zh-CN: "消息"
+  problems_empty:
+    en: "No problems recorded — every check read clean."
+    vi: "Không có vấn đề nào — mọi kiểm tra đều đọc sạch."
+    zh-CN: "未记录问题 — 所有检查均读取正常。"
+  box_tab_log:
+    en: "Log"
+    vi: "Nhật ký"
+    zh-CN: "日志"
+  box_tab_listing:
+    en: "Listing"
+    vi: "Danh sách"
+    zh-CN: "列表"
+  objects_empty:
+    en: "No objects recorded yet — Check now reads every node's publications and subscriptions."
+    vi: "Chưa ghi nhận đối tượng — bấm Kiểm tra ngay để đọc ấn phẩm và đăng ký của mọi nút."
+    zh-CN: "尚未记录对象 — 点击“立即检查”读取每个节点的发布和订阅。"
+  objects_name:
+    en: "Name"
+    vi: "Tên"
+    zh-CN: "名称"
+  objects_status:
+    en: "Status"
+    vi: "Trạng thái"
+    zh-CN: "状态"
+  objects_sequences:
+    en: "Sequences"
+    vi: "Chuỗi"
+    zh-CN: "序列"
+  objects_origins:
+    en: "Origins"
+    vi: "Nguồn gốc"
+    zh-CN: "源"
+  problem_sequence_increment:
+    en: "increment differs across nodes (%{detail}) — ids can collide"
+    vi: "increment khác nhau giữa các nút (%{detail}) — id có thể trùng"
+    zh-CN: 各节点的 increment 不同（%{detail}）—— id 可能冲突
+  objects_tables:
+    en: "Tables"
+    vi: "Bảng"
+    zh-CN: "表"
+  problem_table_rows:
+    en: "estimated rows differ across nodes (%{detail}) — lag, divergence, or stale statistics"
+    vi: "số hàng ước tính khác nhau giữa các nút (%{detail}) — độ trễ, sai lệch hoặc thống kê cũ"
+    zh-CN: 各节点的估算行数不同（%{detail}）—— 延迟、差异或统计信息过期
+  objects_publications:
+    en: "Publications"
+    vi: "Ấn phẩm"
+    zh-CN: "发布"
+  objects_subscriptions:
+    en: "Subscriptions"
+    vi: "Đăng ký"
+    zh-CN: "订阅"
+  objects_senders:
+    en: "%{count} active senders"
+    vi: "%{count} luồng gửi đang hoạt động"
+    zh-CN: "%{count} 个活动发送方"

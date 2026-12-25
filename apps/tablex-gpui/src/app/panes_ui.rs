@@ -303,6 +303,7 @@ impl AppRoot {
         let is_cell_detail = tab.kind == TabKind::CellDetail;
         let history = (tab.kind == TabKind::History).then(|| self.history.view.clone()).flatten();
         let tasks = (tab.kind == TabKind::Tasks).then(|| self.tasks.view.clone()).flatten();
+        let replication_groups = (tab.kind == TabKind::ReplicationGroups).then(|| self.replication_groups.view.clone()).flatten();
         let is_diagram = tab.kind == TabKind::Diagram;
         let is_source = tab.kind == TabKind::Source;
         let is_compare = tab.kind == TabKind::Compare;
@@ -524,6 +525,7 @@ impl AppRoot {
         let cell_detail = is_cell_detail.then(|| self.render_cell_detail_host(tab_id));
         let history = history.map(|view| div().flex_1().min_h_0().min_w_0().child(view));
         let tasks = tasks.map(|view| div().flex_1().min_h_0().min_w_0().child(view));
+        let replication_groups = replication_groups.map(|view| div().flex_1().min_h_0().min_w_0().child(view));
         let driver_manager = if is_driver_manager {
             self.render_driver_manager(window, cx)
         } else {
@@ -635,6 +637,7 @@ impl AppRoot {
             .children(cell_detail)
             .children(history)
             .children(tasks)
+            .children(replication_groups)
             .children(result_content)
             .children(drop_highlight)
             .into_any_element()
