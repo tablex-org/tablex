@@ -8,7 +8,7 @@
 
 use crate::api::{ApiError, Area, SHORT};
 use crate::catalog::{self, text, yes};
-use crate::dialect::{lexable, Dialect};
+use crate::dialect::Dialect;
 use crate::Connection;
 use engine_driver_kit::api::sql::{
     codes, ConstraintKind, SchemaObjectKind, SchemaObjectRef, SchemaObjectSource, SqlObjectRef, TableConstraint,
@@ -32,8 +32,11 @@ struct Subject {
 /// Reads the head of `statement`: `CREATE .. TABLE|VIEW|SEQUENCE name`, `CREATE .. INDEX name ON
 /// table`, `ALTER TABLE name`.
 fn subject(statement: &str, dialect: Dialect) -> Option<Subject> {
-    let masked = lexable(statement, dialect).ok()?;
-    let mut scan = tokens(&masked, &dialect.lex()).tokens.into_iter().peekable();
+    let scan = tokens(statement, &dialect.lex());
+    if scan.unterminated {
+        return None;
+    }
+    let mut scan = scan.tokens.into_iter().peekable();
     let word = |token: &engine_driver_kit::sql::SqlToken| statement[token.range.clone()].to_ascii_uppercase();
     let verb = word(&scan.next()?);
     if verb != "CREATE" && verb != "ALTER" {

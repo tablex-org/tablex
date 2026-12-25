@@ -1,14 +1,11 @@
 //! The two dialects of a Spanner database (GoogleSQL and PostgreSQL): quoting, what each statement
 //! of a text is, and how a read is cut into pages.
 //!
-//! The kit's lexer reads both. GoogleSQL has two things it does not know, which are blanked out of
-//! the copy it reads ([`lexable`]; byte offsets stay): triple-quoted strings, inside which quotes
-//! need no escape, and `@{..}` hints, which may stand before the first keyword.
+//! The kit's lexer reads both, and judges a `WHERE` that is always true, as it does for the app and
+//! its agent tools: one rule, so that none of them lets through what another asks about.
 
 use engine_driver_kit::api::SqlDialectInfo;
-use engine_driver_kit::sql::{classify, tokens, Keyword, SqlLexOptions, SqlToken, SqlTokenKind};
-use std::borrow::Cow;
-use std::ops::Range;
+use engine_driver_kit::sql::{classify, tokens, where_changes_every_row, Keyword, SqlLexOptions, SqlTokenKind};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Dialect {
@@ -52,14 +49,7 @@ impl Dialect {
     pub(crate) fn lex(self) -> SqlLexOptions {
         match self {
             Self::Postgres => SqlLexOptions::postgres(),
-            Self::Google => {
-                let mut options = SqlLexOptions::mysql();
-                options.dash_comment_needs_space = false;
-                options.executable_comments = false;
-                options.line_comment_ends_at_cr = true;
-                options.backslash_in_identifiers = true;
-                options
-            }
+            Self::Google => SqlLexOptions::googlesql(),
         }
     }
 
@@ -105,85 +95,7 @@ impl Dialect {
     }
 }
 
-/// The end (exclusive) of the quoted run that opens at `start`, `quotes` quote bytes long; a
-/// backslash escapes. `None`: it never closes.
-fn close_of(bytes: &[u8], start: usize, quotes: usize) -> Option<usize> {
-    let quote = bytes[start];
-    let mut at = start + quotes;
-    while at < bytes.len() {
-        if bytes[at] == b'\\' {
-            at += 2;
-            continue;
-        }
-        if bytes[at..].len() >= quotes && bytes[at..at + quotes].iter().all(|byte| *byte == quote) {
-            return Some(at + quotes);
-        }
-        at += 1;
-    }
-    None
-}
-
-const UNCLOSED: &str = "a string, name or comment is not closed";
-
-/// The text as the lexer can read it (see the module): the same length, byte for byte.
-pub(crate) fn lexable(sql: &str, dialect: Dialect) -> Result<Cow<'_, str>, &'static str> {
-    if dialect == Dialect::Postgres {
-        return match tokens(sql, &dialect.lex()).unterminated {
-            true => Err(UNCLOSED),
-            false => Ok(Cow::Borrowed(sql)),
-        };
-    }
-    let bytes = sql.as_bytes();
-    let mut blanks: Vec<Range<usize>> = Vec::new();
-    let mut at = 0;
-    while at < bytes.len() {
-        let next = bytes.get(at + 1).copied();
-        match bytes[at] {
-            b'#' => at = line_end(bytes, at),
-            b'-' if next == Some(b'-') => at = line_end(bytes, at),
-            b'/' if next == Some(b'*') => {
-                at = sql[at + 2..].find("*/").map(|end| at + 2 + end + 2).ok_or(UNCLOSED)?;
-            }
-            b'`' => at = close_of(bytes, at, 1).ok_or(UNCLOSED)?,
-            quote @ (b'\'' | b'"') => {
-                let triple = next == Some(quote) && bytes.get(at + 2) == Some(&quote);
-                let end = close_of(bytes, at, if triple { 3 } else { 1 }).ok_or(UNCLOSED)?;
-                if triple {
-                    // What is left is one plain string of the same length.
-                    blanks.push(at + 1..end - 1);
-                }
-                at = end;
-            }
-            b'@' if next == Some(b'{') => {
-                let mut end = at + 2;
-                loop {
-                    match bytes.get(end) {
-                        None => return Err("a `@{` hint is not closed"),
-                        Some(b'}') => break,
-                        Some(b'\'' | b'"' | b'`') => end = close_of(bytes, end, 1).ok_or(UNCLOSED)?,
-                        Some(_) => end += 1,
-                    }
-                }
-                blanks.push(at..end + 1);
-                at = end + 1;
-            }
-            _ => at += 1,
-        }
-    }
-    if blanks.is_empty() {
-        return Ok(Cow::Borrowed(sql));
-    }
-    let mut masked = bytes.to_vec();
-    for range in blanks {
-        masked[range].fill(b' ');
-    }
-    // Whole literals and hints were blanked between ASCII delimiters, so the text is still UTF-8.
-    String::from_utf8(masked).map(Cow::Owned).map_err(|_| UNCLOSED)
-}
-
-fn line_end(bytes: &[u8], from: usize) -> usize {
-    bytes[from..].iter().position(|byte| matches!(byte, b'\n' | b'\r')).map_or(bytes.len(), |end| from + end)
-}
+const UNCLOSED: &str = "a string, name, hint or comment is not closed";
 
 /// What Spanner does with one statement.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -221,129 +133,37 @@ pub(crate) struct Script {
 const RENAME_REASON: &str = "RENAME changes the name every query uses";
 const EVERY_ROW_REASON: &str = "the WHERE is always true: every row of the table is changed";
 
-/// A statement's tokens, to judge its `WHERE`.
-struct Condition<'a> {
-    /// As written, and the copy the lexer reads (the same offsets).
-    sql: &'a str,
-    masked: &'a str,
-    dialect: Dialect,
-}
-
-impl Condition<'_> {
-    fn is(&self, token: &SqlToken, word: &str) -> bool {
-        token.kind == SqlTokenKind::Word && self.masked[token.range.clone()].eq_ignore_ascii_case(word)
-    }
-
-    /// Where the first `word` outside parentheses is.
-    fn position(&self, tokens: &[SqlToken], words: &[&str]) -> Option<usize> {
-        let mut depth = 0_u32;
-        tokens.iter().position(|token| {
-            match token.kind {
-                SqlTokenKind::Open => depth += 1,
-                SqlTokenKind::Close => depth = depth.saturating_sub(1),
-                _ => return depth == 0 && words.iter().any(|word| self.is(token, word)),
-            }
-            false
-        })
-    }
-
-    fn split<'t>(&self, mut tokens: &'t [SqlToken], word: &str) -> Vec<&'t [SqlToken]> {
-        let mut parts = Vec::new();
-        while let Some(at) = self.position(tokens, &[word]) {
-            parts.push(&tokens[..at]);
-            tokens = &tokens[at + 1..];
-        }
-        parts.push(tokens);
-        parts
-    }
-
-    /// A number, a string or a boolean, as written.
-    fn literal(&self, token: &SqlToken) -> Option<&str> {
-        let text = &self.sql[token.range.clone()];
-        let is_literal = match token.kind {
-            SqlTokenKind::Number => true,
-            SqlTokenKind::Word => text.eq_ignore_ascii_case("true") || text.eq_ignore_ascii_case("false"),
-            // `"..."` is a string in GoogleSQL only; backticks are names.
-            SqlTokenKind::Quoted => text.starts_with('\'') || (self.dialect == Dialect::Google && text.starts_with('"')),
-            _ => false,
-        };
-        is_literal.then_some(text)
-    }
-
-    /// Whether `tokens` is true whatever a row holds, as far as the words say.
-    fn always_true(&self, tokens: &[SqlToken]) -> bool {
-        let any = self.split(tokens, "OR");
-        if any.len() > 1 {
-            return any.into_iter().any(|part| self.always_true(part));
-        }
-        let all = self.split(tokens, "AND");
-        if all.len() > 1 {
-            return all.into_iter().all(|part| self.always_true(part));
-        }
-        match tokens {
-            [token] => self.is(token, "TRUE"),
-            [not, rest @ ..] if self.is(not, "NOT") => match rest {
-                [value] => self.is(value, "FALSE"),
-                [open, value, close] => open.kind == SqlTokenKind::Open && close.kind == SqlTokenKind::Close && self.is(value, "FALSE"),
-                _ => false,
-            },
-            [first, inner @ .., last] if first.kind == SqlTokenKind::Open && last.kind == SqlTokenKind::Close => {
-                self.always_true(inner)
-            }
-            [left, equals, right] if &self.masked[equals.range.clone()] == "=" => {
-                self.literal(left).zip(self.literal(right)).is_some_and(|(left, right)| left.eq_ignore_ascii_case(right) && (left == right || left.len() >= 4))
-            }
-            _ => false,
-        }
-    }
-
-    /// Whether the statement's own `WHERE` (not a subquery's) is always true.
-    fn changes_every_row(&self) -> bool {
-        let tokens = tokens(self.masked, &self.dialect.lex()).tokens;
-        let Some(start) = self.position(&tokens, &["WHERE"]) else {
-            return false;
-        };
-        let clause = &tokens[start + 1..];
-        let mut end = self.position(clause, &["RETURNING", "ASSERT_ROWS_MODIFIED"]).unwrap_or(clause.len());
-        // `THEN RETURN`, not the `THEN` of a `CASE`.
-        if let Some(at) = self.position(clause, &["RETURN"]) {
-            if at > 0 && self.is(&clause[at - 1], "THEN") {
-                end = end.min(at - 1);
-            }
-        }
-        self.always_true(&clause[..end])
-    }
-}
-
 pub(crate) fn split(sql: &str, dialect: Dialect) -> Result<Script, &'static str> {
     let options = dialect.lex();
-    let masked = lexable(sql, dialect)?;
-    let classification = classify(&masked, &options);
+    if tokens(sql, &options).unterminated {
+        return Err(UNCLOSED);
+    }
+    let classification = classify(sql, &options);
     let mut danger = classification.danger.map(|danger| danger.reason);
     let mut statements = Vec::new();
     for parsed in &classification.statements {
         let range = parsed.range.clone();
-        let masked = &masked[range.clone()];
-        let mut words = tokens(masked, &options)
+        let text = &sql[range.clone()];
+        let mut words = tokens(text, &options)
             .tokens
             .into_iter()
             .filter(|token| token.kind == SqlTokenKind::Word)
             .map(|token| token.range);
         let Some(first) = words.next() else {
-            statements.push(statement(sql[range].trim(), masked.trim(), Class::Query, dialect));
+            statements.push(statement(text.trim(), Class::Query, dialect));
             continue;
         };
-        let word = masked[first.clone()].to_ascii_uppercase();
+        let word = text[first.clone()].to_ascii_uppercase();
         if word == "EXPLAIN" {
-            let second = words.next().filter(|second| masked[second.clone()].eq_ignore_ascii_case("ANALYZE"));
+            let second = words.next().filter(|second| text[second.clone()].eq_ignore_ascii_case("ANALYZE"));
             let after = second.as_ref().map_or(first.end, |second| second.end);
-            let inner = split(&sql[range.start + after..range.end], dialect)?;
+            let inner = split(&text[after..], dialect)?;
             let mut inner = inner.statements.into_iter();
             let (Some(inner), None) = (inner.next(), inner.next()) else {
                 return Err("EXPLAIN takes one statement");
             };
             let class = Class::Explain { profile: second.is_some(), statement: Box::new(inner) };
-            statements.push(Statement { sql: sql[range].trim().to_owned(), verb: word, class, takes_limit: false });
+            statements.push(Statement { sql: text.trim().to_owned(), verb: word, class, takes_limit: false });
             continue;
         }
         let class = match word.as_str() {
@@ -359,24 +179,23 @@ pub(crate) fn split(sql: &str, dialect: Dialect) -> Result<Script, &'static str>
             "WITH" if !parsed.read_only && parsed.keyword == Some(Keyword::With) => Class::Dml,
             _ => Class::Query,
         };
-        let condition = Condition { sql: &sql[range.clone()], masked, dialect };
-        if matches!(word.as_str(), "UPDATE" | "DELETE") && condition.changes_every_row() {
+        if where_changes_every_row(text, &options) {
             danger = danger.or(Some(EVERY_ROW_REASON));
         }
-        statements.push(Statement { verb: word, ..statement(sql[range].trim(), masked.trim(), class, dialect) });
+        statements.push(Statement { verb: word, ..statement(text.trim(), class, dialect) });
     }
     Ok(Script { statements, danger })
 }
 
-/// Whether `LIMIT .. OFFSET ..` can be appended to the query `masked`: a `SELECT` or `WITH` with no
+/// Whether `LIMIT .. OFFSET ..` can be appended to the query `sql`: a `SELECT` or `WITH` with no
 /// clause of its own that would clash, and no pipe operator.
-fn takes_limit(masked: &str, dialect: Dialect) -> bool {
-    let scan = tokens(masked, &dialect.lex());
+fn takes_limit(sql: &str, dialect: Dialect) -> bool {
+    let scan = tokens(sql, &dialect.lex());
     let mut depth = 0_u32;
     let mut pipe = false;
     let mut first = None;
     for token in &scan.tokens {
-        let text = &masked[token.range.clone()];
+        let text = &sql[token.range.clone()];
         match token.kind {
             SqlTokenKind::Open => depth += 1,
             SqlTokenKind::Close => depth = depth.saturating_sub(1),
@@ -394,8 +213,8 @@ fn takes_limit(masked: &str, dialect: Dialect) -> bool {
     matches!(first.as_deref(), Some("SELECT" | "WITH"))
 }
 
-fn statement(sql: &str, masked: &str, class: Class, dialect: Dialect) -> Statement {
-    let takes_limit = class == Class::Query && takes_limit(masked, dialect);
+fn statement(sql: &str, class: Class, dialect: Dialect) -> Statement {
+    let takes_limit = class == Class::Query && takes_limit(sql, dialect);
     Statement { sql: sql.to_owned(), verb: String::new(), class, takes_limit }
 }
 
@@ -529,6 +348,12 @@ mod tests {
         ] {
             assert!(danger(sql, Dialect::Google).is_some(), "{sql}");
             assert!(danger(sql, Dialect::Postgres).is_some() || sql.contains("THEN RETURN"), "{sql}");
+        }
+        // GoogleSQL takes these for a space: read as part of the word, `true` would not be `true`.
+        for space in ['\u{8}', '\u{b}', '\u{a0}', '\u{2003}', '\u{202f}', '\u{3000}'] {
+            for sql in [format!("DELETE FROM t WHERE true{space}"), format!("DROP{space}TABLE t")] {
+                assert!(danger(&sql, Dialect::Google).is_some(), "{sql:?}");
+            }
         }
         assert!(danger("DELETE FROM t WHERE true RETURNING *", Dialect::Postgres).is_some());
         assert!(danger("DELETE FROM t WHERE \"x\" = \"x\"", Dialect::Google).is_some(), "a GoogleSQL string");
