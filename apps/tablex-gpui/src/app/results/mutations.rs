@@ -531,6 +531,10 @@ impl AppRoot {
         .map_err(|error| error.to_string())?;
         // DynamoDB: the item's own attributes (the page's columns), not the ones a sample of the table has.
         let columns = self.sql_insert_columns(tab_id);
+        // An Elasticsearch document holds the fields it was given: like a DynamoDB item's, its copy sends those and no
+        // NULL for the others.
+        let search = self.tab_connection_kind(tab_id) == Some(ConnectionKind::Elasticsearch);
+        let sparse = partiql || search;
         let mut values = Vec::with_capacity(columns.len());
         let mut types = Vec::new();
         let mut missing = Vec::new();
@@ -542,9 +546,13 @@ impl AppRoot {
                 missing.push(column.name.clone());
                 continue;
             }
-            let source_column = (0..grid.column_count())
-                .find(|index| grid.column_name(*index) == Some(column.name.as_str()))
-                .ok_or_else(|| format!("{} is missing from the current result", column.name))?;
+            let Some(source_column) = (0..grid.column_count()).find(|index| grid.column_name(*index) == Some(column.name.as_str())) else {
+                // A mapped field no document of the page has.
+                if sparse {
+                    continue;
+                }
+                return Err(format!("{} is missing from the current result", column.name));
+            };
             let position = CellPosition {
                 row,
                 column: source_column,
@@ -588,17 +596,15 @@ impl AppRoot {
                 )
                 .map_err(|error| format!("{}: {error}", column.name))?
             };
-            if partiql {
-                // An insert leaves a NULL out (see the edit contract): the new item does not have the attribute.
-                if matches!(value, MutationValue::Null) {
-                    continue;
-                }
-                if matches!(column.data_type.as_str(), "mixed" | "null") && matches!(&value, MutationValue::Text(text) if reads_as_another_type(text)) {
-                    return Err(format!(
-                        "{}: the attribute has several types here and this text could be more than a string, so a copy cannot know which: add the item with PartiQL",
-                        column.name
-                    ));
-                }
+            // An insert leaves a NULL out (see the edit contract): the new item does not have the attribute.
+            if sparse && matches!(value, MutationValue::Null) {
+                continue;
+            }
+            if partiql && matches!(column.data_type.as_str(), "mixed" | "null") && matches!(&value, MutationValue::Text(text) if reads_as_another_type(text)) {
+                return Err(format!(
+                    "{}: the attribute has several types here and this text could be more than a string, so a copy cannot know which: add the item with PartiQL",
+                    column.name
+                ));
             }
             if matches!(value, MutationValue::Null) && !column.nullable {
                 return Err(format!("{} is nonnullable", column.name));
@@ -612,6 +618,19 @@ impl AppRoot {
                 types.push((column.name.clone(), kind.to_owned()));
             }
             values.push((column.name.clone(), value));
+        }
+        // A page can hold more than the table's columns name (a field of a `dynamic: false` mapping): a copy would drop it
+        // without a word.
+        for source in 0..grid.column_count() {
+            let Some(name) = grid.column_name(source) else { continue };
+            // The index and the id say which document it is; they are no part of it.
+            if columns.iter().any(|column| column.name == name) || (search && matches!(name, "_id" | "_index")) {
+                continue;
+            }
+            let position = CellPosition { row, column: source };
+            if grid.cell_state(position) != crate::grid::CellState::Missing && !grid.cell_is_null(position) {
+                return Err(t!("grid.clone_field_unknown", column = name).into_owned());
+            }
         }
         let request = InsertRowRequest {
             database: tab.database.clone(),

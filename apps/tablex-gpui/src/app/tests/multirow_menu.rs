@@ -977,3 +977,46 @@ fn delete_is_disabled_while_an_apply_runs(cx: &mut TestAppContext) {
     mr_click(rig.visual, "grid-menu-delete-row");
     assert!(!mr_shows(rig.visual, "dialog-layer"));
 }
+
+/// The rig's table taken for an Elasticsearch index, its mapping changed by `change`.
+fn mr_as_index(rig: &mut SqlRig<'_>, change: impl FnOnce(&mut Vec<crate::catalog::CatalogColumn>)) {
+    mr_as_kind(rig, ConnectionKind::Elasticsearch);
+    let tab = rig.tab;
+    rig.app.update(rig.visual, |this, _| change(&mut this.workspace.runtime_mut(tab).unwrap().structure_columns));
+}
+
+#[gpui::test]
+fn a_field_the_table_does_not_name_is_not_dropped_from_a_copy(cx: &mut TestAppContext) {
+    let db = SqliteDb::new(&format!("{MR_ITEMS} UPDATE items SET note = NULL WHERE id = 2;"));
+    let mut rig = mr_rig(cx, &db, "items");
+    let (app, tab) = (rig.app.clone(), rig.tab);
+    // `dynamic: false`: the documents hold a field the mapping does not.
+    mr_as_index(&mut rig, |columns| columns.retain(|column| column.name != "note"));
+    app.read_with(rig.visual, |this, _| {
+        let Err(refused) = this.prepare_sql_clone(tab, 0) else { panic!("a copy would lose `note`") };
+        assert!(refused.contains("note"), "{refused}");
+        assert!(this.prepare_sql_clone(tab, 1).is_ok(), "a row without the field is copied whole");
+    });
+    mr_right_click(rig.visual, 0, MR_NAME);
+    mr_click(rig.visual, "grid-menu-clone");
+    assert!(mr_shows(rig.visual, "dialog-layer"), "the refusal is shown");
+    assert!(rig.staged_inserts().is_empty());
+}
+
+#[gpui::test]
+fn an_index_copy_leaves_out_what_the_document_does_not_hold(cx: &mut TestAppContext) {
+    let db = SqliteDb::new(&format!("{MR_ITEMS} UPDATE items SET note = NULL WHERE id = 2;"));
+    let mut rig = mr_rig(cx, &db, "items");
+    let (app, tab) = (rig.app.clone(), rig.tab);
+    // A mapped field no document of the page has.
+    mr_as_index(&mut rig, |columns| {
+        columns.push(crate::catalog::CatalogColumn { name: "ghost".into(), data_type: "text".into(), nullable: true, ..Default::default() })
+    });
+    app.read_with(rig.visual, |this, _| {
+        let Ok(crate::app::results::mutations::CloneSqlRow::Ready(request)) = this.prepare_sql_clone(tab, 1) else {
+            panic!("{:?}", this.prepare_sql_clone(tab, 1).err());
+        };
+        let names: Vec<&str> = request.values.iter().map(|(name, _)| name.as_str()).collect();
+        assert_eq!(names, ["name", "price"], "neither the NULL nor the absent field is sent");
+    });
+}
