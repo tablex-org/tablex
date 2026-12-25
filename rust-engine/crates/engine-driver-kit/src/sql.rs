@@ -116,6 +116,9 @@ pub struct SqlLexOptions {
     /// Firebird: a PSQL block (`EXECUTE BLOCK`, `CREATE [OR ALTER] PROCEDURE | FUNCTION | TRIGGER | PACKAGE ... AS ... BEGIN ... END`)
     /// holds `;` of its own and is one statement. The lexer does not read it (a token is a token); a script splitter does.
     pub psql_blocks: bool,
+    /// Spanner's GoogleSQL: `'''…'''` and `"""…"""` strings, in which quotes need no escape, and `@{…}` hints (which may stand
+    /// before a statement's first keyword) read as comments.
+    pub googlesql: bool,
 }
 
 impl SqlLexOptions {
@@ -140,6 +143,7 @@ impl SqlLexOptions {
             server_version: None,
             duckdb_tokenizer: false,
             psql_blocks: false,
+            googlesql: false,
         }
     }
 
@@ -238,6 +242,7 @@ impl SqlLexOptions {
             server_version: None,
             duckdb_tokenizer: false,
             psql_blocks: false,
+            googlesql: false,
         }
     }
 
@@ -283,6 +288,7 @@ impl SqlLexOptions {
             server_version: None,
             duckdb_tokenizer: false,
             psql_blocks: false,
+            googlesql: false,
         }
     }
 
@@ -312,7 +318,20 @@ impl SqlLexOptions {
             server_version: None,
             duckdb_tokenizer: false,
             psql_blocks: false,
+            googlesql: false,
         }
+    }
+
+    /// Spanner's GoogleSQL: `'` and `"` strings with backslash escapes (also in `` `…` `` names), triple-quoted strings,
+    /// `--`, `#` and `/* */` comments (not nested) and `@{…}` hints.
+    pub const fn googlesql() -> Self {
+        let mut options = Self::mysql();
+        options.dash_comment_needs_space = false;
+        options.executable_comments = false;
+        options.line_comment_ends_at_cr = true;
+        options.backslash_in_identifiers = true;
+        options.googlesql = true;
+        options
     }
 
     /// The server's version in MySQL's numeric form, so versioned executable
@@ -1066,11 +1085,17 @@ impl<'a> Lexer<'a> {
                     if self.options.q_strings && self.follows_q_prefix(start) && self.skip_q_string() {
                         return self.token(TokenKind::Quoted, start);
                     }
+                    if self.skip_triple_quoted(b'\'') {
+                        return self.token(TokenKind::Quoted, start);
+                    }
                     self.pos += 1;
                     self.skip_quoted(b'\'', self.options.backslash_escapes);
                     return self.token(TokenKind::Quoted, start);
                 }
                 b'"' => {
+                    if self.skip_triple_quoted(b'"') {
+                        return self.token(TokenKind::Quoted, start);
+                    }
                     self.pos += 1;
                     if self.options.double_quote_is_identifier {
                         self.skip_quoted(b'"', self.options.backslash_in_identifiers);
@@ -1089,6 +1114,7 @@ impl<'a> Lexer<'a> {
                     self.skip_quoted(b'`', self.options.backslash_in_identifiers);
                     return self.token(TokenKind::Quoted, start);
                 }
+                b'@' if self.options.googlesql && self.peek(1) == Some(b'{') => self.skip_hint(),
                 b'$' if self.options.dollar_quotes && self.skip_dollar_quote() => {
                     return self.token(TokenKind::Quoted, start);
                 }
@@ -1299,6 +1325,44 @@ impl<'a> Lexer<'a> {
                 } else {
                     return;
                 }
+            }
+        }
+        self.unterminated = true;
+    }
+
+    /// At a quote: with [`SqlLexOptions::googlesql`], skips a `'''…'''` or `"""…"""` string (a backslash escapes) and returns
+    /// `true`; `false` when no such string opens here.
+    fn skip_triple_quoted(&mut self, quote: u8) -> bool {
+        if !self.options.googlesql || self.peek(1) != Some(quote) || self.peek(2) != Some(quote) {
+            return false;
+        }
+        self.pos += 3;
+        while let Some(byte) = self.peek(0) {
+            if byte == b'\\' {
+                self.pos += 1;
+                if self.peek(0).is_some() {
+                    self.pos += 1;
+                }
+            } else if byte == quote && self.peek(1) == Some(quote) && self.peek(2) == Some(quote) {
+                self.pos += 3;
+                return true;
+            } else {
+                self.pos += 1;
+            }
+        }
+        self.unterminated = true;
+        true
+    }
+
+    /// At `@{`: skips to just past the `}` that closes the hint; a quoted value in it may hold one.
+    fn skip_hint(&mut self) {
+        self.pos += 2;
+        while let Some(byte) = self.peek(0) {
+            self.pos += 1;
+            match byte {
+                b'}' => return,
+                b'\'' | b'"' | b'`' => self.skip_quoted(byte, true),
+                _ => {}
             }
         }
         self.unterminated = true;
@@ -1950,6 +2014,24 @@ mod tests {
     }
 
     // ---------------------------------------------------------- pageable
+
+    #[test]
+    fn googlesql_reads_triple_quotes_hints_and_escaped_names() {
+        let google = SqlLexOptions::googlesql();
+        let texts = |sql: &str| whole(sql.as_bytes(), &google).into_iter().map(|(_, bytes)| String::from_utf8(bytes).unwrap()).collect::<Vec<_>>();
+        assert_eq!(texts("a '''x';'y\\'''' b"), ["a", "'''x';'y\\''''", "b"]);
+        assert_eq!(texts("\"\"\"q\"; \"\"\" '' \"\""), ["\"\"\"q\"; \"\"\"", "''", "\"\""]);
+        assert_eq!(texts("`a\\`;b` # c;\n1 -- d;\n"), ["`a\\`;b`", "1"]);
+        let script = "@{a='}'} DELETE FROM t; SELECT '''; DROP TABLE t; '''";
+        let read = classify(script, &google);
+        assert_eq!(read.statements.len(), 2);
+        assert!(read.danger.is_some(), "the hinted DELETE has no WHERE");
+        assert!(classify("SELECT * FROM t@{FORCE_INDEX=i} WHERE a = r'x\\''", &google).pageable);
+        assert!(tokens("SELECT '''open", &google).unterminated);
+        assert!(tokens("@{a", &google).unterminated);
+        // Other dialects keep reading three quotes as before.
+        assert_eq!(whole(b"''';'", &SqlLexOptions::postgres()).len(), 1);
+    }
 
     #[test]
     fn plain_reads_are_pageable_in_every_dialect() {
