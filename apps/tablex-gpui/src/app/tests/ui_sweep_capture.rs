@@ -506,6 +506,7 @@ const SWEEP_SCRIPTS: &[(&str, &str, &str, SweepScript)] = &[
     ("v025-kafka-messages", "result-grid", "populated", sweep_v025_kafka_messages),
     ("v025-kafka-command", "result-grid", "populated", sweep_v025_kafka_command),
     ("showcase-kafka", "result-grid", "populated", sweep_showcase_kafka),
+    ("showcase-spanner", "result-grid", "populated", sweep_showcase_spanner),
     ("v025-nats-picker", "new-connection", "sample", |c| sweep_v025_nats_dialog(c, false)),
     ("v025-nats-form", "new-connection", "sample", |c| sweep_v025_nats_dialog(c, true)),
     ("v025-nats-sidebar", "connection-tree", "sample", sweep_v025_nats_sidebar),
@@ -6617,6 +6618,125 @@ fn sweep_v025_kafka_command(c: &mut SweepCapture) -> Result<(), String> {
     let editor = sweep_v018_query_editor(c)?;
     c.with_app(|_, window, cx| editor.update(cx, |state, cx| state.set_value(text, window, cx)));
     c.settle();
+    let name = c.name.clone();
+    c.shot(&name, c.handle)
+}
+
+/// A Spanner shop for posts and the site: its tree beside a full page of orders, and the menu of several selected rows.
+fn sweep_showcase_spanner(c: &mut SweepCapture) -> Result<(), String> {
+    use crate::connections::ConnectionKind;
+    use crate::navigator::{database_child, object_child, object_group_id, schema_child, KindOfObject, LoadedChild, NavigatorState};
+    use arrow_array::{ArrayRef, BooleanArray, RecordBatch, StringArray};
+    use arrow_schema::{DataType, Field, Schema};
+    c.settle();
+    c.with_app(|this, _, cx| {
+        for saved in this.saved_connections.iter_mut() {
+            if saved.matches_id(crate::ui_fixture::POSTGRES_ID) {
+                saved.kind = ConnectionKind::Spanner;
+                saved.uri = "spanner://shop-example/main-instance/orders-db".into();
+            }
+            saved.name = match saved.kind {
+                ConnectionKind::Spanner => "Spanner shop",
+                ConnectionKind::Mongodb => "Carts",
+                _ => "Local",
+            }
+            .into();
+        }
+        this.navigator.set_connections(this.saved_connections.clone());
+        this.navigator.collapse_all();
+        this.sync_sidebar_connections(cx);
+        let load = |navigator: &mut NavigatorState, id: &NavigatorNodeId, children: Vec<LoadedChild>| {
+            if let Some(request) = navigator.toggle_expansion(id).request {
+                let generation = navigator.generation();
+                navigator.apply_load(&request, generation, Ok(children));
+            }
+        };
+        let (connection, database) = (crate::ui_fixture::POSTGRES_ID.to_string(), "orders-db");
+        load(&mut this.navigator, &NavigatorNodeId::Connection { connection: connection.clone() }, vec![database_child(&connection, database)]);
+        let mut default_schema = schema_child(&connection, database, "");
+        default_schema.label = "(default)".into();
+        let database_id = NavigatorNodeId::Database { connection: connection.clone(), database: database.into() };
+        load(&mut this.navigator, &database_id, vec![default_schema, schema_child(&connection, database, "reporting")]);
+        this.navigator.toggle_expansion(&NavigatorNodeId::Schema { connection: connection.clone(), database: database.into(), schema: String::new() });
+        for (group, names, kind) in [
+            (ObjectGroup::Tables, &["Addresses", "Carriers", "Customers", "Inventory", "OrderItems", "Orders", "Payments", "Products", "Refunds", "Shipments", "Warehouses"][..], KindOfObject::Table),
+            (ObjectGroup::Views, &["DailyRevenue", "LateShipments", "OpenOrders", "TopCustomers"][..], KindOfObject::View),
+        ] {
+            let children = names.iter().map(|name| object_child(&connection, database, "", name, kind)).collect();
+            load(&mut this.navigator, &object_group_id(&connection, database, "", group), children);
+        }
+        let orders = NavigatorNodeId::Object { connection: connection.clone(), database: database.into(), schema: String::new(), object: "Orders".into() };
+        this.navigator.select_visible(&orders, false, false);
+        this.navigator_ui.generation = this.navigator.generation();
+
+        let names = ["OrderId", "Customer", "City", "Status", "Total", "Paid", "Tags", "Details", "UpdatedAt"];
+        let types = ["INT64", "STRING(100)", "STRING(60)", "STRING(20)", "NUMERIC", "BOOL", "ARRAY<STRING(MAX)>", "JSON", "TIMESTAMP"];
+        let people = ["Ann O'Brien", "Ben Hoang", "Carla Rossi", "Dmitri Brooks", "Grace Chen", "Isla Tanaka", "Jonas Fischer", "Kira Laurent", "Leon Weber", "Mia Garcia", "Noah Moreau"];
+        let cities = ["Dublin", "Da Nang", "Milan", "Boston", "Singapore", "Osaka", "Berlin"];
+        let states = ["paid", "packed", "shipped", "delivered", "refunded"];
+        let tags = ["[\"gift\"]", "[\"new\",\"web\"]", "[]", "[\"vip\",\"app\"]"];
+        let text = |value: &dyn Fn(usize) -> String| Arc::new(StringArray::from((0..40).map(value).collect::<Vec<_>>())) as ArrayRef;
+        let schema = Schema::new(
+            names.iter().map(|name| Field::new(*name, if *name == "Paid" { DataType::Boolean } else { DataType::Utf8 }, true)).collect::<Vec<_>>(),
+        );
+        let batch = RecordBatch::try_new(
+            Arc::new(schema),
+            vec![
+                text(&|row| (4_820 - row).to_string()),
+                text(&|row| people[row * 7 % people.len()].to_owned()),
+                text(&|row| cities[row * 3 % cities.len()].to_owned()),
+                text(&|row| states[row * 4 % states.len()].to_owned()),
+                text(&|row| format!("{}.{:02}", 18 + row * 137 % 460, row * 29 % 100)),
+                Arc::new(BooleanArray::from((0..40).map(|row| row % 6 != 4).collect::<Vec<_>>())),
+                text(&|row| tags[row * 3 % tags.len()].to_owned()),
+                text(&|row| format!("{{\"items\":{},\"express\":{}}}", 1 + row * 5 % 7, row % 3 == 0)),
+                text(&|row| format!("2026-12-2{}T{:02}:{:02}:09Z", 5 - row / 9, 23 - row % 9 * 2, row * 17 % 60)),
+            ],
+        )
+        .expect("a valid batch");
+        let columns = names
+            .into_iter()
+            .zip(types)
+            .enumerate()
+            .map(|(at, (name, data_type))| engine_driver_api::sql::TableColumn {
+                name: name.into(),
+                data_type: data_type.into(),
+                nullable: at > 0,
+                primary_key: at == 0,
+                is_generated: Some(false),
+                auto_increment: Some(at == 0),
+                ..Default::default()
+            })
+            .collect();
+        let tab = this.active_id();
+        if let Some(target) = this.workspace.tab_mut(tab) {
+            target.database = "orders-db".into();
+            target.schema = None;
+            target.collection = "Orders".into();
+            target.title = "Orders".into();
+            target.query_mode = Some(crate::query_mode::QueryMode::SqlTable);
+            target.sql = "SELECT * FROM `Orders`".into();
+        }
+        if let Some(runtime) = this.workspace.runtime_mut(tab) {
+            runtime.structure_columns = columns;
+        }
+        let source = ArrowGridSource::new(vec![Arc::new(batch)]).with_driver_types(types.map(str::to_owned));
+        this.set_active_grid(GridState::new(GridContentSource::Arrow(source)));
+        this.reset_active_view();
+        cx.notify();
+    });
+    c.settle();
+    c.with_app(|this, _, cx| {
+        let tab = this.active_id();
+        let last = crate::grid::CellPosition { row: 11, column: this.display_column_count(tab) - 1 };
+        let mut selection = this.view(tab).grid_ui.selection.borrow_mut();
+        selection.select(crate::grid::CellPosition { row: 6, column: 0 });
+        selection.extend_to(last);
+        drop(selection);
+        cx.notify();
+    });
+    c.settle();
+    sweep_right_click_cell(c, &[430.0])?;
     let name = c.name.clone();
     c.shot(&name, c.handle)
 }
