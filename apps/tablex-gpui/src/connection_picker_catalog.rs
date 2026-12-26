@@ -269,7 +269,7 @@ const CATALOG: [PickerEntry; 54] = [
     },
     PickerEntry {
         id: "cloud-spanner",
-        label: "Cloud Spanner",
+        label: "Google Cloud Spanner",
         category: PickerCategory::Relational,
         kind: Some(ConnectionKind::Spanner),
         monogram: "CS",
@@ -658,7 +658,7 @@ mod tests {
                 "IBM Db2",
                 "Informix",
                 "JDBCX",
-                "Cloud Spanner",
+                "Google Cloud Spanner",
                 "IRIS",
                 "InterSystems Caché",
                 "Custom (MySQL)",
