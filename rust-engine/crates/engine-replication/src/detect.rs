@@ -4,7 +4,7 @@
 //! the only caller that has every node's snapshot at once.
 
 use crate::model::{NodeId, Topology};
-use engine_driver_api::replication::discover::{same_host, Conninfo, NodeSnapshot};
+use engine_driver_api::replication::discover::{host_addr, same_host, Conninfo, NodeSnapshot};
 
 /// How an edge was matched, best first.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -69,13 +69,21 @@ pub struct UnknownNode {
     pub sightings: Vec<String>,
 }
 
-/// A link the scan knows but cannot draw between two connections: a subscription
-/// whose upstream is an unknown node.
+/// One end of a link the scan knows but cannot draw between two saved connections.
+#[derive(Debug, Clone, PartialEq)]
+pub enum PendingEndpoint {
+    /// A snapshotted connection.
+    Known(NodeId),
+    /// The [`UnknownNode::id`] of a server seen only through another node's eyes.
+    Unknown(String),
+}
+
+/// A directed link with one unknown end: a subscription whose upstream is unknown,
+/// or a sender whose downstream subscriber is unknown.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PendingLink {
-    /// The [`UnknownNode::id`] of the upstream.
-    pub unknown_id: String,
-    pub subscriber: NodeId,
+    pub publisher: PendingEndpoint,
+    pub subscriber: PendingEndpoint,
     pub subscription: String,
 }
 
@@ -89,7 +97,7 @@ pub struct Detection {
     pub unmatched: Vec<(NodeId, String)>,
     /// Servers seen only through another node's eyes, with what the wire recovered.
     pub unknown: Vec<UnknownNode>,
-    /// Subscriptions pointing at an unknown upstream.
+    /// Directed links with one unknown end, in either direction.
     pub pending: Vec<PendingLink>,
     /// The derived topology; `None` when there are no edges to derive it from.
     pub topology: Option<Topology>,
@@ -98,6 +106,18 @@ pub struct Detection {
 
 fn label(id: &NodeId) -> String {
     format!("{} ({})", id.connection_id, id.database)
+}
+
+/// The subscriptions pointing at a server no scanned connection answered. A
+/// downstream pending link comes from a sender row, not an unread subscription, so
+/// it does not count as an unresolved subscription.
+fn unresolved_subscriptions(detection: &Detection) -> usize {
+    detection.unmatched.len()
+        + detection
+            .pending
+            .iter()
+            .filter(|link| matches!(link.publisher, PendingEndpoint::Unknown(_)))
+            .count()
 }
 
 /// The conninfo of an upstream against one candidate publisher.
@@ -119,38 +139,70 @@ fn conninfo_match(upstream: &Conninfo, publisher: &NodeSnapshot) -> Option<Match
     Some(if port_ok { MatchVia::ConninfoExact } else { MatchVia::ConninfoHostDb })
 }
 
-/// An upstream conninfo against one saved connection: host, database and port, the
-/// same signals `conninfo_match` uses against a snapshot. The user is not matched:
-/// credentials vary between connections to one server.
-fn conninfo_matches_candidate(upstream: &Conninfo, candidate: &Candidate) -> bool {
-    let Some(host) = upstream.host.as_deref() else {
-        return false;
-    };
+/// An upstream conninfo against one saved connection: host, database and port must
+/// match, then the conninfo user ranks credential variants. An exact user wins; a
+/// mismatch remains only as a fallback when no better candidate exists for that upstream.
+fn conninfo_candidate_score(upstream: &Conninfo, candidate: &Candidate) -> Option<i32> {
+    let host = upstream.host.as_deref()?;
     if !candidate.host.as_deref().is_some_and(|h| same_host(host, h)) {
-        return false;
+        return None;
     }
     if upstream.dbname.as_deref().is_some_and(|db| db != candidate.node.database) {
-        return false;
+        return None;
     }
-    match (upstream.port, candidate.port) {
+    let port_ok = match (upstream.port, candidate.port) {
         (Some(upstream_port), Some(candidate_port)) => upstream_port == candidate_port,
         (Some(upstream_port), None) => upstream_port == 5432,
         (None, _) => true,
+    };
+    if !port_ok {
+        return None;
     }
+    let user_score = match (&upstream.user, &candidate.user) {
+        (Some(expected), Some(actual)) if expected == actual => 16,
+        (Some(_), _) => -8,
+        (None, _) => 0,
+    };
+    Some(user_score)
+}
+
+fn same_candidate_endpoint(a: &Candidate, b: &Candidate) -> bool {
+    a.node.database == b.node.database
+        && a.port == b.port
+        && match (&a.host, &b.host) {
+            (Some(a), Some(b)) => same_host(a, b),
+            _ => false,
+        }
 }
 
 /// The saved connections a snapshot points at: the upstreams its subscriptions name
 /// and the downstreams its senders connect from, matched against what the saved
 /// connections name. Pure URI matching — no server reads; only the returned
-/// candidates are worth reading. The snapshot's own node is never returned.
+/// candidates are worth reading. The snapshot's own node is never returned. Sender
+/// rows cannot reintroduce a variant that conninfo user matching already rejected.
 pub fn candidates(snapshot: &NodeSnapshot, saved: &[Candidate]) -> Vec<NodeId> {
     let mut out: Vec<NodeId> = Vec::new();
+    let mut preferred: Vec<Candidate> = Vec::new();
     for sub in &snapshot.subscriptions {
         let Some(upstream) = &sub.upstream else {
             continue;
         };
-        for candidate in saved {
-            if conninfo_matches_candidate(upstream, candidate) && candidate.node != snapshot.node && !out.contains(&candidate.node) {
+        let matches: Vec<(&Candidate, i32)> = saved
+            .iter()
+            .filter(|candidate| candidate.node != snapshot.node)
+            .filter_map(|candidate| conninfo_candidate_score(upstream, candidate).map(|score| (candidate, score)))
+            .collect();
+        let Some(best) = matches.iter().map(|(_, score)| *score).max() else {
+            continue;
+        };
+        for (candidate, score) in matches {
+            if score != best {
+                continue;
+            }
+            if !preferred.iter().any(|preferred| preferred.node == candidate.node) {
+                preferred.push(candidate.clone());
+            }
+            if !out.contains(&candidate.node) {
                 out.push(candidate.node.clone());
             }
         }
@@ -160,9 +212,37 @@ pub fn candidates(snapshot: &NodeSnapshot, saved: &[Candidate]) -> Vec<NodeId> {
             continue;
         };
         for candidate in saved {
-            if candidate.host.as_deref().is_some_and(|h| same_host(addr, h)) && candidate.node != snapshot.node && !out.contains(&candidate.node) {
-                out.push(candidate.node.clone());
+            if candidate.node == snapshot.node || out.contains(&candidate.node) {
+                continue;
             }
+            if !candidate.host.as_deref().is_some_and(|h| same_host(addr, h)) {
+                continue;
+            }
+            if preferred.iter().any(|preferred| same_candidate_endpoint(preferred, candidate)) {
+                continue;
+            }
+            out.push(candidate.node.clone());
+        }
+    }
+    out
+}
+
+/// The saved connections to the snapshot's database, for the fallback when the
+/// direct [`candidates`] search finds nobody. Docker DNS and localhost port mappings
+/// can hide every direct address even though the peer is saved; its cluster id and
+/// slot names can still identify it once read. A snapshot with no replication peers
+/// has no reason to read other connections.
+pub fn same_database_candidates(snapshot: &NodeSnapshot, saved: &[Candidate]) -> Vec<NodeId> {
+    if snapshot.subscriptions.is_empty() && snapshot.senders.is_empty() {
+        return Vec::new();
+    }
+    let mut out: Vec<NodeId> = Vec::new();
+    for candidate in saved {
+        if candidate.node != snapshot.node
+            && candidate.node.database == snapshot.node.database
+            && !out.contains(&candidate.node)
+        {
+            out.push(candidate.node.clone());
         }
     }
     out
@@ -172,7 +252,7 @@ pub fn candidates(snapshot: &NodeSnapshot, saved: &[Candidate]) -> Vec<NodeId> {
 fn unknown_id(host: &Option<String>, port: Option<u16>, database: &Option<String>) -> String {
     format!(
         "{}:{}/{}",
-        host.as_deref().unwrap_or("?"),
+        host.as_deref().map(host_addr).unwrap_or("?"),
         port.map(|p| p.to_string()).unwrap_or_else(|| "?".into()),
         database.as_deref().unwrap_or("?")
     )
@@ -189,6 +269,7 @@ fn unknown_sighting(
     user: Option<String>,
     sighting: String,
 ) -> String {
+    let host = host.map(|host| host_addr(&host).to_owned());
     let found = unknown.iter_mut().find(|u| {
         let host_ok = match (&u.host, &host) {
             (Some(a), Some(b)) => same_host(a, b),
@@ -321,6 +402,11 @@ pub fn detect(snapshots: &[NodeSnapshot]) -> Detection {
             .collect(),
         ..Default::default()
     };
+    // The network address each subscription's WAL receiver reports, owned by the
+    // publisher the subscription matched (or by the unknown node it recovered). A
+    // full-mesh seed reports the same peer address again in its own sender rows;
+    // this map folds those sightings into one logical peer instead of a duplicate.
+    let mut address_owners: Vec<(String, PendingEndpoint)> = Vec::new();
     for (subscriber_index, subscriber) in merged.iter().enumerate() {
         for sub in &subscriber.subscriptions {
             let mut found: Option<(MatchVia, usize)> = None;
@@ -362,6 +448,10 @@ pub fn detect(snapshots: &[NodeSnapshot]) -> Detection {
             }
             match found {
                 Some((via, publisher_index)) => {
+                    let publisher = merged[publisher_index].node.clone();
+                    if let Some(address) = &sub.sender_host {
+                        address_owners.push((address.clone(), PendingEndpoint::Known(publisher.clone())));
+                    }
                     let mut variants: Vec<NodeId> = Vec::new();
                     for &index in &groups[subscriber_index] {
                         if snapshots[index].subscriptions.iter().any(|seen| seen.name == sub.name) {
@@ -372,7 +462,7 @@ pub fn detect(snapshots: &[NodeSnapshot]) -> Detection {
                         variants.push(snapshots[index].node.clone());
                     }
                     detection.edges.push(Edge {
-                        publisher: merged[publisher_index].node.clone(),
+                        publisher,
                         subscriber: subscriber.node.clone(),
                         subscription: sub.name.clone(),
                         via,
@@ -392,9 +482,12 @@ pub fn detect(snapshots: &[NodeSnapshot]) -> Detection {
                             upstream.user.clone(),
                             format!("subscription {} on {}", sub.name, label(&subscriber.node)),
                         );
+                        if let Some(address) = &sub.sender_host {
+                            address_owners.push((address.clone(), PendingEndpoint::Unknown(id.clone())));
+                        }
                         detection.pending.push(PendingLink {
-                            unknown_id: id,
-                            subscriber: subscriber.node.clone(),
+                            publisher: PendingEndpoint::Unknown(id),
+                            subscriber: PendingEndpoint::Known(subscriber.node.clone()),
                             subscription: sub.name.clone(),
                         });
                     }
@@ -404,31 +497,65 @@ pub fn detect(snapshots: &[NodeSnapshot]) -> Detection {
         }
     }
     // The downstream direction: a sender no scanned node answers is an unknown
-    // subscriber, recovered from its address alone.
+    // subscriber. Correlate its address with the WAL-receiver addresses above first:
+    // in a full mesh the same peer appears once as a conninfo hostname and once as
+    // this sender address, and must stay one node with links in both directions.
     for publisher in &merged {
         for sender in &publisher.senders {
             let Some(addr) = &sender.client_addr else {
                 continue;
             };
-            let seen = merged.iter().any(|node| {
-                node.server_addr.as_deref().is_some_and(|a| same_host(a, addr))
-                    || node.configured_host.as_deref().is_some_and(|h| same_host(h, addr))
-            });
+            let seen = merged
+                .iter()
+                .any(|node| {
+                    node.server_addr.as_deref().is_some_and(|a| same_host(a, addr))
+                        || node.configured_host.as_deref().is_some_and(|h| same_host(h, addr))
+                })
+                || address_owners.iter().any(|(owner_addr, owner)| {
+                    matches!(owner, PendingEndpoint::Known(_)) && same_host(owner_addr, addr)
+                });
             if seen {
                 continue;
             }
-            unknown_sighting(
-                &mut detection.unknown,
-                Some(addr.clone()),
-                None,
-                None,
-                None,
-                format!("sender {} on {}", sender.slot_name.as_deref().unwrap_or("?"), label(&publisher.node)),
-            );
+            let subscription = sender
+                .application_name
+                .clone()
+                .or_else(|| sender.slot_name.clone())
+                .unwrap_or_else(|| "?".into());
+            let sighting = format!("sender {} on {}", sender.slot_name.as_deref().unwrap_or("?"), label(&publisher.node));
+            let mut correlated: Vec<&str> = address_owners
+                .iter()
+                .filter(|(owner_addr, _)| same_host(owner_addr, addr))
+                .filter_map(|(_, owner)| match owner {
+                    PendingEndpoint::Unknown(id) => Some(id.as_str()),
+                    PendingEndpoint::Known(_) => None,
+                })
+                .collect();
+            correlated.sort_unstable();
+            correlated.dedup();
+            // More than one unknown owner makes the address ambiguous; keep the
+            // sightings separate rather than merging two possible servers by guess.
+            let unknown = if correlated.len() == 1 {
+                detection.unknown.iter_mut().find(|unknown| unknown.id.as_str() == correlated[0])
+            } else {
+                None
+            };
+            let id = match unknown {
+                Some(unknown) => {
+                    unknown.sightings.push(sighting);
+                    unknown.id.clone()
+                }
+                None => unknown_sighting(&mut detection.unknown, Some(addr.clone()), None, None, None, sighting),
+            };
+            detection.pending.push(PendingLink {
+                publisher: PendingEndpoint::Known(publisher.node.clone()),
+                subscriber: PendingEndpoint::Unknown(id),
+                subscription,
+            });
         }
     }
     if detection.edges.is_empty() {
-        let pointing = detection.unmatched.len() + detection.pending.len();
+        let pointing = unresolved_subscriptions(&detection);
         if pointing > 0 {
             detection.warnings.push(format!(
                 "{} subscription(s) point at a server that is not among the scanned connections",
@@ -524,7 +651,7 @@ fn warn(detection: &mut Detection, snapshots: &[NodeSnapshot]) {
             }
         }
     }
-    let pointing = detection.unmatched.len() + detection.pending.len();
+    let pointing = unresolved_subscriptions(detection);
     if pointing > 0 {
         detection.warnings.push(format!(
             "{} subscription(s) point at a server that is not among the scanned connections",

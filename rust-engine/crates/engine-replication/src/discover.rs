@@ -16,8 +16,10 @@
 #[cfg(test)]
 use crate::model::{NodeId, Topology};
 
-pub use engine_driver_api::replication::discover::{same_host, Conninfo, DiscoverReply, DiscoverRequest, NodeSnapshot, SenderSnapshot, SubSnapshot};
-pub use crate::detect::{candidates, detect, Candidate, DetectedNode, Detection, Edge, MatchVia, PendingLink, UnknownNode};
+pub use engine_driver_api::replication::discover::{host_addr, same_host, Conninfo, DiscoverReply, DiscoverRequest, NodeSnapshot, SenderSnapshot, SubSnapshot};
+pub use crate::detect::{
+    candidates, detect, same_database_candidates, Candidate, DetectedNode, Detection, Edge, MatchVia, PendingEndpoint, PendingLink, UnknownNode,
+};
 
 #[cfg(test)]
 mod tests {
@@ -44,7 +46,54 @@ mod tests {
                 dbname: Some("shop".into()),
                 user: Some("repl".into()),
             }),
+            sender_host: None,
+            sender_port: None,
         }
+    }
+
+    fn mesh_sub(name: &str, upstream_host: &str, sender_host: &str) -> SubSnapshot {
+        let mut sub = sub(name, upstream_host, "none");
+        sub.slot_name = Some(name.into());
+        sub.upstream.as_mut().unwrap().user = Some("db_owner".into());
+        sub.sender_host = Some(sender_host.into());
+        sub.sender_port = Some(5432);
+        sub
+    }
+
+    fn mesh_sender(name: &str, client_addr: &str) -> SenderSnapshot {
+        SenderSnapshot {
+            slot_name: Some(name.into()),
+            application_name: Some(name.into()),
+            client_addr: Some(client_addr.into()),
+            client_port: Some(5432),
+            state: "streaming".into(),
+        }
+    }
+
+    /// The replication-mesh dev setup: three full-mesh nodes saved through
+    /// localhost port mappings, while their conninfo names pg1/pg2/pg3 and their
+    /// sender rows report Docker addresses with /32 netmasks.
+    fn port_mapped_mesh() -> Vec<NodeSnapshot> {
+        let hosts = [("pg1", "10.89.1.3", 55431), ("pg2", "10.89.1.2", 55432), ("pg3", "10.89.1.4", 55433)];
+        let mut snapshots = Vec::new();
+        for (index, (name, address, port)) in hosts.iter().enumerate() {
+            let mut snap = node(name, "localhost");
+            snap.configured_port = Some(*port);
+            snap.server_addr = Some(format!("{address}/32"));
+            snap.server_port = Some(5432);
+            snap.cluster = Some(format!("cluster-{name}"));
+            for (other_index, (other, other_address, _)) in hosts.iter().enumerate() {
+                if other_index == index {
+                    continue;
+                }
+                snap.subscriptions
+                    .push(mesh_sub(&format!("sub_{name}_from_{other}"), other, &format!("{other_address}/32")));
+                snap.senders
+                    .push(mesh_sender(&format!("sub_{other}_from_{name}"), &format!("{other_address}/32")));
+            }
+            snapshots.push(snap);
+        }
+        snapshots
     }
 
     fn mesh() -> Vec<NodeSnapshot> {
@@ -65,6 +114,76 @@ mod tests {
         assert_eq!(detection.topology, Some(Topology::FullMesh));
         assert!(detection.unmatched.is_empty());
         assert!(detection.warnings.is_empty(), "{:?}", detection.warnings);
+    }
+
+    #[test]
+    fn one_port_mapped_seed_folds_hostname_and_docker_address_sightings() {
+        let snapshots = port_mapped_mesh();
+        let detection = detect(&snapshots[1..2]);
+        assert_eq!(detection.nodes.len(), 1);
+        assert!(detection.edges.is_empty(), "{:?}", detection.edges);
+        assert_eq!(detection.unknown.len(), 2, "the seed and two peers, not five nodes: {:?}", detection.unknown);
+        assert_eq!(detection.pending.len(), 4, "two directions to each peer: {:?}", detection.pending);
+        for host in ["pg1", "pg3"] {
+            let unknown = detection
+                .unknown
+                .iter()
+                .find(|unknown| unknown.host.as_deref() == Some(host))
+                .unwrap_or_else(|| panic!("missing {host}: {:?}", detection.unknown));
+            assert_eq!(unknown.id, format!("{host}:5432/shop"));
+            assert_eq!(unknown.sightings.len(), 2, "conninfo and sender sightings merge: {:?}", unknown.sightings);
+            let incoming = detection
+                .pending
+                .iter()
+                .filter(|link| {
+                    matches!(&link.publisher, PendingEndpoint::Unknown(id) if id == &unknown.id)
+                        && matches!(&link.subscriber, PendingEndpoint::Known(node) if node.connection_id == "pg2")
+                })
+                .count();
+            let outgoing = detection
+                .pending
+                .iter()
+                .filter(|link| {
+                    matches!(&link.publisher, PendingEndpoint::Known(node) if node.connection_id == "pg2")
+                        && matches!(&link.subscriber, PendingEndpoint::Unknown(id) if id == &unknown.id)
+                })
+                .count();
+            assert_eq!((incoming, outgoing), (1, 1), "{host}: {:?}", detection.pending);
+        }
+    }
+
+    #[test]
+    fn scanning_the_port_mapped_saved_peers_detects_the_full_mesh() {
+        let detection = detect(&port_mapped_mesh());
+        assert_eq!(detection.nodes.len(), 3, "{:?}", detection.nodes);
+        assert_eq!(detection.edges.len(), 6, "{:?}", detection.edges);
+        assert!(detection.edges.iter().all(|edge| edge.via == MatchVia::SlotName), "{:?}", detection.edges);
+        assert!(detection.unknown.is_empty(), "{:?}", detection.unknown);
+        assert!(detection.pending.is_empty(), "{:?}", detection.pending);
+        assert!(detection.unmatched.is_empty(), "{:?}", detection.unmatched);
+        assert_eq!(detection.topology, Some(Topology::FullMesh));
+        assert!(detection.warnings.is_empty(), "{:?}", detection.warnings);
+    }
+
+    #[test]
+    fn the_same_database_fallback_finds_peers_hidden_by_port_mappings() {
+        let snapshot = port_mapped_mesh().remove(1);
+        let mut seed = candidate("pg2", "localhost");
+        seed.port = Some(55432);
+        let mut pg1 = candidate("pg1", "localhost");
+        pg1.port = Some(55431);
+        let mut pg3 = candidate("pg3", "localhost");
+        pg3.port = Some(55433);
+        let mut unrelated = candidate("unrelated", "localhost");
+        unrelated.node.database = "warehouse".into();
+        let saved = vec![seed, pg1, pg3, unrelated];
+        assert!(candidates(&snapshot, &saved).is_empty(), "no direct URI matches behind the port mappings");
+        let fallback = same_database_candidates(&snapshot, &saved);
+        assert_eq!(fallback.len(), 2, "{fallback:?}");
+        assert!(fallback.iter().any(|node| node.connection_id == "pg1"), "{fallback:?}");
+        assert!(fallback.iter().any(|node| node.connection_id == "pg3"), "{fallback:?}");
+        assert!(!fallback.iter().any(|node| node.connection_id == "pg2" || node.connection_id == "unrelated"), "{fallback:?}");
+        assert!(same_database_candidates(&node("empty", "localhost"), &saved).is_empty(), "no peers means no fallback reads");
     }
 
     #[test]
@@ -106,6 +225,8 @@ mod tests {
             origin: "none".into(),
             slot_name: Some("slot_sub_b".into()),
             upstream: None,
+            sender_host: None,
+            sender_port: None,
         }];
         let detection = detect(&[publisher, subscriber]);
         assert_eq!(detection.edges.len(), 1);
@@ -131,6 +252,8 @@ mod tests {
             origin: "none".into(),
             slot_name: Some("slot_sub_b".into()),
             upstream: None,
+            sender_host: None,
+            sender_port: None,
         }];
         let detection = detect(&[publisher, subscriber]);
         assert_eq!(detection.edges.len(), 1);
@@ -210,6 +333,17 @@ mod tests {
         let value = serde_json::to_value(&reply).expect("the reply serializes");
         let parsed: DiscoverReply = serde_json::from_value(value).expect("the reply parses");
         assert_eq!(parsed, reply);
+        // A reply from an older driver has no WAL-receiver fields and still parses.
+        let legacy: SubSnapshot = serde_json::from_value(serde_json::json!({
+            "name": "sub_a",
+            "enabled": true,
+            "origin": "none",
+            "slot_name": "slot_a",
+            "upstream": null
+        }))
+        .expect("the old subscription wire form parses");
+        assert_eq!(legacy.sender_host, None);
+        assert_eq!(legacy.sender_port, None);
         // No password ever travels: the conninfo wire form has no secret key.
         let upstream = &parsed.snapshot.subscriptions[0].upstream.clone().expect("the upstream");
         let value = serde_json::to_value(upstream).expect("the conninfo serializes");
@@ -266,6 +400,32 @@ mod tests {
     }
 
     #[test]
+    fn the_conninfo_user_selects_the_credential_variant_and_senders_do_not_undo_it() {
+        let mut snap = node("a", "h1.example.com");
+        snap.subscriptions = vec![sub("sub_b", "h2.example.com", "none")];
+        snap.senders.push(mesh_sender("slot_b", "h2.example.com"));
+        let mut owner = candidate("pg1", "h2.example.com");
+        owner.user = Some("db_owner".into());
+        let mut admin = candidate("pg1 admin", "h2.example.com");
+        admin.user = Some("repl".into());
+        let found = candidates(&snap, &[owner, admin]);
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert_eq!(found[0].connection_id, "pg1 admin");
+    }
+
+    #[test]
+    fn endpoint_candidates_remain_a_fallback_when_no_conninfo_user_matches() {
+        let mut snap = node("a", "h1.example.com");
+        snap.subscriptions = vec![sub("sub_b", "h2.example.com", "none")];
+        let mut owner = candidate("pg1", "h2.example.com");
+        owner.user = Some("db_owner".into());
+        let mut admin = candidate("pg1 admin", "h2.example.com");
+        admin.user = Some("postgres".into());
+        let found = candidates(&snap, &[owner, admin]);
+        assert_eq!(found.len(), 2, "no exact user means the endpoint fallback keeps both: {found:?}");
+    }
+
+    #[test]
     fn localhost_aliases_match_in_the_candidate_search() {
         let mut snap = node("a", "h1.example.com");
         snap.subscriptions = vec![sub("sub_b", "localhost", "none")];
@@ -273,6 +433,14 @@ mod tests {
         let found = candidates(&snap, &saved);
         assert_eq!(found.len(), 1, "{found:?}");
         assert_eq!(found[0].connection_id, "b");
+    }
+
+    #[test]
+    fn host_sightings_ignore_ip_netmasks_and_ipv6_brackets() {
+        assert_eq!(host_addr("10.89.1.4/32"), "10.89.1.4");
+        assert!(same_host("10.89.1.4/32", "10.89.1.4"));
+        assert!(same_host("[::1]/128", "localhost"));
+        assert!(!same_host("10.89.1.4/32", "10.89.1.3/32"));
     }
 
     #[test]
@@ -292,8 +460,8 @@ mod tests {
         assert_eq!(unknown.user.as_deref(), Some("repl"));
         assert_eq!(unknown.sightings.len(), 1);
         assert_eq!(detection.pending.len(), 1, "{:?}", detection.pending);
-        assert_eq!(detection.pending[0].unknown_id, unknown.id);
-        assert_eq!(detection.pending[0].subscriber.connection_id, "a");
+        assert!(matches!(&detection.pending[0].publisher, PendingEndpoint::Unknown(id) if id == &unknown.id));
+        assert!(matches!(&detection.pending[0].subscriber, PendingEndpoint::Known(node) if node.connection_id == "a"));
         assert_eq!(detection.pending[0].subscription, "sub_x");
         assert!(detection.warnings.iter().any(|w| w.contains("1 subscription(s)")), "{:?}", detection.warnings);
     }
@@ -315,20 +483,25 @@ mod tests {
     #[test]
     fn a_sender_no_scanned_node_answers_is_an_unknown_downstream() {
         // The reverse direction: a publisher's sender row recovers the address of a
-        // subscriber no saved connection reached.
+        // subscriber no saved connection reached, and draws the directed pending link.
         let mut a = node("a", "h1.example.com");
         a.senders.push(SenderSnapshot {
             slot_name: Some("slot_ext".into()),
-            application_name: None,
-            client_addr: Some("10.9.9.9".into()),
+            application_name: Some("sub_ext".into()),
+            client_addr: Some("10.9.9.9/32".into()),
             client_port: Some(51432),
             state: "streaming".into(),
         });
         let detection = detect(&[a]);
         assert_eq!(detection.unknown.len(), 1, "{:?}", detection.unknown);
-        assert_eq!(detection.unknown[0].host.as_deref(), Some("10.9.9.9"));
+        assert_eq!(detection.unknown[0].host.as_deref(), Some("10.9.9.9"), "the netmask is not part of the host");
+        assert_eq!(detection.unknown[0].id, "10.9.9.9:?/?");
         assert!(detection.unknown[0].sightings[0].contains("slot_ext"), "{:?}", detection.unknown[0].sightings);
-        assert!(detection.pending.is_empty(), "a sender names no subscription: {:?}", detection.pending);
+        assert_eq!(detection.pending.len(), 1, "{:?}", detection.pending);
+        assert!(matches!(&detection.pending[0].publisher, PendingEndpoint::Known(node) if node.connection_id == "a"));
+        assert!(matches!(&detection.pending[0].subscriber, PendingEndpoint::Unknown(id) if id == "10.9.9.9:?/?"));
+        assert_eq!(detection.pending[0].subscription, "sub_ext");
+        assert!(detection.warnings.is_empty(), "a downstream sender is not an unresolved subscription: {:?}", detection.warnings);
     }
 
     #[test]
@@ -342,6 +515,8 @@ mod tests {
             origin: "none".into(),
             slot_name: Some("slot_x".into()),
             upstream: None,
+            sender_host: None,
+            sender_port: None,
         }];
         let detection = detect(&[a]);
         assert_eq!(detection.unmatched.len(), 1, "{:?}", detection.unmatched);

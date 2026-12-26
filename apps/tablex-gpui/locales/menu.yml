@@ -173,10 +173,6 @@ menu:
       en: Close All Tabs in Group
       vi: Đóng tất cả tab trong nhóm
       zh-CN: 关闭分组中的所有标签页
-    disconnect:
-      en: Disconnect
-      vi: Ngắt kết nối
-      zh-CN: 断开连接
   loading:
     en: Loading…
     vi: Đang tải…
@@ -281,6 +277,10 @@ menu:
     en: Connect
     vi: Kết nối
     zh-CN: 连接
+  disconnect:
+    en: Disconnect
+    vi: Ngắt kết nối
+    zh-CN: 断开连接
   copy_name:
     en: Copy Name
     vi: Sao chép tên

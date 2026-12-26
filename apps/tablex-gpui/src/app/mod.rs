@@ -856,6 +856,7 @@ impl AppRoot {
         app.init_assistant(cx);
         #[cfg(not(test))]
         if !scenario_enabled {
+            app.reload_replication_clusters(cx);
             app.start_recovery(cx);
             app.start_app_channel(cx);
             app.start_task_scheduler(cx);

@@ -25,6 +25,13 @@ pub struct SubSnapshot {
     pub slot_name: Option<String>,
     /// The parsed upstream; `None` when the account cannot read `subconninfo`.
     pub upstream: Option<Conninfo>,
+    /// The upstream network address `pg_stat_wal_receiver` reports. Unlike the
+    /// conninfo hostname, this is the address this node's own sender rows report
+    /// for the same full-mesh peer, so the sightings correlate behind DNS and NAT.
+    #[serde(default)]
+    pub sender_host: Option<String>,
+    #[serde(default)]
+    pub sender_port: Option<u16>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -78,16 +85,29 @@ pub struct DiscoverReply {
     pub notes: Vec<String>,
 }
 
+/// The address part of a host sighting: PostgreSQL renders some `inet` values with
+/// a netmask (`10.89.1.4/32`), which is not part of the host's identity.
+pub fn host_addr(host: &str) -> &str {
+    let address = match host.split_once('/') {
+        Some((address, prefix)) if !prefix.is_empty() && prefix.chars().all(|c| c.is_ascii_digit()) => address,
+        _ => host,
+    };
+    address
+        .strip_prefix('[')
+        .and_then(|address| address.strip_suffix(']'))
+        .unwrap_or(address)
+}
+
 /// `localhost`, `127.0.0.1` and `::1` are the same host for matching.
 fn norm_host(host: &str) -> &str {
-    match host {
+    match host_addr(host) {
         "localhost" | "127.0.0.1" | "::1" => "localhost",
         other => other,
     }
 }
 
-/// Two host names name the same server: localhost aliases fold together, otherwise
-/// the comparison ignores case.
+/// Two host names name the same server: localhost aliases fold together, IP
+/// netmasks and IPv6 brackets are ignored, and the comparison ignores case.
 pub fn same_host(a: &str, b: &str) -> bool {
     norm_host(a).eq_ignore_ascii_case(norm_host(b))
 }

@@ -77,6 +77,7 @@ pub(super) enum SidebarGlyph {
     Refresh,
     Locate,
     NewGroup,
+    Replication,
     Transfer,
     Filter,
     SortManual,
@@ -109,6 +110,7 @@ impl gpui_component::IconNamed for SidebarGlyph {
             Self::Refresh => "icons/refresh-cw.svg",
             Self::Locate => "icons/locate-fixed.svg",
             Self::NewGroup => "icons/folder-plus.svg",
+            Self::Replication => "icons/network.svg",
             Self::Transfer => "icons/arrow-down-up.svg",
             Self::Filter => "icons/filter.svg",
             Self::SortManual => "icons/list-ordered.svg",
@@ -258,8 +260,17 @@ pub(super) fn tinted(base: Rgba, alpha: f32) -> Rgba {
 /// connection's tinted subtree background.
 pub(super) fn row_connection_id(id: &NavigatorNodeId) -> Option<&str> {
     match id {
-        NavigatorNodeId::Group { .. } | NavigatorNodeId::Driver { .. } | NavigatorNodeId::BookmarkSection | NavigatorNodeId::Bookmark { .. } | NavigatorNodeId::ProjectSection { .. } | NavigatorNodeId::ProjectEntry { .. } => None,
+        NavigatorNodeId::Group { .. }
+        | NavigatorNodeId::Driver { .. }
+        | NavigatorNodeId::BookmarkSection
+        | NavigatorNodeId::Bookmark { .. }
+        | NavigatorNodeId::Cluster { .. }
+        | NavigatorNodeId::ProjectSection { .. }
+        | NavigatorNodeId::ProjectEntry { .. } => None,
+        NavigatorNodeId::ClusterPublication { root_connection, .. } => Some(root_connection),
         NavigatorNodeId::Connection { connection }
+        | NavigatorNodeId::ClusterConnection { connection, .. }
+        | NavigatorNodeId::ClusterLink { connection, .. }
         | NavigatorNodeId::Database { connection, .. }
         | NavigatorNodeId::Schema { connection, .. }
         | NavigatorNodeId::ObjectGroup { connection, .. }
@@ -350,6 +361,22 @@ fn row_glyph(
             .path("icons/bookmark.svg")
             .size(px(theme::SIDEBAR_ICON_SIZE))
             .text_color(theme::icon_folder())
+            .into_any_element(),
+        NavigatorNodeId::Cluster { .. } => Icon::empty()
+            .path("icons/network.svg")
+            .size(px(theme::SIDEBAR_ICON_SIZE))
+            .text_color(theme::icon_folder())
+            .into_any_element(),
+        NavigatorNodeId::ClusterConnection { .. } => icon(SidebarGlyph::Database, theme::icon_database()),
+        NavigatorNodeId::ClusterPublication { .. } => Icon::empty()
+            .path("icons/upload.svg")
+            .size(px(theme::SIDEBAR_ICON_SIZE))
+            .text_color(theme::text_muted())
+            .into_any_element(),
+        NavigatorNodeId::ClusterLink { .. } => Icon::empty()
+            .path("icons/link.svg")
+            .size(px(theme::SIDEBAR_ICON_SIZE))
+            .text_color(if row.disabled { theme::text_muted() } else { theme::text() })
             .into_any_element(),
         NavigatorNodeId::Database { .. } => icon(SidebarGlyph::Database, theme::icon_database()),
         NavigatorNodeId::Schema { .. } => component(IconName::FolderOpen, theme::icon_schema()),
@@ -693,8 +720,34 @@ impl AppRoot {
     /// everything else keeps `handle_navigator_click`. Modifier clicks and
     /// double clicks are routed elsewhere, so a double click never toggles a
     /// second time.
-    pub(super) fn handle_navigator_row_click(&mut self, row: &NavigatorRow, cx: &mut Context<Self>) {
+    pub(super) fn handle_navigator_row_click(&mut self, row: &NavigatorRow, window: &mut Window, cx: &mut Context<Self>) {
         match &row.id {
+            NavigatorNodeId::Cluster { .. } | NavigatorNodeId::ClusterConnection { .. } if !row.disabled => {
+                self.navigator_ui.drop_target = None;
+                if !self.navigator.select_visible(&row.id, false, false) {
+                    return;
+                }
+                let cluster_id = match &row.id {
+                    NavigatorNodeId::Cluster { id } | NavigatorNodeId::ClusterConnection { cluster: id, .. } => id.clone(),
+                    _ => unreachable!(),
+                };
+                if self.navigator.cluster(&cluster_id).is_some_and(|cluster| cluster.temporary) {
+                    if matches!(&row.id, NavigatorNodeId::Cluster { .. }) {
+                        self.open_replication_discovery_draft(&cluster_id, window, cx);
+                    }
+                } else {
+                    self.handle_navigator_disclosure_with_window(row, window, cx);
+                }
+                self.notify_chrome(cx);
+            }
+            NavigatorNodeId::ClusterLink { connection, .. } if !row.disabled => {
+                self.navigator_ui.drop_target = None;
+                if !self.navigator.select_visible(&row.id, false, false) {
+                    return;
+                }
+                self.open_connection_target(connection, cx);
+                self.notify_chrome(cx);
+            }
             NavigatorNodeId::Connection { .. } if !row.disabled => {
                 self.navigator_ui.drop_target = None;
                 if !self.navigator.select_visible(&row.id, false, false) {
@@ -832,6 +885,41 @@ impl AppRoot {
         self.notify_chrome(cx);
     }
 
+    /// Mouse expansion of a replication branch also checks its cluster and refreshes
+    /// pub/sub when the health run completes. Other rows keep the ordinary disclosure
+    /// path; keyboard callers without a window retain their existing behavior.
+    pub(super) fn handle_navigator_disclosure_with_window(
+        &mut self,
+        row: &NavigatorRow,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let cluster = match &row.id {
+            NavigatorNodeId::Cluster { id } => id.clone(),
+            NavigatorNodeId::ClusterConnection { cluster, .. } => cluster.clone(),
+            _ => return self.handle_navigator_disclosure(row, cx),
+        };
+        if row.disabled || !row.expandable || self.navigator.action_target(&row.id).is_none() {
+            return;
+        }
+        if self.navigator.cluster(&cluster).is_some_and(|cluster| cluster.temporary) {
+            self.navigator.toggle_cluster_branch(&row.id);
+            self.navigator_ui.generation = self.navigator.generation();
+            return;
+        }
+        if self.navigator.database_denied(&row.id) {
+            self.show_no_connect(&row.id, cx);
+            return;
+        }
+        let expanded = self.navigator.toggle_cluster_branch(&row.id);
+        self.navigator_ui.generation = self.navigator.generation();
+        if expanded {
+            self.check_replication_cluster_expansion(&cluster, window, cx);
+        } else {
+            self.clear_replication_cluster_expansion(&cluster, cx);
+        }
+    }
+
     pub(super) fn handle_navigator_disclosure(
         &mut self,
         row: &NavigatorRow,
@@ -848,10 +936,45 @@ impl AppRoot {
             self.show_no_connect(&row.id, cx);
             return;
         }
+        if let NavigatorNodeId::Cluster { id } | NavigatorNodeId::ClusterConnection { cluster: id, .. } = &row.id {
+            if self.navigator.cluster(id).is_some_and(|cluster| cluster.temporary) {
+                self.navigator.toggle_cluster_branch(&row.id);
+                self.navigator_ui.generation = self.navigator.generation();
+                return;
+            }
+        }
         let outcome = self.navigator.toggle_expansion(&row.id);
         self.navigator_ui.generation = self.navigator.generation();
         if let Some(request) = outcome.request {
             self.ensure_connected_then_load(request, cx);
+        }
+    }
+
+    /// Mouse double-click opening. Cluster and member single-clicks belong to tree
+    /// expansion; their previous opening actions live here instead.
+    pub(super) fn handle_navigator_double_click(&mut self, row: &NavigatorRow, window: &mut Window, cx: &mut Context<Self>) {
+        match &row.id {
+            NavigatorNodeId::Cluster { id } => {
+                self.navigator_ui.drop_target = None;
+                if !self.navigator.select_visible(&row.id, false, false) {
+                    return;
+                }
+                if self.navigator.cluster(id).is_some_and(|cluster| cluster.temporary) {
+                    self.open_replication_discovery_draft(id, window, cx);
+                } else {
+                    self.open_replication_cluster_from_double_click(id, window, cx);
+                }
+                self.notify_chrome(cx);
+            }
+            NavigatorNodeId::ClusterConnection { connection, .. } if !row.disabled => {
+                self.navigator_ui.drop_target = None;
+                if !self.navigator.select_visible(&row.id, false, false) {
+                    return;
+                }
+                self.open_connection_target(connection, cx);
+                self.notify_chrome(cx);
+            }
+            _ => self.handle_navigator_open(row, cx),
         }
     }
 
@@ -889,6 +1012,10 @@ impl AppRoot {
         } else if matches!(row.id, NavigatorNodeId::SchemaObject { .. }) {
             // A function, trigger, sequence, ... has no data: its source opens.
             self.open_schema_object_source(&row.id, &row.label, cx);
+        } else if let NavigatorNodeId::ClusterLink { connection, .. } = &row.id {
+            if !row.disabled {
+                self.open_connection_target(connection, cx);
+            }
         } else if let NavigatorNodeId::Bookmark { id } = &row.id {
             let id = id.clone();
             self.activate_bookmark(&id, cx);
@@ -1202,6 +1329,10 @@ impl AppRoot {
         cx: &mut Context<Self>,
     ) {
         self.navigator_ui.drop_target = None;
+        if self.drop_replication_cluster_drag(drag, target, cx) {
+            self.notify_chrome(cx);
+            return;
+        }
         if let Err(error) = self.move_sidebar_drag_roots(&drag.id, drag.ids.as_deref(), target, cx)
         {
             self.report_error(Area::Navigator, None, &error);
@@ -1371,6 +1502,7 @@ impl AppRoot {
         // The sidebar starts with the Import/Export row below.
         let transfer_root = root.clone();
         let transfer_export_ids = export_ids.clone();
+        let cluster_toolbar_root = root.clone();
         // Sidebar toolbar: 36px tall, 12px side padding, 1px gap, small medium muted text,
         // bottom border, muted/20 background. Collapse/group/refresh are
         // 20px; hide is 24px. The trigger shrinks with ellipsis so the row
@@ -1507,6 +1639,17 @@ impl AppRoot {
                     }))
                     .into_any_element(),
                 "new-group",
+            ))
+            .child(probe_btn(
+                toolbar_icon("sidebar-clusters")
+                    .debug_selector(|| "sidebar-clusters".into())
+                    .icon(Icon::new(SidebarGlyph::Replication).size(toolbar_glyph))
+                    .tooltip(t!("replication.clusters_title"))
+                    .dropdown_menu(move |menu, _, _| {
+                        super::replication_group::clusters::build_cluster_toolbar_menu(menu, cluster_toolbar_root.clone())
+                    })
+                    .into_any_element(),
+                "clusters",
             ))
             .child(probe_btn(
                 toolbar_icon("sidebar-refresh")
@@ -2147,6 +2290,9 @@ impl AppRoot {
                 Arc::from(
                     self.navigator
                         .selection_in_visible_order()
+                        .into_iter()
+                        .filter(|id| !matches!(id, NavigatorNodeId::ClusterPublication { .. } | NavigatorNodeId::ClusterLink { .. }))
+                        .collect::<Vec<_>>()
                         .into_boxed_slice(),
                 )
             });
@@ -2229,21 +2375,23 @@ impl AppRoot {
                                     .size(px(12.0))
                                     .text_color(theme::text_muted()),
                             );
-                            disclosure = disclosure.on_click(cx.listener(move |this, _, _, cx| {
-                                this.handle_navigator_disclosure(&row_for_disclosure_click, cx);
+                            disclosure = disclosure.on_click(cx.listener(move |this, _, window, cx| {
+                                this.handle_navigator_disclosure_with_window(&row_for_disclosure_click, window, cx);
                                 cx.stop_propagation();
                                 this.notify_chrome(cx);
                             }));
                         }
                         // A disabled connection shows no status.
                         let status = match &row.id {
-                            NavigatorNodeId::Connection { connection } if !row.disabled => {
+                            NavigatorNodeId::Connection { connection }
+                            | NavigatorNodeId::ClusterConnection { connection, .. } if !row.disabled => {
                                 this.sessions.status(connection)
                             }
                             _ => ConnectionStatus::Disconnected,
                         };
                         let row_icon = match &row.id {
-                            NavigatorNodeId::Connection { connection } => {
+                            NavigatorNodeId::Connection { connection }
+                            | NavigatorNodeId::ClusterConnection { connection, .. } => {
                                 let kind = this
                                     .navigator
                                     .connection(connection)
@@ -2561,10 +2709,10 @@ impl AppRoot {
                                 }
                                 if event.click_count() >= 2 {
                                     if !this.handle_connection_double_click(&row_for_click, window, cx) {
-                                        this.handle_navigator_open(&row_for_click, cx);
+                                        this.handle_navigator_double_click(&row_for_click, window, cx);
                                     }
                                 } else {
-                                    this.handle_navigator_row_click(&row_for_click, cx);
+                                    this.handle_navigator_row_click(&row_for_click, window, cx);
                                 }
                                 this.sidebar.focus.focus(window, cx);
                             },
@@ -2598,38 +2746,52 @@ impl AppRoot {
                             NavigatorAction::Open,
                         );
 
-                        if matches!(
+                        let sidebar_drag_source = matches!(
                             &row_id,
-                            NavigatorNodeId::Group { .. } | NavigatorNodeId::Connection { .. }
-                        ) {
-                            let drag = SidebarDrag {
-                                id: row_id.clone(),
-                                ids: if this.navigator.selected_ids().contains(&row_id) {
-                                    selected_drag_ids.clone()
-                                } else {
-                                    None
-                                },
-                            };
-                            let ghost_label = t!("sidebar.drag_move", label = row.label.clone()).into_owned();
-                            base = base.on_drag(drag, move |_, _, _, cx| {
-                                cx.new(|_| SidebarDragGhost {
-                                    label: ghost_label.clone(),
-                                })
-                            });
-                            let drop_root = menu_root.clone();
-                            let drop_target = row_id.clone();
-                            let hover_target = drop_target.clone();
-                            base = base
-                                .on_drag_move(cx.listener(
-                                    move |this, event: &gpui::DragMoveEvent<SidebarDrag>, _, cx| {
-                                        this.drag_over_row(&hover_target, event.bounds.contains(&event.event.position), cx);
+                            NavigatorNodeId::Group { .. }
+                                | NavigatorNodeId::Connection { .. }
+                                | NavigatorNodeId::ClusterConnection { .. }
+                        );
+                        let sidebar_drop_target = matches!(
+                            &row_id,
+                            NavigatorNodeId::Group { .. }
+                                | NavigatorNodeId::Connection { .. }
+                                | NavigatorNodeId::Cluster { .. }
+                                | NavigatorNodeId::ClusterConnection { .. }
+                        );
+                        if sidebar_drag_source || sidebar_drop_target {
+                            if sidebar_drag_source {
+                                let drag = SidebarDrag {
+                                    id: row_id.clone(),
+                                    ids: if this.navigator.selected_ids().contains(&row_id) {
+                                        selected_drag_ids.clone()
+                                    } else {
+                                        None
                                     },
-                                ))
-                                .on_drop(move |drag: &SidebarDrag, _, app| {
-                                    let _ = drop_root.update(app, |this, cx| {
-                                        this.drop_sidebar_drag(drag, &drop_target, cx);
-                                    });
+                                };
+                                let ghost_label = t!("sidebar.drag_move", label = row.label.clone()).into_owned();
+                                base = base.on_drag(drag, move |_, _, _, cx| {
+                                    cx.new(|_| SidebarDragGhost {
+                                        label: ghost_label.clone(),
+                                    })
                                 });
+                            }
+                            if sidebar_drop_target {
+                                let drop_root = menu_root.clone();
+                                let drop_target = row_id.clone();
+                                let hover_target = drop_target.clone();
+                                base = base
+                                    .on_drag_move(cx.listener(
+                                        move |this, event: &gpui::DragMoveEvent<SidebarDrag>, _, cx| {
+                                            this.drag_over_row(&hover_target, event.bounds.contains(&event.event.position), cx);
+                                        },
+                                    ))
+                                    .on_drop(move |drag: &SidebarDrag, _, app| {
+                                        let _ = drop_root.update(app, |this, cx| {
+                                            this.drop_sidebar_drag(drag, &drop_target, cx);
+                                        });
+                                    });
+                            }
                         } else if this.object_drag_supported(&row_id) {
                             // A table, view, column, schema or collection drags its name onto a query editor.
                             let ids: Arc<[NavigatorNodeId]> = match &selected_object_ids {
@@ -2663,6 +2825,78 @@ impl AppRoot {
                                 .on_drop(move |drag: &ObjectDrag, window, app| {
                                     let _ = drop_root.update(app, |this, cx| this.drop_tables_on_row(&drag.ids, &drop_row, window, cx));
                                 });
+                        }
+
+                        // Replication cluster management, member lifecycle and object-name copying.
+                        if let NavigatorNodeId::Cluster { id } = &row_id {
+                            let cluster_root = menu_root.clone();
+                            let cluster_id = id.clone();
+                            return base
+                                .context_menu(move |menu, window, cx| {
+                                    super::replication_group::clusters::build_cluster_menu(
+                                        menu,
+                                        cluster_root.clone(),
+                                        cluster_id.clone(),
+                                        window,
+                                        cx,
+                                    )
+                                })
+                                .into_any_element();
+                        }
+                        if let NavigatorNodeId::ClusterConnection {
+                            cluster,
+                            connection,
+                            database,
+                        } = &row_id
+                        {
+                            let member_root = menu_root.clone();
+                            let temporary = this.navigator.cluster(cluster).is_some_and(|cluster| cluster.temporary);
+                            if temporary {
+                                return base.into_any_element();
+                            }
+                            let member_cluster = cluster.clone();
+                            let member_connection = connection.clone();
+                            let member_database = database.clone();
+                            return base
+                                .context_menu(move |menu, _, cx| {
+                                    super::replication_group::clusters::build_cluster_member_menu(
+                                        menu,
+                                        member_root.clone(),
+                                        member_cluster.clone(),
+                                        member_connection.clone(),
+                                        member_database.clone(),
+                                        cx,
+                                    )
+                                })
+                                .into_any_element();
+                        }
+                        if matches!(row_id, NavigatorNodeId::ClusterPublication { .. }) {
+                            let copy_root = menu_root.clone();
+                            let copy_id = row_id.clone();
+                            return base
+                                .context_menu(move |menu, _, _| {
+                                    sidebar_names::append_copy_name_items(menu, copy_root.clone(), &copy_id, &[NameStyle::Plain])
+                                })
+                                .into_any_element();
+                        }
+                        if let NavigatorNodeId::ClusterLink { cluster, .. } = &row_id {
+                            if this.navigator.cluster(cluster).is_some_and(|cluster| cluster.temporary) {
+                                return base.into_any_element();
+                            }
+                            let menu_root = menu_root.clone();
+                            let link_id = row_id.clone();
+                            return base
+                                .context_menu(move |menu, window, cx| {
+                                    let menu = super::replication_group::clusters::build_cluster_link_menu(
+                                        menu,
+                                        menu_root.clone(),
+                                        link_id.clone(),
+                                        window,
+                                        cx,
+                                    );
+                                    sidebar_names::append_copy_name_items(menu, menu_root.clone(), &link_id, &[NameStyle::Plain])
+                                })
+                                .into_any_element();
                         }
 
                         // Group rows: subgroup creation, rename, move, delete.
@@ -3790,7 +4024,15 @@ impl AppRoot {
         } else {
             self.load_succeeded(request);
         }
-        self.navigator.apply_load(request, generation, children);
+        // Replication dispatch uses an empty successful result only for the common
+        // load bookkeeping; its actual rows arrive in apply_replication_flow next.
+        // Applying that placeholder would delete a reloaded root's old subtrees before
+        // the flow can preserve their expansion and selection.
+        let replication_flow_pending = matches!(request, LoadRequest::Replication { .. })
+            && children.as_ref().is_ok_and(|children| children.is_empty());
+        if !replication_flow_pending {
+            self.navigator.apply_load(request, generation, children);
+        }
         self.navigator_ui.generation = self.navigator.generation();
         self.continue_sidebar_locate(cx);
         self.pump_remote_search(cx);
@@ -3841,6 +4083,10 @@ impl AppRoot {
     /// SQL kinds, provider nodes for the rest (MongoDB).
     pub(super) fn dispatch_provider_load(&mut self, request: LoadRequest, cx: &mut Context<Self>) {
         if self.scenario_ui.service.is_some() {
+            return;
+        }
+        if matches!(request, LoadRequest::Replication { .. }) {
+            self.dispatch_replication_load(request, cx);
             return;
         }
         if !matches!(request, LoadRequest::Provider { .. }) {

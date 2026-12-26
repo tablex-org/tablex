@@ -23,6 +23,11 @@ pub const SUBSCRIPTION_CONNINFO_SQL: &str =
 /// The active logical senders as publisher, joined to their slots: the subscriber's
 /// address and the slot name, the fallback signals when `subconninfo` is not readable.
 pub const SENDERS_SQL: &str = "SELECT s.slot_name, r.application_name, r.client_addr::text, r.client_port, r.state FROM pg_replication_slots s JOIN pg_stat_replication r ON r.pid = s.active_pid WHERE s.slot_type = 'logical' ORDER BY s.slot_name";
+/// The active WAL receivers as subscriber: the upstream network address, which
+/// correlates a conninfo hostname with the address this node's sender rows report
+/// for the same full-mesh peer. The connection string itself is not read here.
+pub const RECEIVERS_SQL: &str =
+    "SELECT slot_name, sender_host::text, sender_port FROM pg_stat_wal_receiver ORDER BY slot_name";
 
 
 /// Parse a libpq keyword/value connection string (`host=h port=5432 dbname=d`, values
@@ -103,6 +108,8 @@ pub struct DiscoverRows {
     /// The upstream connection strings, on their own read: superuser only.
     pub subscription_conninfo: Result<TextRows, ReadError>,
     pub senders: Result<TextRows, ReadError>,
+    /// The upstream addresses of the active WAL receivers.
+    pub receivers: Result<TextRows, ReadError>,
     /// The publications this node serves, for the listings of a found mesh.
     pub publications: Result<TextRows, ReadError>,
 }
@@ -135,6 +142,8 @@ pub fn snapshot(
                 origin: text(row, 2),
                 slot_name: cell(row, 3).map(str::to_owned),
                 upstream: None,
+                sender_host: None,
+                sender_port: None,
             })
             .collect();
     }
@@ -145,6 +154,19 @@ pub fn snapshot(
         for row in conninfo_rows {
             if let Some(sub) = snap.subscriptions.iter_mut().find(|sub| sub.name == text(row, 0)) {
                 sub.upstream = cell(row, 1).map(parse_conninfo);
+            }
+        }
+    }
+    if let Some(receivers) = ok(&rows.receivers, "WAL receivers", notes) {
+        for row in receivers {
+            let Some(slot) = cell(row, 0) else {
+                continue;
+            };
+            if let Some(sub) = snap.subscriptions.iter_mut().find(|sub| sub.slot_name.as_deref() == Some(slot)) {
+                if sub.sender_host.is_none() && sub.sender_port.is_none() {
+                    sub.sender_host = cell(row, 1).map(str::to_owned);
+                    sub.sender_port = num_at(row, 2);
+                }
             }
         }
     }
@@ -170,7 +192,7 @@ mod tests {
 
     #[test]
     fn every_discovery_read_is_one_constant_select() {
-        for sql in [SUBSCRIPTIONS_SQL, SUBSCRIPTION_CONNINFO_SQL, SENDERS_SQL] {
+        for sql in [SUBSCRIPTIONS_SQL, SUBSCRIPTION_CONNINFO_SQL, SENDERS_SQL, RECEIVERS_SQL] {
             assert!(sql.starts_with("SELECT"), "{sql}");
             assert!(!sql.contains(';'), "one statement, no stacking: {sql}");
         }
@@ -213,6 +235,7 @@ mod tests {
                 Some("host=h2.example.com port=5432 dbname=shop user=repl".into()),
             ]]),
             senders: Ok(vec![vec![Some("slot_a".into()), None, Some("10.0.0.2".into()), Some("5432".into()), Some("streaming".into())]]),
+            receivers: Ok(vec![vec![Some("slot_b".into()), Some("10.0.0.2".into()), Some("5432".into())]]),
             publications: Ok(vec![vec![Some("pub_a".into()), Some("t".into()), Some("3".into())]]),
         };
         let mut notes = Vec::new();
@@ -223,6 +246,8 @@ mod tests {
         assert_eq!(snap.subscriptions.len(), 1);
         let upstream = snap.subscriptions[0].upstream.as_ref().unwrap();
         assert_eq!(upstream.host.as_deref(), Some("h2.example.com"));
+        assert_eq!(snap.subscriptions[0].sender_host.as_deref(), Some("10.0.0.2"));
+        assert_eq!(snap.subscriptions[0].sender_port, Some(5432));
         assert_eq!(snap.senders[0].client_addr.as_deref(), Some("10.0.0.2"));
         assert_eq!(snap.senders[0].application_name, None);
         assert_eq!(snap.publications.len(), 1);
@@ -247,6 +272,7 @@ mod tests {
             ]]),
             subscription_conninfo: Err(ReadError::Denied("permission denied for table pg_subscription".into())),
             senders: Ok(vec![]),
+            receivers: Ok(vec![]),
             publications: Ok(vec![]),
         };
         let mut notes = Vec::new();

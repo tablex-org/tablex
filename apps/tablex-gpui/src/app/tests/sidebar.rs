@@ -1288,6 +1288,7 @@ fn sidebar_toolbar_stays_inside_pane(cx: &mut TestAppContext) {
         "sidebar-import-export",
         "sidebar-collapse-all",
         "sidebar-new-group",
+        "sidebar-clusters",
         "sidebar-refresh",
         "sidebar-hide",
         "sidebar-regex",
@@ -1314,6 +1315,7 @@ fn sidebar_toolbar_stays_inside_pane(cx: &mut TestAppContext) {
     let trigger = visual.debug_bounds("sidebar-import-export").unwrap();
     let collapse = visual.debug_bounds("sidebar-collapse-all").unwrap();
     let new_group = visual.debug_bounds("sidebar-new-group").unwrap();
+    let clusters = visual.debug_bounds("sidebar-clusters").unwrap();
     let refresh = visual.debug_bounds("sidebar-refresh").unwrap();
     let hide = visual.debug_bounds("sidebar-hide").unwrap();
     assert_eq!(trigger.left(), pane.left() + gpui::px(12.0));
@@ -1327,7 +1329,8 @@ fn sidebar_toolbar_stays_inside_pane(cx: &mut TestAppContext) {
         "collapse overlaps trigger"
     );
     assert_eq!(new_group.left() - collapse.right(), gpui::px(1.0));
-    assert_eq!(refresh.left() - new_group.right(), gpui::px(1.0));
+    assert_eq!(clusters.left() - new_group.right(), gpui::px(1.0));
+    assert_eq!(refresh.left() - clusters.right(), gpui::px(1.0));
     assert_eq!(hide.left() - refresh.right(), gpui::px(1.0));
 }
 

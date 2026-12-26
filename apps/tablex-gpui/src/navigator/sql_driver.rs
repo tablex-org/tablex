@@ -122,9 +122,10 @@ pub fn catalog_request(
             (None, Some(database.clone()), Some(payload))
         }
         // A table folder is the driver's `describe_object`, not a navigator listing.
-        LoadRequest::Schemas { .. } | LoadRequest::TableFolder { .. } | LoadRequest::Provider { .. } => {
-            return None
-        }
+        LoadRequest::Schemas { .. }
+        | LoadRequest::Replication { .. }
+        | LoadRequest::TableFolder { .. }
+        | LoadRequest::Provider { .. } => return None,
     };
     Some(NavigatorRequest {
         parent,
@@ -259,7 +260,7 @@ pub fn catalog_children(load: &LoadRequest, nodes: &[NavigatorNode]) -> Vec<Load
             } => (node.kind == "column").then(|| {
                 column_child(&connection, database, schema, object, name_of(node, "column"))
             }),
-            LoadRequest::TableFolder { .. } | LoadRequest::Provider { .. } => None,
+            LoadRequest::Replication { .. } | LoadRequest::TableFolder { .. } | LoadRequest::Provider { .. } => None,
         })
         .collect()
 }

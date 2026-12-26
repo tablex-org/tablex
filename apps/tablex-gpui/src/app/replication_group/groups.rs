@@ -1,29 +1,31 @@
 //! The central Replication groups page: every saved group with its last monitor run,
-//! listed on the left under the detection card that proposes a new group
-//! ([`super::panels`]); the polygon status map of the selected group fills the right
-//! side ([`super::map`]). Read-only: the page lists, draws, detects and checks saved
-//! groups; the setup plan and its apply are later branches. Opens as a singleton tab
-//! like the Tasks tab. A connection's own "Replication" menu item opens this page with
-//! the detection seeded from that connection ([`super::mod`]'s `open_replication`).
+//! The singleton central topology for the sidebar's saved clusters and for transient
+//! live discovery. A saved cluster has a slim name bar and its polygon map
+//! ([`super::map`]); membership and health actions live in [`super::clusters`]. Live
+//! discovery keeps its save/dismiss controls until it becomes a saved cluster.
+//! Read-only: the page draws, detects and checks; setup plan and apply are later
+//! branches. A connection's own "Replication" menu item seeds discovery from that
+//! connection ([`super::mod`]'s `open_replication`).
 
 use std::cell::Cell;
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use gpui::{AnyElement, Context, Entity, Task, WeakEntity, Window};
+use gpui::{AnyElement, Context, Entity, Subscription, Task, WeakEntity, Window};
 use gpui_component::button::{Button, DropdownButton};
-use gpui_component::input::InputState;
+use gpui_component::input::{Input, InputEvent, InputState};
 use gpui_component::menu::PopupMenuItem;
 
 use super::checks::read_error_text;
-use super::discover::{self, Candidate, Detection, NodeSnapshot};
+use super::discover::{self, same_host, Candidate, Detection, NodeSnapshot};
 use super::map::{self, RunStatus};
 use super::model::{body_json, ConflictPolicy, GroupBody, NodeId, NodeRef, Pair, PendingAction, Target, Topology};
 use super::super::dashboard::{cancel_off_thread, release, with_session, Cancel, SessionSource, Slot};
 use super::super::*;
 use crate::connections::ConnectionKind;
+use crate::navigator::{ClusterMember, SidebarCluster};
 use crate::ui;
 use engine_storage::replication::GroupRecord;
 
@@ -31,18 +33,36 @@ use engine_storage::replication::GroupRecord;
 #[derive(Default)]
 pub(in crate::app) struct ReplicationGroupsUi {
     pub(in crate::app) view: Option<Entity<GroupsView>>,
+    /// Store override shared by the central view and sidebar actions (tests).
+    pub(in crate::app) db: Option<PathBuf>,
+}
+
+impl ReplicationGroupsUi {
+    pub(in crate::app) fn db(&self) -> PathBuf {
+        self.db.clone().unwrap_or_else(engine_storage::app_db::default_path)
+    }
 }
 
 impl AppRoot {
     /// Opens the central Replication groups tab, or shows the one that is open.
     pub(in crate::app) fn open_replication_groups(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.reload_replication_clusters(cx);
         self.workspace.open_replication_groups_tab(&t!("replication.groups_title"));
+        self.ensure_replication_groups_view(window, cx);
+        self.notify_chrome(cx);
+    }
+
+    /// Creates or reloads the shared health coordinator without opening its tab. A
+    /// sidebar expansion uses the same runner as the central page, so the two paths
+    /// cannot start competing health scans.
+    pub(in crate::app) fn ensure_replication_groups_view(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         // The targets are built here, before the view exists or reloads: the view must
         // not read the root while the app is being updated. The map names its boxes
         // from them, so they are fresh on every open, not only on the setup click.
         let targets = self.replication_targets();
         if self.replication_groups.view.is_none() {
-            let (root, db) = (cx.entity().downgrade(), engine_storage::app_db::default_path());
+            let root = cx.entity().downgrade();
+            let db = self.replication_groups.db();
             self.replication_groups.view = Some(cx.new(|cx| GroupsView::new(root, db, targets, window, cx)));
         } else if let Some(view) = &self.replication_groups.view {
             view.update(cx, |view, cx| {
@@ -50,30 +70,235 @@ impl AppRoot {
                 view.reload(cx);
             });
         }
-        self.notify_chrome(cx);
     }
 
     /// The tab closed: its view goes with it.
     pub(in crate::app) fn replication_groups_tab_closing(&mut self, tab_id: u64) {
         if self.workspace.tab(tab_id).is_some_and(|tab| tab.kind == TabKind::ReplicationGroups) {
             self.replication_groups.view = None;
+            self.navigator.set_temporary_cluster(None);
+            self.navigator_ui.generation = self.navigator.generation();
         }
     }
 }
 
 
-/// One row of the list: a saved group and its last monitor run, when it has one.
+/// The stable, non-persistent id of the single discovery draft. It never comes from
+/// the store, so saved-cluster operations can reject it explicitly.
+pub(in crate::app) const DISCOVERY_DRAFT_ID: &str = "replication-discovery-draft";
+
+/// One saved cluster projected for the central name bar and status map.
 /// `pub(in crate::app)` so the status map ([`super::map`]) reads the selected row.
 #[derive(Clone)]
 pub(in crate::app) struct GroupRow {
     pub(in crate::app) id: String,
     pub(in crate::app) name: String,
-    pub(in crate::app) nodes: usize,
     pub(in crate::app) topology: Topology,
     /// The group's body: the nodes and pairs the map draws.
     pub(in crate::app) body: GroupBody,
-    pub(in crate::app) outcome: Option<String>,
-    pub(in crate::app) started_by: Option<String>,
+}
+
+type NodeKey = (String, String);
+type PairKey = (NodeKey, NodeKey);
+
+fn node_key(id: &NodeId) -> NodeKey {
+    (id.connection_id.clone(), id.database.clone())
+}
+
+fn pair_key(pair: &Pair) -> PairKey {
+    (node_key(&pair.publisher), node_key(&pair.subscriber))
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum RecordedPubSub {
+    Same,
+    Missing,
+    Different,
+}
+
+/// A stored credential variant can match a scanned snapshot by exact connection id or
+/// by the same database and configured/reported endpoint. Different databases never
+/// fold together, even on one PostgreSQL cluster.
+fn snapshot_matches_target(target: &Target, stored: &NodeId, snapshot: &NodeSnapshot) -> bool {
+    if snapshot.node == *stored {
+        return true;
+    }
+    if snapshot.node.database != stored.database || target.database != stored.database {
+        return false;
+    }
+    let configured = match (&snapshot.configured_host, &target.host) {
+        (Some(snapshot_host), Some(target_host)) => {
+            snapshot.configured_port == target.port && same_host(snapshot_host, target_host)
+        }
+        _ => false,
+    };
+    let reported = match (&snapshot.server_addr, &target.host) {
+        (Some(snapshot_host), Some(target_host)) => {
+            snapshot.server_port == target.port && same_host(snapshot_host, target_host)
+        }
+        _ => false,
+    };
+    configured || reported
+}
+
+/// Maps every stored node to one distinct detected logical node. The returned vector
+/// is indexed by the stored node position and contains detected node positions.
+fn named_node_mapping(
+    row: &GroupRow,
+    targets: &[Target],
+    detection: &Detection,
+    snapshots: &[NodeSnapshot],
+) -> Option<Vec<usize>> {
+    if detection.nodes.len() != row.body.nodes.len() {
+        return None;
+    }
+    let mut used = BTreeSet::new();
+    let mut mapping = Vec::with_capacity(row.body.nodes.len());
+    for node in &row.body.nodes {
+        let stored = node.id();
+        let target = targets
+            .iter()
+            .find(|target| target.connection_id == stored.connection_id && target.database == stored.database);
+        let found = detection.nodes.iter().enumerate().find(|(index, logical)| {
+            if used.contains(index) {
+                return false;
+            }
+            logical.members.contains(&stored)
+                || target.is_some_and(|target| {
+                    logical.members.iter().any(|member| {
+                        snapshots.iter().any(|snapshot| {
+                            snapshot.node == *member && snapshot_matches_target(target, &stored, snapshot)
+                        })
+                    })
+                })
+        });
+        let Some((index, _)) = found else {
+            return None;
+        };
+        used.insert(index);
+        mapping.push(index);
+    }
+    Some(mapping)
+}
+
+/// The directed endpoint pairs must agree after credential variants are mapped back to
+/// the named cluster's stored connection ids.
+fn named_pairs_match(
+    row: &GroupRow,
+    detection: &Detection,
+    mapping: &[usize],
+) -> bool {
+    let mut inverse = vec![None; detection.nodes.len()];
+    for (stored, detected) in mapping.iter().copied().enumerate() {
+        inverse[detected] = Some(stored);
+    }
+    let expected: BTreeSet<PairKey> = row.body.pairs().iter().map(pair_key).collect();
+    let mut actual = BTreeSet::new();
+    for edge in &detection.edges {
+        let Some(publisher_logical) = detection.nodes.iter().position(|node| node.node == edge.publisher) else {
+            return false;
+        };
+        let Some(subscriber_logical) = detection.nodes.iter().position(|node| node.node == edge.subscriber) else {
+            return false;
+        };
+        let Some(publisher) = inverse[publisher_logical] else {
+            return false;
+        };
+        let Some(subscriber) = inverse[subscriber_logical] else {
+            return false;
+        };
+        actual.insert((
+            node_key(&row.body.nodes[publisher].id()),
+            node_key(&row.body.nodes[subscriber].id()),
+        ));
+    }
+    expected == actual
+}
+
+/// Compares the detected publication/subscription names with the latest recorded
+/// objects. Missing object history is refreshable; a conflict is a different mesh and
+/// must remain a live discovery rather than overwriting the named cluster.
+fn recorded_pubsub(
+    row: &GroupRow,
+    runs: &HashMap<String, RunStatus>,
+    detection: &Detection,
+    snapshots: &[NodeSnapshot],
+    mapping: &[usize],
+) -> RecordedPubSub {
+    let Some(run) = runs.get(&row.id) else {
+        return RecordedPubSub::Missing;
+    };
+    let mut missing = false;
+    for (stored_index, node) in row.body.nodes.iter().enumerate() {
+        let Some(objects) = run.objects.get(&node_key(&node.id())) else {
+            missing = true;
+            continue;
+        };
+        let detected_index = mapping[stored_index];
+        let logical = &detection.nodes[detected_index];
+        let recorded_publications: BTreeSet<String> = objects
+            .publications
+            .iter()
+            .map(|publication| publication.name.clone())
+            .collect();
+        let mut detected_publications = BTreeSet::new();
+        for snapshot in snapshots.iter().filter(|snapshot| logical.members.contains(&snapshot.node)) {
+            for publication in &snapshot.publications {
+                detected_publications.insert(publication.name.clone());
+            }
+        }
+        if recorded_publications != detected_publications {
+            return RecordedPubSub::Different;
+        }
+        let recorded_subscriptions: BTreeSet<String> = objects
+            .subscriptions
+            .iter()
+            .map(|subscription| subscription.name.clone())
+            .collect();
+        let mut detected_subscriptions = BTreeSet::new();
+        for edge in &detection.edges {
+            let subscriber = detection.nodes.iter().position(|node| node.node == edge.subscriber);
+            if subscriber == Some(detected_index) {
+                detected_subscriptions.insert(edge.subscription.clone());
+            }
+        }
+        if recorded_subscriptions != detected_subscriptions {
+            return RecordedPubSub::Different;
+        }
+    }
+    if missing {
+        RecordedPubSub::Missing
+    } else {
+        RecordedPubSub::Same
+    }
+}
+
+/// Finds a named cluster equivalent to a completed detection. The bool is true when
+/// the cluster has no complete recorded pub/sub history and should be refreshed.
+fn matching_named_cluster(
+    rows: &[GroupRow],
+    runs: &HashMap<String, RunStatus>,
+    targets: &[Target],
+    detection: &Detection,
+    snapshots: &[NodeSnapshot],
+) -> Option<(String, String, bool)> {
+    if !detection.unknown.is_empty() || !detection.pending.is_empty() || !detection.unmatched.is_empty() {
+        return None;
+    }
+    rows.iter().find_map(|row| {
+        if row.body.nodes.len() < 2 {
+            return None;
+        }
+        let mapping = named_node_mapping(row, targets, detection, snapshots)?;
+        if !named_pairs_match(row, detection, &mapping) {
+            return None;
+        }
+        match recorded_pubsub(row, runs, detection, snapshots, &mapping) {
+            RecordedPubSub::Different => None,
+            RecordedPubSub::Same => Some((row.id.clone(), row.name.clone(), false)),
+            RecordedPubSub::Missing => Some((row.id.clone(), row.name.clone(), true)),
+        }
+    })
 }
 
 pub(in crate::app) struct GroupsView {
@@ -84,50 +309,83 @@ pub(in crate::app) struct GroupsView {
     pub(in crate::app) db: PathBuf,
     pub(in crate::app) rows: Vec<GroupRow>,
     pub(in crate::app) selected: Option<String>,
+    /// The unsaved detection currently projected as a temporary sidebar cluster.
+    /// Saved rows remain separate so named-cluster matching never considers the draft.
+    pub(in crate::app) draft: Option<GroupRow>,
     message: Option<String>,
-    /// The group the delete confirm row names, when it shows.
-    confirm_delete: Option<String>,
     /// The saved PostgreSQL connections the page was opened with.
     pub(in crate::app) targets: Vec<Target>,
     /// The action running now (`"check"`): one at a time, a slow server is asked once.
     pub(in crate::app) busy: Option<&'static str>,
+    /// A topology open asked for a check while another run was active. The latest
+    /// selected cluster is checked once when that run finishes.
+    pub(in crate::app) check_queued: bool,
+    /// The cluster whose sidebar expansion already scheduled a check. Opening that
+    /// cluster immediately afterwards reuses the run instead of recording a duplicate.
+    pub(in crate::app) expansion_check: Option<String>,
     pub(in crate::app) notice: Option<String>,
     pub(in crate::app) cancel: Cancel,
     pub(in crate::app) task: Option<Task<()>>,
     /// The last recorded run of each group, parsed for the map's colors.
     pub(in crate::app) runs: HashMap<String, RunStatus>,
-    /// The table area under the diagram: the problems log or the objects listing.
-    pub(in crate::app) box_tab: map::BoxTab,
     /// The map area's last measured size: the boxes are positioned from it (a canvas
     /// reports the size and asks for a re-render when it changes).
     pub(in crate::app) map_size: Rc<Cell<(f32, f32)>>,
-    /// The right box's last measured size, written by the map card: the table column's
-    /// width and the two-column guard are chosen from it.
-    pub(in crate::app) panel_size: Rc<Cell<(f32, f32)>>,
-    /// The app window's orientation at the last render: a landscape window splits the
-    /// map card side by side, a portrait one stacks it.
-    pub(in crate::app) window_landscape: bool,
     /// An action asked for while its connections were closed: the action and the
     /// connections still missing. Run by `connection_came_up` once none are missing.
     pub(in crate::app) pending: Option<(PendingAction, std::collections::BTreeSet<String>)>,
-    /// The live discovery view: a found mesh around one seeded connection, re-derived
-    /// on each seed and never persisted until saved as a named group.
+    /// The transient discovery draft: a found mesh around one seeded connection,
+    /// re-derived on each seed and never persisted until saved as a named cluster.
     pub(in crate::app) live: Option<LiveMesh>,
     pub(in crate::app) group_name: Entity<InputState>,
+    _subscriptions: Vec<Subscription>,
 }
 
-/// The live discovery view of one seeded connection: the snapshots read so far (the
-/// seed first, then the candidates its snapshot pointed at), the detection over them
-/// when the scan completed, and the notes of the reads that failed.
+/// The snapshots read for one seeded connection (the seed first, then the candidates
+/// its snapshot pointed at), and the detection over them when the scan completes.
 pub(in crate::app) struct LiveMesh {
-    /// The seeded connection and its saved-connection name.
+    /// The seeded connection.
     pub(in crate::app) seed: String,
-    pub(in crate::app) seed_name: String,
+    /// The saved selection to restore when the draft is dismissed.
+    pub(in crate::app) return_to: Option<String>,
     pub(in crate::app) snapshots: Vec<NodeSnapshot>,
-    /// The candidate connections the seed's snapshot pointed at (after the seed read).
+    /// The candidate connections the seed's snapshot pointed at (after the seed read):
+    /// direct address matches, or the same-database fallback when none matched.
     pub(in crate::app) candidates: Vec<String>,
+    /// Stored members when this is a named-cluster refresh; None for an unscoped
+    /// connection discovery. This also scopes the connection listing and fallback reads.
+    pub(in crate::app) member_connections: Option<BTreeSet<String>>,
     pub(in crate::app) detection: Option<Detection>,
-    pub(in crate::app) notes: Vec<String>,
+}
+
+/// The connection choices shown by Discover and used for its reads. Named-cluster
+/// scope keeps alternative credential variants out; unscoped discovery keeps all.
+fn scoped_discovery_targets(targets: &[Target], members: Option<&BTreeSet<String>>) -> Vec<Target> {
+    targets
+        .iter()
+        .filter(|target| members.is_none_or(|members| members.contains(&target.connection_id)))
+        .cloned()
+        .collect()
+}
+
+/// Connections to read after the seed snapshot. A named cluster already declares its
+/// membership, so every other stored member is read: a direct match for one peer must
+/// not hide a second peer that needs the same-database fallback. Unscoped discovery
+/// keeps the narrower direct-then-fallback search.
+fn discovery_read_candidates(snapshot: &NodeSnapshot, saved: &[Candidate], named_scope: bool) -> Vec<NodeId> {
+    if named_scope {
+        return saved
+            .iter()
+            .filter(|candidate| candidate.node != snapshot.node)
+            .map(|candidate| candidate.node.clone())
+            .collect();
+    }
+    let direct = discover::candidates(snapshot, saved);
+    if direct.is_empty() {
+        discover::same_database_candidates(snapshot, saved)
+    } else {
+        direct
+    }
 }
 
 impl GroupsView {
@@ -137,24 +395,43 @@ impl GroupsView {
             db,
             rows: Vec::new(),
             selected: None,
+            draft: None,
             message: None,
-            confirm_delete: None,
             targets,
             busy: None,
+            check_queued: false,
+            expansion_check: None,
             notice: None,
             cancel: Cancel::default(),
             task: None,
             runs: HashMap::new(),
-            box_tab: map::BoxTab::Log,
             map_size: Rc::new(Cell::new((0.0, 0.0))),
-            panel_size: Rc::new(Cell::new((0.0, 0.0))),
-            window_landscape: true,
             pending: None,
             live: None,
             group_name: cx.new(|cx| InputState::new(window, cx).placeholder(tstatic!("replication.group_name_placeholder"))),
+            _subscriptions: Vec::new(),
         };
+        view.wire(cx);
         view.reload(cx);
         view
+    }
+
+    fn wire(&mut self, cx: &mut Context<Self>) {
+        self._subscriptions.push(cx.subscribe(&self.group_name, |this, state, event: &InputEvent, cx| {
+            if !matches!(event, InputEvent::Change) || this.draft.is_none() {
+                return;
+            }
+            let entered = state.read(cx).value().trim().to_owned();
+            if let Some(draft) = &mut this.draft {
+                draft.name = if entered.is_empty() {
+                    t!("replication.discovery_draft").into_owned()
+                } else {
+                    entered
+                };
+            }
+            this.sync_draft_sidebar(Some(DISCOVERY_DRAFT_ID.to_owned()), cx);
+            cx.notify();
+        }));
     }
 
     /// Reads the saved groups and their last runs from the app's database.
@@ -170,26 +447,99 @@ impl GroupsView {
                         // A record this build cannot read (unknown family or body
                         // version) stays hidden, as it did before.
                         let group = engine_replication::model::Group::from_record(record)?;
-                        let run = last.get(&id);
                         let body = group.body;
                         Some(GroupRow {
                             id,
                             name: group.record.name.clone(),
-                            nodes: body.nodes.len(),
                             topology: body.topology,
                             body,
-                            outcome: run.map(|run| run.outcome.clone()),
-                            started_by: run.map(|run| run.started_by.clone()),
                         })
                     })
                     .collect();
-                if !self.rows.iter().any(|row| Some(&row.id) == self.selected.as_ref()) {
+                let selected_exists = self.rows.iter().any(|row| Some(&row.id) == self.selected.as_ref())
+                    || self.draft.as_ref().is_some_and(|row| Some(&row.id) == self.selected.as_ref());
+                if !selected_exists {
                     self.selected = self.rows.first().map(|row| row.id.clone());
                 }
                 self.message = None;
             }
             Err(error) => self.message = Some(format!("{}: {error}", t!("replication.groups_load_failed"))),
         }
+        cx.notify();
+    }
+
+    /// Reloads both this topology and the sidebar's projection of the same store.
+    pub(in crate::app) fn reload_all(&mut self, cx: &mut Context<Self>) {
+        let db = self.db.clone();
+        self.reload(cx);
+        let _ = self.root.update(cx, |root, cx| root.reload_replication_clusters_from(&db, cx));
+    }
+
+    /// Projects the draft without writing a group record. The sidebar slot is
+    /// separate from saved clusters, so an ordinary store reload preserves it.
+    fn sync_draft_sidebar(&mut self, select: Option<String>, cx: &mut Context<Self>) {
+        let (cluster, flow) = if let Some(row) = self.draft.as_ref() {
+            let members: Vec<ClusterMember> = row
+                .body
+                .nodes
+                .iter()
+                .map(|node| ClusterMember {
+                    connection_id: node.connection_id.clone(),
+                    database: node.database.clone(),
+                })
+                .collect();
+            let snapshots = self.live.as_ref().map(|live| live.snapshots.clone()).unwrap_or_default();
+            let flow = super::clusters::discovery_replication_flow(&members, &self.targets, snapshots);
+            (
+                Some(SidebarCluster {
+                    id: row.id.clone(),
+                    name: row.name.clone(),
+                    members,
+                    link_publications: Vec::new(),
+                    temporary: true,
+                }),
+                Some((row.id.clone(), flow)),
+            )
+        } else {
+            (None, None)
+        };
+        let _ = self.root.update(cx, move |root, cx| {
+            root.set_temporary_replication_cluster(cluster, select, cx);
+            if let Some((id, flow)) = flow {
+                root.apply_temporary_replication_flow(&id, flow, cx);
+            }
+        });
+    }
+
+    pub(in crate::app) fn clear_discovery(&mut self) {
+        self.live = None;
+        self.draft = None;
+    }
+
+    /// Gives a new detection the same central page and sidebar shape as a saved
+    /// cluster. It remains unsaved until the name is confirmed with Save.
+    fn present_discovery_draft(&mut self, cx: &mut Context<Self>) {
+        let Some(live) = &self.live else {
+            return;
+        };
+        let Some(detection) = live.detection.clone() else {
+            return;
+        };
+        let body = body_of(&detection);
+        let entered_name = self.group_name.read(cx).value().trim().to_owned();
+        let name = if entered_name.is_empty() {
+            t!("replication.discovery_draft").into_owned()
+        } else {
+            entered_name
+        };
+        self.draft = Some(GroupRow {
+            id: DISCOVERY_DRAFT_ID.to_owned(),
+            name,
+            topology: body.topology,
+            body,
+        });
+        self.selected = Some(DISCOVERY_DRAFT_ID.to_owned());
+        self.sync_draft_sidebar(Some(DISCOVERY_DRAFT_ID.to_owned()), cx);
         cx.notify();
     }
 
@@ -223,71 +573,6 @@ impl GroupsView {
         false
     }
 
-    /// Selecting a group opens its nodes' closed connections (session only, no tab), so
-    /// the next Check now reads them without a trip to the sidebar. No action is
-    /// deferred: the selection itself reads nothing.
-    fn open_group_nodes(&mut self, cx: &mut Context<Self>) {
-        let Some(row) = self.selected_row() else {
-            return;
-        };
-        let connections: Vec<String> = row.body.nodes.iter().map(|node| node.id().connection_id).collect();
-        super::open::open_closed(&self.root, &connections, cx);
-    }
-
-    /// The confirm row for the group delete: nothing is deleted without the confirm click.
-    fn confirm_delete_row(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let id = self.confirm_delete.as_ref()?;
-        let name = self.rows.iter().find(|row| &row.id == id).map(|row| row.name.clone()).unwrap_or_default();
-        Some(
-            div()
-                .debug_selector(|| "replication-group-delete-confirm".into())
-                .flex()
-                .items_center()
-                .gap(px(8.0))
-                .rounded(px(6.0))
-                .border_1()
-                .border_color(theme::border())
-                .p(px(8.0))
-                .child(div().flex_1().min_w_0().text_size(px(11.5)).child(t!("replication.group_delete_confirm", name = name)))
-                .child(
-                    ui::action_button("replication-group-delete-yes", 0u64, t!("replication.group_delete"))
-                        .debug_selector(|| "replication-group-delete-yes".into())
-                        .on_click(cx.listener(|this, _, _, cx| this.delete_group(cx))),
-                )
-                .child(
-                    ui::action_button("replication-group-delete-no", 0u64, t!("replication.cancel"))
-                        .debug_selector(|| "replication-group-delete-no".into())
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.confirm_delete = None;
-                            cx.notify();
-                        })),
-                )
-                .into_any_element(),
-        )
-    }
-
-    /// Deletes the group the confirm row names, with its run history, and reloads the list.
-    fn delete_group(&mut self, cx: &mut Context<Self>) {
-        let Some(id) = self.confirm_delete.take() else {
-            return;
-        };
-        match engine_storage::replication::delete(&self.db, &id) {
-            Ok(()) => {
-                if self.selected.as_deref() == Some(id.as_str()) {
-                    self.selected = None;
-                }
-                self.notice = Some(t!("replication.group_deleted").into_owned());
-                self.reload(cx);
-            }
-            Err(error) => {
-                let message = format!("{}: {error}", t!("replication.save_failed"));
-                self.notice = Some(message.clone());
-                self.report_failure(message, cx);
-            }
-        }
-        cx.notify();
-    }
-
     /// A connection came up: drop it from the waiting set and run the deferred action
     /// once none are missing. Called by the root's fan-out, after its own update.
     pub(in crate::app) fn connection_came_up(&mut self, connection: &str, cx: &mut Context<Self>) {
@@ -317,27 +602,56 @@ impl GroupsView {
             return;
         }
         self.pending = None;
+        self.expansion_check = None;
         let message = message.to_owned();
         self.notice = Some(message.clone());
         self.report_failure(message, cx);
         cx.notify();
     }
 
-    /// The selected list row: the group the map and the checks work on.
+    /// The cluster selected in the sidebar: what the map and health actions work on.
     pub(in crate::app) fn selected_row(&self) -> Option<&GroupRow> {
-        self.rows.iter().find(|row| Some(&row.id) == self.selected.as_ref())
+        self.draft
+            .iter()
+            .chain(self.rows.iter())
+            .find(|row| Some(&row.id) == self.selected.as_ref())
+    }
+
+    fn draft_selected(&self) -> bool {
+        self.draft.as_ref().is_some_and(|row| Some(&row.id) == self.selected.as_ref())
     }
 
     /// The header's Discover button: the button half re-seeds the live view (or the
-    /// first saved PostgreSQL connection on a fresh page), the caret menu lists every
-    /// saved PostgreSQL connection, each seeding the live view the way the
-    /// connection's own menu item does.
+    /// selected connection/cluster member on a fresh page). The caret menu lists the
+    /// saved PostgreSQL connections in the current scope: stored members for a named
+    /// cluster, or every connection for an unscoped discovery.
     fn discover_button(&self, cx: &mut Context<Self>) -> AnyElement {
         let root = self.root.clone();
-        let targets = self.targets.clone();
+        let member_connections = self
+            .live
+            .as_ref()
+            .and_then(|live| live.member_connections.clone())
+            .or_else(|| self.root.read_with(cx, |root, _| root.replication_discovery_members()).ok().flatten())
+            .or_else(|| {
+                self.selected_row().map(|row| {
+                    row.body
+                        .nodes
+                        .iter()
+                        .map(|node| node.connection_id.clone())
+                        .collect()
+                })
+            });
+        let targets = scoped_discovery_targets(&self.targets, member_connections.as_ref());
         let live_seed = self.live.as_ref().map(|live| live.seed.clone());
+        let cluster_seed = member_connections
+            .as_ref()
+            .and_then(|_| self.selected_row())
+            .and_then(|row| row.body.nodes.first())
+            .map(|node| node.connection_id.clone());
+        let selected_seed = self.root.read_with(cx, |root, _| root.replication_discovery_seed()).ok().flatten();
         let button_root = self.root.clone();
-        let button_seed = live_seed.or_else(|| targets.first().map(|t| t.connection_id.clone()));
+        let button_members = member_connections.clone();
+        let button_seed = live_seed.or(cluster_seed).or(selected_seed);
         DropdownButton::new(("replication-discover", 0u64))
             .small()
             .button(
@@ -351,7 +665,13 @@ impl GroupsView {
                     .on_click(cx.listener(move |_, _, window, cx| {
                         if let Some(seed) = &button_seed {
                             let seed = seed.clone();
-                            let _ = button_root.update(cx, |root, cx| root.open_replication(&seed, window, cx));
+                            // open_replication reloads this same view through the root.
+                            // Run after the button listener releases its GroupsView lease.
+                            let root = button_root.clone();
+                            let members = button_members.clone();
+                            window.defer(cx, move |window, cx| {
+                                let _ = root.update(cx, |root, cx| root.open_replication_with_members(&seed, members, window, cx));
+                            });
                         }
                     })),
             )
@@ -364,8 +684,10 @@ impl GroupsView {
                 for target in &targets {
                     let root = root.clone();
                     let id = target.connection_id.clone();
+                    let members = member_connections.clone();
                     menu = menu.item(PopupMenuItem::new(target.name.clone()).on_click(move |_, window, app| {
-                        let _ = root.update(app, |this, cx| this.open_replication(&id, window, cx));
+                        let members = members.clone();
+                        let _ = root.update(app, |this, cx| this.open_replication_with_members(&id, members, window, cx));
                     }));
                 }
                 menu
@@ -374,24 +696,35 @@ impl GroupsView {
     }
 
     /// Seeds the live discovery from a connection: the mesh around it is re-derived
-    /// now — the seed's snapshot first, then the candidates its upstreams and senders
-    /// point at, matched against the saved connections without reading them all.
+    /// now — the seed's snapshot first, then the direct candidates its upstreams and
+    /// senders point at; when no address matches, the saved connections to the same
+    /// database are the fallback behind Docker DNS and localhost port mappings.
     /// Runs deferred from the opener: this reads the root back for the targets.
-    pub(in crate::app) fn seed_detect(&mut self, connection: &str, cx: &mut Context<Self>) {
-        self.targets = self.root.read_with(cx, |root, _| root.replication_targets()).unwrap_or_default();
-        let seed_name = self
-            .targets
-            .iter()
-            .find(|t| t.connection_id == connection)
-            .map(|t| t.name.clone())
-            .unwrap_or_else(|| connection.to_owned());
+    pub(in crate::app) fn seed_detect(
+        &mut self,
+        connection: &str,
+        member_connections: Option<BTreeSet<String>>,
+        cx: &mut Context<Self>,
+    ) {
+        let targets = self.root.read_with(cx, |root, _| root.replication_targets()).unwrap_or_default();
+        let member_connections = member_connections.filter(|members| members.contains(connection));
+        let had_draft = self.draft.is_some();
+        let return_to = self
+            .live
+            .as_ref()
+            .and_then(|live| live.return_to.clone())
+            .or_else(|| self.selected.clone())
+            .filter(|id| self.rows.iter().any(|row| &row.id == id));
+        self.clear_discovery();
+        self.sync_draft_sidebar(if had_draft { return_to.clone() } else { None }, cx);
+        self.targets = targets;
         self.live = Some(LiveMesh {
             seed: connection.to_owned(),
-            seed_name,
+            return_to,
             snapshots: Vec::new(),
             candidates: Vec::new(),
+            member_connections,
             detection: None,
-            notes: Vec::new(),
         });
         self.notice = None;
         self.discover_step(cx);
@@ -413,6 +746,8 @@ impl GroupsView {
         if live.snapshots.is_empty() {
             // Phase 1: the seed's own snapshot, then the candidate search over it.
             let seed = live.seed.clone();
+            let member_connections = live.member_connections.clone();
+            let named_scope = member_connections.is_some();
             if !self.ensure_open(vec![seed.clone()], PendingAction::Discover, cx) {
                 return;
             }
@@ -424,6 +759,7 @@ impl GroupsView {
             let saved: Vec<Candidate> = self
                 .targets
                 .iter()
+                .filter(|target| member_connections.as_ref().is_none_or(|members| members.contains(&target.connection_id)))
                 .map(|t| Candidate {
                     node: NodeId { connection_id: t.connection_id.clone(), database: t.database.clone() },
                     host: t.host.clone(),
@@ -446,7 +782,11 @@ impl GroupsView {
                             discover::snapshot_of(session, node, target.host.clone(), target.port, &mut notes)
                         });
                         release(&mut slot);
-                        let found = snapshot.as_ref().ok().map(|snap| discover::candidates(snap, &saved)).unwrap_or_default();
+                        let found = snapshot
+                            .as_ref()
+                            .ok()
+                            .map(|snap| discovery_read_candidates(snap, &saved, named_scope))
+                            .unwrap_or_default();
                         (snapshot, found, notes)
                     })
                     .await
@@ -462,7 +802,6 @@ impl GroupsView {
                             if let Some(live) = &mut this.live {
                                 live.snapshots.push(snap);
                                 live.candidates = found.into_iter().map(|node| node.connection_id).collect();
-                                live.notes.extend(notes);
                             }
                         }
                         Err(error) => {
@@ -488,6 +827,9 @@ impl GroupsView {
             let detection = discover::detect(&seed_snapshots);
             if let Some(live) = &mut self.live {
                 live.detection = Some(detection);
+            }
+            if !self.adopt_named_detection(cx) {
+                self.present_discovery_draft(cx);
             }
             cx.notify();
             return;
@@ -539,7 +881,9 @@ impl GroupsView {
                 if let Some(live) = &mut this.live {
                     live.snapshots = snapshots;
                     live.detection = Some(detection);
-                    live.notes.extend(notes);
+                }
+                if !this.adopt_named_detection(cx) {
+                    this.present_discovery_draft(cx);
                 }
                 cx.notify();
             });
@@ -553,9 +897,51 @@ impl GroupsView {
         let _ = self.root.update(cx, |root, _| root.report_warning(crate::error_log::Area::Replication, None, &message));
     }
 
-    /// Dismisses the live discovery view, back to the saved groups.
+    /// Adopts a completed detection that is already represented by a named cluster.
+    /// Identical recorded pub/sub simply selects that cluster; missing object history
+    /// starts the same health-plus-sidebar refresh as an explicit Check now.
+    fn adopt_named_detection(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(live) = &self.live else {
+            return false;
+        };
+        let Some(detection) = live.detection.clone() else {
+            return false;
+        };
+        let snapshots = live.snapshots.clone();
+        let Some((id, name, refresh)) = matching_named_cluster(&self.rows, &self.runs, &self.targets, &detection, &snapshots) else {
+            return false;
+        };
+        self.clear_discovery();
+        self.selected = Some(id.clone());
+        self.sync_draft_sidebar(Some(id), cx);
+        if refresh {
+            self.check_when_idle(cx);
+        }
+        self.notice = Some(
+            if refresh {
+                t!("replication.discovery_refresh", name = name)
+            } else {
+                t!("replication.discovery_existing", name = name)
+            }
+            .into_owned(),
+        );
+        cx.notify();
+        true
+    }
+
+    /// Dismisses the draft and removes its temporary sidebar row, restoring the
+    /// saved selection from which discovery started.
     pub(in crate::app) fn dismiss_live(&mut self, cx: &mut Context<Self>) {
-        self.live = None;
+        let return_to = self
+            .live
+            .as_ref()
+            .and_then(|live| live.return_to.clone())
+            .or_else(|| self.selected.clone())
+            .filter(|id| self.rows.iter().any(|row| &row.id == id))
+            .or_else(|| self.rows.first().map(|row| row.id.clone()));
+        self.clear_discovery();
+        self.selected = return_to;
+        self.sync_draft_sidebar(self.selected.clone(), cx);
         self.notice = None;
         cx.notify();
     }
@@ -605,9 +991,10 @@ impl GroupsView {
         match engine_storage::replication::save(&self.db, &record) {
             Ok(()) => {
                 self.notice = Some(t!("replication.group_saved").into_owned());
-                self.live = None;
+                self.clear_discovery();
                 self.selected = Some(record.id.clone());
-                self.reload(cx);
+                self.reload_all(cx);
+                self.sync_draft_sidebar(self.selected.clone(), cx);
             }
             Err(error) => {
                 let message = format!("{}: {error}", t!("replication.save_failed"));
@@ -657,69 +1044,28 @@ impl GroupsView {
 }
 
 impl Render for GroupsView {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let size = window.bounds().size;
-        self.window_landscape = size.width > size.height;
-        let mut rows = Vec::new();
-        for (index, row) in self.rows.iter().enumerate() {
-            let id = row.id.clone();
-            let selected = self.selected.as_deref() == Some(row.id.as_str());
-            let last = match (&row.outcome, &row.started_by) {
-                (Some(outcome), Some(by)) => format!("{} · {}", outcome, by),
-                _ => t!("replication.groups_never_run").into_owned(),
-            };
-            let detail = format!("{} · {}", row.nodes, topology_label(row.topology));
-            let delete_id = id.clone();
-            rows.push(
-                div()
-                    .px(px(12.0))
-                    .py(px(8.0))
-                    .rounded(px(6.0))
-                    .border_1()
-                    .border_color(if selected { theme::accent() } else { theme::border() })
-                    .bg(theme::surface())
-                    .flex()
-                    .items_center()
-                    .gap(px(8.0))
-                    .child(
-                        div()
-                            .id(("replication-groups-row", index))
-                            .debug_selector(|| "replication-groups-row".into())
-                            .flex_1()
-                            .min_w_0()
-                            .flex()
-                            .flex_col()
-                            .gap(px(2.0))
-                            .child(div().text_size(px(12.0)).truncate().child(row.name.clone()))
-                            .child(
-                                div()
-                                    .text_size(px(11.0))
-                                    .text_color(theme::text_muted())
-                                    .child(format!("{} · {}", detail, last)),
-                            )
-                            .on_click(cx.listener(move |this, _: &gpui::ClickEvent, _, cx| {
-                                this.selected = Some(id.clone());
-                                this.open_group_nodes(cx);
-                                cx.notify();
-                            })),
-                    )
-                    .child(
-                        Button::new(("replication-group-delete", index))
-                            .debug_selector(|| "replication-group-delete".into())
-                            .icon(Icon::new(navigator_ui::SidebarGlyph::Trash).size(px(12.0)))
-                            .compact()
-                            .tooltip(t!("replication.group_delete"))
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.confirm_delete = Some(delete_id.clone());
-                                cx.notify();
-                            })),
-                    )
-                    .into_any_element(),
-            );
-        }
-        if rows.is_empty() && self.message.is_none() {
-            rows.push(div().debug_selector(|| "replication-groups-empty".into()).text_size(px(11.5)).text_color(theme::text_muted()).child(t!("replication.groups_empty")).into_any_element());
-        }
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let drafting = self.draft_selected();
+        let title = match self.selected_row() {
+            Some(row) => format!("{} · {}", row.name, topology_label(row.topology)),
+            None => t!("replication.groups_title").into_owned(),
+        };
+        let title_content = if drafting {
+            div()
+                .debug_selector(|| "replication-group-name".into())
+                .flex_1()
+                .min_w_0()
+                .child(Input::new(&self.group_name).small())
+                .into_any_element()
+        } else {
+            div().flex_1().min_w_0().truncate().text_size(px(13.0)).child(title).into_any_element()
+        };
+        let discovery_pending = self.live.is_some() && !drafting;
+        let content = if drafting {
+            self.map_area(cx)
+        } else {
+            self.topology_content(cx)
+        };
         div()
             .debug_selector(|| "replication-groups-view".into())
             .flex()
@@ -727,6 +1073,7 @@ impl Render for GroupsView {
             .size_full()
             .child(
                 div()
+                    .debug_selector(|| "replication-groups-title-bar".into())
                     .flex_shrink_0()
                     .flex()
                     .items_center()
@@ -735,14 +1082,43 @@ impl Render for GroupsView {
                     .py(px(8.0))
                     .border_b_1()
                     .border_color(theme::border())
-                    .child(div().flex_1().text_size(px(13.0)).child(t!("replication.groups_title")))
+                    .child(title_content)
+                    .children(drafting.then(|| {
+                        ui::action_button("replication-save", 0u64, t!("replication.save_group"))
+                            .debug_selector(|| "replication-save".into())
+                            .disabled(self.busy.is_some())
+                            .on_click(cx.listener(|this, _, _, cx| this.save_live(cx)))
+                            .into_any_element()
+                    }))
+                    .children(drafting.then(|| {
+                        ui::action_button("replication-live-dismiss", 0u64, t!("replication.live_dismiss"))
+                            .debug_selector(|| "replication-live-dismiss".into())
+                            .on_click(cx.listener(|this, _, _, cx| this.dismiss_live(cx)))
+                            .into_any_element()
+                    }))
                     .child(self.discover_button(cx))
                     .child(
                         ui::action_button("replication-groups-refresh", 0u64, t!("replication.groups_refresh"))
                             .debug_selector(|| "replication-groups-refresh".into())
-                            .on_click(cx.listener(|this, _, _, cx| this.reload(cx))),
+                            .on_click(cx.listener(|this, _, _, cx| this.reload_all(cx))),
                     ),
             )
+            .children(discovery_pending.then(|| {
+                div()
+                    .debug_selector(|| "replication-live-scanning".into())
+                    .flex_shrink_0()
+                    .px(px(12.0))
+                    .py(px(6.0))
+                    .border_b_1()
+                    .border_color(theme::border())
+                    .text_size(px(11.5))
+                    .text_color(theme::text_muted())
+                    .child(if self.busy == Some("discover") {
+                        t!("replication.live_scanning").into_owned()
+                    } else {
+                        t!("replication.opening_connections").into_owned()
+                    })
+            }))
             .children(self.message.clone().map(|message| {
                 div()
                     .debug_selector(|| "replication-groups-message".into())
@@ -769,24 +1145,12 @@ impl Render for GroupsView {
             }))
             .child(
                 div()
+                    .debug_selector(|| "replication-topology-content".into())
                     .flex()
                     .flex_1()
                     .min_h_0()
-                    .gap(px(12.0))
                     .p(px(12.0))
-                    .child(
-                        div()
-                            .id(("replication-groups-list", 0u64))
-                            .w(px(300.0))
-                            .flex_shrink_0()
-                            .flex()
-                            .flex_col()
-                            .gap(px(6.0))
-                            .overflow_y_scroll()
-                            .children(rows)
-                            .children(self.confirm_delete_row(cx)),
-                    )
-                    .child(self.map_card(cx)),
+                    .child(content),
             )
     }
 }
@@ -829,6 +1193,173 @@ pub(in crate::app) fn topology_label(topology: Topology) -> &'static str {
         Topology::FullMesh => tstatic!("replication.topology_full_mesh"),
         Topology::Ring => tstatic!("replication.topology_ring"),
         Topology::Custom => tstatic!("replication.topology_custom"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn target(id: &str, port: u16) -> Target {
+        Target {
+            connection_id: id.into(),
+            name: id.into(),
+            user: if id.ends_with("admin") { "postgres".into() } else { "db_owner".into() },
+            database: "shop".into(),
+            host: Some("localhost".into()),
+            port: Some(port),
+        }
+    }
+
+    #[test]
+    fn named_discovery_lists_only_stored_members_and_unscoped_lists_all_variants() {
+        let targets = vec![
+            target("pg1", 55431),
+            target("pg2", 55432),
+            target("pg3", 55433),
+            target("pg1 admin", 55431),
+            target("pg2 admin", 55432),
+            target("pg3 admin", 55433),
+        ];
+        let members = BTreeSet::from(["pg1 admin".to_string(), "pg2 admin".to_string(), "pg3 admin".to_string()]);
+        let scoped = scoped_discovery_targets(&targets, Some(&members));
+        let ids: Vec<String> = scoped.into_iter().map(|target| target.connection_id).collect();
+        assert_eq!(ids, vec!["pg1 admin".to_string(), "pg2 admin".to_string(), "pg3 admin".to_string()]);
+        assert_eq!(scoped_discovery_targets(&targets, None).len(), 6, "an ordinary connection discovery keeps every variant");
+    }
+
+    #[test]
+    fn named_discovery_reads_every_stored_member_when_only_one_peer_matches_directly() {
+        let targets = vec![target("pg1 admin", 55431), target("pg2 admin", 55432), target("pg3 admin", 55433)];
+        let saved: Vec<Candidate> = targets
+            .iter()
+            .map(|target| Candidate {
+                node: NodeId {
+                    connection_id: target.connection_id.clone(),
+                    database: target.database.clone(),
+                },
+                host: target.host.clone(),
+                port: target.port,
+                user: Some(target.user.clone()),
+            })
+            .collect();
+        let mut snapshot = NodeSnapshot {
+            node: NodeId {
+                connection_id: "pg1 admin".into(),
+                database: "shop".into(),
+            },
+            configured_host: Some("localhost".into()),
+            configured_port: Some(55431),
+            ..Default::default()
+        };
+        snapshot.subscriptions.push(discover::SubSnapshot {
+            name: "sub_pg2".into(),
+            enabled: true,
+            origin: "none".into(),
+            slot_name: Some("sub_pg2".into()),
+            upstream: Some(discover::Conninfo {
+                host: Some("localhost".into()),
+                port: Some(55432),
+                dbname: Some("shop".into()),
+                user: Some("postgres".into()),
+            }),
+            sender_host: None,
+            sender_port: None,
+        });
+
+        let unscoped = discovery_read_candidates(&snapshot, &saved, false);
+        assert_eq!(unscoped, vec![NodeId {
+            connection_id: "pg2 admin".into(),
+            database: "shop".into(),
+        }], "a direct match keeps the unscoped search narrow");
+        let named = discovery_read_candidates(&snapshot, &saved, true);
+        let ids: Vec<String> = named.into_iter().map(|node| node.connection_id).collect();
+        assert_eq!(ids, vec!["pg2 admin".to_string(), "pg3 admin".to_string()], "the named mesh reads the fallback peer too");
+    }
+
+    #[test]
+    fn a_three_node_first_run_adopts_the_named_mesh_after_reading_the_fallback_peer() {
+        let make_snapshot = |id: &str| {
+            let mut snapshot = NodeSnapshot {
+                node: NodeId { connection_id: id.into(), database: "shop".into() },
+                configured_host: Some(format!("{id}.internal")),
+                configured_port: Some(5432),
+                cluster: Some(format!("cluster-{id}")),
+                ..Default::default()
+            };
+            for other in ["pg1", "pg2", "pg3"].into_iter().filter(|other| *other != id) {
+                let name = format!("sub_{id}_from_{other}");
+                snapshot.subscriptions.push(discover::SubSnapshot {
+                    name: name.clone(),
+                    enabled: true,
+                    origin: "none".into(),
+                    slot_name: Some(name),
+                    upstream: Some(discover::Conninfo {
+                        host: Some(format!("{other}.internal")),
+                        port: Some(5432),
+                        dbname: Some("shop".into()),
+                        user: Some("postgres".into()),
+                    }),
+                    sender_host: None,
+                    sender_port: None,
+                });
+            }
+            snapshot
+        };
+        let snapshots = vec![make_snapshot("pg1"), make_snapshot("pg2"), make_snapshot("pg3")];
+        let mut targets = vec![target("pg1", 5432), target("pg2", 5432), target("pg3", 55433)];
+        for (index, target) in targets.iter_mut().enumerate() {
+            target.user = "postgres".into();
+            target.host = Some(if index == 2 { "localhost".into() } else { format!("pg{}.internal", index + 1) });
+        }
+        let saved: Vec<Candidate> = targets
+            .iter()
+            .map(|target| Candidate {
+                node: NodeId { connection_id: target.connection_id.clone(), database: target.database.clone() },
+                host: target.host.clone(),
+                port: target.port,
+                user: Some(target.user.clone()),
+            })
+            .collect();
+        let row = GroupRow {
+            id: "g1".into(),
+            name: "cx".into(),
+            topology: Topology::FullMesh,
+            body: GroupBody {
+                nodes: ["pg1", "pg2", "pg3"]
+                    .into_iter()
+                    .map(|id| NodeRef {
+                        connection_id: id.into(),
+                        database: "shop".into(),
+                        admin_connection_id: None,
+                        advertised: None,
+                        initialize: false,
+                    })
+                    .collect(),
+                topology: Topology::FullMesh,
+                pairs: Vec::new(),
+                conflict_policy: ConflictPolicy::Unspecified,
+            },
+        };
+        let rows = vec![row];
+        let runs = HashMap::new();
+
+        // The old unscoped search stops after the direct pg2 match. pg3 remains
+        // unknown, so the first run cannot adopt the saved three-node mesh.
+        let narrow = discovery_read_candidates(&snapshots[0], &saved, false);
+        assert_eq!(narrow.len(), 1, "the fixture has one direct and one fallback peer");
+        let partial = vec![snapshots[0].clone(), snapshots[1].clone()];
+        let partial_detection = discover::detect(&partial);
+        assert!(matching_named_cluster(&rows, &runs, &targets, &partial_detection, &partial).is_none());
+
+        let read = discovery_read_candidates(&snapshots[0], &saved, true);
+        assert_eq!(read.len(), 2, "named scope reads both pg2 and pg3");
+        let detection = discover::detect(&snapshots);
+        assert_eq!(detection.edges.len(), 6, "{detection:?}");
+        assert_eq!(detection.topology, Some(Topology::FullMesh));
+        let adopted = matching_named_cluster(&rows, &runs, &targets, &detection, &snapshots)
+            .expect("the complete first run adopts cx for a pub/sub refresh");
+        assert_eq!(adopted, ("g1".to_string(), "cx".to_string(), true));
     }
 }
 

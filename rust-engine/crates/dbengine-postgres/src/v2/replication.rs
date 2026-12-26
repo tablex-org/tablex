@@ -130,6 +130,7 @@ fn discover_impl(connection_id: u64, request_json: *const c_char) -> *mut c_char
                 subscriptions: replication_read(connection, discover::SUBSCRIPTIONS_SQL).await,
                 subscription_conninfo: replication_read(connection, discover::SUBSCRIPTION_CONNINFO_SQL).await,
                 senders: replication_read(connection, discover::SENDERS_SQL).await,
+                receivers: replication_read(connection, discover::RECEIVERS_SQL).await,
                 publications: replication_read(connection, checks::PUBLICATIONS_SQL).await,
             };
             let mut notes = Vec::new();

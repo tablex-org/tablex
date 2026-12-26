@@ -518,9 +518,9 @@ replication:
     vi: "Sao chép chỉ hỗ trợ kết nối PostgreSQL."
     zh-CN: 复制仅支持 PostgreSQL 连接。
   group_name_placeholder:
-    en: "Group name"
-    vi: "Tên nhóm"
-    zh-CN: 组名称
+    en: "Cluster name"
+    vi: "Tên cụm"
+    zh-CN: 集群名称
   window_closing:
     en: "The window is closing."
     vi: "Cửa sổ đang đóng."
@@ -534,25 +534,21 @@ replication:
     vi: "Hãy chạy phát hiện trước: chỉ lưu được bộ liên kết đã phát hiện."
     zh-CN: 请先运行检测：只能保存检测到的复制链接。
   save_needs_name:
-    en: "Name the group before saving it."
-    vi: "Hãy đặt tên nhóm trước khi lưu."
-    zh-CN: 保存前请先为组命名。
+    en: "Name the cluster before saving it."
+    vi: "Hãy đặt tên cụm trước khi lưu."
+    zh-CN: 保存前请先为集群命名。
   group_saved:
-    en: "Group saved."
-    vi: "Đã lưu nhóm."
-    zh-CN: 组已保存。
+    en: "Cluster saved."
+    vi: "Đã lưu cụm."
+    zh-CN: 集群已保存。
   save_failed:
-    en: "The group could not be saved"
-    vi: "Không thể lưu nhóm"
-    zh-CN: 无法保存组
-  running:
-    en: "Running…"
-    vi: "Đang chạy…"
-    zh-CN: 正在运行…
+    en: "The cluster could not be saved"
+    vi: "Không thể lưu cụm"
+    zh-CN: 无法保存集群
   save_group:
-    en: "Save as group"
-    vi: "Lưu thành nhóm"
-    zh-CN: 保存为组
+    en: "Save as cluster"
+    vi: "Lưu thành cụm"
+    zh-CN: 保存为集群
   enabled:
     en: "enabled"
     vi: "đã bật"
@@ -561,42 +557,6 @@ replication:
     en: "disabled"
     vi: "đã tắt"
     zh-CN: 已禁用
-  topology:
-    en: "Topology"
-    vi: "Tô pô"
-    zh-CN: 拓扑
-  unmatched:
-    en: "Unmatched subscription"
-    vi: "Subscription không khớp"
-    zh-CN: 未匹配的订阅
-  level_normal:
-    en: "OK"
-    vi: "OK"
-    zh-CN: 正常
-  level_warn:
-    en: "Warning"
-    vi: "Cảnh báo"
-    zh-CN: 警告
-  level_crit:
-    en: "Critical"
-    vi: "Nghiêm trọng"
-    zh-CN: 严重
-  via_conninfo:
-    en: "matched by conninfo"
-    vi: "khớp theo conninfo"
-    zh-CN: 按 conninfo 匹配
-  via_conninfo_host:
-    en: "matched by host and database"
-    vi: "khớp theo host và database"
-    zh-CN: 按主机和数据库匹配
-  via_slot:
-    en: "matched by slot name"
-    vi: "khớp theo tên slot"
-    zh-CN: 按 slot 名称匹配
-  via_sender:
-    en: "matched by sender address"
-    vi: "khớp theo địa chỉ người gửi"
-    zh-CN: 按发送方地址匹配
   topology_full_mesh:
     en: "full mesh"
     vi: "lưới đầy đủ (full mesh)"
@@ -609,22 +569,14 @@ replication:
     en: "custom"
     vi: "tùy chỉnh"
     zh-CN: 自定义
-  cancel:
-    en: "Cancel"
-    vi: "Hủy"
-    zh-CN: 取消
   group_delete:
     en: "Delete"
     vi: "Xóa"
     zh-CN: "删除"
   group_delete_confirm:
-    en: "Delete the group %{name} and its run history?"
-    vi: "Xóa nhóm %{name} và lịch sử chạy của nó?"
-    zh-CN: "删除组 %{name} 及其运行历史？"
-  group_deleted:
-    en: "The group and its run history are deleted."
-    vi: "Nhóm và lịch sử chạy của nó đã bị xóa."
-    zh-CN: "组及其运行历史已删除。"
+    en: "Delete the cluster %{name} and its run history?"
+    vi: "Xóa cụm %{name} và lịch sử chạy của nó?"
+    zh-CN: "删除集群 %{name} 及其运行历史？"
   status_ongoing:
     en: "ongoing"
     vi: "đang chạy"
@@ -651,125 +603,113 @@ replication:
     zh-CN: 监控已保存：任务标签每 5 分钟运行一次健康检查。
 
   groups_title:
-    en: "Replication groups"
-    vi: "Nhóm sao chép"
-    zh-CN: 复制组
+    en: "Replication clusters"
+    vi: "Cụm sao chép"
+    zh-CN: 复制集群
+  clusters_title:
+    en: "Clusters"
+    vi: "Cụm"
+    zh-CN: 集群
+  new_cluster:
+    en: "New cluster…"
+    vi: "Cụm mới…"
+    zh-CN: "新建集群…"
+  rename_cluster:
+    en: "Rename cluster…"
+    vi: "Đổi tên cụm…"
+    zh-CN: "重命名集群…"
+  cluster_save:
+    en: "Save"
+    vi: "Lưu"
+    zh-CN: 保存
+  open_cluster:
+    en: "Open topology"
+    vi: "Mở tô pô"
+    zh-CN: "打开拓扑"
+  add_cluster_member:
+    en: "Add connection…"
+    vi: "Thêm kết nối…"
+    zh-CN: "添加连接…"
+  cluster_members_empty:
+    en: "No connection is available to add."
+    vi: "Không có kết nối nào để thêm."
+    zh-CN: "没有可添加的连接。"
+  remove_cluster_member:
+    en: "Remove from cluster"
+    vi: "Xóa khỏi cụm"
+    zh-CN: "从集群移除"
+  refresh_cluster_member:
+    en: "Refresh publications and subscriptions"
+    vi: "Làm mới ấn phẩm và đăng ký"
+    zh-CN: "刷新发布和订阅"
+  cluster_member_unavailable:
+    en: "Connection unavailable; its outgoing links could not be read."
+    vi: "Kết nối không khả dụng; không đọc được các liên kết đi."
+    zh-CN: "连接不可用，无法读取其出向链接。"
+  assigned_sidebar:
+    en: "Sidebar assignment only; server replication is unchanged."
+    vi: "Chỉ gán trong thanh bên; sao chép trên máy chủ không đổi."
+    zh-CN: "仅侧边栏分配，不更改服务器复制配置。"
+  unknown_publication_relation:
+    en: "Unknown publication relation — assign it from the context menu."
+    vi: "Quan hệ ấn phẩm chưa rõ — hãy gán từ menu ngữ cảnh."
+    zh-CN: "发布关系未知——请从上下文菜单分配。"
+  link_assigned:
+    en: "Sidebar link assignment saved."
+    vi: "Đã lưu gán liên kết trong thanh bên."
+    zh-CN: "已保存侧边栏链接分配。"
+  assign_publication:
+    en: "Assign publication"
+    vi: "Gán ấn phẩm"
+    zh-CN: "分配发布"
+  no_publication_available:
+    en: "No publication is available for this link."
+    vi: "Không có ấn phẩm nào khả dụng cho liên kết này."
+    zh-CN: "此链接没有可用的发布。"
+  publisher_connection:
+    en: "Publisher connection"
+    vi: "Kết nối bên xuất bản"
+    zh-CN: "发布方连接"
+  subscriber_connection:
+    en: "Subscriber connection"
+    vi: "Kết nối bên đăng ký"
+    zh-CN: "订阅方连接"
+  drag_cluster_target:
+    en: "Drop cluster members on another cluster to move them."
+    vi: "Thả thành viên vào cụm khác để di chuyển."
+    zh-CN: "将集群成员拖放到另一集群以移动。"
+  drag_connection_only:
+    en: "Only connections can be added to a replication cluster."
+    vi: "Chỉ có thể thêm kết nối vào cụm sao chép."
+    zh-CN: "只能将连接添加到复制集群。"
   groups_load_failed:
-    en: "The groups could not be loaded: %{error}"
-    vi: "Không tải được các nhóm: %{error}"
-    zh-CN: "无法加载组：%{error}"
+    en: "The clusters could not be loaded: %{error}"
+    vi: "Không tải được các cụm: %{error}"
+    zh-CN: "无法加载集群：%{error}"
+  cluster_not_found:
+    en: "The replication cluster no longer exists."
+    vi: "Cụm sao chép không còn tồn tại."
+    zh-CN: "复制集群已不存在。"
   groups_empty:
-    en: "No replication group is saved yet. Detect links in a connection's Replication tab and save them as a group."
-    vi: "Chưa có nhóm sao chép nào được lưu. Phát hiện liên kết trong tab Sao chép của một kết nối rồi lưu thành nhóm."
-    zh-CN: "尚未保存任何复制组。请在连接的“复制”标签中检测链接并保存为组。"
+    en: "No PostgreSQL connection with a database is available."
+    vi: "Không có kết nối PostgreSQL nào có cơ sở dữ liệu."
+    zh-CN: "没有可用的带数据库的 PostgreSQL 连接。"
   groups_refresh:
     en: "Refresh"
     vi: "Làm mới"
     zh-CN: 刷新
-  groups_never_run:
-    en: "never run"
-    vi: "chưa chạy"
-    zh-CN: 从未运行
-  map_title:
-    en: "Status map"
-    vi: "Bản đồ trạng thái"
-    zh-CN: "状态地图"
   map_check:
     en: "Check now"
     vi: "Kiểm tra ngay"
     zh-CN: "立即检查"
-  map_not_checked:
-    en: "not checked"
-    vi: "chưa kiểm tra"
-    zh-CN: "未检查"
-  map_never_run:
-    en: "Not checked yet — Check now reads every node and colors the map."
-    vi: "Chưa kiểm tra — bấm Kiểm tra ngay để đọc mọi nút và tô màu bản đồ."
-    zh-CN: "尚未检查 — 点击“立即检查”读取所有节点并为地图着色。"
-  map_last_run:
-    en: "Last check: %{message} · %{by}"
-    vi: "Lần kiểm tra cuối: %{message} · %{by}"
-    zh-CN: "上次检查：%{message} · %{by}"
   map_empty:
-    en: "Save a group to see its map here."
-    vi: "Lưu một nhóm để xem bản đồ ở đây."
-    zh-CN: "保存组后即可在此查看地图。"
-  map_problems:
-    en: "Problems from the last check"
-    vi: "Vấn đề từ lần kiểm tra cuối"
-    zh-CN: "上次检查发现的问题"
-  map_problem_missing:
-    en: "no result was recorded for this node in the last check"
-    vi: "lần kiểm tra cuối không ghi nhận kết quả cho nút này"
-    zh-CN: "上次检查未记录此节点的结果"
-  problems_node:
-    en: "Node"
-    vi: "Nút"
-    zh-CN: "节点"
-  problems_message:
-    en: "Message"
-    vi: "Thông báo"
-    zh-CN: "消息"
-  problems_empty:
-    en: "No problems recorded — every check read clean."
-    vi: "Không có vấn đề nào — mọi kiểm tra đều đọc sạch."
-    zh-CN: "未记录问题 — 所有检查均读取正常。"
-  box_tab_log:
-    en: "Log"
-    vi: "Nhật ký"
-    zh-CN: "日志"
-  box_tab_listing:
-    en: "Listing"
-    vi: "Danh sách"
-    zh-CN: "列表"
-  objects_empty:
-    en: "No objects recorded yet — Check now reads every node's publications and subscriptions."
-    vi: "Chưa ghi nhận đối tượng — bấm Kiểm tra ngay để đọc ấn phẩm và đăng ký của mọi nút."
-    zh-CN: "尚未记录对象 — 点击“立即检查”读取每个节点的发布和订阅。"
-  objects_name:
-    en: "Name"
-    vi: "Tên"
-    zh-CN: "名称"
-  objects_status:
-    en: "Status"
-    vi: "Trạng thái"
-    zh-CN: "状态"
-  objects_sequences:
-    en: "Sequences"
-    vi: "Chuỗi"
-    zh-CN: "序列"
-  objects_origins:
-    en: "Origins"
-    vi: "Nguồn gốc"
-    zh-CN: "源"
-  problem_sequence_increment:
-    en: "increment differs across nodes (%{detail}) — ids can collide"
-    vi: "increment khác nhau giữa các nút (%{detail}) — id có thể trùng"
-    zh-CN: 各节点的 increment 不同（%{detail}）—— id 可能冲突
-  objects_tables:
-    en: "Tables"
-    vi: "Bảng"
-    zh-CN: "表"
-  problem_table_rows:
-    en: "estimated rows differ across nodes (%{detail}) — lag, divergence, or stale statistics"
-    vi: "số hàng ước tính khác nhau giữa các nút (%{detail}) — độ trễ, sai lệch hoặc thống kê cũ"
-    zh-CN: 各节点的估算行数不同（%{detail}）—— 延迟、差异或统计信息过期
-  objects_publications:
-    en: "Publications"
-    vi: "Ấn phẩm"
-    zh-CN: "发布"
-  objects_subscriptions:
-    en: "Subscriptions"
-    vi: "Đăng ký"
-    zh-CN: "订阅"
-  objects_senders:
-    en: "%{count} active senders"
-    vi: "%{count} luồng gửi đang hoạt động"
-    zh-CN: "%{count} 个活动发送方"
-  live_title:
-    en: "Live discovery"
-    vi: "Khám phá trực tiếp"
-    zh-CN: "实时发现"
+    en: "Select a cluster in the sidebar to see its topology."
+    vi: "Chọn một cụm trong thanh bên để xem tô pô."
+    zh-CN: "在侧边栏中选择一个集群以查看拓扑。"
+  discovery_draft:
+    en: "New cluster"
+    vi: "Cụm mới"
+    zh-CN: "新建集群"
   live_scanning:
     en: "Discovering…"
     vi: "Đang khám phá…"
@@ -778,22 +718,26 @@ replication:
     en: "Dismiss"
     vi: "Bỏ qua"
     zh-CN: "关闭"
-  live_found:
-    en: "%{nodes} nodes · %{links} links"
-    vi: "%{nodes} nút · %{links} liên kết"
-    zh-CN: "%{nodes} 个节点 · %{links} 条链路"
   discover:
     en: "Discover…"
     vi: "Khám phá…"
     zh-CN: "发现…"
+  discovery_existing:
+    en: "Already saved as “%{name}”; the named cluster is selected."
+    vi: "Đã lưu với tên “%{name}”; cụm đã đặt tên được chọn."
+    zh-CN: "已保存为“%{name}”，已选择该命名集群。"
+  discovery_refresh:
+    en: "Already saved as “%{name}”; refreshing its publications and subscriptions."
+    vi: "Đã lưu với tên “%{name}”; đang làm mới các xuất bản và đăng ký."
+    zh-CN: "已保存为“%{name}”，正在刷新发布和订阅。"
   save_blocked_unknown:
     en: "Bind these unknown nodes to a connection first"
     vi: "Hãy gán các nút chưa biết vào một kết nối trước"
     zh-CN: "请先将未知节点绑定到连接"
   monitor_needs_group:
-    en: "Select a group to monitor"
-    vi: "Chọn một nhóm để giám sát"
-    zh-CN: "选择要监控的组"
+    en: "Select a cluster to monitor"
+    vi: "Chọn một cụm để giám sát"
+    zh-CN: "选择要监控的集群"
   origin:
     en: "origin %{origin}"
     vi: "origin %{origin}"

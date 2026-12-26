@@ -7,17 +7,19 @@
 //!   rows they return.
 //! * `discover`: auto-detection of the replication links between saved connections, as
 //!   constant SQL and pure matching. A detection proposes; a person confirms.
-//! * `groups`: the central Replication groups page — every saved group, its status map
-//!   and its health history, and the live discovery view that finds a mesh around a
-//!   seeded connection and saves it as a named group.
-//! * `panels`: the looks shared by the page's cards.
+//! * `groups`: the singleton central topology and the transient discovery draft that
+//!   finds a mesh around a seeded connection and saves it as a named cluster.
+//! * `clusters`: the sidebar's non-exclusive cluster references, membership actions and
+//!   lazy publication/subscription rows.
 //! * `map`: the polygon status map — node boxes on a circle, one bowed arc per directed
 //!   pair, colored from the last recorded check (a saved group) or drawn muted from the
-//!   live detection (the discovery view).
+//!   live detection (the discovery draft).
 //! * `monitor`: the scheduled health run of a saved group, recorded in its history.
 //!
 //! Later branches add the setup plan, its execution and the scheduled compares, each
 //! through the app's existing gates; nothing here changes a server.
+
+use std::collections::BTreeSet;
 
 use gpui::{Context, Window};
 
@@ -26,16 +28,17 @@ use crate::connections::ConnectionKind;
 use engine_connect::tool_endpoint::ToolEndpoint;
 
 pub(in crate::app) mod checks;
+pub(in crate::app) mod clusters;
 pub(in crate::app) mod discover;
 pub(in crate::app) mod model;
-#[cfg_attr(not(test), allow(dead_code))]
 pub(in crate::app) mod monitor;
 mod groups;
 mod map;
 mod open;
-mod panels;
 
 pub(in crate::app) use groups::ReplicationGroupsUi;
+#[cfg(test)]
+pub(in crate::app) use groups::DISCOVERY_DRAFT_ID;
 pub(in crate::app) use model::Target;
 
 impl AppRoot {
@@ -59,18 +62,84 @@ impl AppRoot {
             .collect()
     }
 
+    /// The stored members when discovery was started from a named cluster or one of
+    /// its rows. Scoping the candidate list to these ids keeps the other credential
+    /// variants of the same servers out of that named mesh's refresh.
+    pub(in crate::app) fn replication_discovery_members(&self) -> Option<BTreeSet<String>> {
+        let selected = self.navigator.selected()?;
+        let cluster = match selected {
+            NavigatorNodeId::Cluster { id } => id,
+            NavigatorNodeId::ClusterConnection { cluster, .. }
+            | NavigatorNodeId::ClusterPublication { cluster, .. }
+            | NavigatorNodeId::ClusterLink { cluster, .. } => cluster,
+            _ => return None,
+        };
+        self.navigator.cluster(cluster).map(|cluster| {
+            cluster
+                .members
+                .iter()
+                .map(|member| member.connection_id.clone())
+                .collect()
+        })
+    }
+
+    /// The exact credential variant a new discovery should read. A selected cluster
+    /// uses its stored member; another selected row uses its owning connection. The
+    /// first target is only a fallback when the sidebar has no usable selection.
+    pub(in crate::app) fn replication_discovery_seed(&self) -> Option<String> {
+        let targets = self.replication_targets();
+        let selected = self.navigator.selected().cloned();
+        let seed = match &selected {
+            Some(NavigatorNodeId::Cluster { id }) => self
+                .navigator
+                .cluster(id)
+                .and_then(|cluster| cluster.members.first())
+                .map(|member| member.connection_id.clone()),
+            Some(id) => super::navigator_ui::row_connection_id(id).map(str::to_owned),
+            None => None,
+        };
+        seed.filter(|id| targets.iter().any(|target| target.connection_id == *id))
+            .or_else(|| targets.first().map(|target| target.connection_id.clone()))
+    }
+
     /// PostgreSQL connections only: logical replication is a PostgreSQL feature here.
     pub(in crate::app) fn replication_supported(&self, connection: &str) -> bool {
         self.saved_connections.iter().any(|saved| saved.matches_id(connection) && saved.kind == ConnectionKind::Postgres && !saved.disabled)
     }
 
-    /// "Replication" of a connection: the central groups page, with the live discovery
-    /// seeded from this connection — its snapshot read first, then the candidates its
-    /// upstreams and senders name among the saved connections. Read-only, like the page.
+    /// "Replication" of a connection: an explicitly unscoped live discovery. This is
+    /// the connection menu's path, even when a named cluster is selected elsewhere.
+    pub(in crate::app) fn open_replication(&mut self, connection: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_replication_inner(connection, None, window, cx);
+    }
+
+    /// Discover from the selected sidebar cluster, scoped to its stored members.
+    pub(in crate::app) fn open_replication_selected(&mut self, connection: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let members = self.replication_discovery_members();
+        self.open_replication_inner(connection, members, window, cx);
+    }
+
+    /// Discover with the member scope chosen by the central page's current selection.
+    pub(in crate::app) fn open_replication_with_members(
+        &mut self,
+        connection: &str,
+        members: Option<BTreeSet<String>>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_replication_inner(connection, members, window, cx);
+    }
+
     /// A closed connection no longer refuses the page: the scan opens what it needs
     /// through the root and waits for the connections to answer. Only a real refusal
-    /// (gone, wrong driver, tunnel down) still does.
-    pub(in crate::app) fn open_replication(&mut self, connection: &str, window: &mut Window, cx: &mut Context<Self>) {
+    /// (gone, wrong driver, tunnel down) still does. All paths are read-only.
+    fn open_replication_inner(
+        &mut self,
+        connection: &str,
+        members: Option<BTreeSet<String>>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if !self.replication_supported(connection) {
             return self.replication_notice(&t!("replication.not_supported"), cx);
         }
@@ -85,7 +154,7 @@ impl AppRoot {
         let connection = connection.to_owned();
         cx.defer(move |cx| {
             if let Some(view) = view {
-                let _ = view.update(cx, |view, cx| view.seed_detect(&connection, cx));
+                let _ = view.update(cx, |view, cx| view.seed_detect(&connection, members, cx));
             }
         });
     }

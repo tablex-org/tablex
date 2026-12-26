@@ -6,6 +6,7 @@
 use crate::app::dashboard::{DashSession, Injected};
 use crate::app::replication_group::checks;
 use crate::app::replication_group::model::{body_json, ConflictPolicy, Group, GroupBody, NodeRef, Topology};
+use crate::app::replication_group::DISCOVERY_DRAFT_ID;
 use crate::sql_account::catalog::{ReadError, TextRows};
 
 /// One scripted node: what each constant read answers, by a needle of the statement.
@@ -74,6 +75,7 @@ impl DashSession for FakeSession {
             subscriptions: self.rows(discover::SUBSCRIPTIONS_SQL),
             subscription_conninfo: self.rows(discover::SUBSCRIPTION_CONNINFO_SQL),
             senders: self.rows(discover::SENDERS_SQL),
+            receivers: self.rows(discover::RECEIVERS_SQL),
             publications: self.rows(checks::PUBLICATIONS_SQL),
         };
         let snapshot = discover::snapshot(request.node, request.configured_host, request.configured_port, &rows, &mut notes);
@@ -130,6 +132,74 @@ fn menu_has(app: &gpui::Entity<AppRoot>, visual: &mut gpui::VisualTestContext, i
     found
 }
 
+/// Opens the singleton page and points both its view and the sidebar actions at one
+/// isolated store. Setting only `view.db` would make a save reload the sidebar from
+/// the user's real store instead.
+fn open_on_store(app: &gpui::Entity<AppRoot>, visual: &mut gpui::VisualTestContext, db: &std::path::Path) {
+    app.update(visual, |this, _| this.replication_groups.db = Some(db.to_path_buf()));
+    let existing = app.read_with(visual, |this, _| this.replication_groups.view.clone());
+    if let Some(view) = existing {
+        view.update(visual, |view, _| view.db = db.to_path_buf());
+    }
+    visual.update(|window, cx| app.update(cx, |this, cx| this.open_replication_groups(window, cx)));
+    settle(visual);
+}
+
+fn click_row(app: &gpui::Entity<AppRoot>, visual: &mut gpui::VisualTestContext, id: &NavigatorNodeId) {
+    settle(visual);
+    let index = app.read_with(visual, |this, _| this.navigator.visible_index(id)).unwrap_or_else(|| panic!("{id:?} is a visible row"));
+    let selector: &'static str = Box::leak(format!("sidebar-row-{index}").into_boxed_str());
+    oa_click(visual, selector);
+    settle(visual);
+}
+
+fn type_group_name(visual: &mut gpui::VisualTestContext, text: &str) {
+    let bounds = visual.debug_bounds("replication-group-name").expect("the draft name input is rendered");
+    visual.simulate_click(bounds.center(), Default::default());
+    visual.simulate_keystrokes("secondary-a");
+    visual.simulate_input(text);
+    settle(visual);
+}
+
+fn double_click_row(app: &gpui::Entity<AppRoot>, visual: &mut gpui::VisualTestContext, id: &NavigatorNodeId) {
+    click_row(app, visual, id);
+    let index = app.read_with(visual, |this, _| this.navigator.visible_index(id)).unwrap_or_else(|| panic!("{id:?} is a visible row"));
+    let selector: &'static str = Box::leak(format!("sidebar-row-{index}").into_boxed_str());
+    let bounds = visual.debug_bounds(selector).unwrap_or_else(|| panic!("{selector} is rendered"));
+    diagram_double_click(visual, bounds.center());
+}
+
+fn warehouse_node(connection: &str) -> NodeRef {
+    NodeRef {
+        connection_id: connection.to_owned(),
+        database: "warehouse".into(),
+        admin_connection_id: None,
+        advertised: None,
+        initialize: false,
+    }
+}
+
+fn save_mesh(db: &std::path::Path, id: &str, name: &str, nodes: Vec<NodeRef>) {
+    let body = GroupBody {
+        nodes,
+        topology: Topology::FullMesh,
+        pairs: Vec::new(),
+        conflict_policy: ConflictPolicy::DisjointOwnership,
+    };
+    engine_storage::replication::save(
+        db,
+        &engine_storage::replication::GroupRecord {
+            id: id.into(),
+            name: name.into(),
+            family: ConnectionKind::Postgres.driver_id().to_owned(),
+            body_json: body_json(None, &body),
+            created_at: 1.0,
+            updated_at: 1.0,
+        },
+    )
+    .expect("the group saves");
+}
+
 
 #[gpui::test]
 fn the_menu_opens_the_central_page_with_the_live_discovery_seeded(cx: &mut TestAppContext) {
@@ -175,7 +245,7 @@ fn the_discovery_finds_the_mesh_between_two_connections_and_saves_the_group(cx: 
     // fixture connection, each subscribing to the other with the other's conninfo.
     let second_id = uuid::Uuid::new_v4();
     let a = scripted(vec![
-        ("pg_publication", vec![]),
+        ("pg_publication", vec![row(&["cx_pub", "t", "0"])]),
         ("subname FROM pg_subscription", vec![]),
         ("current_database()", vec![row(&["warehouse", "db_owner", "PostgreSQL 16.4", "10.0.0.1", "5432"])]),
         ("pg_control_system()", vec![row(&["111"])]),
@@ -184,7 +254,7 @@ fn the_discovery_finds_the_mesh_between_two_connections_and_saves_the_group(cx: 
         ("pg_stat_replication", vec![]),
     ]);
     let b = scripted(vec![
-        ("pg_publication", vec![]),
+        ("pg_publication", vec![row(&["cx_pub", "t", "0"])]),
         ("subname FROM pg_subscription", vec![]),
         ("current_database()", vec![row(&["warehouse", "db_owner", "PostgreSQL 16.4", "10.0.0.2", "5433"])]),
         ("pg_control_system()", vec![row(&["222"])]),
@@ -199,14 +269,8 @@ fn the_discovery_finds_the_mesh_between_two_connections_and_saves_the_group(cx: 
     let dir = std::env::temp_dir().join(format!("tablex-replication-test-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(&dir).unwrap();
     let db = dir.join("app.db");
-    visual.update(|window, cx| app.update(cx, |this, cx| this.open_replication_groups(window, cx)));
-    settle(visual);
+    open_on_store(&app, visual, &db);
     let view = app.read_with(visual, |this, _| this.replication_groups.view.clone().expect("the central page opened"));
-    view.update(visual, |view, cx| {
-        view.db = db.clone();
-        view.reload(cx);
-    });
-    settle(visual);
     // The menu seeds the live discovery: the seed's snapshot names the second
     // connection in its subscription conninfo, so the scan reads it and matches.
     let connection = NavigatorNodeId::Connection { connection: OA_PG.into() };
@@ -220,13 +284,42 @@ fn the_discovery_finds_the_mesh_between_two_connections_and_saves_the_group(cx: 
     assert_eq!(detection.topology, Some(Topology::FullMesh));
     assert!(detection.unmatched.is_empty(), "{:?}", detection.unmatched);
     assert!(detection.unknown.is_empty(), "{:?}", detection.unknown);
-    for selector in ["replication-edge", "replication-topology", "replication-map-node-0", "replication-map-node-1"] {
+    assert!(view.read_with(visual, |view, _| view.draft.is_some()), "a new detection becomes an unsaved draft");
+    assert_eq!(view.read_with(visual, |view, _| view.selected.clone()), Some(DISCOVERY_DRAFT_ID.to_owned()));
+    let draft_row = NavigatorNodeId::cluster(DISCOVERY_DRAFT_ID);
+    assert!(app.read_with(visual, |this, _| this.navigator.visible_index(&draft_row)).is_some(), "the draft has a temporary sidebar row");
+    assert!(app.read_with(visual, |this, _| this.navigator.cluster(DISCOVERY_DRAFT_ID).is_some_and(|cluster| cluster.temporary)));
+    for selector in ["replication-map-node-0", "replication-map-node-1", "replication-group-name", "replication-save", "replication-live-dismiss"] {
         assert!(visual.debug_bounds(selector).is_some(), "{selector}");
     }
-    // Name the mesh and save it: it becomes the named group, listed and selected.
-    visual.update(|window, cx| {
-        view.update(cx, |view, cx| view.group_name.update(cx, |state, cx| state.set_value("warehouse mesh", window, cx)));
+    assert!(visual.debug_bounds("replication-box-tab-log").is_none(), "the draft uses the slim cluster page");
+    let first_member = NavigatorNodeId::cluster_member(DISCOVERY_DRAFT_ID, OA_PG, "warehouse");
+    let second_member = NavigatorNodeId::cluster_member(DISCOVERY_DRAFT_ID, &second_id.to_string(), "warehouse");
+    let first_link = NavigatorNodeId::cluster_link(DISCOVERY_DRAFT_ID, OA_PG, "warehouse", None, &second_id.to_string(), "warehouse", "b_from_a");
+    let second_link = NavigatorNodeId::cluster_link(DISCOVERY_DRAFT_ID, &second_id.to_string(), "warehouse", None, OA_PG, "warehouse", "a_from_b");
+    let first_publication = NavigatorNodeId::cluster_publication(DISCOVERY_DRAFT_ID, OA_PG, "warehouse", "cx_pub");
+    let second_publication = NavigatorNodeId::cluster_publication(DISCOVERY_DRAFT_ID, &second_id.to_string(), "warehouse", "cx_pub");
+    app.update(visual, |this, _| {
+        this.navigator.set_connections(this.saved_connections.clone());
+        this.navigator.toggle_cluster_branch(&draft_row);
+        this.navigator.toggle_cluster_branch(&first_member);
+        this.navigator.toggle_cluster_branch(&second_member);
     });
+    settle(visual);
+    assert!(app.read_with(visual, |this, _| this.navigator.visible_index(&first_publication)).is_some(), "the draft shows the first publication");
+    assert!(app.read_with(visual, |this, _| this.navigator.visible_index(&second_publication)).is_some(), "the draft shows the reverse publication");
+    assert!(app.read_with(visual, |this, _| this.navigator.visible_index(&first_link)).is_some(), "the draft shows the first discovered subscription");
+    assert!(app.read_with(visual, |this, _| this.navigator.visible_index(&second_link)).is_some(), "the draft shows the reverse subscription");
+    assert!(app.read_with(visual, |this, _| {
+        this.navigator.visible_rows().into_iter().find(|row| row.id == first_link).is_some_and(|row| row.disabled)
+    }), "a discovery-only relation stays grey until its publication is confirmed");
+    // Name the mesh and save it: it becomes the named group, listed and selected.
+    type_group_name(visual, "warehouse mesh");
+    assert_eq!(
+        app.read_with(visual, |this, _| this.navigator.cluster(DISCOVERY_DRAFT_ID).map(|cluster| cluster.name.clone())),
+        Some("warehouse mesh".into()),
+        "the input names the temporary sidebar row"
+    );
     oa_click(visual, "replication-save");
     settle(visual);
     let groups = engine_storage::replication::list(&db).expect("the temp store reads");
@@ -241,6 +334,230 @@ fn the_discovery_finds_the_mesh_between_two_connections_and_saves_the_group(cx: 
     assert!(view.read_with(visual, |view, _| view.selected.is_some()), "the new group is selected");
     let notice = view.read_with(visual, |view, _| view.notice.clone());
     assert!(notice.as_deref().is_some_and(|text| text.contains("saved")), "{notice:?}");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[gpui::test]
+fn discovery_adopts_a_named_mesh_and_refreshes_missing_pubsub(cx: &mut TestAppContext) {
+    let second_id = uuid::Uuid::new_v4();
+    let second = second_id.to_string();
+    let (a, b) = discovery_health_pair();
+    // Discovery, the adopted health run and the sidebar refresh each open sessions.
+    let (app, visual) = rig(cx, vec![a.clone(), b.clone(), a.clone(), b.clone(), a.clone(), b.clone(), a, b]);
+    push_second(&app, visual, second_id);
+    let dir = std::env::temp_dir().join(format!("tablex-discovery-refresh-test-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let db = dir.join("app.db");
+    save_mesh(&db, "g1", "warehouse mesh", vec![warehouse_node(OA_PG), warehouse_node(&second)]);
+    open_on_store(&app, visual, &db);
+    let view = app.read_with(visual, |this, _| this.replication_groups.view.clone().expect("the central page opened"));
+    let connection = NavigatorNodeId::Connection { connection: OA_PG.into() };
+    oa_menu_on(&app, visual, &connection, "connection-menu-replication");
+    wait_until(visual, "the named mesh adoption", |visual| {
+        view.read_with(visual, |view, _| view.notice.as_deref().is_some_and(|notice| notice.contains("Already saved")))
+    });
+    wait_until(visual, "the adopted mesh health refresh", |visual| {
+        view.read_with(visual, |view, _| view.runs.contains_key("g1"))
+    });
+    let first_publication = NavigatorNodeId::cluster_publication("g1", OA_PG, "warehouse", "cx_pub");
+    let second_publication = NavigatorNodeId::cluster_publication("g1", &second, "warehouse", "cx_pub");
+    wait_until(visual, "the adopted mesh sidebar pub/sub refresh", |visual| {
+        app.read_with(visual, |this, _| {
+            this.navigator.table_item(&first_publication).is_some() && this.navigator.table_item(&second_publication).is_some()
+        })
+    });
+    assert!(view.read_with(visual, |view, _| view.live.is_none()), "the duplicate live mesh is skipped");
+    assert_eq!(view.read_with(visual, |view, _| view.selected.clone()), Some("g1".into()));
+    assert_eq!(engine_storage::replication::list(&db).expect("the groups read").len(), 1, "no duplicate named mesh");
+    let runs = engine_storage::replication::runs(&db, "g1").expect("the refresh history reads");
+    assert_eq!(runs.len(), 1, "the missing history gains one health refresh: {runs:?}");
+    assert_eq!(runs[0].kind, "health");
+    assert!(runs[0].result_json.contains("a_from_b") && runs[0].result_json.contains("b_from_a"), "{}", runs[0].result_json);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[gpui::test]
+fn discovery_skips_an_identical_named_mesh_across_credential_variants(cx: &mut TestAppContext) {
+    let second_id = uuid::Uuid::new_v4();
+    let variant_id = uuid::Uuid::new_v4();
+    let second = second_id.to_string();
+    let variant = variant_id.to_string();
+    let (a, b) = discovery_health_pair();
+    let (app, visual) = rig(cx, vec![a, b]);
+    push_second(&app, visual, second_id);
+    push_first_variant(&app, visual, variant_id);
+    let dir = std::env::temp_dir().join(format!("tablex-discovery-variant-test-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let db = dir.join("app.db");
+    save_mesh(&db, "g1", "warehouse mesh", vec![warehouse_node(&variant), warehouse_node(&second)]);
+    record_discovery_run(&db, "g1", &variant, &second, "a_from_b");
+    open_on_store(&app, visual, &db);
+    let view = app.read_with(visual, |this, _| this.replication_groups.view.clone().expect("the central page opened"));
+
+    let variant_row = NavigatorNodeId::Connection { connection: variant.clone() };
+    app.update(visual, |this, _| {
+        assert!(this.navigator.select_visible(&variant_row, false, false), "the variant row is visible");
+    });
+    assert!(app.read_with(visual, |this, _| this.replication_targets().iter().any(|target| target.connection_id == variant)), "the variant is a replication target");
+    assert_eq!(app.read_with(visual, |this, _| this.replication_discovery_seed()), Some(variant.clone()), "the exact selected credential seeds discovery");
+    let cluster_row = NavigatorNodeId::cluster("g1");
+    app.update(visual, |this, _| {
+        this.navigator.select_visible(&cluster_row, false, false);
+    });
+    assert_eq!(app.read_with(visual, |this, _| this.replication_discovery_seed()), Some(variant.clone()), "a named mesh keeps its stored member variant");
+
+    // Discover through the other credential. Endpoint matching must still recognize
+    // the named mesh, and identical recorded pub/sub needs no second health run.
+    let connection = NavigatorNodeId::Connection { connection: OA_PG.into() };
+    app.update(visual, |this, _| {
+        this.navigator.select_visible(&connection, false, false);
+    });
+    oa_menu_on(&app, visual, &connection, "connection-menu-replication");
+    wait_until(visual, "the identical named mesh adoption", |visual| {
+        view.read_with(visual, |view, _| view.notice.as_deref().is_some_and(|notice| notice.contains("Already saved")))
+    });
+    assert!(view.read_with(visual, |view, _| view.live.is_none()), "the duplicate live mesh is skipped");
+    assert_eq!(view.read_with(visual, |view, _| view.selected.clone()), Some("g1".into()));
+    assert_eq!(engine_storage::replication::list(&db).expect("the groups read").len(), 1);
+    assert_eq!(engine_storage::replication::runs(&db, "g1").expect("the history reads").len(), 1, "fresh identical pub/sub is not refreshed again");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[gpui::test]
+fn discovery_uses_conninfo_user_to_adopt_the_admin_named_mesh(cx: &mut TestAppContext) {
+    let second_id = uuid::Uuid::new_v4();
+    let second_admin_id = uuid::Uuid::new_v4();
+    let first_admin_id = uuid::Uuid::new_v4();
+    let second_admin = second_admin_id.to_string();
+    let first_admin = first_admin_id.to_string();
+    let (admin_a, admin_b) = discovery_admin_pair();
+    let normal_a = auto_open_node("10.0.0.1", "5432", "111");
+    let normal_b = auto_open_node("10.0.0.2", "5433", "222");
+    let (app, visual) = rig(cx, vec![admin_a, admin_b, normal_a.clone(), normal_b.clone()]);
+    push_second(&app, visual, second_id);
+    push_second_variant(&app, visual, second_admin_id);
+    push_first_variant(&app, visual, first_admin_id);
+    let dir = std::env::temp_dir().join(format!("tablex-discovery-admin-test-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let db = dir.join("app.db");
+    save_mesh(&db, "g1", "warehouse mesh", vec![warehouse_node(&first_admin), warehouse_node(&second_admin)]);
+    record_discovery_run(&db, "g1", &first_admin, &second_admin, "a_from_b");
+    open_on_store(&app, visual, &db);
+    let view = app.read_with(visual, |this, _| this.replication_groups.view.clone().expect("the central page opened"));
+    let cluster_row = NavigatorNodeId::cluster("g1");
+    app.update(visual, |this, _| {
+        assert!(this.navigator.select_visible(&cluster_row, false, false));
+    });
+    assert_eq!(
+        app.read_with(visual, |this, _| this.replication_discovery_members()),
+        Some(std::collections::BTreeSet::from([first_admin.clone(), second_admin.clone()])),
+        "named discovery is scoped to the stored admin members"
+    );
+    assert_eq!(app.read_with(visual, |this, _| this.replication_discovery_seed()), Some(first_admin.clone()));
+    // The central page still displays g1, but the sidebar now has an ordinary
+    // connection selected. The page's Discover action must keep g1's admin scope.
+    let ordinary_row = NavigatorNodeId::Connection { connection: OA_PG.into() };
+    app.update(visual, |this, _| {
+        assert!(this.navigator.select_visible(&ordinary_row, false, false));
+    });
+    assert_eq!(app.read_with(visual, |this, _| this.replication_discovery_members()), None);
+    oa_click(visual, "replication-discover");
+    wait_until(visual, "the admin named mesh adoption", |visual| {
+        view.read_with(visual, |view, _| view.notice.as_deref().is_some_and(|notice| notice.contains("Already saved")))
+    });
+    assert!(normal_a.lock().unwrap().statements.is_empty(), "the normal variant is outside the named admin scope");
+    assert!(normal_b.lock().unwrap().statements.is_empty(), "the normal peer is outside the named admin scope");
+    assert!(view.read_with(visual, |view, _| view.live.is_none()), "no mixed-credential live mesh remains");
+    assert_eq!(engine_storage::replication::list(&db).expect("the groups read").len(), 1);
+    assert_eq!(engine_storage::replication::runs(&db, "g1").expect("the history reads").len(), 1);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[gpui::test]
+fn discovery_from_closed_named_cluster_keeps_the_saved_page_and_uses_only_admin_members(cx: &mut TestAppContext) {
+    let second_id = uuid::Uuid::new_v4();
+    let second_admin_id = uuid::Uuid::new_v4();
+    let first_admin_id = uuid::Uuid::new_v4();
+    let second_admin = second_admin_id.to_string();
+    let first_admin = first_admin_id.to_string();
+    let (admin_a, admin_b) = discovery_admin_pair();
+    let normal_a = auto_open_node("10.0.0.1", "5432", "111");
+    let normal_b = auto_open_node("10.0.0.2", "5433", "222");
+    let (app, visual) = rig(cx, vec![admin_a, admin_b, normal_a.clone(), normal_b.clone()]);
+    push_second(&app, visual, second_id);
+    push_second_variant(&app, visual, second_admin_id);
+    push_first_variant(&app, visual, first_admin_id);
+    let dir = std::env::temp_dir().join(format!("tablex-discovery-closed-admin-test-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let db = dir.join("app.db");
+    save_mesh(&db, "g1", "warehouse mesh", vec![warehouse_node(&first_admin), warehouse_node(&second_admin)]);
+    record_discovery_run(&db, "g1", &first_admin, &second_admin, "a_from_b");
+    open_on_store(&app, visual, &db);
+    let view = app.read_with(visual, |this, _| this.replication_groups.view.clone().expect("the central page opened"));
+    let cluster_row = NavigatorNodeId::cluster("g1");
+    app.update(visual, |this, _| {
+        assert!(this.navigator.select_visible(&cluster_row, false, false));
+    });
+    let open = std::sync::Arc::new(std::sync::Mutex::new(std::collections::BTreeSet::<String>::new()));
+    let open_override = std::sync::Arc::clone(&open);
+    app.update(visual, |this, _| {
+        this.connected_override = Some(std::sync::Arc::new(move |connection: &str| open_override.lock().unwrap().contains(connection)));
+    });
+
+    oa_click(visual, "replication-discover");
+    wait_until(visual, "the closed admin seed", |visual| view.read_with(visual, |view, _| view.pending.is_some()));
+    assert!(view.read_with(visual, |view, _| view.live.as_ref().is_some_and(|live| live.detection.is_none())));
+    assert!(view.read_with(visual, |view, _| view.draft.is_none()), "an existing mesh never gets a draft while waiting");
+    assert!(app.read_with(visual, |this, _| this.navigator.cluster(DISCOVERY_DRAFT_ID).is_none()));
+    assert!(visual.debug_bounds("replication-map-node-0").is_some(), "the saved topology stays visible instead of a blank live page");
+
+    open.lock().unwrap().insert(first_admin.clone());
+    app.update(visual, |this, cx| this.replication_connection_came_up(&first_admin, cx));
+    wait_until(visual, "the closed admin peer", |visual| {
+        view.read_with(visual, |view, _| {
+            view.pending.as_ref().is_some_and(|(_, waiting)| waiting.contains(&second_admin))
+        })
+    });
+    assert!(visual.debug_bounds("replication-map-node-0").is_some(), "the saved page remains rendered while the peer opens");
+    open.lock().unwrap().insert(second_admin.clone());
+    app.update(visual, |this, cx| this.replication_connection_came_up(&second_admin, cx));
+
+    wait_until(visual, "the closed named mesh adoption", |visual| {
+        view.read_with(visual, |view, _| view.notice.as_deref().is_some_and(|notice| notice.contains("Already saved")))
+    });
+    assert!(normal_a.lock().unwrap().statements.is_empty(), "the normal variant is never opened or read");
+    assert!(normal_b.lock().unwrap().statements.is_empty(), "the normal peer is never opened or read");
+    assert!(view.read_with(visual, |view, _| view.live.is_none() && view.draft.is_none()));
+    assert_eq!(view.read_with(visual, |view, _| view.selected.clone()), Some("g1".to_owned()));
+    assert!(app.read_with(visual, |this, _| this.navigator.cluster(DISCOVERY_DRAFT_ID).is_none()));
+    assert!(visual.debug_bounds("replication-map-node-0").is_some(), "adoption returns to the non-empty named page");
+    assert_eq!(engine_storage::replication::list(&db).expect("the groups read").len(), 1);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[gpui::test]
+fn discovery_keeps_a_conflicting_mesh_live_instead_of_overwriting_the_named_cluster(cx: &mut TestAppContext) {
+    let second_id = uuid::Uuid::new_v4();
+    let second = second_id.to_string();
+    let (a, b) = discovery_health_pair();
+    let (app, visual) = rig(cx, vec![a, b]);
+    push_second(&app, visual, second_id);
+    let dir = std::env::temp_dir().join(format!("tablex-discovery-conflict-test-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let db = dir.join("app.db");
+    save_mesh(&db, "g1", "warehouse mesh", vec![warehouse_node(OA_PG), warehouse_node(&second)]);
+    record_discovery_run(&db, "g1", OA_PG, &second, "old_sub");
+    open_on_store(&app, visual, &db);
+    let view = app.read_with(visual, |this, _| this.replication_groups.view.clone().expect("the central page opened"));
+    let connection = NavigatorNodeId::Connection { connection: OA_PG.into() };
+    oa_menu_on(&app, visual, &connection, "connection-menu-replication");
+    wait_until(visual, "the conflicting live detection", |visual| {
+        view.read_with(visual, |view, _| view.live.as_ref().is_some_and(|live| live.detection.is_some()))
+    });
+    assert!(view.read_with(visual, |view, _| view.live.is_some()), "different pub/sub remains a new live discovery");
+    assert!(visual.debug_bounds("replication-save").is_some(), "the user can still save it separately");
+    assert_eq!(engine_storage::replication::list(&db).expect("the groups read").len(), 1);
+    assert_eq!(engine_storage::replication::runs(&db, "g1").expect("the history reads").len(), 1, "the named history is untouched");
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
@@ -274,13 +591,8 @@ fn the_monitor_button_saves_a_health_task_for_the_saved_group(cx: &mut TestAppCo
     std::fs::create_dir_all(&dir).unwrap();
     let group_db = dir.join("groups.db");
     let tasks_db = dir.join("tasks.db");
-    visual.update(|window, cx| app.update(cx, |this, cx| this.open_replication_groups(window, cx)));
-    settle(visual);
+    open_on_store(&app, visual, &group_db);
     let view = app.read_with(visual, |this, _| this.replication_groups.view.clone().expect("the central page opened"));
-    view.update(visual, |view, cx| {
-        view.db = group_db.clone();
-        view.reload(cx);
-    });
     app.update(visual, |this, _| this.tasks.db = Some(tasks_db.clone()));
     settle(visual);
     // The menu seeds the live discovery; the scan finds the mesh on its own.
@@ -290,14 +602,21 @@ fn the_monitor_button_saves_a_health_task_for_the_saved_group(cx: &mut TestAppCo
         view.read_with(visual, |view, _| view.live.as_ref().is_some_and(|live| live.detection.is_some()))
     });
     settle(visual);
-    // Name the mesh, save it as the named group, then monitor it from the map card.
-    visual.update(|window, cx| {
-        view.update(cx, |view, cx| view.group_name.update(cx, |state, cx| state.set_value("warehouse mesh", window, cx)));
-    });
+    // Name the mesh and save it; the saved cluster's sidebar menu owns Monitor now.
+    type_group_name(visual, "warehouse mesh");
+    assert_eq!(
+        app.read_with(visual, |this, _| this.navigator.cluster(DISCOVERY_DRAFT_ID).map(|cluster| cluster.name.clone())),
+        Some("warehouse mesh".into()),
+        "the input names the temporary sidebar row"
+    );
     oa_click(visual, "replication-save");
     settle(visual);
     assert!(view.read_with(visual, |view, _| view.selected.is_some()), "the group saved and selected");
-    oa_click(visual, "replication-map-monitor");
+    let groups = engine_storage::replication::list(&group_db).expect("the temp store reads");
+    assert_eq!(groups.len(), 1);
+    let cluster = NavigatorNodeId::cluster(&groups[0].id);
+    assert!(app.read_with(visual, |this, _| this.navigator.visible_index(&cluster)).is_some(), "the save projected a sidebar cluster");
+    oa_menu_on(&app, visual, &cluster, "cluster-menu-monitor");
     settle(visual);
     let tasks = engine_storage::tasks::list(&tasks_db).expect("the tasks store reads");
     assert_eq!(tasks.len(), 1, "{tasks:?}");
@@ -311,9 +630,9 @@ fn the_monitor_button_saves_a_health_task_for_the_saved_group(cx: &mut TestAppCo
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
-// ---- The central Replication groups page ---------------------------------------------------
+// ---- The central topology and its sidebar clusters ---------------------------------------
 
-/// A healthy mesh node for the central page: every privilege read answers, no gaps.
+/// A healthy mesh node for discovery: every privilege read answers, no gaps.
 fn mesh_node() -> NodeState {
     scripted(vec![
         ("server_version_num", vec![row(&["160004"])]),
@@ -327,7 +646,8 @@ fn mesh_node() -> NodeState {
         ("subname FROM pg_subscription", vec![]),
     ])
 }
-/// A healthy node for the map's Check now: the eight constant health reads answer.
+
+/// A healthy node for the sidebar cluster's Check now action.
 fn health_node() -> NodeState {
     scripted(vec![
         (checks::IDENTITY_SQL, vec![row(&["warehouse", "db_owner", "PostgreSQL 16.4", "10.0.0.1", "5432"])]),
@@ -338,57 +658,39 @@ fn health_node() -> NodeState {
         (checks::SLOTS_SQL, vec![]),
         (checks::ORIGINS_SQL, vec![]),
         (checks::SEQUENCES_SQL, vec![]),
+        (checks::PUBLICATIONS_SQL, vec![]),
         (checks::TABLES_SQL, vec![]),
     ])
 }
 
-/// A health node whose ten reads all answer cleanly: no notes, no warnings.
-fn clean_health_node() -> NodeState {
+/// One discovery seed with no links, for the transient map's responsive layout.
+fn quiet_discovery_node() -> NodeState {
     scripted(vec![
-        (checks::IDENTITY_SQL, vec![row(&["warehouse", "db_owner", "PostgreSQL 16.4", "10.0.0.1", "5432"])]),
-        (checks::CLUSTER_SQL, vec![row(&["111"])]),
-        (checks::SUBSCRIPTIONS_SQL, vec![]),
-        (checks::WORKERS_SQL, vec![]),
-        (checks::ERRORS_SQL, vec![]),
-        (checks::SLOTS_SQL, vec![]),
-        (checks::ORIGINS_SQL, vec![]),
-        (checks::SEQUENCES_SQL, vec![]),
-        ("puballtables", vec![]),
-        (checks::TABLES_SQL, vec![]),
+        ("pg_publication", vec![]),
+        ("subname FROM pg_subscription", vec![]),
+        ("current_database()", vec![row(&["warehouse", "db_owner", "PostgreSQL 16.4", "10.0.0.1", "5432"])]),
+        ("pg_control_system()", vec![row(&["111"])]),
+        ("subslotname FROM", vec![]),
+        ("subconninfo", vec![]),
+        ("pg_stat_replication", vec![]),
+        ("pg_stat_wal_receiver", vec![]),
     ])
 }
 
 #[gpui::test]
-fn the_central_page_maps_the_selected_group_and_checks_it_now(cx: &mut TestAppContext) {
-    // A temp store with a saved two-node group and one recorded run that colors the
-    // fixture node Warn and the second Normal.
+fn the_central_page_maps_the_selected_cluster_and_checks_it_from_the_sidebar(cx: &mut TestAppContext) {
     let dir = std::env::temp_dir().join(format!("tablex-map-test-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(&dir).unwrap();
     let db = dir.join("app.db");
     let second_id = uuid::Uuid::new_v4();
-    let body = GroupBody {
-        nodes: vec![
-            NodeRef { connection_id: OA_PG.to_string(), database: "warehouse".into(), admin_connection_id: None, advertised: None, initialize: false },
-            NodeRef { connection_id: second_id.to_string(), database: "warehouse".into(), admin_connection_id: None, advertised: None, initialize: false },
-        ],
-        topology: Topology::FullMesh,
-        pairs: Vec::new(),
-        conflict_policy: ConflictPolicy::DisjointOwnership,
-    };
-    engine_storage::replication::save(
-        &db,
-        &engine_storage::replication::GroupRecord {
-            id: "g1".into(),
-            name: "warehouse mesh".into(),
-            family: ConnectionKind::Postgres.driver_id().to_owned(),
-            body_json: body_json(None, &body),
-            created_at: 1.0,
-            updated_at: 1.0,
-        },
-    )
-    .expect("the group saves");
+    save_mesh(&db, "g1", "warehouse mesh", vec![warehouse_node(OA_PG), warehouse_node(&second_id.to_string())]);
+    // A recorded warning and objects would have filled the old footer and tabs. The
+    // saved page now keeps their colors on the map but none of those old controls.
     let result_json = serde_json::json!([
-        {"connection_id": OA_PG, "database": "warehouse", "level": "Warn", "subscriptions": 1, "notes": []},
+        {"connection_id": OA_PG, "database": "warehouse", "level": "Warn", "subscriptions": 1,
+         "notes": ["subscription sub_a: the subscription is disabled"],
+         "publications": [{"name": "shop_pub", "all_tables": true, "tables": null}],
+         "subscription_list": [{"name": "sub_a", "enabled": false, "ongoing": false}]},
         {"connection_id": second_id.to_string(), "database": "warehouse", "level": "Normal", "subscriptions": 1, "notes": []},
     ])
     .to_string();
@@ -407,39 +709,33 @@ fn the_central_page_maps_the_selected_group_and_checks_it_now(cx: &mut TestAppCo
         },
     )
     .expect("the run records");
-    // The app: the second connection saved, the central page open on the temp store.
-    // Check now opens one session per node, in group order.
     let (app, visual) = rig(cx, vec![health_node(), health_node()]);
-    app.update(visual, |this, cx| {
-        this.saved_connections.push(SavedConnection {
-            id: second_id,
-            name: "Second fixture".into(),
-            uri: "postgres://db_owner@127.0.0.1:5433/warehouse".into(),
-            kind: ConnectionKind::Postgres,
-            save_password: false,
-            is_pinned: false,
-            disabled: false,
-            ssh_tunnel: false,
-            preset: tested_preset(),
-        });
-        cx.notify();
-    });
-    settle(visual);
-    visual.update(|window, cx| app.update(cx, |this, cx| this.open_replication_groups(window, cx)));
-    settle(visual);
+    push_second(&app, visual, second_id);
+    open_on_store(&app, visual, &db);
     let view = app.read_with(visual, |this, _| this.replication_groups.view.clone().expect("the central page opened"));
-    view.update(visual, |view, cx| {
-        view.db = db.clone();
-        view.reload(cx);
-    });
-    settle(visual);
-    // The selected group's map: a box per node, the footer reading the recorded run.
     wait_until(visual, "the map boxes to render", |visual| visual.debug_bounds("replication-map-node-0").is_some());
     assert!(visual.debug_bounds("replication-map-node-1").is_some(), "the second node's box");
-    assert!(visual.debug_bounds("replication-map-status").is_some(), "the footer reads the last run");
-    assert!(visual.debug_bounds("replication-map-check").is_some(), "the Check now button");
-    // Check now runs the health reads on both nodes and records the run.
-    oa_click(visual, "replication-map-check");
+    assert!(visual.debug_bounds("replication-topology-content").is_some());
+    let title = visual.debug_bounds("replication-groups-title-bar").expect("the slim name bar");
+    assert!(f32::from(title.size.height) < 64.0, "the saved name bar stays slim: {title:?}");
+    for selector in [
+        "replication-groups-row",
+        "replication-map-status",
+        "replication-map-check",
+        "replication-map-monitor",
+        "replication-box-tab-log",
+        "replication-box-tab-listing",
+        "replication-map-problems",
+        "replication-objects",
+    ] {
+        assert!(visual.debug_bounds(selector).is_none(), "the saved page removed {selector}");
+    }
+    let cluster = NavigatorNodeId::cluster("g1");
+    assert!(menu_has(&app, visual, &cluster, "cluster-menu-check"));
+    assert!(menu_has(&app, visual, &cluster, "cluster-menu-monitor"));
+    assert!(menu_has(&app, visual, &cluster, "cluster-menu-rename"));
+    // Check now is a sidebar cluster action and records the same health run as before.
+    oa_menu_on(&app, visual, &cluster, "cluster-menu-check");
     wait_until(visual, "the check to finish", |visual| view.read_with(visual, |view, _| view.busy.is_none()));
     settle(visual);
     let runs = engine_storage::replication::runs(&db, "g1").expect("the history reads");
@@ -447,10 +743,9 @@ fn the_central_page_maps_the_selected_group_and_checks_it_now(cx: &mut TestAppCo
     assert_eq!(runs[0].outcome, "ok", "the newest run first: {runs:?}");
     assert_eq!(runs[0].started_by, "manual");
     assert!(runs[0].result_json.contains(OA_PG), "{}", runs[0].result_json);
-    // The map reloaded around the fresh run.
-    assert!(visual.debug_bounds("replication-map-status").is_some());
     assert!(visual.debug_bounds("replication-map-node-0").is_some());
-    // Clicking a box opens its connection (last: it switches the visible tab).
+    assert!(visual.debug_bounds("replication-map-status").is_none(), "the fresh run still has no old footer");
+    // Clicking a box still opens its connection.
     oa_click(visual, "replication-map-node-0");
     settle(visual);
     assert!(
@@ -461,341 +756,98 @@ fn the_central_page_maps_the_selected_group_and_checks_it_now(cx: &mut TestAppCo
 }
 
 #[gpui::test]
-fn the_map_lists_the_last_runs_problems_under_the_diagram(cx: &mut TestAppContext) {
-    // A temp store with a saved two-node group and a recorded run whose first node has
-    // a note: the problems list under the diagram explains the orange box.
-    let dir = std::env::temp_dir().join(format!("tablex-problems-test-{}", uuid::Uuid::new_v4()));
+fn the_discovery_draft_uses_the_slim_cluster_page(cx: &mut TestAppContext) {
+    let dir = std::env::temp_dir().join(format!("tablex-draft-page-test-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(&dir).unwrap();
     let db = dir.join("app.db");
-    let second_id = uuid::Uuid::new_v4();
-    let body = GroupBody {
-        nodes: vec![
-            NodeRef { connection_id: OA_PG.to_string(), database: "warehouse".into(), admin_connection_id: None, advertised: None, initialize: false },
-            NodeRef { connection_id: second_id.to_string(), database: "warehouse".into(), admin_connection_id: None, advertised: None, initialize: false },
-        ],
-        topology: Topology::FullMesh,
-        pairs: Vec::new(),
-        conflict_policy: ConflictPolicy::DisjointOwnership,
-    };
-    engine_storage::replication::save(
-        &db,
-        &engine_storage::replication::GroupRecord {
-            id: "g1".into(),
-            name: "warehouse mesh".into(),
-            family: ConnectionKind::Postgres.driver_id().to_owned(),
-            body_json: body_json(None, &body),
-            created_at: 1.0,
-            updated_at: 1.0,
-        },
-    )
-    .expect("the group saves");
-    let result_json = serde_json::json!([
-        {"connection_id": OA_PG, "database": "warehouse", "level": "Warn", "subscriptions": 1, "notes": ["subscription sub_a: the subscription is disabled"]},
-        {"connection_id": second_id.to_string(), "database": "warehouse", "level": "Normal", "subscriptions": 1, "notes": []},
-    ])
-    .to_string();
-    engine_storage::replication::add_run(
-        &db,
-        &engine_storage::replication::GroupRun {
-            id: 0,
-            group_id: "g1".into(),
-            kind: "health".into(),
-            started_at: 1000.0,
-            duration_ms: 5,
-            outcome: "ok".into(),
-            started_by: "manual".into(),
-            result_json,
-            message: "2 nodes checked, worst: warning".into(),
-        },
-    )
-    .expect("the run records");
-    let (app, visual) = rig(cx, vec![clean_health_node(), clean_health_node()]);
-    push_second(&app, visual, second_id);
-    visual.update(|window, cx| app.update(cx, |this, cx| this.open_replication_groups(window, cx)));
-    settle(visual);
+    let (app, visual) = rig(cx, vec![quiet_discovery_node()]);
+    open_on_store(&app, visual, &db);
     let view = app.read_with(visual, |this, _| this.replication_groups.view.clone().expect("the central page opened"));
-    view.update(visual, |view, cx| {
-        view.db = db.clone();
-        view.reload(cx);
+    let connection = NavigatorNodeId::Connection { connection: OA_PG.into() };
+    oa_menu_on(&app, visual, &connection, "connection-menu-replication");
+    wait_until(visual, "the draft map to render", |visual| visual.debug_bounds("replication-map-node-0").is_some());
+    assert!(view.read_with(visual, |view, _| view.live.is_some() && view.draft.is_some()));
+    let draft = NavigatorNodeId::cluster(DISCOVERY_DRAFT_ID);
+    assert!(app.read_with(visual, |this, _| this.navigator.visible_index(&draft)).is_some());
+    for selector in ["replication-live-dismiss", "replication-group-name", "replication-save"] {
+        assert!(visual.debug_bounds(selector).is_some(), "the draft retains {selector}");
+    }
+    for selector in [
+        "replication-box-tab-log",
+        "replication-box-tab-listing",
+        "replication-problems-empty",
+        "replication-map-diagram-col",
+        "replication-map-table-col",
+        "replication-live-footer",
+    ] {
+        assert!(visual.debug_bounds(selector).is_none(), "the old middle page removed {selector}");
+    }
+    for size in [(1280.0, 1200.0), (700.0, 600.0), (1000.0, 1300.0)] {
+        visual.simulate_resize(gpui::size(gpui::px(size.0), gpui::px(size.1)));
+        settle(visual);
+        let title = visual.debug_bounds("replication-groups-title-bar").expect("the slim draft bar");
+        assert!(f32::from(title.size.height) < 64.0, "the draft bar stays slim at {size:?}: {title:?}");
+        assert!(visual.debug_bounds("replication-map-node-0").is_some());
+    }
+    let ordinary = NavigatorNodeId::Connection { connection: OA_PG.into() };
+    app.update(visual, |this, _| {
+        assert!(this.navigator.select_visible(&ordinary, false, false));
     });
+    click_row(&app, visual, &draft);
+    assert_eq!(view.read_with(visual, |view, _| view.selected.clone()), Some(DISCOVERY_DRAFT_ID.to_owned()));
+    assert!(view.read_with(visual, |view, _| view.busy.is_none() && view.pending.is_none()), "opening a draft starts no saved health run");
+    assert!(menu_has(&app, visual, &draft, "cluster-menu-dismiss"));
+    assert!(!menu_has(&app, visual, &draft, "cluster-menu-check"), "a draft has no saved-cluster check action");
+    oa_click(visual, "replication-live-dismiss");
     settle(visual);
-    // The problems list explains the orange box; the clean node gets no entry.
-    wait_until(visual, "the map boxes to render", |visual| visual.debug_bounds("replication-map-node-0").is_some());
-    assert!(visual.debug_bounds("replication-map-problems").is_some(), "the problems list shows");
-    assert!(visual.debug_bounds("replication-map-problem-0").is_some(), "the noted node is listed");
-    assert!(visual.debug_bounds("replication-map-problem-1").is_none(), "the clean node is not listed");
-    // A fresh check with nothing to warn about clears the list.
-    oa_click(visual, "replication-map-check");
-    wait_until(visual, "the check to finish", |visual| view.read_with(visual, |view, _| view.busy.is_none()));
-    settle(visual);
-    assert!(visual.debug_bounds("replication-map-problems").is_none(), "a clean run leaves no problems list");
+    assert!(view.read_with(visual, |view, _| view.live.is_none() && view.draft.is_none()));
+    assert!(app.read_with(visual, |this, _| this.navigator.cluster(DISCOVERY_DRAFT_ID).is_none()), "dismiss removes the temporary row");
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
 #[gpui::test]
-fn the_box_lists_the_last_runs_objects_under_the_diagram(cx: &mut TestAppContext) {
-    // A temp store with a saved two-node group: the box keeps the diagram and lists the
-    // objects the last run recorded under it, as tables.
-    let dir = std::env::temp_dir().join(format!("tablex-objects-test-{}", uuid::Uuid::new_v4()));
+fn the_central_discover_button_reseeds_after_its_view_handler_ends(cx: &mut TestAppContext) {
+    let dir = std::env::temp_dir().join(format!("tablex-central-discover-test-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(&dir).unwrap();
     let db = dir.join("app.db");
-    let second_id = uuid::Uuid::new_v4();
-    let body = GroupBody {
-        nodes: vec![
-            NodeRef { connection_id: OA_PG.to_string(), database: "warehouse".into(), admin_connection_id: None, advertised: None, initialize: false },
-            NodeRef { connection_id: second_id.to_string(), database: "warehouse".into(), admin_connection_id: None, advertised: None, initialize: false },
-        ],
-        topology: Topology::FullMesh,
-        pairs: Vec::new(),
-        conflict_policy: ConflictPolicy::DisjointOwnership,
-    };
-    engine_storage::replication::save(
-        &db,
-        &engine_storage::replication::GroupRecord {
-            id: "g1".into(),
-            name: "warehouse mesh".into(),
-            family: ConnectionKind::Postgres.driver_id().to_owned(),
-            body_json: body_json(None, &body),
-            created_at: 1.0,
-            updated_at: 1.0,
-        },
-    )
-    .expect("the group saves");
-    let (app, visual) = rig(cx, vec![clean_health_node(), clean_health_node()]);
-    push_second(&app, visual, second_id);
-    visual.update(|window, cx| app.update(cx, |this, cx| this.open_replication_groups(window, cx)));
-    settle(visual);
+    let node = quiet_discovery_node();
+    let (app, visual) = rig(cx, vec![node.clone(), node.clone()]);
+    open_on_store(&app, visual, &db);
     let view = app.read_with(visual, |this, _| this.replication_groups.view.clone().expect("the central page opened"));
-    view.update(visual, |view, cx| {
-        view.db = db.clone();
-        view.reload(cx);
-    });
-    settle(visual);
-    wait_until(visual, "the map boxes to render", |visual| visual.debug_bounds("replication-map-node-0").is_some());
-    // No run yet: the Log tab is active and the Listing tab has not been opened.
-    assert!(visual.debug_bounds("replication-objects").is_none(), "no run: no objects section");
-    // The Listing tab shows its empty message until a run records objects.
-    oa_click(visual, "replication-box-tab-listing");
-    settle(visual);
-    assert!(visual.debug_bounds("replication-objects-empty").is_some(), "no run: the listing empty message");
-    assert!(visual.debug_bounds("replication-map-node-0").is_some(), "the diagram stays above the tabs");
-    // A run recorded with its objects: the section appears under the diagram.
-    let result_json = serde_json::json!([
-        {"connection_id": OA_PG, "database": "warehouse", "level": "Normal", "subscriptions": 1, "notes": [],
-         "publications": [{"name": "shop_pub", "all_tables": true, "tables": null}],
-         "subscription_list": [{"name": "sub_a", "enabled": true, "ongoing": true}],
-         "senders": 1},
-        {"connection_id": second_id.to_string(), "database": "warehouse", "level": "Normal", "subscriptions": 0, "notes": [],
-         "publications": [{"name": "analytics_pub", "all_tables": false, "tables": 2}],
-         "subscription_list": [], "senders": 0},
-    ])
-    .to_string();
-    engine_storage::replication::add_run(
-        &db,
-        &engine_storage::replication::GroupRun {
-            id: 0,
-            group_id: "g1".into(),
-            kind: "health".into(),
-            started_at: 1000.0,
-            duration_ms: 5,
-            outcome: "ok".into(),
-            started_by: "manual".into(),
-            result_json,
-            message: "2 nodes checked, worst: ok".into(),
-        },
-    )
-    .expect("the run records");
-    view.update(visual, |view, cx| view.reload(cx));
-    settle(visual);
-    assert!(visual.debug_bounds("replication-map-node-0").is_some(), "the diagram stays");
-    assert!(visual.debug_bounds("replication-objects").is_some(), "the objects section shows");
-    assert!(visual.debug_bounds("replication-objects-node-0").is_some(), "the first node's block");
-    assert!(visual.debug_bounds("replication-objects-node-1").is_some(), "the second node's block");
-    assert!(visual.debug_bounds("replication-objects-publication").is_some(), "the publication rows");
-    assert!(visual.debug_bounds("replication-objects-subscription").is_some(), "the subscription row");
-    assert!(visual.debug_bounds("replication-objects-badge").is_some(), "the status badges");
-}
-
-#[gpui::test]
-fn the_log_flags_sequence_increment_drift_and_the_listing_shows_mutation_state(cx: &mut TestAppContext) {
-    // A temp store with a saved two-node group and a recorded run whose sequences
-    // disagree on their increment: read-only drift visibility, no writes anywhere.
-    let dir = std::env::temp_dir().join(format!("tablex-drift-test-{}", uuid::Uuid::new_v4()));
-    std::fs::create_dir_all(&dir).unwrap();
-    let db = dir.join("app.db");
-    let second_id = uuid::Uuid::new_v4();
-    let body = GroupBody {
-        nodes: vec![
-            NodeRef { connection_id: OA_PG.to_string(), database: "warehouse".into(), admin_connection_id: None, advertised: None, initialize: false },
-            NodeRef { connection_id: second_id.to_string(), database: "warehouse".into(), admin_connection_id: None, advertised: None, initialize: false },
-        ],
-        topology: Topology::FullMesh,
-        pairs: Vec::new(),
-        conflict_policy: ConflictPolicy::DisjointOwnership,
-    };
-    engine_storage::replication::save(
-        &db,
-        &engine_storage::replication::GroupRecord {
-            id: "g1".into(),
-            name: "warehouse mesh".into(),
-            family: ConnectionKind::Postgres.driver_id().to_owned(),
-            body_json: body_json(None, &body),
-            created_at: 1.0,
-            updated_at: 1.0,
-        },
-    )
-    .expect("the group saves");
-    let run = |first_increment: i64, second_increment: i64, first_rows: i64, second_rows: i64| {
-        serde_json::json!([
-            {"connection_id": OA_PG, "database": "warehouse", "level": "Normal", "subscriptions": 0, "notes": [],
-             "publications": [], "subscription_list": [], "senders": 0,
-             "sequences": [{"schema": "public", "name": "my_seq", "last_value": 10, "increment_by": first_increment}],
-             "origins": [{"external_id": "origin_1", "remote_lsn": "0/1000", "local_lsn": "0/2000"}],
-             "tables": [{"schema": "public", "name": "orders", "rows": first_rows}]},
-            {"connection_id": second_id.to_string(), "database": "warehouse", "level": "Normal", "subscriptions": 0, "notes": [],
-             "publications": [], "subscription_list": [], "senders": 0,
-             "sequences": [{"schema": "public", "name": "my_seq", "last_value": 20, "increment_by": second_increment}],
-             "origins": [],
-             "tables": [{"schema": "public", "name": "orders", "rows": second_rows}]},
-        ])
-        .to_string()
-    };
-    let record = |started_at: f64, result_json: String| engine_storage::replication::GroupRun {
-        id: 0,
-        group_id: "g1".into(),
-        kind: "health".into(),
-        started_at,
-        duration_ms: 5,
-        outcome: "ok".into(),
-        started_by: "manual".into(),
-        result_json,
-        message: "2 nodes checked, worst: ok".into(),
-    };
-    engine_storage::replication::add_run(&db, &record(1000.0, run(1, 3, 5000, 4000))).expect("the run records");
-    let (app, visual) = rig(cx, vec![clean_health_node(), clean_health_node()]);
-    push_second(&app, visual, second_id);
-    visual.update(|window, cx| app.update(cx, |this, cx| this.open_replication_groups(window, cx)));
-    settle(visual);
-    let view = app.read_with(visual, |this, _| this.replication_groups.view.clone().expect("the central page opened"));
-    view.update(visual, |view, cx| {
-        view.db = db.clone();
-        view.reload(cx);
-    });
-    settle(visual);
-    wait_until(visual, "the map boxes to render", |visual| visual.debug_bounds("replication-map-node-0").is_some());
-    // The Log tab flags the drift: the sequence increment and the table row counts.
-    assert!(visual.debug_bounds("replication-map-problems").is_some(), "the drift flags show");
-    assert!(visual.debug_bounds("replication-map-problem-0").is_some(), "the sequence drift row is listed");
-    assert!(visual.debug_bounds("replication-map-problem-1").is_some(), "the table count drift row is listed");
-    // The Listing tab shows the mutation state per node, read-only.
-    oa_click(visual, "replication-box-tab-listing");
-    settle(visual);
-    assert!(visual.debug_bounds("replication-objects-sequence").is_some(), "the sequences are listed");
-    assert!(visual.debug_bounds("replication-objects-origin").is_some(), "the origins are listed");
-    assert!(visual.debug_bounds("replication-objects-table").is_some(), "the tables are listed");
-    // Matching increments raise no flag.
-    oa_click(visual, "replication-box-tab-log");
-    settle(visual);
-    engine_storage::replication::add_run(&db, &record(2000.0, run(3, 3, 4000, 4000))).expect("the second run records");
-    view.update(visual, |view, cx| view.reload(cx));
-    settle(visual);
-    assert!(visual.debug_bounds("replication-map-problems").is_none(), "matching increments raise no flag");
-    assert!(visual.debug_bounds("replication-problems-empty").is_some(), "the log empty message shows");
-    std::fs::remove_dir_all(&dir).unwrap();
-}
-
-#[gpui::test]
-fn the_box_splits_into_two_fixed_columns_in_a_landscape_window(cx: &mut TestAppContext) {
-    // A temp store with a saved two-node group: no run needed, the tab strip renders
-    // with its empty messages.
-    let dir = std::env::temp_dir().join(format!("tablex-columns-test-{}", uuid::Uuid::new_v4()));
-    std::fs::create_dir_all(&dir).unwrap();
-    let db = dir.join("app.db");
-    let second_id = uuid::Uuid::new_v4();
-    let body = GroupBody {
-        nodes: vec![
-            NodeRef { connection_id: OA_PG.to_string(), database: "warehouse".into(), admin_connection_id: None, advertised: None, initialize: false },
-            NodeRef { connection_id: second_id.to_string(), database: "warehouse".into(), admin_connection_id: None, advertised: None, initialize: false },
-        ],
-        topology: Topology::FullMesh,
-        pairs: Vec::new(),
-        conflict_policy: ConflictPolicy::DisjointOwnership,
-    };
-    engine_storage::replication::save(
-        &db,
-        &engine_storage::replication::GroupRecord {
-            id: "g1".into(),
-            name: "warehouse mesh".into(),
-            family: ConnectionKind::Postgres.driver_id().to_owned(),
-            body_json: body_json(None, &body),
-            created_at: 1.0,
-            updated_at: 1.0,
-        },
-    )
-    .expect("the group saves");
-    let (app, visual) = rig(cx, vec![clean_health_node(), clean_health_node()]);
-    push_second(&app, visual, second_id);
-    visual.update(|window, cx| app.update(cx, |this, cx| this.open_replication_groups(window, cx)));
-    settle(visual);
-    let view = app.read_with(visual, |this, _| this.replication_groups.view.clone().expect("the central page opened"));
-    view.update(visual, |view, cx| {
-        view.db = db.clone();
-        view.reload(cx);
-    });
-    settle(visual);
-    wait_until(visual, "the map boxes to render", |visual| visual.debug_bounds("replication-map-node-0").is_some());
-    // The 1280x1200 test window is landscape: two columns, the diagram left and the
-    // tabbed area right.
-    let diagram = visual.debug_bounds("replication-map-diagram-col").expect("the diagram column");
-    let table = visual.debug_bounds("replication-map-table-col").expect("the table column");
-    assert!(
-        f32::from(table.origin.x) >= f32::from(diagram.origin.x) + f32::from(diagram.size.width) - 1.0,
-        "landscape: the tabbed column sits right of the diagram ({diagram:?} vs {table:?})"
+    // Two clicks cover the initial seed and re-seeding the already-open view. Before
+    // the defer fix, the first click panicked trying to update GroupsView twice.
+    for _ in 0..2 {
+        let reads_before = node.lock().unwrap().statements.len();
+        oa_click(visual, "replication-discover");
+        wait_until(visual, "the central Discover button to finish discovery", |visual| {
+            let reads = node.lock().unwrap().statements.len();
+            reads > reads_before
+                && view.read_with(visual, |view, _| view.live.as_ref().is_some_and(|live| live.detection.is_some()))
+        });
+        assert!(view.read_with(visual, |view, _| view.live.as_ref().is_some_and(|live| live.seed == OA_PG)));
+    }
+    assert_eq!(
+        app.read_with(visual, |this, _| this.workspace.tabs().iter().filter(|tab| tab.kind == TabKind::ReplicationGroups).count()),
+        1,
+        "re-seeding reuses the singleton tab"
     );
-    // The tab area fills the column height instead of capping and scrolling early.
-    let empty = visual.debug_bounds("replication-problems-empty").expect("the log empty message");
-    assert!(f32::from(empty.size.height) > 400.0, "landscape: the tab area fills the column height ({empty:?})");
-    // Switching tabs moves nothing: the table column keeps its fixed width.
-    let before = visual.debug_bounds("replication-map-table-col").expect("the table column");
-    oa_click(visual, "replication-box-tab-listing");
-    settle(visual);
-    let after = visual.debug_bounds("replication-map-table-col").expect("the table column");
-    assert_eq!(f32::from(before.origin.x), f32::from(after.origin.x), "switching tabs does not move the column");
-    assert_eq!(f32::from(before.size.width), f32::from(after.size.width), "switching tabs does not resize the column");
-    assert_eq!(f32::from(after.size.width), 420.0, "the fixed column width");
-    // A narrow landscape box keeps the stacked layout: the fixed column would leave
-    // the diagram too small.
-    visual.simulate_resize(gpui::size(gpui::px(700.0), gpui::px(600.0)));
-    settle(visual);
-    let diagram = visual.debug_bounds("replication-map-diagram-col").expect("the diagram column");
-    let table = visual.debug_bounds("replication-map-table-col").expect("the table column");
-    assert!(
-        f32::from(table.origin.y) >= f32::from(diagram.origin.y) + f32::from(diagram.size.height) - 1.0,
-        "narrow landscape: the tabbed area stacks below the diagram ({diagram:?} vs {table:?})"
-    );
-    // A portrait window stacks the tabbed area below the diagram.
-    visual.simulate_resize(gpui::size(gpui::px(1000.0), gpui::px(1300.0)));
-    settle(visual);
-    let diagram = visual.debug_bounds("replication-map-diagram-col").expect("the diagram column");
-    let table = visual.debug_bounds("replication-map-table-col").expect("the table column");
-    assert!(
-        f32::from(table.origin.y) >= f32::from(diagram.origin.y) + f32::from(diagram.size.height) - 1.0,
-        "portrait: the tabbed area stacks below the diagram ({diagram:?} vs {table:?})"
-    );
-    // The capped portrait area still renders its tab content.
-    oa_click(visual, "replication-box-tab-listing");
-    settle(visual);
-    let empty = visual.debug_bounds("replication-objects-empty").expect("the listing empty message");
-    assert!(visual.debug_bounds("replication-objects-empty").is_some(), "the portrait area renders the empty message");
-    assert!(f32::from(empty.size.height) < 100.0, "portrait: the tab area stays capped ({empty:?})");
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
 #[gpui::test]
 fn the_toolbar_replication_button_opens_the_central_page(cx: &mut TestAppContext) {
-    // Opening the page reads only the store, so no session is needed; one spare node
-    // keeps the rig's session factory total if anything ever asks.
+    let dir = std::env::temp_dir().join(format!("tablex-toolbar-test-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let db = dir.join("app.db");
     let (app, visual) = rig(cx, vec![mesh_node()]);
+    open_on_store(&app, visual, &db);
+    // Close and reopen through the actual global toolbar button.
+    app.update(visual, |this, _| {
+        if let Some(tab) = this.workspace.tabs().iter().find(|tab| tab.kind == TabKind::ReplicationGroups).map(|tab| tab.id) {
+            this.workspace.close_tab(tab);
+        }
+    });
+    settle(visual);
     assert!(visual.debug_bounds("global-replication").is_some(), "the toolbar button is drawn");
     oa_click(visual, "global-replication");
     settle(visual);
@@ -805,7 +857,190 @@ fn the_toolbar_replication_button_opens_the_central_page(cx: &mut TestAppContext
     );
     assert!(app.read_with(visual, |this, _| this.replication_groups.view.is_some()), "the page's view exists");
     assert!(visual.debug_bounds("replication-groups-view").is_some(), "the page is drawn");
+    std::fs::remove_dir_all(&dir).unwrap();
 }
+
+#[gpui::test]
+fn the_cluster_toolbar_menu_offers_creation_and_discovery_without_a_tree_root(cx: &mut TestAppContext) {
+    let dir = std::env::temp_dir().join(format!("tablex-cluster-toolbar-test-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let db = dir.join("app.db");
+    save_mesh(&db, "g1", "warehouse mesh", vec![warehouse_node(OA_PG)]);
+    let (app, visual) = rig(cx, vec![mesh_node()]);
+    app.update(visual, |this, _| this.replication_groups.db = Some(db.clone()));
+    app.update(visual, |this, cx| this.reload_replication_clusters(cx));
+    settle(visual);
+    let cluster = NavigatorNodeId::cluster("g1");
+    let row = app.read_with(visual, |this, _| {
+        this.navigator.visible_rows().into_iter().find(|row| row.id == cluster).expect("the saved cluster is visible")
+    });
+    assert_eq!(row.depth, 0, "the cluster itself is a top-level row, with no Clusters root above it");
+    assert!(visual.debug_bounds("sidebar-clusters").is_some(), "the toolbar icon is available");
+    click_debug_button(visual, "sidebar-clusters");
+    assert!(visual.debug_bounds("cluster-toolbar-new").is_some());
+    assert!(visual.debug_bounds("cluster-toolbar-discover").is_some());
+    visual.simulate_keystrokes("escape");
+    settle(visual);
+
+    app.update(visual, |this, _| {
+        this.navigator
+            .set_search(crate::navigator::SearchOptions { query: "warehouse".into(), ..Default::default() })
+            .expect("the search parses");
+    });
+    settle(visual);
+    assert!(app.read_with(visual, |this, _| this.navigator.visible_index(&cluster)).is_none(), "catalog search hides cluster rows");
+    assert!(visual.debug_bounds("sidebar-clusters").is_some(), "search does not remove the toolbar action");
+    app.update(visual, |this, _| this.navigator.set_search(Default::default()).expect("the empty search parses"));
+    settle(visual);
+    assert!(app.read_with(visual, |this, _| this.navigator.visible_index(&cluster)).is_some());
+
+    click_debug_button(visual, "sidebar-clusters");
+    click_debug_button(visual, "cluster-toolbar-discover");
+    let view = app.read_with(visual, |this, _| this.replication_groups.view.clone().expect("the central page opened"));
+    wait_until(visual, "the toolbar Discover action to seed live discovery", |visual| {
+        view.read_with(visual, |view, _| view.live.as_ref().is_some_and(|live| live.detection.is_some()))
+    });
+    assert!(view.read_with(visual, |view, _| view.live.as_ref().is_some_and(|live| live.seed == OA_PG)));
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[gpui::test]
+fn one_connection_projects_into_its_directory_and_independent_cluster_members(cx: &mut TestAppContext) {
+    let dir = std::env::temp_dir().join(format!("tablex-projection-test-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let db = dir.join("app.db");
+    let second_id = uuid::Uuid::new_v4();
+    save_mesh(&db, "g1", "first", vec![warehouse_node(OA_PG), warehouse_node(&second_id.to_string())]);
+    save_mesh(&db, "g2", "second", vec![warehouse_node(OA_PG)]);
+    let (app, visual) = rig(cx, vec![mesh_node()]);
+    push_second(&app, visual, second_id);
+    app.update(visual, |this, _| this.replication_groups.db = Some(db.clone()));
+    app.update(visual, |this, cx| this.reload_replication_clusters(cx));
+    settle(visual);
+    let ordinary = NavigatorNodeId::Connection { connection: OA_PG.into() };
+    let first = NavigatorNodeId::cluster("g1");
+    let second = NavigatorNodeId::cluster("g2");
+    let first_member = NavigatorNodeId::cluster_member("g1", OA_PG, "warehouse");
+    let second_member = NavigatorNodeId::cluster_member("g2", OA_PG, "warehouse");
+    assert_ne!(ordinary, first_member);
+    assert_ne!(first_member, second_member);
+    app.update(visual, |this, _| {
+        this.navigator.toggle_expansion(&first);
+        this.navigator.toggle_expansion(&second);
+    });
+    settle(visual);
+    for id in [&ordinary, &first_member, &second_member] {
+        assert!(app.read_with(visual, |this, _| this.navigator.visible_index(id)).is_some(), "{id:?} is visible");
+    }
+    // Expansion and selection are per cluster-member identity, not per connection.
+    let outcome = app.update(visual, |this, _| this.navigator.toggle_expansion(&first_member));
+    assert!(matches!(outcome.request, Some(LoadRequest::Replication { .. })));
+    settle(visual);
+    let rows = app.read_with(visual, |this, _| this.navigator.visible_rows());
+    assert!(rows.iter().find(|row| row.id == first_member).is_some_and(|row| row.expanded));
+    assert!(rows.iter().find(|row| row.id == second_member).is_some_and(|row| !row.expanded));
+    app.update(visual, |this, _| {
+        this.navigator.select_visible(&first_member, false, false);
+    });
+    assert_eq!(app.read_with(visual, |this, _| this.navigator.selected().cloned()), Some(first_member.clone()));
+    app.update(visual, |this, _| {
+        this.navigator.select_visible(&second_member, false, false);
+    });
+    assert_eq!(app.read_with(visual, |this, _| this.navigator.selected().cloned()), Some(second_member.clone()));
+    assert!(app.read_with(visual, |this, _| this.navigator.visible_index(&ordinary)).is_some(), "the directory row remains");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn cluster_record_helpers_create_rename_add_and_remove_without_a_migration() {
+    use crate::app::replication_group::clusters::{add_cluster_member_record, create_cluster_record, remove_cluster_member_record, rename_cluster_record};
+    let dir = std::env::temp_dir().join(format!("tablex-cluster-records-test-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let db = dir.join("app.db");
+    let id = create_cluster_record(&db, "  shop mesh  ", Vec::new()).expect("the cluster creates");
+    let read = |id: &str| {
+        let record = engine_storage::replication::get(&db, id).expect("the store reads").expect("the record exists");
+        Group::from_record(record).expect("the body parses")
+    };
+    let created = read(&id);
+    assert_eq!(created.record.name, "shop mesh");
+    assert_eq!(created.body.topology, Topology::Custom);
+    assert_eq!(created.body.conflict_policy, ConflictPolicy::Unspecified);
+    assert!(created.body.nodes.is_empty());
+    add_cluster_member_record(&db, &id, warehouse_node(OA_PG)).expect("the member adds");
+    add_cluster_member_record(&db, &id, warehouse_node(OA_PG)).expect("the duplicate is idempotent");
+    assert_eq!(read(&id).body.nodes.len(), 1);
+    rename_cluster_record(&db, &id, "  renamed  ").expect("the cluster renames");
+    assert_eq!(read(&id).record.name, "renamed");
+    assert_eq!(read(&id).body.nodes.len(), 1, "renaming preserves membership");
+    remove_cluster_member_record(&db, &id, OA_PG, "warehouse").expect("the member removes");
+    assert!(read(&id).body.nodes.is_empty());
+    assert!(rename_cluster_record(&db, &id, " ").is_err(), "an empty name is refused");
+    assert!(add_cluster_member_record(&db, "missing", warehouse_node(OA_PG)).is_err());
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[gpui::test]
+fn connection_drops_add_references_and_member_drops_move_between_clusters(cx: &mut TestAppContext) {
+    use crate::app::replication_group::clusters::create_cluster_record;
+    use super::super::navigator_ui::SidebarDrag;
+    let dir = std::env::temp_dir().join(format!("tablex-cluster-drag-test-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let db = dir.join("app.db");
+    let first = create_cluster_record(&db, "first", Vec::new()).expect("the first cluster creates");
+    let second = create_cluster_record(&db, "second", Vec::new()).expect("the second cluster creates");
+    let second_id = uuid::Uuid::new_v4();
+    let (app, visual) = rig(cx, vec![mesh_node()]);
+    push_second(&app, visual, second_id);
+    app.update(visual, |this, _| this.replication_groups.db = Some(db.clone()));
+    app.update(visual, |this, cx| this.reload_replication_clusters(cx));
+    settle(visual);
+    let directory_before = app.read_with(visual, |this, _| this.navigator.preferences().connections.clone());
+    let ordinary = NavigatorNodeId::Connection { connection: OA_PG.into() };
+    let other = NavigatorNodeId::Connection { connection: second_id.to_string() };
+    let target = NavigatorNodeId::cluster(&first);
+    // A multi-drag copies references; it does not move the directory connections.
+    let drag = SidebarDrag {
+        id: ordinary.clone(),
+        ids: Some(std::sync::Arc::from(vec![ordinary.clone(), other].into_boxed_slice())),
+    };
+    app.update(visual, |this, cx| this.drop_sidebar_drag(&drag, &target, cx));
+    settle(visual);
+    let body = |id: &str| {
+        let record = engine_storage::replication::get(&db, id).expect("the store reads").expect("the record exists");
+        Group::from_record(record).expect("the body parses").body
+    };
+    assert_eq!(body(&first).nodes.len(), 2);
+    assert!(body(&first).nodes.iter().any(|node| node.connection_id == OA_PG));
+    assert!(body(&first).nodes.iter().any(|node| node.connection_id == second_id.to_string()));
+    assert_eq!(body(&first).topology, Topology::Custom, "grouping does not invent a full mesh");
+    assert_eq!(app.read_with(visual, |this, _| this.navigator.preferences().connections.clone()), directory_before);
+    // Re-adding the same identity is idempotent.
+    let drag = SidebarDrag { id: ordinary.clone(), ids: None };
+    app.update(visual, |this, cx| this.drop_sidebar_drag(&drag, &target, cx));
+    assert_eq!(body(&first).nodes.len(), 2);
+    // Moving a member adds to the target before removing the source reference.
+    let member = NavigatorNodeId::cluster_member(&first, OA_PG, "warehouse");
+    let second_target = NavigatorNodeId::cluster(&second);
+    let drag = SidebarDrag { id: member.clone(), ids: None };
+    app.update(visual, |this, cx| this.drop_sidebar_drag(&drag, &second_target, cx));
+    settle(visual);
+    assert_eq!(body(&first).nodes.len(), 1);
+    assert_eq!(body(&first).nodes[0].connection_id, second_id.to_string());
+    assert_eq!(body(&second).nodes.len(), 1);
+    assert_eq!(body(&second).nodes[0].connection_id, OA_PG);
+    assert_eq!(app.read_with(visual, |this, _| this.navigator.preferences().connections.clone()), directory_before);
+    // A same-cluster drop is a true no-op, including the record's timestamp.
+    let before = engine_storage::replication::get(&db, &second).expect("the store reads").expect("the record exists");
+    let member = NavigatorNodeId::cluster_member(&second, OA_PG, "warehouse");
+    let drag = SidebarDrag { id: member, ids: None };
+    app.update(visual, |this, cx| this.drop_sidebar_drag(&drag, &second_target, cx));
+    let after = engine_storage::replication::get(&db, &second).expect("the store reads").expect("the record exists");
+    assert_eq!(after.body_json, before.body_json);
+    assert_eq!(after.updated_at, before.updated_at);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 
 // ---- Auto-open: a closed connection is opened for the replication reads ----------------
 
@@ -822,9 +1057,11 @@ fn auto_open_node(host: &str, port: &str, system: &str) -> NodeState {
         ("restart_lsn", vec![]),
         ("pg_replication_origin_status", vec![]),
         ("pg_sequences", vec![]),
+        ("pg_stat_user_tables", vec![]),
         ("subslotname FROM", vec![]),
         ("subconninfo", vec![]),
         ("pg_stat_replication", vec![]),
+        ("pg_stat_wal_receiver", vec![]),
         ("server_version_num", vec![row(&["160004"])]),
         ("pg_roles", vec![row(&["db_owner", "t", "f", "f", "f", "t", "t", "f", "-1", "infinity"])]),
         ("pg_has_role", vec![row(&["t"])]),
@@ -833,6 +1070,71 @@ fn auto_open_node(host: &str, port: &str, system: &str) -> NodeState {
         ("has_table_privilege", vec![]),
         ("pg_get_userbyid", vec![]),
     ])
+}
+
+/// Two nodes that answer both discovery and health reads as a bidirectional mesh.
+fn discovery_health_pair() -> (NodeState, NodeState) {
+    let a = auto_open_node("10.0.0.1", "5432", "111");
+    set_answer(&a, "subslotname FROM", vec![row(&["a_from_b", "t", "none", "a_slot"])]);
+    set_answer(&a, "subconninfo", vec![row(&["a_from_b", "host=127.0.0.1 port=5433 dbname=warehouse user=db_owner"])]);
+    set_answer(&a, "subdisableonerr", vec![row(&["a_from_b", "t", "none", "a_slot", "f", "cx_pub"])]);
+    set_answer(&a, "pg_publication", vec![row(&["cx_pub", "t", "0"])]);
+    set_answer(&a, "pg_stat_user_tables", vec![]);
+    let b = auto_open_node("10.0.0.2", "5433", "222");
+    set_answer(&b, "subslotname FROM", vec![row(&["b_from_a", "t", "none", "b_slot"])]);
+    set_answer(&b, "subconninfo", vec![row(&["b_from_a", "host=fixture.invalid port=5432 dbname=warehouse user=db_owner"])]);
+    set_answer(&b, "subdisableonerr", vec![row(&["b_from_a", "t", "none", "b_slot", "f", "cx_pub"])]);
+    set_answer(&b, "pg_publication", vec![row(&["cx_pub", "t", "0"])]);
+    set_answer(&b, "pg_stat_user_tables", vec![]);
+    (a, b)
+}
+
+/// The same mesh, but its subscription conninfos name the admin credential.
+fn discovery_admin_pair() -> (NodeState, NodeState) {
+    let (a, b) = discovery_health_pair();
+    set_answer(&a, "subconninfo", vec![row(&["a_from_b", "host=127.0.0.1 port=5433 dbname=warehouse user=postgres"])]);
+    set_answer(&b, "subconninfo", vec![row(&["b_from_a", "host=fixture.invalid port=5432 dbname=warehouse user=postgres"])]);
+    (a, b)
+}
+
+/// Records the object names a completed discovery of `discovery_health_pair` finds.
+fn record_discovery_run(db: &std::path::Path, group: &str, first: &str, second: &str, first_subscription: &str) {
+    let result_json = serde_json::json!([
+        {
+            "connection_id": first,
+            "database": "warehouse",
+            "level": "Normal",
+            "subscriptions": 1,
+            "notes": [],
+            "publications": [{"name": "cx_pub", "all_tables": true, "tables": null}],
+            "subscription_list": [{"name": first_subscription, "enabled": true, "ongoing": true}]
+        },
+        {
+            "connection_id": second,
+            "database": "warehouse",
+            "level": "Normal",
+            "subscriptions": 1,
+            "notes": [],
+            "publications": [{"name": "cx_pub", "all_tables": true, "tables": null}],
+            "subscription_list": [{"name": "b_from_a", "enabled": true, "ongoing": true}]
+        }
+    ])
+    .to_string();
+    engine_storage::replication::add_run(
+        db,
+        &engine_storage::replication::GroupRun {
+            id: 0,
+            group_id: group.into(),
+            kind: "health".into(),
+            started_at: 1000.0,
+            duration_ms: 1,
+            outcome: "ok".into(),
+            started_by: "manual".into(),
+            result_json,
+            message: "2 nodes checked, worst: ok".into(),
+        },
+    )
+    .expect("the discovery history records");
 }
 
 /// A node whose subscription names an upstream, for the candidate search: the
@@ -850,6 +1152,25 @@ fn with_upstream(node: NodeState, sub: &str, conninfo: &str) -> NodeState {
         }
     }
     node
+}
+
+/// A node whose sender row names a subscription slot and a subscriber address.
+fn with_sender(node: NodeState, slot: &str, application: &str, client_addr: &str) -> NodeState {
+    {
+        let mut state = node.lock().unwrap();
+        for (needle, answer) in state.answers.iter_mut() {
+            if *needle == "pg_stat_replication" {
+                *answer = Ok(vec![row(&[slot, application, client_addr, "5432", "streaming"])]);
+            }
+        }
+    }
+    node
+}
+
+fn set_answer(node: &NodeState, needle: &'static str, rows: TextRows) {
+    let mut state = node.lock().unwrap();
+    let answer = state.answers.iter_mut().find(|(candidate, _)| *candidate == needle).expect("the scripted read exists");
+    answer.1 = Ok(rows);
 }
 
 /// The test double that decides whether every connection reads as open.
@@ -878,6 +1199,46 @@ fn push_second(app: &gpui::Entity<AppRoot>, visual: &mut gpui::VisualTestContext
     settle(visual);
 }
 
+/// Another credential for the first fixture server, used to prove variant matching.
+fn push_first_variant(app: &gpui::Entity<AppRoot>, visual: &mut gpui::VisualTestContext, id: uuid::Uuid) {
+    app.update(visual, |this, cx| {
+        this.saved_connections.push(SavedConnection {
+            id,
+            name: "pg1 admin".into(),
+            uri: "postgres://postgres@fixture.invalid/warehouse".into(),
+            kind: ConnectionKind::Postgres,
+            save_password: false,
+            is_pinned: false,
+            disabled: false,
+            ssh_tunnel: false,
+            preset: tested_preset(),
+        });
+        this.navigator.set_connections(this.saved_connections.clone());
+        cx.notify();
+    });
+    settle(visual);
+}
+
+
+/// The admin credential for the second fixture server.
+fn push_second_variant(app: &gpui::Entity<AppRoot>, visual: &mut gpui::VisualTestContext, id: uuid::Uuid) {
+    app.update(visual, |this, cx| {
+        this.saved_connections.push(SavedConnection {
+            id,
+            name: "pg2 admin".into(),
+            uri: "postgres://postgres@127.0.0.1:5433/warehouse".into(),
+            kind: ConnectionKind::Postgres,
+            save_password: false,
+            is_pinned: false,
+            disabled: false,
+            ssh_tunnel: false,
+            preset: tested_preset(),
+        });
+        this.navigator.set_connections(this.saved_connections.clone());
+        cx.notify();
+    });
+    settle(visual);
+}
 
 #[gpui::test]
 fn a_closed_seed_connection_opens_for_the_live_discovery(cx: &mut TestAppContext) {
@@ -944,6 +1305,43 @@ fn a_discovery_waits_for_its_candidate_connections(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_discovery_falls_back_to_same_database_connections_behind_port_mappings(cx: &mut TestAppContext) {
+    let second_id = uuid::Uuid::new_v4();
+    // The conninfo names the Docker service pg1:5432, while the saved connection is
+    // localhost:5433. No direct URI match is possible, so the same-database fallback
+    // reads the second connection and its sender slot confirms the link.
+    let seed = with_upstream(
+        auto_open_node("10.89.1.2", "5432", "222"),
+        "sub_pg2_from_pg1",
+        "host=pg1 port=5432 dbname=warehouse user=db_owner",
+    );
+    let second = with_sender(
+        auto_open_node("10.89.1.3", "5432", "111"),
+        "slot_sub",
+        "sub_pg2_from_pg1",
+        "10.89.1.2/32",
+    );
+    let (app, visual) = rig(cx, vec![seed, second]);
+    push_second(&app, visual, second_id);
+    let connection = NavigatorNodeId::Connection { connection: OA_PG.into() };
+    oa_menu_on(&app, visual, &connection, "connection-menu-replication");
+    let view = app.read_with(visual, |this, _| this.replication_groups.view.clone().expect("the central page opened"));
+    wait_until(visual, "the fallback discovery", |visual| {
+        view.read_with(visual, |view, _| view.live.as_ref().is_some_and(|live| live.detection.is_some()))
+    });
+    let (candidates, detection) = view.read_with(visual, |view, _| {
+        let live = view.live.as_ref().expect("the live view");
+        (live.candidates.clone(), live.detection.clone().expect("the detection"))
+    });
+    assert_eq!(candidates, vec![second_id.to_string()], "the fallback selected the saved peer");
+    assert_eq!(detection.nodes.len(), 2, "{:?}", detection.nodes);
+    assert_eq!(detection.edges.len(), 1, "{:?}", detection.edges);
+    assert_eq!(detection.edges[0].publisher.connection_id, second_id.to_string());
+    assert!(detection.unknown.is_empty(), "the /32 sender address folds into the known seed: {:?}", detection.unknown);
+    assert!(detection.pending.is_empty(), "{:?}", detection.pending);
+}
+
+#[gpui::test]
 fn a_failed_open_tells_the_waiting_discovery_why(cx: &mut TestAppContext) {
     let second_id = uuid::Uuid::new_v4();
     let seed = with_upstream(
@@ -973,39 +1371,17 @@ fn a_failed_open_tells_the_waiting_discovery_why(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn selecting_a_group_opens_its_nodes_and_check_now_waits_for_them(cx: &mut TestAppContext) {
+fn check_now_from_a_sidebar_cluster_waits_for_closed_members(cx: &mut TestAppContext) {
     let second_id = uuid::Uuid::new_v4();
-    let (app, visual) = rig(cx, vec![mesh_node(), mesh_node()]);
+    let (app, visual) = rig(cx, vec![health_node(), health_node()]);
     push_second(&app, visual, second_id);
-    visual.update(|window, cx| app.update(cx, |this, cx| this.open_replication_groups(window, cx)));
-    settle(visual);
-    let view = app.read_with(visual, |this, _| this.replication_groups.view.clone().expect("the central page opened"));
-    // A saved group directly in a temp store, then the page reloads it.
     let dir = std::env::temp_dir().join(format!("tablex-auto-open-test-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(&dir).unwrap();
     let db = dir.join("app.db");
-    let body = GroupBody {
-        nodes: vec![
-            NodeRef { connection_id: OA_PG.to_string(), database: "warehouse".into(), admin_connection_id: None, advertised: None, initialize: false },
-            NodeRef { connection_id: second_id.to_string(), database: "warehouse".into(), admin_connection_id: None, advertised: None, initialize: false },
-        ],
-        topology: Topology::FullMesh,
-        pairs: Vec::new(),
-        conflict_policy: ConflictPolicy::DisjointOwnership,
-    };
-    let record = engine_storage::replication::GroupRecord {
-        id: uuid::Uuid::new_v4().to_string(),
-        name: "warehouse mesh".into(),
-        family: ConnectionKind::Postgres.driver_id().to_owned(),
-        body_json: body_json(None, &body),
-        created_at: 0.0,
-        updated_at: 0.0,
-    };
-    engine_storage::replication::save(&db, &record).expect("the group saves");
-    view.update(visual, |view, _| view.db = db.clone());
-    view.update(visual, |view, cx| view.reload(cx));
-    settle(visual);
-    // The connected test records what it is asked, and answers closed.
+    save_mesh(&db, "g1", "warehouse mesh", vec![warehouse_node(OA_PG), warehouse_node(&second_id.to_string())]);
+    open_on_store(&app, visual, &db);
+    let view = app.read_with(visual, |this, _| this.replication_groups.view.clone().expect("the central page opened"));
+    // The connected test double records what Check now asks for and answers closed.
     let asked = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
     let asked2 = std::sync::Arc::clone(&asked);
     app.update(visual, |this, _| {
@@ -1014,82 +1390,57 @@ fn selecting_a_group_opens_its_nodes_and_check_now_waits_for_them(cx: &mut TestA
             false
         }));
     });
-    // Selecting the group opens its nodes' connections.
-    oa_click(visual, "replication-groups-row");
-    settle(visual);
-    assert_eq!(view.read_with(visual, |view, _| view.selected.clone()), Some(record.id.clone()), "the row selects");
+    let cluster = NavigatorNodeId::cluster("g1");
+    click_row(&app, visual, &cluster);
+    assert_eq!(view.read_with(visual, |view, _| view.selected.clone()), Some("g1".into()), "the sidebar row selects the cluster");
+    oa_menu_on(&app, visual, &cluster, "cluster-menu-check");
     {
         let asked = asked.lock().unwrap();
-        assert!(asked.iter().any(|connection| connection == OA_PG), "the tab's connection was opened: {asked:?}");
-        assert!(asked.iter().any(|connection| connection == &second_id.to_string()), "the second connection was opened: {asked:?}");
+        assert!(asked.iter().any(|connection| connection == OA_PG), "the first member was opened: {asked:?}");
+        assert!(asked.iter().any(|connection| connection == &second_id.to_string()), "the second member was opened: {asked:?}");
     }
-    // Check now waits for the closed nodes instead of failing on them.
-    oa_click(visual, "replication-map-check");
-    settle(visual);
     assert!(view.read_with(visual, |view, _| view.pending.is_some()), "the check waits");
     assert!(view.read_with(visual, |view, _| view.runs.is_empty()), "nothing read while closed");
-    // Both answer: the run goes through and lands in the group's history.
+    // Both answer: the deferred run goes through and lands in the cluster's history.
     set_connected(&app, visual, true);
     app.update(visual, |this, cx| this.replication_connection_came_up(OA_PG, cx));
     app.update(visual, |this, cx| this.replication_connection_came_up(&second_id.to_string(), cx));
     settle(visual);
-    wait_until(visual, "the deferred check", |visual| view.read_with(visual, |view, _| view.runs.contains_key(&record.id)));
+    wait_until(visual, "the deferred check", |visual| view.read_with(visual, |view, _| view.runs.contains_key("g1")));
+    assert!(view.read_with(visual, |view, _| view.pending.is_none()));
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
 #[gpui::test]
-fn a_group_is_deleted_from_the_central_page_after_the_confirm(cx: &mut TestAppContext) {
+fn a_cluster_is_deleted_from_its_sidebar_menu_after_confirmation(cx: &mut TestAppContext) {
     let second_id = uuid::Uuid::new_v4();
     let (app, visual) = rig(cx, vec![mesh_node()]);
     push_second(&app, visual, second_id);
-    visual.update(|window, cx| app.update(cx, |this, cx| this.open_replication_groups(window, cx)));
-    settle(visual);
-    let view = app.read_with(visual, |this, _| this.replication_groups.view.clone().expect("the central page opened"));
     let dir = std::env::temp_dir().join(format!("tablex-group-delete-test-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(&dir).unwrap();
     let db = dir.join("app.db");
-    let body = GroupBody {
-        nodes: vec![
-            NodeRef { connection_id: OA_PG.to_string(), database: "warehouse".into(), admin_connection_id: None, advertised: None, initialize: false },
-            NodeRef { connection_id: second_id.to_string(), database: "warehouse".into(), admin_connection_id: None, advertised: None, initialize: false },
-        ],
-        topology: Topology::FullMesh,
-        pairs: Vec::new(),
-        conflict_policy: ConflictPolicy::DisjointOwnership,
-    };
-    let record = engine_storage::replication::GroupRecord {
-        id: uuid::Uuid::new_v4().to_string(),
-        name: "warehouse mesh".into(),
-        family: ConnectionKind::Postgres.driver_id().to_owned(),
-        body_json: body_json(None, &body),
-        created_at: 0.0,
-        updated_at: 0.0,
-    };
-    engine_storage::replication::save(&db, &record).expect("the group saves");
-    view.update(visual, |view, _| view.db = db.clone());
-    view.update(visual, |view, cx| view.reload(cx));
+    save_mesh(&db, "g1", "warehouse mesh", vec![warehouse_node(OA_PG), warehouse_node(&second_id.to_string())]);
+    open_on_store(&app, visual, &db);
+    let view = app.read_with(visual, |this, _| this.replication_groups.view.clone().expect("the central page opened"));
+    let cluster = NavigatorNodeId::cluster("g1");
+    click_row(&app, visual, &cluster);
+    assert_eq!(view.read_with(visual, |view, _| view.selected.clone()), Some("g1".into()));
+    // Delete asks first; Escape cancels and keeps both the record and its projection.
+    oa_menu_on(&app, visual, &cluster, "cluster-menu-delete");
+    assert_eq!(engine_storage::replication::list(&db).expect("the store reads").len(), 1, "nothing deleted before the confirmation");
+    visual.simulate_keystrokes("escape");
     settle(visual);
-    // Select the group first, so the delete also clears the selection.
-    oa_click(visual, "replication-groups-row");
+    assert_eq!(engine_storage::replication::list(&db).expect("the store reads").len(), 1, "cancel kept the cluster");
+    assert!(app.read_with(visual, |this, _| this.navigator.cluster("g1").is_some()));
+    // Confirming deletes the record and clears the central selection and sidebar row.
+    oa_menu_on(&app, visual, &cluster, "cluster-menu-delete");
+    visual.simulate_keystrokes("enter");
     settle(visual);
-    // The trash button shows the confirm row; nothing is deleted yet.
-    oa_click(visual, "replication-group-delete");
-    settle(visual);
-    assert!(visual.debug_bounds("replication-group-delete-confirm").is_some(), "the confirm row shows");
-    assert_eq!(engine_storage::replication::list(&db).expect("the store reads").len(), 1, "nothing deleted before the confirm");
-    // Cancel keeps the group.
-    oa_click(visual, "replication-group-delete-no");
-    settle(visual);
-    assert!(visual.debug_bounds("replication-group-delete-confirm").is_none(), "the confirm row hides");
-    assert_eq!(engine_storage::replication::list(&db).expect("the store reads").len(), 1, "the cancel kept the group");
-    // The confirm deletes the group and its history, and clears the selection.
-    oa_click(visual, "replication-group-delete");
-    settle(visual);
-    oa_click(visual, "replication-group-delete-yes");
-    settle(visual);
-    assert!(engine_storage::replication::list(&db).expect("the store reads").is_empty(), "the group is deleted");
-    assert!(view.read_with(visual, |view, _| view.rows.is_empty()), "the list is empty");
+    assert!(engine_storage::replication::list(&db).expect("the store reads").is_empty(), "the cluster is deleted");
+    assert!(view.read_with(visual, |view, _| view.rows.is_empty()), "the central rows are empty");
     assert!(view.read_with(visual, |view, _| view.selected.is_none()), "the selection is cleared");
+    assert!(app.read_with(visual, |this, _| this.navigator.cluster("g1").is_none()), "the sidebar projection is cleared");
+    assert!(app.read_with(visual, |this, _| this.navigator.visible_index(&cluster)).is_none());
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
@@ -1149,3 +1500,187 @@ fn the_discovery_adapter_calls_the_driver_export() {
     println!("notes: {notes:?}");
 }
 
+
+#[gpui::test]
+fn the_replication_flow_placeholder_does_not_clear_surviving_rows_on_reload(cx: &mut TestAppContext) {
+    use crate::app::replication_group::clusters::create_cluster_record;
+    use crate::navigator::{ClusterMember, ReplicationFlow, ReplicationObjects, ReplicationPublication, ReplicationPeer};
+
+    let dir = std::env::temp_dir().join(format!("tablex-flow-reload-test-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let db = dir.join("app.db");
+    let cluster_id = create_cluster_record(&db, "shop", vec![warehouse_node(OA_PG)]).expect("the cluster creates");
+    let (app, visual) = rig(cx, vec![scripted(Vec::new())]);
+    app.update(visual, |this, _| this.replication_groups.db = Some(db.clone()));
+    app.update(visual, |this, cx| this.reload_replication_clusters(cx));
+    let cluster = NavigatorNodeId::cluster(&cluster_id);
+    let member_id = NavigatorNodeId::cluster_member(&cluster_id, OA_PG, "warehouse");
+    app.update(visual, |this, _| {
+        this.navigator.toggle_expansion(&cluster);
+    });
+    let request = app.update(visual, |this, _| this.navigator.toggle_expansion(&member_id)).request.expect("the member requests its flow");
+    let publication_id = NavigatorNodeId::cluster_publication(&cluster_id, OA_PG, "warehouse", "cx_pub");
+    let link_id = NavigatorNodeId::cluster_link(&cluster_id, OA_PG, "warehouse", Some("cx_pub"), "pg2", "warehouse", "sub_a");
+    let flow = |detail: &str| {
+        let member = ClusterMember { connection_id: OA_PG.to_owned(), database: "warehouse".to_owned() };
+        let peer = ReplicationPeer {
+            connection_id: "pg2".to_owned(),
+            database: "warehouse".to_owned(),
+            link_id: "sub_a".to_owned(),
+            label: "pg2 admin · sub_a".to_owned(),
+            detail: detail.to_owned(),
+            suggested_publication: None,
+            unknown_relation: false,
+        };
+        let objects = ReplicationObjects {
+            publications: vec![ReplicationPublication { name: "cx_pub".to_owned(), detail: String::new(), peers: vec![peer] }],
+            peers: Vec::new(),
+            notes: Vec::new(),
+        };
+        ReplicationFlow::from([((member.connection_id, member.database), objects)])
+    };
+    let apply = |app: &gpui::Entity<AppRoot>, visual: &mut gpui::VisualTestContext, request: &crate::navigator::LoadRequest, flow: ReplicationFlow| {
+        let generation = app.read_with(visual, |this, _| this.navigator.load_generation(request).expect("the load generation"));
+        app.update(visual, |this, cx| {
+            this.apply_navigator_load(request, generation, Ok(Vec::new()), cx);
+            this.navigator.apply_replication_flow(request, generation, flow);
+            this.navigator_ui.generation = this.navigator.generation();
+        });
+    };
+    apply(&app, visual, &request, flow("before"));
+    app.update(visual, |this, _| {
+        this.navigator.toggle_expansion(&publication_id);
+        assert!(this.navigator.select_visible(&link_id, false, false));
+    });
+
+    let request = app.update(visual, |this, _| this.navigator.reload_children(&member_id)).expect("the loaded member reloads");
+    apply(&app, visual, &request, flow("after"));
+    app.read_with(visual, |this, _| {
+        let rows = this.navigator.visible_rows();
+        assert!(rows.iter().find(|row| row.id == publication_id).is_some_and(|row| row.expanded));
+        assert_eq!(this.navigator.selected(), Some(&link_id));
+        assert_eq!(this.navigator.table_item(&link_id).map(|item| item.detail.as_str()), Some("after"));
+    });
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[gpui::test]
+fn double_clicking_a_cluster_checks_health_and_refreshes_sidebar_objects_without_expanding_members(cx: &mut TestAppContext) {
+    let second_id = uuid::Uuid::new_v4();
+    let second = second_id.to_string();
+    let publisher = auto_open_node("10.0.0.1", "5432", "111");
+    set_answer(&publisher, "pg_publication", vec![row(&["cx_pub", "t", "0"])]);
+    let subscriber = auto_open_node("10.0.0.2", "5432", "222");
+    // Discovery and health are separate reads with different selected columns.
+    set_answer(&subscriber, "subslotname FROM", vec![row(&["sub_a", "t", "none", "slot_a"])]);
+    set_answer(&subscriber, "subdisableonerr", vec![row(&["sub_a", "t", "none", "slot_a", "f", "cx_pub"])]);
+    set_answer(
+        &subscriber,
+        "subconninfo",
+        vec![row(&["sub_a", "host=10.0.0.1 port=5432 dbname=warehouse user=db_owner"])],
+    );
+    set_answer(&subscriber, "latest_end_lsn", vec![row(&["sub_a", "42", "0/1", "0/1"])]);
+    // Check now reads health first; the following sidebar flow reads discovery second.
+    let (app, visual) = rig(cx, vec![publisher.clone(), subscriber.clone(), publisher, subscriber]);
+    push_second(&app, visual, second_id);
+    let dir = std::env::temp_dir().join(format!("tablex-open-refresh-test-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let db = dir.join("app.db");
+    save_mesh(&db, "g1", "warehouse mesh", vec![warehouse_node(OA_PG), warehouse_node(&second)]);
+    open_on_store(&app, visual, &db);
+    set_connected(&app, visual, true);
+    let view = app.read_with(visual, |this, _| this.replication_groups.view.clone().expect("the central page opened"));
+    let cluster = NavigatorNodeId::cluster("g1");
+    let member = NavigatorNodeId::cluster_member("g1", OA_PG, "warehouse");
+    let publication = NavigatorNodeId::cluster_publication("g1", OA_PG, "warehouse", "cx_pub");
+    let link = NavigatorNodeId::cluster_link("g1", OA_PG, "warehouse", Some("cx_pub"), &second, "warehouse", "sub_a");
+
+    double_click_row(&app, visual, &cluster);
+    wait_until(visual, "the automatic health run", |visual| view.read_with(visual, |view, _| view.runs.contains_key("g1")));
+    wait_until(visual, "the sidebar object refresh", |visual| app.read_with(visual, |this, _| this.navigator.table_item(&link).is_some()));
+    assert!(!app.read_with(visual, |this, _| this.navigator.is_expanded(&member)), "the background refresh does not open the sidebar");
+    let runs = engine_storage::replication::runs(&db, "g1").expect("the history reads");
+    assert_eq!(runs.len(), 1, "opening schedules one check, not a duplicate: {runs:?}");
+    assert_eq!(runs[0].started_by, "manual");
+    assert!(runs[0].result_json.contains("cx_pub") && runs[0].result_json.contains("sub_a"), "{}", runs[0].result_json);
+
+    // The cached projection has the accepted outgoing shape when the user opens it.
+    app.update(visual, |this, _| {
+        if !this.navigator.is_expanded(&cluster) {
+            this.navigator.toggle_expansion(&cluster);
+        }
+        if !this.navigator.is_expanded(&member) {
+            this.navigator.toggle_expansion(&member);
+        }
+        if !this.navigator.is_expanded(&publication) {
+            this.navigator.toggle_expansion(&publication);
+        }
+    });
+    settle(visual);
+    let row = app.read_with(visual, |this, _| {
+        this.navigator.visible_rows().into_iter().find(|row| row.id == link).expect("the outgoing link is visible")
+    });
+    assert_eq!(row.label, "Second fixture · sub_a");
+    assert!(!row.expandable && !row.disabled);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[gpui::test]
+fn cluster_and_member_single_clicks_toggle_and_double_clicks_open(cx: &mut TestAppContext) {
+    let dir = std::env::temp_dir().join(format!("tablex-cluster-clicks-test-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let db = dir.join("app.db");
+    save_mesh(&db, "g1", "warehouse mesh", vec![warehouse_node(OA_PG)]);
+    let node = auto_open_node("10.0.0.1", "5432", "111");
+    set_answer(&node, "pg_publication", vec![row(&["cx_pub", "t", "0"])]);
+    let (app, visual) = rig(cx, vec![node.clone()]);
+    app.update(visual, |this, _| this.replication_groups.db = Some(db.clone()));
+    app.update(visual, |this, cx| this.reload_replication_clusters(cx));
+    set_connected(&app, visual, true);
+    tools_mark_connected(&app, visual, OA_PG);
+    settle(visual);
+    let cluster = NavigatorNodeId::cluster("g1");
+    let member = NavigatorNodeId::cluster_member("g1", OA_PG, "warehouse");
+    let publication = NavigatorNodeId::cluster_publication("g1", OA_PG, "warehouse", "cx_pub");
+    let next_publication = NavigatorNodeId::cluster_publication("g1", OA_PG, "warehouse", "cx_pub_next");
+    let run_count = || engine_storage::replication::runs(&db, "g1").expect("the run history reads").len();
+
+    click_row(&app, visual, &cluster);
+    assert!(app.read_with(visual, |this, _| this.navigator.is_expanded(&cluster)));
+    assert!(!app.read_with(visual, |this, _| this.workspace.tabs().iter().any(|tab| tab.kind == TabKind::ReplicationGroups)), "single-click does not open the topology tab");
+    let view = app.read_with(visual, |this, _| this.replication_groups.view.clone().expect("the shared health coordinator"));
+    wait_until(visual, "the expansion health run", |visual| view.read_with(visual, |view, _| view.runs.contains_key("g1")));
+    wait_until(visual, "the expansion pub/sub refresh", |visual| {
+        app.read_with(visual, |this, _| this.navigator.table_item(&publication).is_some())
+    });
+    assert_eq!(run_count(), 1);
+
+    click_row(&app, visual, &cluster);
+    assert!(!app.read_with(visual, |this, _| this.navigator.is_expanded(&cluster)));
+    assert_eq!(run_count(), 1, "collapsing only collapses");
+    click_row(&app, visual, &cluster);
+    wait_until(visual, "the second expansion health run", |_| run_count() == 2);
+
+    set_answer(&node, "pg_publication", vec![row(&["cx_pub_next", "t", "0"])]);
+    click_row(&app, visual, &member);
+    assert!(app.read_with(visual, |this, _| this.navigator.is_expanded(&member)));
+    assert!(!app.read_with(visual, |this, _| this.workspace.tabs().iter().any(|tab| tab.connection_id == OA_PG)), "single-click does not open the member connection");
+    assert!(!app.read_with(visual, |this, _| this.workspace.tabs().iter().any(|tab| tab.kind == TabKind::ReplicationGroups)));
+    wait_until(visual, "the member expansion health run", |_| run_count() == 3);
+    wait_until(visual, "the member expansion refreshes changed pub/sub", |visual| {
+        app.read_with(visual, |this, _| this.navigator.table_item(&next_publication).is_some())
+    });
+
+    click_row(&app, visual, &member);
+    assert!(!app.read_with(visual, |this, _| this.navigator.is_expanded(&member)));
+    assert_eq!(run_count(), 3, "collapsing a member schedules no check");
+
+    double_click_row(&app, visual, &member);
+    assert!(app.read_with(visual, |this, _| this.workspace.tabs().iter().any(|tab| tab.connection_id == OA_PG)), "member double-click opens the connection");
+    wait_until(visual, "the member double-click expansion check", |_| run_count() >= 4);
+    double_click_row(&app, visual, &cluster);
+    assert_eq!(app.read_with(visual, |this, _| this.workspace.tabs().iter().filter(|tab| tab.kind == TabKind::ReplicationGroups).count()), 1);
+    assert_eq!(view.read_with(visual, |view, _| view.selected.clone()), Some("g1".into()));
+    wait_until(visual, "the topology opening check", |_| run_count() >= 5);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
