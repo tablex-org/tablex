@@ -1,0 +1,22 @@
+[package]
+name = "engine-replication"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+description = "UI-free replication group model and database-dialect operations"
+
+[features]
+default = ["records"]
+# The record and session-facing helpers (`Group::from_record`, `VersionedGroup`,
+# `real_conninfo`) need the connection and storage crates. The driver builds with
+# `default-features = false` so the cdylib does not pull the app's connection stack
+# (engine-connect pulls engine-agent, whose bson enables serde_json/preserve_order
+# and changes JSON key order for every crate in the build).
+records = ["dep:engine-connect", "dep:engine-storage"]
+
+[dependencies]
+engine-connect = { path = "../engine-connect", optional = true }
+engine-driver-api = { path = "../engine-driver-api" }
+engine-storage = { path = "../engine-storage", optional = true }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"

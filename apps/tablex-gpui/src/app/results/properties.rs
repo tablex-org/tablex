@@ -407,6 +407,10 @@ impl AppRoot {
             | NavigatorNodeId::Bookmark { .. }
             | NavigatorNodeId::ProjectSection { .. }
             | NavigatorNodeId::ProjectEntry { .. }
+            | NavigatorNodeId::Cluster { .. }
+            | NavigatorNodeId::ClusterConnection { .. }
+            | NavigatorNodeId::ClusterPublication { .. }
+            | NavigatorNodeId::ClusterLink { .. }
             | NavigatorNodeId::SchemaObject { .. }
             | NavigatorNodeId::Provider { .. } => return,
         };

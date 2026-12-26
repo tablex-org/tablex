@@ -19,6 +19,7 @@ abi-v2 = [
 
 [dependencies]
 engine-ffi-util = { path = "../engine-ffi-util" }
+engine-driver-api = { path = "../engine-driver-api" }
 arrow = { version = "60", features = ["ffi"] }
 arrow-array = "60"
 async-trait = "0.1"

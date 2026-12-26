@@ -136,6 +136,29 @@ impl DriverCatalog {
         &mut self.session
     }
 
+    /// The driver's `replication.health` reply value, when the session's driver
+    /// advertises the capability; `None` for older drivers. Read-only, on this
+    /// session's own database.
+    pub(in crate::app) fn replication_health(&self) -> Option<Result<serde_json::Value, ReadError>> {
+        let handle = self.handle.as_ref()?;
+        if !handle.capabilities().has(engine_driver_api::Capability::ReplicationHealth) {
+            return None;
+        }
+        Some(self.session.postgres_replication_health(&serde_json::json!({})).map_err(|error| failure(&error)))
+    }
+
+    /// The driver's `replication.discovery` reply value for `request` (the node's
+    /// identity and configured address), when the session's driver advertises the
+    /// capability; `None` for older drivers. Read-only, on this session's own
+    /// database.
+    pub(in crate::app) fn replication_discover(&self, request: &serde_json::Value) -> Option<Result<serde_json::Value, ReadError>> {
+        let handle = self.handle.as_ref()?;
+        if !handle.capabilities().has(engine_driver_api::Capability::ReplicationDiscovery) {
+            return None;
+        }
+        Some(self.session.postgres_replication_discover(request).map_err(|error| failure(&error)))
+    }
+
     fn send(&mut self, sql: &str) -> Result<engine_driver_api::QueryPage, ReadError> {
         self.send_with(sql, None)
     }

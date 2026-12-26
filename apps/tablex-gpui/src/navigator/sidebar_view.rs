@@ -686,6 +686,7 @@ impl NavigatorState {
                 }
             }
         }
+        self.append_clusters(&mut rows, &mut visited);
         self.append_projects(&mut rows, &mut visited);
         if self.group_by_driver {
             // A section per database type; the user's groups (and the sort) apply inside each one,

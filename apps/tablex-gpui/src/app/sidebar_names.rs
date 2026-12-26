@@ -82,6 +82,13 @@ impl AppRoot {
         let text = match id {
             NavigatorNodeId::Connection { connection } => self.saved_connections.iter().find(|saved| saved.matches_id(connection)).map(|saved| saved.name.clone()),
             NavigatorNodeId::Group { id } => self.navigator.preferences().groups.iter().find(|group| &group.id == id).map(|group| group.name.clone()),
+            NavigatorNodeId::Cluster { id } => self.navigator.cluster(id).map(|cluster| cluster.name.clone()),
+            NavigatorNodeId::ClusterConnection { connection, database, .. } => Some(format!(
+                "{} · {database}",
+                self.saved_connections.iter().find(|saved| saved.matches_id(connection)).map(|saved| saved.name.as_str()).unwrap_or(connection)
+            )),
+            NavigatorNodeId::ClusterPublication { publication, .. } => Some(publication.clone()),
+            NavigatorNodeId::ClusterLink { link_id, .. } => Some(link_id.clone()),
             NavigatorNodeId::Database { connection, database } if qualified => Some(quote_one(connection, database)?),
             NavigatorNodeId::Database { database, .. } => Some(database.clone()),
             NavigatorNodeId::Schema { connection, schema, .. } if qualified => Some(quote_one(connection, schema)?),
@@ -120,7 +127,13 @@ impl AppRoot {
                 }
             }
             NavigatorNodeId::TableItem { .. } => self.navigator.label(id).map(str::to_owned),
-            NavigatorNodeId::ObjectGroup { .. } | NavigatorNodeId::TableFolder { .. } | NavigatorNodeId::Driver { .. } | NavigatorNodeId::BookmarkSection | NavigatorNodeId::Bookmark { .. } | NavigatorNodeId::ProjectSection { .. } | NavigatorNodeId::ProjectEntry { .. } => None,
+            NavigatorNodeId::ObjectGroup { .. }
+            | NavigatorNodeId::TableFolder { .. }
+            | NavigatorNodeId::Driver { .. }
+            | NavigatorNodeId::BookmarkSection
+            | NavigatorNodeId::Bookmark { .. }
+            | NavigatorNodeId::ProjectSection { .. }
+            | NavigatorNodeId::ProjectEntry { .. } => None,
         };
         Ok(text)
     }

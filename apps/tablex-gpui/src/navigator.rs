@@ -7,6 +7,7 @@ use std::collections::{HashMap, HashSet};
 use crate::connections::{ConnectionKind, SavedConnection};
 use crate::sidebar_preferences::SidebarPreferences;
 pub use engine_driver_api::sql::{SchemaObjectKind, SchemaObjectRef};
+mod clusters;
 mod legacy_ids;
 mod pins;
 mod projects;
@@ -14,6 +15,9 @@ mod sidebar_view;
 pub mod redis_tree;
 pub mod schema_columns;
 pub mod sql_driver;
+pub use clusters::{
+    ClusterLinkOverride, ClusterMember, ReplicationFlow, ReplicationObjects, ReplicationPublication, ReplicationPeer, SidebarCluster,
+};
 pub use projects::{ProjectEntry, ProjectNode};
 pub use sidebar_view::{folder_key, NavigatorAction, SearchOptions, SearchScope};
 
@@ -37,6 +41,40 @@ pub enum NavigatorNodeId {
     #[serde(skip)]
     Bookmark {
         id: String,
+    },
+    /// One saved replication cluster: a named, non-exclusive set of connection references.
+    #[serde(skip)]
+    Cluster {
+        id: String,
+    },
+    /// One connection reference inside a cluster. Distinct from `Connection` so the
+    /// same saved connection can appear in its directory and in several clusters.
+    #[serde(skip)]
+    ClusterConnection {
+        cluster: String,
+        connection: String,
+        database: String,
+    },
+    /// One named publication below a member root. The root fields are part of the
+    /// identity because different nodes can publish the same name.
+    #[serde(skip)]
+    ClusterPublication {
+        cluster: String,
+        root_connection: String,
+        root_database: String,
+        publication: String,
+    },
+    /// One outgoing peer reference below a root or publication. This is not a
+    /// membership row; repeated peers in a mesh therefore need the full path.
+    #[serde(skip)]
+    ClusterLink {
+        cluster: String,
+        root_connection: String,
+        root_database: String,
+        publication: Option<String>,
+        connection: String,
+        database: String,
+        link_id: String,
     },
     /// An open team project's header (render-time only): `project` is its folder.
     #[serde(skip)]
@@ -372,6 +410,12 @@ pub enum LoadRequest {
     Databases {
         connection: String,
     },
+    /// The publications and subscriptions of one replication-cluster member.
+    Replication {
+        cluster: String,
+        connection: String,
+        database: String,
+    },
     Schemas {
         connection: String,
         database: String,
@@ -480,6 +524,14 @@ pub struct NavigatorState {
     collapsed_drivers: HashSet<String>,
     /// The Bookmarks section is collapsed.
     bookmarks_collapsed: bool,
+    /// Saved replication clusters projected as top-level sidebar rows.
+    clusters: Vec<SidebarCluster>,
+    /// The optional unsaved discovery result, projected beside the saved clusters.
+    temporary_cluster: Option<SidebarCluster>,
+    /// Outgoing links whose publication relation still needs a user assignment.
+    replication_unknown_relations: HashSet<NavigatorNodeId>,
+    /// Best publication to prefill for an uncertain link, keyed by its full path.
+    replication_link_suggestions: HashMap<NavigatorNodeId, String>,
     /// The open team projects (see `projects`) and the headers and folders of them the user collapsed.
     projects: Vec<ProjectNode>,
     collapsed_projects: HashSet<NavigatorNodeId>,
@@ -599,8 +651,17 @@ pub struct ExpansionOutcome {
 /// Saved connection a node belongs to (`None` for sidebar groups).
 pub(crate) fn node_connection(id: &NavigatorNodeId) -> Option<&str> {
     match id {
-        NavigatorNodeId::Group { .. } | NavigatorNodeId::Driver { .. } | NavigatorNodeId::BookmarkSection | NavigatorNodeId::Bookmark { .. } | NavigatorNodeId::ProjectSection { .. } | NavigatorNodeId::ProjectEntry { .. } => None,
+        NavigatorNodeId::Group { .. }
+        | NavigatorNodeId::Driver { .. }
+        | NavigatorNodeId::BookmarkSection
+        | NavigatorNodeId::Bookmark { .. }
+        | NavigatorNodeId::Cluster { .. }
+        | NavigatorNodeId::ProjectSection { .. }
+        | NavigatorNodeId::ProjectEntry { .. } => None,
+        NavigatorNodeId::ClusterPublication { root_connection, .. } => Some(root_connection),
         NavigatorNodeId::Connection { connection }
+        | NavigatorNodeId::ClusterConnection { connection, .. }
+        | NavigatorNodeId::ClusterLink { connection, .. }
         | NavigatorNodeId::Database { connection, .. }
         | NavigatorNodeId::Schema { connection, .. }
         | NavigatorNodeId::ObjectGroup { connection, .. }
@@ -1265,6 +1326,15 @@ impl NavigatorState {
         }
         if matches!(id, NavigatorNodeId::BookmarkSection) {
             self.bookmarks_collapsed = !self.bookmarks_collapsed;
+            self.rebuild_visible();
+            return ExpansionOutcome { request: None };
+        }
+        // Clusters and publication rows are already in memory: opening them never
+        // starts a server load. Only a cluster member loads its outgoing-flow scan.
+        if matches!(id, NavigatorNodeId::Cluster { .. } | NavigatorNodeId::ClusterPublication { .. }) {
+            if !self.expanded.remove(id) {
+                self.expanded.insert(id.clone());
+            }
             self.rebuild_visible();
             return ExpansionOutcome { request: None };
         }
@@ -2279,6 +2349,8 @@ impl NavigatorState {
             self.object_kinds.remove(&node);
             self.schema_objects.remove(&node);
             self.table_items.remove(&node);
+            self.replication_unknown_relations.remove(&node);
+            self.replication_link_suggestions.remove(&node);
             self.provider_nodes.remove(&node);
             self.expanded.remove(&node);
             if self.selected.as_ref() == Some(&node) {
@@ -2312,6 +2384,8 @@ impl NavigatorState {
             self.object_kinds.remove(&node);
             self.schema_objects.remove(&node);
             self.table_items.remove(&node);
+            self.replication_unknown_relations.remove(&node);
+            self.replication_link_suggestions.remove(&node);
             self.provider_nodes.remove(&node);
             self.expanded.remove(&node);
             self.search_filters.remove(&node);
@@ -2356,6 +2430,8 @@ impl NavigatorState {
             self.object_kinds.remove(&node);
             self.schema_objects.remove(&node);
             self.table_items.remove(&node);
+            self.replication_unknown_relations.remove(&node);
+            self.replication_link_suggestions.remove(&node);
             self.provider_nodes.remove(&node);
             self.expanded.remove(&node);
             self.search_filters.remove(&node);
@@ -2718,6 +2794,7 @@ impl NavigatorNodeId {
             NavigatorNodeId::Column { .. }
                 | NavigatorNodeId::SchemaObject { .. }
                 | NavigatorNodeId::TableItem { .. }
+                | NavigatorNodeId::ClusterLink { .. }
         )
     }
 
@@ -2736,7 +2813,24 @@ impl NavigatorNodeId {
     }
     fn load_request(&self) -> Option<LoadRequest> {
         match self {
-            NavigatorNodeId::Group { .. } | NavigatorNodeId::Driver { .. } | NavigatorNodeId::BookmarkSection | NavigatorNodeId::Bookmark { .. } | NavigatorNodeId::ProjectSection { .. } | NavigatorNodeId::ProjectEntry { .. } => None,
+            NavigatorNodeId::Group { .. }
+            | NavigatorNodeId::Driver { .. }
+            | NavigatorNodeId::BookmarkSection
+            | NavigatorNodeId::Bookmark { .. }
+            | NavigatorNodeId::Cluster { .. }
+            | NavigatorNodeId::ClusterPublication { .. }
+            | NavigatorNodeId::ClusterLink { .. }
+            | NavigatorNodeId::ProjectSection { .. }
+            | NavigatorNodeId::ProjectEntry { .. } => None,
+            NavigatorNodeId::ClusterConnection {
+                cluster,
+                connection,
+                database,
+            } => Some(LoadRequest::Replication {
+                cluster: cluster.clone(),
+                connection: connection.clone(),
+                database: database.clone(),
+            }),
             NavigatorNodeId::Connection { connection } => Some(LoadRequest::Databases {
                 connection: connection.clone(),
             }),
@@ -2807,6 +2901,7 @@ impl LoadRequest {
     pub fn connection_id(&self) -> String {
         match self {
             LoadRequest::Databases { connection } => connection.clone(),
+            LoadRequest::Replication { connection, .. } => connection.clone(),
             LoadRequest::Schemas { connection, .. } => connection.clone(),
             LoadRequest::Objects { connection, .. } => connection.clone(),
             LoadRequest::Columns { connection, .. } => connection.clone(),
@@ -2819,6 +2914,15 @@ impl LoadRequest {
         match self {
             LoadRequest::Databases { connection } => NavigatorNodeId::Connection {
                 connection: connection.clone(),
+            },
+            LoadRequest::Replication {
+                cluster,
+                connection,
+                database,
+            } => NavigatorNodeId::ClusterConnection {
+                cluster: cluster.clone(),
+                connection: connection.clone(),
+                database: database.clone(),
             },
             LoadRequest::Schemas {
                 connection,
@@ -2936,6 +3040,10 @@ fn default_label(id: &NavigatorNodeId) -> String {
         NavigatorNodeId::Driver { driver } => driver.clone(),
         NavigatorNodeId::BookmarkSection => "Bookmarks".into(),
         NavigatorNodeId::Bookmark { id } => id.clone(),
+        NavigatorNodeId::Cluster { id } => id.clone(),
+        NavigatorNodeId::ClusterConnection { connection, database, .. } => format!("{connection} · {database}"),
+        NavigatorNodeId::ClusterPublication { publication, .. } => publication.clone(),
+        NavigatorNodeId::ClusterLink { link_id, .. } => link_id.clone(),
         NavigatorNodeId::ProjectSection { project } => project.clone(),
         NavigatorNodeId::ProjectEntry { path, .. } => path.rsplit('/').next().unwrap_or(path).to_owned(),
         NavigatorNodeId::Connection { connection } => connection.clone(),

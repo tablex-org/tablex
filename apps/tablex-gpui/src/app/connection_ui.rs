@@ -808,6 +808,7 @@ impl AppRoot {
                             .connection_ids
                             .insert(connection_key_task.clone(), connection_id);
                         this.resume_pending_runs(&connection_key_task, cx);
+                        this.replication_connection_came_up(&connection_key_task, cx);
                         this.ensure_auto_refresh_for_connection(&connection_key_task, cx);
                         this.navigator.enable_provider(&connection_key_task);
                         this.sync_sidebar_connections(cx);

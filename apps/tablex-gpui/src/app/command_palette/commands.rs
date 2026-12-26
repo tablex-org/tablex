@@ -65,6 +65,7 @@ pub(in crate::app) enum StaticAction {
     ErrorLog,
     QueryHistory,
     Tasks,
+    ReplicationGroups,
     Dashboards,
     Assistant,
     ExplainQuery,
@@ -97,7 +98,7 @@ pub(in crate::app) enum StaticAction {
 }
 
 impl StaticAction {
-    pub(super) const ALL: [Self; 92] = [
+    pub(super) const ALL: [Self; 93] = [
         Self::NewQuery,
         Self::NewConnection,
         Self::SaveQuery,
@@ -161,6 +162,7 @@ impl StaticAction {
         Self::ErrorLog,
         Self::QueryHistory,
         Self::Tasks,
+        Self::ReplicationGroups,
         Self::Dashboards,
         Self::Assistant,
         Self::ExplainQuery,
@@ -250,6 +252,7 @@ impl StaticAction {
             Self::ErrorLog => rust_i18n::t!("command_palette.error_log.title", locale = locale),
             Self::QueryHistory => rust_i18n::t!("command_palette.query_history.title", locale = locale),
             Self::Tasks => rust_i18n::t!("command_palette.tasks.title", locale = locale),
+            Self::ReplicationGroups => rust_i18n::t!("command_palette.replication_groups.title", locale = locale),
             Self::Dashboards => rust_i18n::t!("command_palette.dashboards.title", locale = locale),
             Self::Assistant => rust_i18n::t!("command_palette.assistant.title", locale = locale),
             Self::ExplainQuery => rust_i18n::t!("command_palette.explain_query.title", locale = locale),
@@ -365,6 +368,7 @@ impl StaticAction {
             Self::ErrorLog => rust_i18n::t!("command_palette.error_log.detail", locale = locale),
             Self::QueryHistory => rust_i18n::t!("command_palette.query_history.detail", locale = locale),
             Self::Tasks => rust_i18n::t!("command_palette.tasks.detail", locale = locale),
+            Self::ReplicationGroups => rust_i18n::t!("command_palette.replication_groups.detail", locale = locale),
             Self::Dashboards => rust_i18n::t!("command_palette.dashboards.detail", locale = locale),
             Self::Assistant => rust_i18n::t!("command_palette.assistant.detail", locale = locale),
             Self::ExplainQuery => rust_i18n::t!("command_palette.explain_query.detail", locale = locale),
@@ -451,6 +455,7 @@ impl StaticAction {
             Self::QueryHistory => "history queries sql ran past recent log audit mcp calls failed",
             Self::Dashboards => "dashboards dashboard widgets charts chart panel kpi number filters refresh export report metrics",
             Self::Tasks => "tasks scheduler schedule scheduled automate automation cron job jobs timer backup export transfer script",
+            Self::ReplicationGroups => "replication groups group mesh topology status health links detect monitor central page",
             Self::Assistant => "ai chat claude llm ask sql help copilot",
             Self::ExplainQuery => "ai assistant explain describe sql query what does",
             Self::FixQuery => "ai assistant fix repair error failed sql query",
@@ -528,6 +533,7 @@ impl StaticAction {
             Self::ErrorLog => "icons/triangle-alert.svg",
             Self::QueryHistory => "icons/list-ordered.svg",
             Self::Tasks => "icons/calendar-clock.svg",
+            Self::ReplicationGroups => "icons/network.svg",
             Self::Dashboards => "icons/layout-dashboard.svg",
             Self::Assistant | Self::ExplainQuery | Self::FixQuery | Self::OptimiseQuery => {
                 "icons/wand-sparkles.svg"
@@ -622,6 +628,7 @@ impl StaticAction {
             Self::ErrorLog => app.toggle_error_log(window, cx),
             Self::QueryHistory => app.open_query_history(None, window, cx),
             Self::Tasks => app.open_tasks(window, cx),
+            Self::ReplicationGroups => app.open_replication_groups(window, cx),
             Self::Dashboards => app.open_dashboards_dialog(window, cx),
             Self::Assistant => app.toggle_assistant(window, cx),
             Self::ExplainQuery => {

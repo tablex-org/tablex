@@ -105,6 +105,7 @@ pub enum Area {
     Driver,
     Admin,
     Diagram,
+    Replication,
     #[default]
     App,
 }
@@ -120,6 +121,7 @@ impl Area {
             Self::Driver => tstatic!("error_log.area_driver"),
             Self::Admin => tstatic!("error_log.area_admin"),
             Self::Diagram => tstatic!("error_log.area_diagram"),
+            Self::Replication => tstatic!("error_log.area_replication"),
             Self::App => tstatic!("error_log.area_app"),
         }
     }

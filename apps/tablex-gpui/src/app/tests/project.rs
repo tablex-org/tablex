@@ -73,7 +73,7 @@ fn project_connection_id(app: &gpui::Entity<AppRoot>, visual: &mut gpui::VisualT
 
 fn project_click(app: &gpui::Entity<AppRoot>, visual: &mut gpui::VisualTestContext, label: &str) {
     let row = app.read_with(visual, |this, _| this.navigator.visible_rows().into_iter().find(|row| row.label == label)).unwrap_or_else(|| panic!("a row {label}"));
-    app.update(visual, |this, cx| this.handle_navigator_row_click(&row, cx));
+    visual.update(|window, cx| app.update(cx, |this, cx| this.handle_navigator_row_click(&row, window, cx)));
     project_settle(app, visual);
 }
 

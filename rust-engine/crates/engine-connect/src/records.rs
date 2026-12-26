@@ -2072,9 +2072,31 @@ fn redact_password_pairs(message: &str) -> String {
                 .find(|c: char| c.is_whitespace() || matches!(c, ',' | '}' | ']'))
                 .map_or(bytes.len(), |end| cursor + end),
             Some(b'{') => message[cursor..].find('}').map_or(bytes.len(), |close| cursor + close + 1),
-            _ => message[cursor..]
-                .find(|c: char| c.is_whitespace() || c == ';' || c == '&')
-                .map_or(bytes.len(), |end| cursor + end),
+            _ => {
+                // An unquoted value ends at whitespace, `;` or `&` — or at a quote that
+                // closes the SQL literal the pair sits in (`password=x' PUBLICATION …`):
+                // a quote followed by whitespace, a closer or the end. A quote inside
+                // the value keeps the value — and the mask — going, so no suffix leaks.
+                let mut end = bytes.len();
+                let mut at = cursor;
+                while at < bytes.len() {
+                    let byte = bytes[at];
+                    if byte.is_ascii_whitespace() || byte == b';' || byte == b'&' {
+                        end = at;
+                        break;
+                    }
+                    if byte == b'\''
+                        && bytes
+                            .get(at + 1)
+                            .map_or(true, |next| next.is_ascii_whitespace() || matches!(next, b')' | b',' | b';'))
+                    {
+                        end = at;
+                        break;
+                    }
+                    at += 1;
+                }
+                end
+            }
         };
         let value_end = value_end.max(cursor);
         let value = &message[cursor..value_end];
@@ -3100,6 +3122,26 @@ mod tests {
             ("the password field is empty", "the password field is empty"),
         ] {
             assert_eq!(redact_secrets(text), expected);
+        }
+    }
+
+    /// A `password=` pair inside a SQL literal keeps the literal's closing quote: the
+    /// unquoted value ends at the quote that closes the literal, not after it. A quote
+    /// inside the value stays masked with the value, so no suffix of the secret leaks.
+    #[test]
+    fn a_password_pair_inside_a_sql_literal_keeps_the_literals_closing_quote() {
+        for (text, expected) in [
+            (
+                "CREATE SUBSCRIPTION s CONNECTION 'host=h port=5432 user=u password=hunter2' PUBLICATION p WITH (origin = none)",
+                "CREATE SUBSCRIPTION s CONNECTION 'host=h port=5432 user=u password=***' PUBLICATION p WITH (origin = none)",
+            ),
+            ("password=hunter2'", "password=***'"),
+            ("failed password=hunter2')", "failed password=***')"),
+            // A quote mid-value is part of the value: the whole value stays masked.
+            ("failed password=hun'ter2 now", "failed password=*** now"),
+            ("failed password=hun'ter2", "failed password=***"),
+        ] {
+            assert_eq!(redact_secrets(text), expected, "{text}");
         }
     }
 

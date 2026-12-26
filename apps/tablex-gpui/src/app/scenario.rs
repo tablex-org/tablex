@@ -1480,6 +1480,12 @@ impl AppRoot {
     }
 
     pub(super) fn dispatch_scenario_load(&mut self, request: LoadRequest, cx: &mut Context<Self>) {
+        // Replication objects come from the health session, not the scenario's
+        // catalog fixture. Tests inject that session through dashboard_injected.
+        if matches!(request, LoadRequest::Replication { .. }) {
+            self.dispatch_replication_load(request, cx);
+            return;
+        }
         let Some(generation) = self.navigator.load_generation(&request) else {
             return;
         };
