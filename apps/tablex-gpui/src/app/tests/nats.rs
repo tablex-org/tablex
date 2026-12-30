@@ -53,9 +53,15 @@ fn message(seq: u64, subject: &str, format: &str, data: &str) -> Vec<String> {
 
 impl NatsApi for Session {
     fn query(&mut self, kind: &str, object: Option<&str>, payload: serde_json::Value, _limit: u64) -> Result<Reply, ReadError> {
-        self.0.lock().unwrap().reads.push((kind.to_owned(), object.map(str::to_owned), payload.clone()));
-        while self.0.lock().unwrap().held {
+        // Recorded and held under one lock: a read `hold` already counted goes on, so the next one is the held one.
+        let mut held = {
+            let mut state = self.0.lock().unwrap();
+            state.reads.push((kind.to_owned(), object.map(str::to_owned), payload.clone()));
+            state.held
+        };
+        while held {
             std::thread::sleep(std::time::Duration::from_millis(5));
+            held = self.0.lock().unwrap().held;
         }
         let mut state = self.0.lock().unwrap();
         if let Some(message) = &state.fail {
@@ -220,8 +226,11 @@ impl NatsRig<'_> {
 
     /// Keeps the next read or poll of `server` in flight, and waits until one of `kind` is.
     fn hold(&mut self, server: &State, kind: &str, start: impl FnOnce(&mut Self)) {
-        server.lock().unwrap().held = true;
-        let before = server_reads(server, kind);
+        let before = {
+            let mut state = server.lock().unwrap();
+            state.held = true;
+            state.reads.iter().filter(|read| read.0 == kind).count()
+        };
         start(self);
         wait_until(self.visual, "a read to be in flight", |_| server_reads(server, kind) > before);
     }
