@@ -35,7 +35,7 @@ use gpui_component::select::Select;
 use super::super::dashboard::replication::Level;
 use super::super::dashboard::SessionSource;
 use super::super::*;
-use super::discover::SEED_KEY;
+use super::discover::{host_addr, SenderSnapshot, SEED_KEY};
 use super::model::{LinkName, NodeId, Pair, PendingAction};
 use super::groups::{now, GroupsView};
 use crate::navigator::{ClusterMember, ReplicationLinkTarget};
@@ -50,6 +50,8 @@ const BOX_H: f32 = 54.0;
 const BOX_PADDING_X: f32 = 6.0;
 /// The extra height only diagrams with reported publication names reserve.
 const PUBLICATION_ROW_H: f32 = 18.0;
+/// The extra height each preserved sender row reserves on a discovery node box.
+const SENDER_ROW_H: f32 = 15.0;
 /// A reported remote box carries a real searchable connection Select. Confirming it
 /// reads only the explicitly assigned box and completes the display topology.
 const REMOTE_SELECT_H: f32 = 28.0;
@@ -93,6 +95,9 @@ pub(super) struct DiagramNode {
     pub(super) name: String,
     /// The reported publication names, or None for an engine without named publications.
     pub(super) publication: Option<String>,
+    /// Preserved sender rows as display lines (slot · application · client), so a
+    /// merged sender report stays visible next to the box that absorbed it.
+    pub(super) senders: Vec<String>,
     pub(super) color: Rgba,
     /// Saved boxes open their connection; transient scan boxes never do.
     pub(super) openable: bool,
@@ -129,7 +134,8 @@ impl DiagramData {
     fn new(size: Rc<Cell<(f32, f32)>>, nodes: Vec<DiagramNode>, arcs: Vec<DiagramArc>, selector: &'static str) -> Self {
         let publication_h = if nodes.iter().any(|node| node.publication.is_some()) { PUBLICATION_ROW_H } else { 0.0 };
         let remote_h = if nodes.iter().any(|node| node.remote_key.is_some()) { REMOTE_SELECT_ROW_H } else { 0.0 };
-        let box_height = BOX_H + publication_h + remote_h;
+        let sender_rows = nodes.iter().map(|node| node.senders.len()).max().unwrap_or(0) as f32;
+        let box_height = BOX_H + publication_h + remote_h + sender_rows * SENDER_ROW_H;
         Self { size, nodes, arcs, box_height, selector }
     }
 }
@@ -139,6 +145,15 @@ impl DiagramData {
 fn name_label(names: impl IntoIterator<Item = String>) -> Option<String> {
     let names: BTreeSet<String> = names.into_iter().filter(|name| !name.trim().is_empty()).collect();
     (!names.is_empty()).then(|| names.into_iter().collect::<Vec<_>>().join(", "))
+}
+
+/// One preserved sender row as a node-box display line: slot · application · client.
+/// The client port is ephemeral and deliberately not part of the line.
+fn sender_line(sender: &SenderSnapshot) -> String {
+    let slot = sender.slot_name.as_deref().unwrap_or("?");
+    let application = sender.application_name.as_deref().unwrap_or("?");
+    let client = sender.client_addr.as_deref().map(host_addr).unwrap_or("?");
+    format!("slot {slot} · {application} · {client}")
 }
 
 /// One publication name as the last run recorded it.
@@ -724,10 +739,12 @@ impl GroupsView {
                     name_label(snapshot.publications.iter().map(|publication| publication.name.clone()))
                 });
                 let color = if node.binding.is_some() && node.readable() { theme::accent() } else { level_color(None) };
+                let senders = node.senders.iter().map(sender_line).collect();
                 DiagramNode {
                     id: node.diagram_id(),
                     name: node.name.clone(),
                     publication,
+                    senders,
                     color,
                     openable: false,
                     remote_key: (node.key != SEED_KEY).then(|| node.key.clone()),
@@ -778,6 +795,7 @@ impl GroupsView {
                     id,
                     name,
                     publication,
+                    senders: Vec::new(),
                     openable: true,
                     remote_key: None,
                 }
@@ -1032,6 +1050,19 @@ impl GroupsView {
                         .child(publication),
                 );
             }
+            for (sender_index, line) in node.senders.iter().enumerate() {
+                let sender_selector = format!("replication-map-node-sender-{index}-{sender_index}");
+                content = content.child(
+                    div()
+                        .debug_selector(move || sender_selector.clone())
+                        .truncate()
+                        .max_w_full()
+                        .min_w_0()
+                        .text_size(px(10.5))
+                        .text_color(theme::text_muted())
+                        .child(line.clone()),
+                );
+            }
             content = content.child(
                 div()
                     .truncate()
@@ -1219,6 +1250,7 @@ mod tests {
             id: id("conn-a"),
             name: "pg1".into(),
             publication: publication.map(str::to_owned),
+            senders: Vec::new(),
             color: level_color(None),
             openable: true,
             remote_key: None,

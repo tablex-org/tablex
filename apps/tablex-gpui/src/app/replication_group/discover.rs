@@ -1115,6 +1115,15 @@ impl Scan {
                     resolution = ResolutionEvidence::Explicit;
                     key
                 }
+                None if self.sender_name_ambiguous(&sender) => {
+                    // A name-ambiguous sender row keeps its own IP-labeled box for
+                    // manual assignment: no automatic completion or reciprocal
+                    // override may pick a subscriber for it, and replaying the report
+                    // must keep re-anchoring the link to that box so the stale-report
+                    // cleanup cannot drop it. Only an explicit user join resolves it.
+                    resolution = ResolutionEvidence::Automatic(false);
+                    self.ambiguous_sender_node(sender.clone())
+                }
                 None => match self.complete_subscriber(source, &sender) {
                     CompletionMatch::One(key) => key,
                     CompletionMatch::Conflict(key) => {
@@ -1336,8 +1345,53 @@ impl Scan {
         {
             return false;
         }
+        // A grey box carrying name-ambiguous sender rows keeps its own display box:
+        // the IP-labeled sender box with its binding Select is the manual-assignment
+        // handle, and auto-merging it would hide the ambiguity behind a grey arrow no
+        // per-sender control can reach. User-driven joins (join_bound_box) still merge
+        // these boxes explicitly and mark the link explicit.
+        if other_node.senders.iter().any(|sender| self.sender_name_ambiguous(sender)) {
+            return false;
+        }
         compatible_reported_nodes(source_node, other_node)
             || (alias_proof && compatible_alias_endpoints(source_node, other_node))
+    }
+
+    /// Whether a sender row's application name cannot identify its subscriber: either
+    /// one readable publisher reports two or more senders under that name, or the name
+    /// matches subscriptions on several readable nodes. Ambiguous rows must keep their
+    /// own display box so the user can assign them manually instead of the display
+    /// deduplication or the reciprocal override picking a winner.
+    fn sender_name_ambiguous(&self, sender: &SenderSnapshot) -> bool {
+        let Some(name) = sender.application_name.as_deref().filter(|name| !name.trim().is_empty()) else {
+            return false;
+        };
+        let duplicated_on_a_publisher = self.nodes.iter().any(|node| {
+            node.readable()
+                && node.snapshot.as_ref().is_some_and(|snapshot| {
+                    snapshot
+                        .senders
+                        .iter()
+                        .filter(|row| row.application_name.as_deref() == Some(name))
+                        .count()
+                        >= 2
+                })
+        });
+        if duplicated_on_a_publisher {
+            return true;
+        }
+        self.nodes
+            .iter()
+            .filter(|node| {
+                node.readable()
+                    && node.snapshot.as_ref().is_some_and(|snapshot| {
+                        snapshot.subscriptions.iter().any(|subscription| {
+                            !subscription.name.trim().is_empty() && subscription.name == name
+                        })
+                    })
+            })
+            .count()
+            >= 2
     }
 
     /// Keeps the explicitly read box, removes the proven grey duplicate, redirects its
@@ -1690,6 +1744,98 @@ mod tests {
         assert_eq!(scan.nodes[1].name, "10.0.0.2", "the ephemeral client port is not a peer endpoint");
         assert_eq!(scan.links[0].subscription, "sub_a");
         assert_eq!(scan.links[1].subscription, "sub_b");
+    }
+
+    fn sender(slot: &str, app: &str, client: &str) -> SenderSnapshot {
+        SenderSnapshot {
+            slot_name: Some(slot.to_string()),
+            application_name: Some(app.to_string()),
+            client_addr: Some(client.to_string()),
+            client_port: Some(5432),
+            state: "streaming".to_string(),
+        }
+    }
+
+    /// One publisher reports two senders; the read subscriber holds a subscription
+    /// named `reply_app`. The upstream conninfo names the internal host, so the read
+    /// replaces the reported endpoint with the server's actual address.
+    fn sender_seed(first: (&str, &str), second: (&str, &str)) -> NodeSnapshot {
+        NodeSnapshot {
+            node: NodeId { connection_id: "pg1".to_string(), database: "shop".to_string() },
+            subscriptions: vec![subscription("sub_to_pg2", Some(upstream("pg2", 5432)))],
+            senders: vec![
+                sender(first.0, first.1, "10.0.0.2/32"),
+                sender(second.0, second.1, "10.0.0.3/32"),
+            ],
+            ..Default::default()
+        }
+    }
+
+    fn shared_name_reply(app: &str) -> NodeSnapshot {
+        NodeSnapshot {
+            node: NodeId { connection_id: "pg2".to_string(), database: "shop".to_string() },
+            server_addr: Some("10.0.0.2/32".to_string()),
+            server_port: Some(5432),
+            subscriptions: vec![subscription(app, Some(upstream("pg1", 5432)))],
+            // The sender row for the seed's own subscription, as a real reply carries:
+            // without it the seed's subscription report cannot complete by name and
+            // the replay mints an extra grey box.
+            senders: vec![sender("sub_to_pg2", "sub_to_pg2", "10.0.0.1/32")],
+            ..Default::default()
+        }
+    }
+
+    /// Seed, bind, and read the upstream box; returns the scan and the box keys.
+    fn sender_read(seed: NodeSnapshot, reply_app: &str) -> (Scan, String, String, String) {
+        let mut scan = Scan::new(&target("pg1", "shop"));
+        scan.apply_seed_snapshot(seed, Vec::new());
+        assert_eq!(scan.nodes.len(), 4, "seed, upstream box, and one IP box per sender row");
+        let upstream = scan.links[0].publisher.clone();
+        let first_ip = scan.links[1].subscriber.clone();
+        let second_ip = scan.links[2].subscriber.clone();
+        assert_eq!(scan.node(&first_ip).unwrap().name, "10.0.0.2");
+        assert_eq!(scan.node(&second_ip).unwrap().name, "10.0.0.3");
+        let pg2 = NodeId { connection_id: "pg2".to_string(), database: "shop".to_string() };
+        scan.bind(&upstream, pg2, "pg2 admin".to_string());
+        scan.apply_remote_snapshot(&upstream, shared_name_reply(reply_app), Vec::new());
+        (scan, upstream, first_ip, second_ip)
+    }
+
+    #[test]
+    fn name_ambiguous_sender_boxes_keep_their_manual_assignment_handle() {
+        // Two senders under one application name: the name cannot say which
+        // subscriber each row belongs to, so both IP boxes must stay assignable.
+        let seed = sender_seed(("shop_pub", "shop_pub"), ("shop_pub_pg3", "shop_pub"));
+        let (scan, upstream, first_ip, second_ip) = sender_read(seed, "shop_pub");
+        assert!(scan.node(&first_ip).is_some(), "the ambiguous IP box keeps its binding Select");
+        assert!(scan.node(&second_ip).is_some(), "both same-named sender boxes stay assignable");
+        assert_eq!(scan.nodes.len(), 4, "no display dedup swallowed the ambiguous sender boxes");
+        assert!(scan.node(&upstream).unwrap().senders.is_empty(), "no sender row moved without a user join");
+    }
+
+    #[test]
+    fn unambiguous_sender_boxes_still_dedup_into_the_read_box() {
+        // Distinct application names: the same read that the guard blocks above must
+        // still merge the proven duplicate IP box away.
+        let seed = sender_seed(("slot_a", "sub_a"), ("slot_b", "sub_b"));
+        let (scan, upstream, first_ip, _) = sender_read(seed, "sub_a");
+        assert!(scan.node(&first_ip).is_none(), "the proven duplicate IP box is merged away");
+        let survivor = scan.node(&upstream).unwrap();
+        assert_eq!(survivor.senders.len(), 1, "the merged sender row is preserved on the survivor");
+        assert_eq!(survivor.senders[0].application_name.as_deref(), Some("sub_a"));
+    }
+
+    #[test]
+    fn kept_ambiguous_sender_box_merges_only_on_an_explicit_user_join() {
+        let seed = sender_seed(("shop_pub", "shop_pub"), ("shop_pub_pg3", "shop_pub"));
+        let (mut scan, upstream, first_ip, _) = sender_read(seed, "shop_pub");
+        let pg2 = NodeId { connection_id: "pg2".to_string(), database: "shop".to_string() };
+        let joined = scan.join_bound_box(&first_ip, &pg2);
+        assert_eq!(joined.as_deref(), Some(upstream.as_str()), "the user join merges into the read box");
+        assert!(scan.node(&first_ip).is_none(), "the explicitly joined IP box is absorbed");
+        let survivor = scan.node(&upstream).unwrap();
+        assert_eq!(survivor.senders.len(), 1, "the joined sender row is preserved on the survivor");
+        assert_eq!(survivor.senders[0].application_name.as_deref(), Some("shop_pub"));
     }
 
     fn bidirectional_seed() -> NodeSnapshot {
