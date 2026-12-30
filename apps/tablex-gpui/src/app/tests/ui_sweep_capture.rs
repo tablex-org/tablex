@@ -271,6 +271,7 @@ const SWEEP_SCRIPTS: &[(&str, &str, &str, SweepScript)] = &[
     ("sidebar-active-only", "connection-tree", "states", sweep_sidebar_active_only),
     ("sidebar-link-editor", "connection-tree", "sample", sweep_sidebar_link_editor),
     ("v028-query-error", "result-grid", "error", |c| sweep_v028_query_error(c, false)),
+    ("v028-sidebar-lost", "result-grid", "error", sweep_v028_sidebar_lost),
     ("v028-query-error-details", "result-grid", "error", |c| sweep_v028_query_error(c, true)),
     ("v028-stage-views", "mongo-grid", "sample", sweep_v028_stage_views),
     ("sidebar-narrow", "connection-tree", "sample", sweep_sidebar_narrow),
@@ -1822,6 +1823,26 @@ fn sweep_v028_query_error(c: &mut SweepCapture, details: bool) -> Result<(), Str
         this.apply_query_result(tab, run, Err(ERROR.into()));
         this.view_mut(tab).grid_ui.error_details = details;
         this.set_sidebar_local_search(true, cx);
+        cx.notify();
+    });
+    c.settle();
+    c.shot(&name, c.handle)
+}
+
+/// A server that went away: the sentence in the sidebar's panel and in the status bar, the driver's words under it.
+fn sweep_v028_sidebar_lost(c: &mut SweepCapture) -> Result<(), String> {
+    let name = c.name.clone();
+    const ERROR: &str = "driver rejected the request: navigator.failed: metadata connect failed: Input/output error: Input/output error: Connection refused (os error 111)";
+    c.with_app(|this, _, cx| {
+        let tab = this.workspace.active_tab().unwrap().id;
+        let run = this.workspace.runtime_mut(tab).unwrap().query.begin().unwrap();
+        this.apply_query_result(tab, run, Err(ERROR.into()));
+        let id = NavigatorNodeId::Connection { connection: crate::ui_fixture::POSTGRES_ID.into() };
+        let request = this.navigator.toggle_expansion(&id).request.expect("the load");
+        let generation = this.navigator.load_generation(&request).unwrap();
+        this.navigator.apply_load(&request, generation, Err(ERROR.into()));
+        this.navigator_ui.generation = this.navigator.generation();
+        this.navigator_ui.problem_open = Some(id);
         cx.notify();
     });
     c.settle();

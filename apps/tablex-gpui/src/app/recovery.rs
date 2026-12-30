@@ -14,6 +14,9 @@
 //!   (`query.keep_alive_secs`, 0 = off) gets a trivial request off the UI thread, bounded by
 //!   [`PING_TIMEOUT`]. A connection that does not answer is marked lost: the sidebar shows it and
 //!   the next use reconnects. A busy connection is never pinged, nor is one pinged twice at once.
+//! * **Doubt.** A request that got no answer in time (the driver's limit or the query timeout) says nothing about the
+//!   connection: the server may be slow, or gone with nothing closed (a VPN that went down), and then every later request
+//!   would wait as long. The next tick checks such a connection as it does an idle one, whatever the keep-alive interval.
 
 use super::*;
 
@@ -44,6 +47,8 @@ pub(super) struct Recovery {
     /// The tab whose run is queued behind the reconnect being started: that reconnect must not
     /// cancel the very run it is for.
     pub(super) queueing: Option<u64>,
+    /// Connections a request got no answer on: checked at the next tick they are not busy.
+    pub(super) doubted: HashSet<String>,
     /// Connections with a liveness check under way.
     pinging: HashSet<String>,
     /// Liveness checks started, by connection (tests read it).
@@ -120,7 +125,8 @@ fn ping_session(
         Ok(()) => PingOutcome::Alive,
         // The server answered with a refusal: the connection is up.
         Err(engine_driver_host::LoaderError::DriverRejected { code, message, .. })
-            if !crate::sessions::is_connection_lost_rejection(&code, &message) =>
+            if !crate::sessions::is_connection_lost_rejection(&code, &message)
+                && !crate::sessions::is_unanswered_error(&format!("driver rejected the request: {code}: {message}")) =>
         {
             PingOutcome::Alive
         }
@@ -338,16 +344,18 @@ impl AppRoot {
                 continue;
             }
             let interval = Duration::from_secs(u64::from(self.effective_for(&connection).keep_alive_secs));
-            if interval.is_zero() {
+            let doubted = self.recovery.doubted.contains(&connection);
+            if interval.is_zero() && !doubted {
                 continue;
             }
             let Some(session) = self.driver_runtime.sessions.get(&connection).cloned() else {
                 continue;
             };
             let (running, last) = session.activity();
-            if running > 0 || at.saturating_duration_since(last) < interval {
+            if running > 0 || (!doubted && at.saturating_duration_since(last) < interval) {
                 continue;
             }
+            self.recovery.doubted.remove(&connection);
             self.ping_connection(connection, session, cx);
         }
     }
@@ -440,7 +448,7 @@ impl AppRoot {
             self.report_warning(
                 Area::Connect,
                 Some(connection),
-                format!("The idle connection stopped answering ({why}); it reconnects on its next use"),
+                format!("The connection stopped answering ({why}); it reconnects on its next use"),
             );
             cx.notify();
         }

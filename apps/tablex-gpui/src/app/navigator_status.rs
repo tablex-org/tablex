@@ -202,7 +202,7 @@ impl AppRoot {
             .ghost()
             .xsmall()
             .compact();
-        let summary = problem_summary(&problem.message);
+        let summary = problem_summary(&super::results::query_error::readable(&problem.message));
         // A database the server refused to this user: another user's connection is the way out.
         let another_user = self.offers_another_user(&row.id, &problem.message);
         let target = Rc::new((row.clone(), problem.message));
@@ -313,6 +313,9 @@ fn problem_panel(
     root: &WeakEntity<AppRoot>,
 ) -> AnyElement {
     let (row, message) = (&target.0, &target.1);
+    // What happened in a few words, over the driver's own.
+    let plain = Some(super::results::query_error::readable(message)).filter(|plain| !message.contains(plain.as_str()));
+    let said = plain.is_some();
     let action = |label: std::borrow::Cow<'static, str>, id: &'static str, kind: ProblemAction| {
         let (target, root) = (target.clone(), root.clone());
         Button::new((id, index))
@@ -359,6 +362,7 @@ fn problem_panel(
                         .child(row.label.clone()),
                 ),
         )
+        .children(plain.map(|plain| div().debug_selector(move || format!("sidebar-problem-plain-{index}")).text_size(px(12.0)).text_color(theme::text()).child(plain)))
         .child(
             div()
                 .id(("nav-problem-scroll", index))
@@ -366,6 +370,7 @@ fn problem_panel(
                 .max_h(px(140.0))
                 .overflow_y_scroll()
                 .text_size(px(12.0))
+                .when(said, |this| this.text_color(theme::text_muted()))
                 .child(
                     TextView::markdown(
                         ("nav-problem-text", index),

@@ -38,7 +38,17 @@ fn topology_hosts(text: &str) -> Vec<&str> {
 pub(in crate::app) fn readable(text: &str) -> String {
     let reason = reason_of(text);
     if !reason.to_ascii_lowercase().contains("server selection timeout") {
-        return reason.to_owned();
+        if !crate::sessions::is_connection_lost_error(text) {
+            return reason.to_owned();
+        }
+        // A library's words for a socket that went away tell the user nothing.
+        return match crate::sessions::loss_of(text) {
+            crate::sessions::Loss::Refused => t!("grid.lost_refused"),
+            crate::sessions::Loss::NoAnswer => t!("grid.no_server_answered"),
+            crate::sessions::Loss::UnknownHost => t!("grid.lost_unknown_host"),
+            crate::sessions::Loss::Closed => t!("grid.lost_closed"),
+        }
+        .into_owned();
     }
     let hosts = topology_hosts(text);
     match hosts.len() {

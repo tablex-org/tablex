@@ -303,7 +303,7 @@ impl DashboardView {
         }
         match result {
             Ok(sample) => self.take(sample, cx),
-            Err(error) => self.fail(at, error.to_string(), cx),
+            Err(error) => self.fail(at, crate::app::results::query_error::readable(&error.to_string()), cx),
         }
     }
 

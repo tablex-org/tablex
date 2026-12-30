@@ -1147,7 +1147,7 @@ impl AppRoot {
                 .p(px(14.0))
                 .text_size(px(12.0))
                 .text_color(theme::danger())
-                .child(crate::sessions::redact_secrets(&message))
+                .child(super::super::results::query_error::readable(&crate::sessions::redact_secrets(&message)))
                 .into_any_element(),
             _ => {
                 let docs = docs.unwrap_or_default();
@@ -1814,7 +1814,7 @@ impl AppRoot {
                     s = crate::i18n::inflect(count, "", "s")
                 )
                 .into_owned(),
-                (PreviewStatus::Failed(message), _) => crate::sessions::redact_secrets(message),
+                (PreviewStatus::Failed(message), _) => super::super::results::query_error::readable(&crate::sessions::redact_secrets(message)),
                 (PreviewStatus::Invalid, _) => invalid_heading(own_error.as_deref(), first_bad),
                 (_, SampleOf::Output { operator }) => t!("aggregate.stage_output_loading", operator = operator).into_owned(),
                 _ => t!("aggregate.stage_loading").into_owned(),

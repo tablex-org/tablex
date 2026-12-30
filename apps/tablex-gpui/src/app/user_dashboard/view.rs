@@ -641,7 +641,7 @@ impl UserDashboardView {
             .map(|widget| {
                 let state = self.widgets.get(&widget.id);
                 let body = match state {
-                    Some(WidgetState { status: Status::Failed(why), .. }) => Body::Message { text: why.clone(), error: true },
+                    Some(WidgetState { status: Status::Failed(why), .. }) => Body::Message { text: super::super::results::query_error::readable(why), error: true },
                     Some(WidgetState { data: Some(data), .. }) => match &data.shown {
                         Shown::Chart(Ok(model)) => Body::Chart(Arc::clone(model)),
                         Shown::Chart(Err(issue)) => Body::Message { text: issue.to_string(), error: false },
@@ -972,7 +972,7 @@ impl UserDashboardView {
         };
         if let Status::Failed(why) = &state.status {
             let selector = format!("udash-error-{}", widget.id);
-            return div().debug_selector(move || selector.clone()).size_full().child(message(why.clone(), true)).into_any_element();
+            return div().debug_selector(move || selector.clone()).size_full().child(message(super::super::results::query_error::readable(why), true)).into_any_element();
         }
         let Some(data) = &state.data else {
             return message(if matches!(state.status, Status::Idle) { String::new() } else { t!("user_dashboard.loading").into_owned() }, false);

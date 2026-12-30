@@ -270,7 +270,7 @@ fn a_plain_connection_closed_failure_is_retried_as_a_lost_connection(cx: &mut Te
     });
     assert!(retried, "the read reconnects and runs again");
     let text = super::results::query_error::error_text("driver rejected the request: query.failed: connection closed");
-    assert!(text.connection && text.message == "connection closed", "{text:?}");
+    assert!(text.connection && text.message == "The connection to the server was closed." && text.details.as_deref() == Some("connection closed"), "{text:?}");
     let refused = super::results::query_error::error_text("driver rejected the request: query.failed: syntax error");
     assert!(!refused.connection && refused.message == "syntax error", "{refused:?}");
 }
@@ -786,4 +786,38 @@ fn live_a_replica_set_that_stops_answering_is_said_plainly_and_comes_back(cx: &m
     wait(&mut rig, "the aggregation", &|rig| ready(&rig.status()));
     assert_eq!(rig.rows(), 2);
     seed.mongo_admin_command(serde_json::json!({"drop": "tablex_recover"}), false, None).expect("dropped");
+}
+
+/// A driver whose request got no answer says so with a timeout: the connection is checked at the next tick, though the keep-alive
+/// is off and it was not idle for long, and a dead one is marked lost, so the next use reconnects instead of waiting again.
+#[gpui::test]
+fn a_connection_that_did_not_answer_in_time_is_checked_at_once(cx: &mut TestAppContext) {
+    let db = SqliteDb::new(ITEMS_SEED);
+    let mut rig = recovery_rig(cx, &db);
+    rig.set_keep_alive(0);
+    let (key, tab) = (rig.key.clone(), rig.tab);
+    let said = |rig: &mut SqlRig, error: &str| rig.app.update(rig.visual, |this, _| this.note_connection_lost(tab, error));
+    // Alive: checked once, and left alone.
+    said(&mut rig, "driver rejected the request: operation.timeout: Redis did not answer within 60s");
+    assert_eq!(rig.connection_status(), ConnectionStatus::Connected, "a slow server is not a lost one");
+    let (wall, at) = (StdSystemTime::now(), StdInstant::now());
+    rig.tick(wall, at);
+    assert_eq!(rig.pings(), 1);
+    rig.wait_driver_idle();
+    settle(rig.visual);
+    assert_eq!(rig.connection_status(), ConnectionStatus::Connected);
+    rig.tick(wall + StdDuration::from_secs(5), at + StdDuration::from_secs(5));
+    assert_eq!(rig.pings(), 1, "one check for one timeout");
+    // An ordinary error doubts nothing.
+    said(&mut rig, "driver rejected the request: query.failed: syntax error");
+    rig.tick(wall + StdDuration::from_secs(10), at + StdDuration::from_secs(10));
+    assert_eq!(rig.pings(), 1);
+    // Dead: a listing that timed out finds it.
+    rig.kill_session();
+    rig.app.update(rig.visual, |this, _| this.note_navigator_connection_lost(&key, "driver rejected the request: navigator.failed: navigator request timed out"));
+    rig.tick(wall + StdDuration::from_secs(15), at + StdDuration::from_secs(15));
+    rig.wait_connection("the check to find it dead", |status| matches!(status, ConnectionStatus::Failed(_)));
+    rig.run("SELECT count(*) FROM items");
+    rig.wait_status("the read after it", ready);
+    assert_eq!(rig.connection_status(), ConnectionStatus::Connected);
 }

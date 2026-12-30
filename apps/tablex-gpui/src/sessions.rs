@@ -50,7 +50,72 @@ pub fn is_connection_lost_rejection(code: &str, message: &str) -> bool {
     if code.ends_with(".cancelled") || code.ends_with(".interrupted") {
         return false;
     }
-    message_says_connection_lost(message) || (!code.starts_with("connect") && message_says_unreachable(message))
+    // Kafka's driver opens a broker's connection when a request needs it, so this is no failure of connecting.
+    if code == "connect.io" && message.to_lowercase().contains("cannot connect to ") {
+        return true;
+    }
+    message_says_connection_lost(message)
+        || (!code.starts_with("connect") && (message_says_unreachable(message) || message_says_reconnect_failed(message)))
+}
+
+/// Whether a failure says that no answer came in time. The server may only be slow, so the session is not lost for it: the
+/// connection is checked (see `app::recovery`).
+pub fn is_unanswered_error(error: &str) -> bool {
+    let Some(rejection) = crate::error_log::DriverRejection::parse(error) else { return false };
+    if rejection.code.starts_with("connect") {
+        return false;
+    }
+    let lower = error.to_lowercase();
+    rejection.code.ends_with(".timeout") || ["timed out", "no answer in time", "did not answer within", "no reply from"].iter().any(|words| lower.contains(words))
+}
+
+/// What cut a connection, as far as the driver's words tell.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Loss {
+    /// The server's machine answered, nothing listens there.
+    Refused,
+    /// Nothing came back.
+    NoAnswer,
+    /// The server's name has no address (a VPN that is off).
+    UnknownHost,
+    /// It was closed under the session.
+    Closed,
+}
+
+/// The cause in the text of a lost connection (see [`is_connection_lost_error`]).
+pub fn loss_of(error: &str) -> Loss {
+    let lower = error.to_lowercase();
+    let says = |words: &[&str]| words.iter().any(|words| lower.contains(words));
+    if says(UNKNOWN_HOST_WORDS) {
+        Loss::UnknownHost
+    } else if says(&["connection refused", "actively refused"]) {
+        Loss::Refused
+    } else if says(UNREACHABLE_WORDS) || says(&["timed out", "did not finish within", "did not react to the cancel", "did not acknowledge the cancel", "did not answer", "no answer"]) {
+        Loss::NoAnswer
+    } else {
+        Loss::Closed
+    }
+}
+
+const UNKNOWN_HOST_WORDS: &[&str] = &[
+    "failed to lookup address",
+    "name or service not known",
+    "nodename nor servname",
+    "no such host",
+    "temporary failure in name resolution",
+];
+
+/// A driver that opens another connection for a live session (a listing, each request of an HTTP database) and cannot. Its own
+/// words, then the network's: "connection refused" alone may be the server's, about another server it was asked to reach, and a
+/// login that is refused is not a lost connection.
+fn message_says_reconnect_failed(message: &str) -> bool {
+    let lower = message.to_lowercase();
+    if ["cannot reach clickhouse:", "cannot reach trino:", "cannot reach dynamodb:", "cannot reach the server:"].iter().any(|words| lower.contains(words)) {
+        return true;
+    }
+    lower.contains("connect failed")
+        && (UNKNOWN_HOST_WORDS.iter().chain(UNREACHABLE_WORDS).any(|words| lower.contains(words))
+            || ["connection refused", "actively refused", "error connecting to server", "timed out", "did not finish within", "did not answer in time", "stream operation failed"].iter().any(|words| lower.contains(words)))
 }
 
 /// Words for a server a live session can no longer reach (the network or a VPN went away). While connecting they
@@ -396,6 +461,49 @@ mod tests {
             "driver rejected the request: query.failed: Kind: I/O error: timed out, labels: {}",
         ] {
             assert!(is_connection_lost_error(lost), "{lost}");
+        }
+        // What each driver was heard to say when its server went away under a live session (`engine-driver-conformance`, test `cut`).
+        for (lost, cause) in [
+            ("navigator.failed: Postgres connect failed: error connecting to server", Loss::Closed),
+            ("query.not_connected: the server did not react to the cancel; the connection was dropped, reconnect", Loss::NoAnswer),
+            ("navigator.failed: metadata connect failed: Input/output error: Input/output error: Connection refused (os error 111)", Loss::Refused),
+            ("query.failed: cannot reach ClickHouse: io: Connection refused (os error 111)", Loss::Refused),
+            ("query.failed: cannot reach ClickHouse: io: Peer disconnected", Loss::Closed),
+            ("connect.io: cannot connect to 127.0.0.1:9092: Connection refused (os error 111)", Loss::Refused),
+            ("navigator.failed: metadata SQL Server connect failed: An error occurred during the attempt of performing I/O: Connection refused (os error 111)", Loss::Refused),
+            ("query.not_connected: the server did not acknowledge the cancel (timed out); the connection was dropped, reconnect", Loss::NoAnswer),
+            ("navigator.failed: cannot reach Trino: io: Connection refused (os error 111)", Loss::Refused),
+            ("query.failed: cannot reach DynamoDB: io: Connection refused (os error 111)", Loss::Refused),
+            ("query.failed: cannot reach the server: io: Connection refused (os error 111)", Loss::Refused),
+            ("navigator.failed: metadata Oracle connect failed: stream operation failed", Loss::Closed),
+            ("navigator.failed: metadata Db2 connect failed: network error: Connection refused (os error 111)", Loss::Refused),
+            ("navigator.failed: metadata Db2 connect failed: the server did not answer in time", Loss::NoAnswer),
+            ("query.not_connected: the connection to the server was lost: the server closed the connection", Loss::Closed),
+            ("query.failed: Redis command failed: broken pipe", Loss::Closed),
+            ("navigator.failed: metadata Firebird connect failed: network error: the connect and login did not finish within 14 s", Loss::NoAnswer),
+            ("navigator.failed: metadata connect failed: failed to lookup address information: nodename nor servname provided", Loss::UnknownHost),
+        ] {
+            let text = format!("driver rejected the request: {lost}");
+            assert!(is_connection_lost_error(&text), "{lost}");
+            assert_eq!(loss_of(&text), cause, "{lost}");
+        }
+        // The connection of a live session is refused for a reason of its own, or the server speaks of another server.
+        for kept in [
+            "navigator.failed: metadata connect failed: Access denied for user 'app'",
+            "navigator.failed: metadata connect failed: Too many connections",
+            "query.failed: could not connect to server \"other\": Connection refused",
+        ] {
+            assert!(!is_connection_lost_error(&format!("driver rejected the request: {kept}")), "{kept}");
+        }
+        for (text, unanswered) in [
+            ("navigator.failed: navigator request timed out", true),
+            ("operation.timeout: Redis did not answer within 60s", true),
+            ("operation.timeout: JetStream: no answer in time", true),
+            ("query.timeout: Request execution exceeded a client timeout of 30000ms", true),
+            ("connect.failed: connection timed out", false),
+            ("query.failed: syntax error", false),
+        ] {
+            assert_eq!(is_unanswered_error(&format!("driver rejected the request: {text}")), unanswered, "{text}");
         }
         for kept in [
             "driver rejected the request: query.failed: syntax error at or near \"selec\"",

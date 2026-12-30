@@ -454,6 +454,7 @@ impl QueryState {
         }
     }
 
+    #[cfg(test)]
     pub fn status_text(&self) -> String {
         match &self.status {
             QueryStatus::Idle => "Ready".to_string(),

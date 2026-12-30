@@ -302,7 +302,7 @@ impl WidgetEditor {
         match &self.preview {
             None => text(t!("user_dashboard.preview_hint").into_owned(), false),
             Some(Preview::Running) => text(t!("user_dashboard.loading").into_owned(), false),
-            Some(Preview::Failed(why)) => div().debug_selector(|| "udash-preview-error".into()).child(text(why.clone(), true)).into_any_element(),
+            Some(Preview::Failed(why)) => div().debug_selector(|| "udash-preview-error".into()).child(text(super::super::results::query_error::readable(why), true)).into_any_element(),
             Some(Preview::Ready { data, scene }) => {
                 let summary = t!("user_dashboard.preview_rows", rows = data.rows, ms = data.millis).into_owned();
                 let body = match (&data.shown, scene) {

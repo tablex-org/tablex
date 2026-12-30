@@ -1379,14 +1379,23 @@ impl AppRoot {
     /// A request that fails on a connection whose SSH tunnel is gone counts as lost too, with
     /// the tunnel's code: this is the coarse check on the existing error path (nothing polls).
     pub(super) fn note_connection_lost(&mut self, tab_id: u64, error: &str) {
+        self.doubt_tab_connection(tab_id, crate::sessions::is_unanswered_error(error));
         let tunnel_down = self.tab_tunnel_is_down(tab_id);
         self.note_lost(tab_id, crate::sessions::is_connection_lost_error(error), tunnel_down);
     }
 
     /// [`Self::note_connection_lost`] for a typed driver error (no text parse).
     pub(super) fn note_driver_connection_lost(&mut self, tab_id: u64, error: &DriverQueryError) {
+        self.doubt_tab_connection(tab_id, crate::sessions::is_unanswered_error(&error.to_string()));
         let tunnel_down = self.tab_tunnel_is_down(tab_id);
         self.note_lost(tab_id, error.is_connection_lost(), tunnel_down);
+    }
+
+    /// A request of `tab_id` got no answer in time: its connection is checked soon (see `recovery`).
+    pub(super) fn doubt_tab_connection(&mut self, tab_id: u64, unanswered: bool) {
+        if let Some(tab) = self.workspace.tab(tab_id).filter(|_| unanswered) {
+            self.recovery.doubted.insert(tab.connection_id.clone());
+        }
     }
 
     pub(super) fn tab_tunnel_is_down(&self, tab_id: u64) -> bool {

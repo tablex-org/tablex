@@ -1014,6 +1014,13 @@ impl AppRoot {
                 .into_any_element();
         };
         let id = entry.id;
+        // A lost connection in the words of the result area; the log keeps the driver's own.
+        let text = match &entry.code {
+            Some(code) if crate::sessions::is_connection_lost_rejection(code, &entry.message) => {
+                super::results::query_error::readable(&format!("driver rejected the request: {code}: {}", entry.message)).into()
+            }
+            _ => entry.first_line.clone(),
+        };
         div()
             .id("status-latest-error")
             .debug_selector(|| "status-latest-error".into())
@@ -1022,7 +1029,7 @@ impl AppRoot {
             .truncate()
             .cursor_pointer()
             .text_color(entry.severity.color())
-            .child(entry.first_line.clone())
+            .child(text)
             .on_click(cx.listener(move |this, _, window, cx| {
                 this.open_error_log(Some(id), window, cx);
             }))

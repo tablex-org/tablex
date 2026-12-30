@@ -1197,6 +1197,7 @@ impl AppRoot {
         let operation = self.driver_runtime.query_operations.remove(&tab_id);
         self.query_tasks.tasks.remove(&tab_id);
         self.query_tasks.registry.clear(tab_id, run);
+        self.doubt_tab_connection(tab_id, true);
         self.tx_run_cancelled(tab_id, cx);
         let message = t!("app_dialogs.query_timed_out_after_s_change_the", p1 = timeout.as_secs()).into_owned();
         // A script's statement fails; the script goes on or stops by its setting.

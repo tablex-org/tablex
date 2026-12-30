@@ -4076,6 +4076,9 @@ impl AppRoot {
     /// the connection flips to its reconnect state, like a failed query does.
     /// The dead session is released by the next connect attempt.
     pub(super) fn note_navigator_connection_lost(&mut self, connection: &str, error: &str) {
+        if crate::sessions::is_unanswered_error(error) {
+            self.recovery.doubted.insert(connection.to_owned());
+        }
         if !(crate::sessions::is_connection_lost_error(error)
             || self.tunnel_failure(connection).is_some())
             || !self.driver_runtime.sessions.contains_key(connection)

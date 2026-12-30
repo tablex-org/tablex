@@ -188,6 +188,18 @@ grid:
     en: "No server answered in time. Check the network or VPN."
     vi: "Không máy chủ nào trả lời kịp. Hãy kiểm tra mạng hoặc VPN."
     zh-CN: 没有服务器及时响应。请检查网络或 VPN。
+  lost_refused:
+    en: "The server refused the connection. It may be down or restarting."
+    vi: "Máy chủ từ chối kết nối. Có thể máy chủ đang tắt hoặc đang khởi động lại."
+    zh-CN: 服务器拒绝了连接，可能已停止或正在重启。
+  lost_unknown_host:
+    en: "The server's address was not found. Check the network or VPN."
+    vi: "Không tìm thấy địa chỉ máy chủ. Hãy kiểm tra mạng hoặc VPN."
+    zh-CN: 找不到服务器地址。请检查网络或 VPN。
+  lost_closed:
+    en: "The connection to the server was closed."
+    vi: "Kết nối tới máy chủ đã bị đóng."
+    zh-CN: 与服务器的连接已关闭。
   no_answer_from:
     en: "No answer in time from %{hosts}. Check the network or VPN."
     vi: "%{hosts} không trả lời kịp. Hãy kiểm tra mạng hoặc VPN."

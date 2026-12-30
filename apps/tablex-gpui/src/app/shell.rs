@@ -286,8 +286,8 @@ impl Render for AppRoot {
                     QueryStatus::Idle | QueryStatus::Ready { .. } => t!("titlebar.status_ready").into_owned(),
                     QueryStatus::Running { .. } => t!("titlebar.status_running").into_owned(),
                     QueryStatus::Cancelled => t!("titlebar.status_cancelled").into_owned(),
-                    // The error is the database's own text: not translated.
-                    QueryStatus::Failed(_) => runtime.query.status_text(),
+                    // The words of the result area; a statement's own error is the database's text, not translated.
+                    QueryStatus::Failed(error) => super::results::query_error::error_text(error).message,
                 }
             })
             .unwrap_or_else(|| t!("titlebar.status_no_tab").into_owned());
