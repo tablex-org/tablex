@@ -20,6 +20,7 @@ Start from the last database that was added. These places had to know Cloud Span
 - [ ] `engine-connect`: the kind and its saved name, the address (parse, build, hide secrets, copy without secrets), sign-in, tunnel, import of a URL
 - [ ] `engine-agent`: which statements read, change or are dangerous, hidden blanks and comments included; schema, DDL, dependencies, processes, statistics, generated code
 - [ ] A lost connection during a write is reported as not confirmed and is not run again
+- [ ] The server going away, in three ways: it closes the connection, it stops listening, it stops answering. Add the kind to `engine-driver-conformance/tests/cut.rs` and run it. Every call ends by itself or within 10 seconds of a cancel (`engine_driver_kit::calls` for a client that blocks a thread)
 
 ## App (`apps/tablex-gpui/`)
 
@@ -34,6 +35,7 @@ Start from the last database that was added. These places had to know Cloud Span
 - [ ] Run SQL file, run on several connections, tasks
 - [ ] Import, export, data transfer in both directions, schema compare, data compare, mock data, find data
 - [ ] Structure editor, table statistics, diagrams, data dictionary, query builder
+- [ ] A lost connection is recognised from the driver's own words (`src/sessions.rs`, with the messages `cut.rs` printed added to its test), so the next use reconnects, a read runs again by itself, a write does not, and the error is a readable sentence with the raw text in Details
 - [ ] Dashboard, process list, accounts and privileges
 - [ ] Assistant: mentions, tools, approvals
 - [ ] Read-only and production connections refuse every change
