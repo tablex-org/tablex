@@ -1658,7 +1658,7 @@ dependencies = [
 
 [[package]]
 name = "dbengine-db2"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "arrow-array",
  "arrow-schema",
@@ -1732,7 +1732,7 @@ dependencies = [
 
 [[package]]
 name = "dbengine-firebird"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "arrow-array",
  "arrow-schema",
