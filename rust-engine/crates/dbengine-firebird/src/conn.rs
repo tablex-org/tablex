@@ -13,6 +13,7 @@
 use crate::config::Config;
 use crate::convert::{BLOB_CELL_LIMIT, COLUMN_BYTES_LIMIT};
 use engine_driver_kit::api::sql::codes;
+use engine_driver_kit::calls::{Calls, CANCEL_GRACE};
 use engine_driver_kit::BackendError;
 use rsfbclient::{FbError, Queryable, Row, SimpleConnection, SqlType, StatementCancelHandle};
 use rsfbclient_core::{
@@ -228,6 +229,7 @@ pub(crate) fn open_connection(
 /// This is the one place that knows how a statement is cancelled: swap it when the client's cancel
 /// changes.
 pub struct FbCanceller {
+    calls: Calls,
     handle: Option<StatementCancelHandle>,
     config: Arc<Config>,
     attachment_id: Option<i64>,
@@ -240,6 +242,10 @@ impl FbCanceller {
     pub(crate) fn cancel(&self) -> Result<(), BackendError> {
         let mut reason = String::from("no cancel handle");
         if let Some(handle) = &self.handle {
+            let stuck = handle.clone();
+            self.calls.abort_if_stuck(CANCEL_GRACE, move || {
+                let _ = stuck.abort();
+            });
             match handle.request() {
                 Ok(true) => return Ok(()),
                 Ok(false) => reason = "the cancel handle was revoked".to_owned(),
@@ -292,6 +298,7 @@ pub struct FbConnection {
     config: Arc<Config>,
     closed: AtomicBool,
     broken: Arc<AtomicBool>,
+    pub(crate) calls: Calls,
     handle: Option<StatementCancelHandle>,
     attachment_id: Option<i64>,
 }
@@ -327,6 +334,7 @@ impl FbConnection {
             config: Arc::new(config),
             closed: AtomicBool::new(false),
             broken,
+            calls: Calls::default(),
             handle,
             attachment_id,
         })
@@ -334,6 +342,7 @@ impl FbConnection {
 
     pub(crate) fn canceller(&self) -> FbCanceller {
         FbCanceller {
+            calls: self.calls.clone(),
             handle: self.handle.clone(),
             config: Arc::clone(&self.config),
             attachment_id: self.attachment_id,

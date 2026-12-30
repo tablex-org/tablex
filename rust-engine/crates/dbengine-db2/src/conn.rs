@@ -10,6 +10,7 @@
 use crate::config::Config;
 use engine_drda::{Connection, Error as DrdaError};
 use engine_driver_kit::api::sql::codes;
+use engine_driver_kit::calls::{Calls, CANCEL_GRACE};
 use engine_driver_kit::BackendError;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, TryLockError};
@@ -106,6 +107,10 @@ fn is_interrupt(error: &DrdaError) -> bool {
 }
 
 fn message(error: &DrdaError) -> String {
+    // Raised by `Db2Canceller` only.
+    if matches!(error, DrdaError::Interrupted) {
+        return "the server did not react to the cancel".to_owned();
+    }
     error.to_string().trim().to_owned()
 }
 
@@ -200,12 +205,17 @@ pub(crate) fn open_connection(config: &Config, io_timeout: Option<Duration>) -> 
 /// cancel changes.
 pub struct Db2Canceller {
     inner: Option<engine_drda::Canceller>,
+    calls: Calls,
+    /// Ends the session's wait for the server, and the session with it.
+    give_up: Arc<AtomicBool>,
 }
 
 impl Db2Canceller {
     /// Asks the server to abort the statement now running on the session (blocks for one round
     /// trip on a second connection). Does nothing when none runs.
     pub(crate) fn cancel(&self) -> Result<(), BackendError> {
+        let give_up = Arc::clone(&self.give_up);
+        self.calls.abort_if_stuck(CANCEL_GRACE, move || give_up.store(true, Ordering::Release));
         match &self.inner {
             Some(canceller) => canceller
                 .cancel()
@@ -247,6 +257,8 @@ pub struct Db2Connection {
     closed: AtomicBool,
     broken: Arc<AtomicBool>,
     canceller: Option<engine_drda::Canceller>,
+    pub(crate) calls: Calls,
+    give_up: Arc<AtomicBool>,
 }
 
 impl Db2Connection {
@@ -254,6 +266,7 @@ impl Db2Connection {
         let config = Config::parse(uri)?;
         let connection = open_connection(&config, None)?;
         let canceller = connection.canceller();
+        let give_up = connection.interrupt_flag();
         let broken = Arc::new(AtomicBool::new(false));
         Ok(Self {
             state: Mutex::new(ConnState {
@@ -266,12 +279,16 @@ impl Db2Connection {
             closed: AtomicBool::new(false),
             broken,
             canceller,
+            calls: Calls::default(),
+            give_up,
         })
     }
 
     pub(crate) fn canceller(&self) -> Db2Canceller {
         Db2Canceller {
             inner: self.canceller.clone(),
+            calls: self.calls.clone(),
+            give_up: Arc::clone(&self.give_up),
         }
     }
 

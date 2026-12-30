@@ -14,6 +14,7 @@
 #![deny(unsafe_op_in_unsafe_fn)]
 
 mod backend;
+pub mod calls;
 mod cell_text;
 mod driver;
 mod ffi;

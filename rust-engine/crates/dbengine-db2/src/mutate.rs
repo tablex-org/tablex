@@ -551,6 +551,7 @@ pub(crate) fn mutate(
     let mut tx = Tx::None;
     let mut commit_sent = false;
     let mut inserted_keys = Vec::new();
+    let _running = connection.calls.start();
     let cancelled = || active.cancel_requested();
     // The table's names and columns are read on this session, inside the call that holds it.
     let result = run(

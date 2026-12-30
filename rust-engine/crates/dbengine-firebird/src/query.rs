@@ -161,6 +161,7 @@ pub(crate) fn open_query(
         .take()
         .ok_or_else(|| BackendError::with_code(Area::Query.not_connected(), "connection closed"))?;
     let mut user_txn = active.user_txn;
+    let _running = connection.calls.start();
     let cancelled = || active.cancel_requested();
     let result = run(&mut conn, &job, &mut user_txn, &cancelled);
     active.user_txn = user_txn;
