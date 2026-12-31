@@ -707,7 +707,7 @@ impl AppRoot {
                 .items_center()
                 .border_b_1()
                 .border_color(theme::border())
-                .child(div().flex_1().min_w_0().when(has_results, |this| {
+                .child(div().flex_1().min_w_0().pl(px(12.0)).when(has_results, |this| {
                     this.child(
                         TabBar::new(("script-tabs", tab_id))
                             .underline()
