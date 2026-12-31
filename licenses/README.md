@@ -11,7 +11,7 @@ with the client library of its database, which keeps its own licence:
 | Driver | Client library it bundles | Licence of that library |
 | --- | --- | --- |
 | PostgreSQL | `tokio-postgres` | MIT OR Apache-2.0 |
-| MySQL, MariaDB | `mysql_async` | MIT OR Apache-2.0 |
+| MySQL, MariaDB | `mysql_async`, `mysql_common`, and what they bring in (`bitvec` MIT; `zstd`, `zstd-safe` and `zstd-sys` with the Zstandard C library, BSD-3-Clause AND BSD-2-Clause) | MIT OR Apache-2.0 |
 | SQLite | `rusqlite`, SQLite | MIT; SQLite is in the public domain |
 | MongoDB | `mongodb` | Apache-2.0 |
 | Redis | `redis` | BSD-3-Clause |
