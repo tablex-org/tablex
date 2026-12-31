@@ -8427,7 +8427,7 @@ dependencies = [
 
 [[package]]
 name = "tablex-gpui"
-version = "0.1.28"
+version = "0.1.29"
 dependencies = [
  "aes 0.8.4",
  "aes-gcm 0.10.3",
