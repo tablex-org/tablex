@@ -305,6 +305,9 @@ fn apply_syntax_colors(theme: &mut Theme) {
     syntax.punctuation = style(text_muted());
     syntax.punctuation_bracket = style(text_muted());
     syntax.punctuation_delimiter = style(text_muted());
+    // The component's dark editor is darker than tablex's panels: its line numbers would stand out as a black strip.
+    highlight.style.editor_background = Some(background().into());
+    highlight.style.editor_active_line = Some(surface().into());
     theme.highlight_theme = std::sync::Arc::new(highlight);
 }
 
@@ -663,6 +666,20 @@ mod tests {
             assert_eq!(color("property"), Some(super::danger().into()));
             assert_eq!(color("string"), Some(super::success().into()));
             assert_ne!(color("property"), color("string"));
+        });
+    }
+
+    #[gpui::test]
+    fn code_views_have_the_background_of_the_panels_in_both_themes(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            gpui_component::init(cx);
+            super::init(cx);
+            for mode in [ThemeMode::Dark, ThemeMode::Light] {
+                super::apply(mode, cx);
+                let style = &gpui_component::theme::Theme::global(cx).highlight_theme.style;
+                assert_eq!(style.editor_background, Some(super::background().into()));
+                assert_eq!(style.editor_active_line, Some(super::surface().into()));
+            }
         });
     }
 
