@@ -49,7 +49,7 @@ Each database has its own driver, installed from **Driver Manager** inside the a
 ## Features
 
 - Connection tree with folders, search, SSH tunnels and import from other clients.
-- Data grid with in-place editing, staged changes, filters, cell and row detail panes, copy and export.
+- Data grid with in-place editing, staged changes, undo of a saved change, filters, cell and row detail panes, copy and export.
 - SQL and MongoDB editors with completion, query history and saved scripts.
 - Tabs, split panes with drag and drop, a command palette, table and database diagrams.
 - Dashboards of your own queries, and a server dashboard with the process list for the databases that have one.
