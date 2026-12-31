@@ -266,21 +266,7 @@ fn live_verify_l_oracle_table_opens_from_the_tree_and_its_rows_are_changed(cx: &
     vl_ok(&mut rig, "the table tab");
     rig.wait_structure();
     assert_eq!(rig.rows(), 2);
-    let row_of = |rig: &SqlRig<'_>, id: &str| search_cells(rig, "ID").iter().position(|cell| cell == id).unwrap();
-    let (row, column) = (row_of(&rig, "1"), ca_column(&mut rig, "NAME"));
-    rig.edit_cell(row, column, "new");
-    rig.stage_insert(r#"{"ID":3,"NAME":"added"}"#);
-    let row = row_of(&rig, "2");
-    rig.delete_row(row);
-    assert_eq!(rig.staged(), (1, 2), "{:?}", rig.detail_error());
-    rig.apply();
-    rig.wait_apply_finished_or_error();
-    rig.wait_not_running("the reload after Apply");
-    assert!(rig.log().is_empty(), "{:?} {:?}", rig.detail_error(), rig.log_text());
-    // What another session reads: the changes are committed.
-    let read = format!("SELECT LISTAGG(ID || NAME, ',') WITHIN GROUP (ORDER BY ID) FROM {table}");
-    rig.tab = rig.second_tab();
-    assert_eq!(oa_scalar(&mut rig, &read), "1new,3added");
+    undo_round_trip(&mut rig, "ID", ["1", "2"], &[("NAME", "new")], r#"{"ID":3,"NAME":"added"}"#, &[]);
 }
 
 /// New Query on the connection's row opens a tab of that connection, which runs.
