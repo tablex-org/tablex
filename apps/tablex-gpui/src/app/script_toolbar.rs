@@ -402,7 +402,7 @@ impl AppRoot {
     }
 
     /// Forgets the displayed result and paging of a tab (the target changed).
-    fn reset_script_result(&mut self, tab_id: u64) {
+    pub(super) fn reset_script_result(&mut self, tab_id: u64) {
         if let Some(runtime) = self.workspace.runtime_mut(tab_id) {
             runtime.pagination = crate::query::PaginationState::new(runtime.pagination.page_size());
             runtime.grid = GridState::new(GridContentSource::Arrow(ArrowGridSource::new(Vec::new())));

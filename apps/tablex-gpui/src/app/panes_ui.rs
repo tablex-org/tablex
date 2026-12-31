@@ -731,8 +731,8 @@ pub(super) enum HeaderPart {
 impl HeaderFit {
     /// The header's padding and the gap between its title and its controls.
     const ROOM: f32 = 12.0 + 12.0 + 8.0;
-    /// What the title is given before the controls collapse or the state text is cut (a few characters and an ellipsis:
-    /// "Trình s…" beside the commit-mode button at 800 px).
+    /// What the title (the connection first) is given before the controls collapse or the state text is cut: its logo and a few
+    /// characters beside the commit-mode button at 800 px.
     const TITLE: f32 = 48.0;
     /// The least it keeps: nothing. In a header too tight for it the controls (the commit mode, Run and the
     /// "..." menu) are whole and the title goes.
@@ -836,6 +836,8 @@ impl AppRoot {
             fit.collapsed
         };
         let title = self.editor_title_of(tab_id, redis);
+        // What runs on the tab's connection waits for one to be chosen.
+        let bound = self.workspace.tab(tab_id).is_some_and(|tab| !tab.connection_id.is_empty());
         div()
             .debug_selector(|| "editor-header".into())
             .relative()
@@ -859,9 +861,11 @@ impl AppRoot {
                     .flex_1()
                     .min_w(px(HeaderFit::TITLE_MIN))
                     .overflow_hidden()
-                    .whitespace_nowrap()
-                    .text_ellipsis()
-                    .child(title),
+                    .flex()
+                    .items_center()
+                    .gap(px(6.0))
+                    .child(self.render_editor_target(tab_id, cx))
+                    .child(div().debug_selector(|| "editor-header-language".into()).min_w_0().overflow_hidden().whitespace_nowrap().text_ellipsis().text_color(theme::text_faint()).child(title)),
             )
             .child(
                 // Drawn in full the controls keep their size (that is what is measured) and the
@@ -887,6 +891,7 @@ impl AppRoot {
                                 .compact()
                                 .ghost()
                                 .accessibility_label(t!("editor.run_sql_file"))
+                                .disabled(!bound)
                                 .tooltip(t!("editor.run_a_sql_file_of_any_size_on_this_connection"))
                                 .on_click(cx.listener(move |this, _, window, cx| this.run_sql_file_from_tab(Some(tab_id), window, cx))),
                         )
@@ -899,6 +904,7 @@ impl AppRoot {
                                 .compact()
                                 .ghost()
                                 .accessibility_label(t!("multi_run.menu"))
+                                .disabled(!bound)
                                 .tooltip(t!("multi_run.tooltip"))
                                 .on_click(cx.listener(move |this, _, window, cx| this.run_on_databases_from_tab(Some(tab_id), window, cx))),
                         )
@@ -936,6 +942,7 @@ impl AppRoot {
         // In the commit mode: whether a transaction is open, and the tab can end it now.
         let manual = (self.is_transactional_tab(tab_id) && self.commit_mode(tab_id) == CommitMode::Manual)
             .then(|| (self.tab_tx(tab_id).is_some_and(|tx| tx.is_open()), !self.tab_busy(tab_id)));
+        let bound = self.workspace.tab(tab_id).is_some_and(|tab| !tab.connection_id.is_empty());
         let root = cx.entity().downgrade();
         Button::new(("editor-more", tab_id))
             .small()
@@ -983,10 +990,10 @@ impl AppRoot {
                 if !redis {
                     let (file, save, databases) = (root.clone(), root.clone(), root.clone());
                     menu = menu
-                        .item(item("more-run-on-databases", t!("multi_run.menu").into_owned()).on_click(move |_, window, app| {
+                        .item(item("more-run-on-databases", t!("multi_run.menu").into_owned()).disabled(!bound).on_click(move |_, window, app| {
                             let _ = databases.update(app, |this, cx| this.run_on_databases_from_tab(Some(tab_id), window, cx));
                         }))
-                        .item(item("more-run-sql-file", t!("editor.run_sql_file").into_owned()).on_click(move |_, window, app| {
+                        .item(item("more-run-sql-file", t!("editor.run_sql_file").into_owned()).disabled(!bound).on_click(move |_, window, app| {
                             let _ = file.update(app, |this, cx| this.run_sql_file_from_tab(Some(tab_id), window, cx));
                         }))
                         .item(item("more-save", t!("editor.save").into_owned()).on_click(move |_, window, app| {

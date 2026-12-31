@@ -4603,7 +4603,7 @@ fn picker_button(
     })
 }
 
-fn database_logo(kind: ConnectionKind, size: f32) -> impl IntoElement {
+pub(crate) fn database_logo(kind: ConnectionKind, size: f32) -> impl IntoElement {
     if let Some(asset) = database_asset(kind) {
         return crate::brand_logo::brand_logo(asset, size).into_any_element();
     }

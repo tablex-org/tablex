@@ -554,7 +554,7 @@ fn join_detail(connection: &str, rest: &str) -> String {
     }
 }
 
-fn kind_label(kind: ConnectionKind) -> &'static str {
+pub(super) fn kind_label(kind: ConnectionKind) -> &'static str {
     match kind {
         ConnectionKind::Postgres => "PostgreSQL",
         ConnectionKind::Sqlite => "SQLite",

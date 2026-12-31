@@ -116,6 +116,26 @@ editor:
     en: More actions
     vi: Thêm thao tác
     zh-CN: 更多操作
+  choose_connection:
+    en: Choose a connection
+    vi: Chọn kết nối
+    zh-CN: 选择连接
+  choose_connection_tip:
+    en: The connection this editor runs on
+    vi: Kết nối mà trình soạn thảo này chạy trên đó
+    zh-CN: 此编辑器运行所在的连接
+  choose_database_tip:
+    en: The database this editor runs in
+    vi: Database mà trình soạn thảo này chạy trong đó
+    zh-CN: 此编辑器运行所在的数据库
+  default_database:
+    en: Default database
+    vi: Database mặc định
+    zh-CN: 默认数据库
+  consequence_move_editor:
+    en: Moving the editor to another connection or database ends its session.
+    vi: Chuyển trình soạn thảo sang kết nối hoặc database khác sẽ kết thúc phiên của nó.
+    zh-CN: 把编辑器移到另一个连接或数据库会结束其会话。
   save_sql_script:
     en: Save SQL script
     vi: Lưu script SQL

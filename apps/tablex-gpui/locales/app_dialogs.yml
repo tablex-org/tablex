@@ -545,9 +545,9 @@ app_dialogs:
     vi: "Không tìm thấy kết nối đã lưu"
     zh-CN: 未找到已保存的连接
   this_tab_has_no_connection_open_a:
-    en: "This tab has no connection; open a query from a connection in the sidebar"
-    vi: "Tab này không có kết nối; hãy mở một truy vấn từ một kết nối trên thanh bên"
-    zh-CN: 此标签页没有连接；请从侧边栏中的连接打开查询
+    en: "This editor has no connection yet. Choose one at the left of its header."
+    vi: "Trình soạn thảo này chưa có kết nối. Hãy chọn một kết nối ở bên trái thanh tiêu đề của nó."
+    zh-CN: 此编辑器还没有连接。请在其标题栏左侧选择一个连接。
   apply_or_discard_staged_sql_changes:
     en: "Apply or discard staged SQL changes before running another query."
     vi: "Hãy áp dụng hoặc bỏ các thay đổi SQL đang chờ trước khi chạy truy vấn khác."

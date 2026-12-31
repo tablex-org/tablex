@@ -136,6 +136,7 @@ mod rename_alias;
 mod script_run;
 pub(crate) mod script_together;
 mod script_toolbar;
+mod editor_target;
 mod session_persist;
 mod settings_ai;
 mod settings_format;
@@ -1357,6 +1358,7 @@ mod tests {
     include!("tests/sql_clone_row.rs");
     include!("tests/multirow_menu.rs");
     include!("tests/sql_review_fixes.rs");
+    include!("tests/editor_target.rs");
     include!("tests/sql_navigator.rs");
     include!("tests/schema_columns.rs");
     include!("tests/schema_objects.rs");
