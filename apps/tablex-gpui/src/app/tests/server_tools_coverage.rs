@@ -13,7 +13,7 @@ enum Cover {
     NotApplicable(&'static str),
 }
 
-const EVERY_KIND: [ConnectionKind; 19] = [
+pub(super) const EVERY_KIND: [ConnectionKind; 19] = [
     ConnectionKind::Postgres,
     ConnectionKind::Mysql,
     ConnectionKind::Mariadb,

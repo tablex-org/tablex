@@ -170,6 +170,7 @@ impl AppRoot {
             }
             ObjectMenuItem::GenerateCode => self.open_generate_code(id, cx),
             ObjectMenuItem::Dependencies => self.open_dependencies(id, window, cx),
+            ObjectMenuItem::RowChanges => self.open_row_changes(id, window, cx),
             ObjectMenuItem::Backup => self.open_backup_for_node(super::backup::Mode::Backup, id, window, cx),
             ObjectMenuItem::Restore => self.open_backup_for_node(super::backup::Mode::Restore, id, window, cx),
             ObjectMenuItem::NewNamespace(kind) => self.open_name_dialog(name_dialog::NameFlow::Namespace(kind), String::new(), origin, window, cx),

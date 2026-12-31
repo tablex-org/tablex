@@ -72,7 +72,7 @@ pub(super) fn window_overlay(window: &Window, content: impl IntoElement) -> AnyE
 /// text view's highlighted code block, filling the panel, with the copy button in the corner
 /// where the block would name its language; without one, `fallback` (why there is none) shows
 /// as plain text.
-pub(super) fn query_preview_body(
+pub(in crate::app) fn query_preview_body(
     prefix: &'static str,
     tab_id: u64,
     lang: &'static str,

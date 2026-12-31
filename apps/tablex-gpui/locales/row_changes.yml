@@ -1,0 +1,146 @@
+_version: 2
+row_changes:
+  menu:
+    en: Row Changes…
+    vi: Các dòng đã thay đổi…
+    zh-CN: 行变更…
+  title:
+    en: "Row Changes · %{name}"
+    vi: "Các dòng đã thay đổi · %{name}"
+    zh-CN: 行变更 · %{name}
+  last_15_minutes:
+    en: Last 15 minutes
+    vi: 15 phút gần đây
+    zh-CN: 最近 15 分钟
+  last_hour:
+    en: Last hour
+    vi: 1 giờ gần đây
+    zh-CN: 最近 1 小时
+  last_24_hours:
+    en: Last 24 hours
+    vi: 24 giờ gần đây
+    zh-CN: 最近 24 小时
+  last_7_days:
+    en: Last 7 days
+    vi: 7 ngày gần đây
+    zh-CN: 最近 7 天
+  whole_log:
+    en: The whole log
+    vi: Toàn bộ log
+    zh-CN: 整个日志
+  loading:
+    en: Reading the server's binary log…
+    vi: Đang đọc binary log của máy chủ…
+    zh-CN: 正在读取服务器的二进制日志…
+  empty:
+    en: No row of this table was changed in this time.
+    vi: Không có dòng nào của bảng này thay đổi trong khoảng thời gian này.
+    zh-CN: 此时间段内该表没有行变更。
+  count:
+    en: "%{n} changes"
+    vi: "%{n} thay đổi"
+    zh-CN: "%{n} 个变更"
+  newest:
+    en: "The newest %{n} changes"
+    vi: "%{n} thay đổi mới nhất"
+    zh-CN: 最新的 %{n} 个变更
+  tick_all:
+    en: All
+    vi: Tất cả
+    zh-CN: 全部
+  tick_transaction:
+    en: "Tick its transaction (%{n})"
+    vi: "Chọn cả giao dịch (%{n})"
+    zh-CN: 选中其事务（%{n}）
+  pick_one:
+    en: Click a change to see what undoes it.
+    vi: Bấm vào một thay đổi để xem câu lệnh hoàn tác.
+    zh-CN: 点击一个变更以查看撤销它的语句。
+  undone_by:
+    en: Undone by
+    vi: Hoàn tác bằng
+    zh-CN: 撤销语句
+  open_script:
+    en: Open Undo Script
+    vi: Mở script hoàn tác
+    zh-CN: 打开撤销脚本
+  open_script_n:
+    en: "Open Undo Script (%{n})"
+    vi: "Mở script hoàn tác (%{n})"
+    zh-CN: 打开撤销脚本（%{n}）
+  note:
+    en: The script opens in a new tab and is not run. Triggers run again, and rows a foreign key deleted along are not in the log.
+    vi: Script mở trong tab mới và chưa chạy. Trigger sẽ chạy lại, và các dòng bị khoá ngoại xoá theo không có trong log.
+    zh-CN: 脚本在新标签页中打开，不会自动运行。触发器会再次运行，外键级联删除的行不在日志中。
+  script_title:
+    en: "Undo %{n} row changes of %{table}, the newest first"
+    vi: "Hoàn tác %{n} thay đổi của %{table}, mới nhất trước"
+    zh-CN: 撤销 %{table} 的 %{n} 个行变更，最新的在前
+  script_note:
+    en: Each statement changes one row, and none when somebody changed that row since
+    vi: Mỗi câu lệnh sửa một dòng, và không sửa gì nếu dòng đó đã bị thay đổi sau này
+    zh-CN: 每条语句只更改一行；若该行之后又被更改，则不更改任何内容
+  kind_insert:
+    en: Insert
+    vi: Thêm
+    zh-CN: 插入
+  kind_update:
+    en: Update
+    vi: Sửa
+    zh-CN: 更新
+  kind_delete:
+    en: Delete
+    vi: Xoá
+    zh-CN: 删除
+  kind_truncate:
+    en: Truncate
+    vi: Làm rỗng
+    zh-CN: 清空
+  kind_ddl:
+    en: Structure
+    vi: Cấu trúc
+    zh-CN: 结构
+  kind_statement:
+    en: Statement
+    vi: Câu lệnh
+    zh-CN: 语句
+  blocked_altered:
+    en: "Cannot be undone from the log: the columns of the table were changed after it."
+    vi: "Không hoàn tác được từ log: cột của bảng đã bị thay đổi sau đó."
+    zh-CN: 无法从日志撤销：此后表的列已更改。
+  blocked_statement:
+    en: "Cannot be undone from the log: the server logged the statement, not its rows (`binlog_format` is not `ROW`)."
+    vi: "Không hoàn tác được từ log: máy chủ ghi câu lệnh, không ghi các dòng (`binlog_format` không phải `ROW`)."
+    zh-CN: 无法从日志撤销：服务器记录的是语句而不是行（`binlog_format` 不是 `ROW`）。
+  blocked_image:
+    en: "Cannot be undone from the log: it does not hold the old values (`binlog_row_image` is not `FULL`)."
+    vi: "Không hoàn tác được từ log: log không giữ giá trị cũ (`binlog_row_image` không phải `FULL`)."
+    zh-CN: 无法从日志撤销：日志不含旧值（`binlog_row_image` 不是 `FULL`）。
+  blocked_key:
+    en: "Cannot be undone from the log: the table has no primary key and its columns do not tell the row apart."
+    vi: "Không hoàn tác được từ log: bảng không có khoá chính và các cột không đủ để phân biệt dòng."
+    zh-CN: 无法从日志撤销：表没有主键，其列无法区分该行。
+  blocked_removed:
+    en: "Cannot be undone from the log: it does not hold the rows this removed."
+    vi: "Không hoàn tác được từ log: log không giữ các dòng đã bị xoá."
+    zh-CN: 无法从日志撤销：日志不含被移除的行。
+  blocked_compressed:
+    en: "Cannot be undone from the log: its rows are compressed (`log_bin_compress` is ON)."
+    vi: "Không hoàn tác được từ log: các dòng bị nén (`log_bin_compress` đang ON)."
+    zh-CN: 无法从日志撤销：其行已压缩（`log_bin_compress` 为 ON）。
+  blocked_ddl:
+    en: A change of the table's structure, not of its rows.
+    vi: Thay đổi cấu trúc của bảng, không phải của các dòng.
+    zh-CN: 表结构的变更，不是行的变更。
+  blocked_type:
+    en: "Cannot be undone from the log: it holds a value of a type that cannot be written back exactly."
+    vi: "Không hoàn tác được từ log: có giá trị thuộc kiểu không ghi lại chính xác được."
+    zh-CN: 无法从日志撤销：其中有无法精确写回的类型的值。
+  not_open:
+    en: Open the connection first.
+    vi: Hãy mở kết nối trước.
+    zh-CN: 请先打开连接。
+  needs_driver:
+    en: "Reading row changes needs version %{version} or later of the driver: update it in the Driver Manager."
+    vi: "Đọc các dòng đã thay đổi cần driver phiên bản %{version} trở lên: hãy cập nhật trong Trình quản lý driver."
+    zh-CN: 读取行变更需要 %{version} 或更高版本的驱动：请在驱动管理器中更新。

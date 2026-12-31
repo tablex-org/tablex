@@ -336,6 +336,10 @@ const SWEEP_SCRIPTS: &[(&str, &str, &str, SweepScript)] = &[
     ("v129-refresh-staged", "result-grid", "populated", sweep_v129_refresh_staged),
     ("v129-undo-save", "result-grid", "populated", |c| sweep_v129_undo_save(c, false)),
     ("v129-undo-save-changed", "result-grid", "populated", |c| sweep_v129_undo_save(c, true)),
+    ("v129-row-changes", "connection-tree", "sample", |c| sweep_v129_row_changes(c, "ticked")),
+    ("v129-row-changes-blocked", "connection-tree", "sample", |c| sweep_v129_row_changes(c, "blocked")),
+    ("v129-row-changes-error", "connection-tree", "sample", |c| sweep_v129_row_changes(c, "error")),
+    ("v129-row-changes-menu", "connection-tree", "sample", |c| sweep_v129_row_changes(c, "menu")),
     ("v129-settings-scroll", "settings-ai", "sample", |c| sweep_settings_jump(c, "results.load_on_scroll")),
     ("v129-settings-notify", "settings-ai", "sample", |c| sweep_settings_jump(c, "query.notify_after_secs")),
     ("grid-clone-staged", "result-grid", "populated", |c| sweep_clone_row(c, CloneSweep::Staged)),
@@ -656,6 +660,73 @@ fn sweep_v129_undo_save(c: &mut SweepCapture, changed: bool) -> Result<(), Strin
         this.show_undo_save(tab_id, &saved, Checked::Changed(since), window, cx);
     });
     c.settle();
+    c.shot(&name, c.handle)
+}
+
+/// Row Changes of the `orders` table: some ticked, one that cannot be undone, a server without a log, its menu entry.
+fn sweep_v129_row_changes(c: &mut SweepCapture, state: &'static str) -> Result<(), String> {
+    use crate::app::row_changes::{Answer, RowChange};
+    c.settle();
+    let id = NavigatorNodeId::Object { connection: crate::ui_fixture::POSTGRES_ID.into(), database: "warehouse".into(), schema: "public".into(), object: "orders".into() };
+    let row = |json: serde_json::Value| json.as_object().unwrap().clone();
+    let start = 1_798_700_000;
+    let changes: Vec<RowChange> = (0..40)
+        .map(|at| {
+            let order = 10_480 - at;
+            let old = row(serde_json::json!({"id": order, "customer": "Ada Lovelace", "status": "paid", "total": "129.00", "note": null}));
+            let mut new = old.clone();
+            new.insert("status".into(), "refunded".into());
+            new.insert("note".into(), "Returned by the customer".into());
+            let (kind, before, after, changed) = match at % 5 {
+                0 => ("delete", old, Default::default(), Vec::new()),
+                3 => ("insert", Default::default(), old, Vec::new()),
+                4 => ("truncate", Default::default(), Default::default(), Vec::new()),
+                _ => ("update", old, new, vec!["status".to_owned(), "note".to_owned()]),
+            };
+            let blocked = (kind == "truncate").then(|| "removed".to_owned());
+            RowChange {
+                time: start - at * 37,
+                kind: kind.into(),
+                transaction: format!("binlog.000007:{}", at / 3),
+                before,
+                after,
+                changed,
+                statement: blocked.as_ref().map(|_| "TRUNCATE TABLE `orders`".to_owned()),
+                undo: blocked.is_none().then(|| format!("UPDATE `warehouse`.`orders` SET `status` = 'paid', `note` = NULL\nWHERE `id` = {order} AND `status` = 'refunded' AND `note` = 'Returned by the customer' LIMIT 1")),
+                blocked,
+            }
+        })
+        .collect();
+    c.with_app(|this, window, cx| {
+        this.seed_connection_tree_scenario();
+        this.saved_connections.iter_mut().find(|saved| saved.matches_id(crate::ui_fixture::POSTGRES_ID)).unwrap().kind = crate::connections::ConnectionKind::Mysql;
+        this.row_changes_injected = Some(Arc::new(move |_| {
+            if state == "error" {
+                return Err("The server does not write a binary log (log_bin is OFF), so past changes cannot be read.".into());
+            }
+            Ok(Answer { changes: changes.clone(), truncated: true })
+        }));
+        if state != "menu" {
+            this.open_row_changes(&id, window, cx);
+        }
+    });
+    for _ in 0..6 {
+        c.settle();
+    }
+    match state {
+        "menu" => {
+            let y = sweep_row_y(c, &id);
+            c.mouse(SWEEP_TREE_X, y, gpui::MouseButton::Right);
+        }
+        "ticked" | "blocked" => {
+            let dialog = crate::app::row_changes::last_dialog().ok_or("no dialog")?;
+            let (ticked, selected): (&[usize], usize) = if state == "ticked" { (&[1, 2], 1) } else { (&[], 4) };
+            c.cx.update(|cx| dialog.update(cx, |dialog, cx| dialog.show_state(ticked, selected, cx)));
+        }
+        _ => {}
+    }
+    c.settle();
+    let name = c.name.clone();
     c.shot(&name, c.handle)
 }
 

@@ -127,6 +127,7 @@ mod project;
 mod query_builder;
 mod data_dictionary;
 mod results;
+mod row_changes;
 mod scenario;
 mod schema_columns;
 mod script_aggregate;
@@ -436,6 +437,9 @@ pub struct AppRoot {
     quick_preview: quick_preview::QuickPreviewState,
     /// The dependencies read for the open dialogs, kept until the tree refreshes (see `object_dependencies`).
     object_dependencies: object_dependencies::DependenciesState,
+    /// Tests: what the Row Changes dialog reads instead of a server's log.
+    #[cfg(test)]
+    row_changes_injected: Option<row_changes::Injected>,
     completion_loads: completion::CompletionLoads,
     format_ui: sql_editor::FormatUi,
     /// The user's snippets and the snippet sources, offered by the completion.
@@ -792,6 +796,8 @@ impl AppRoot {
             schema_columns: schema_columns::SchemaColumnsCache::default(),
             quick_preview: Default::default(),
             object_dependencies: Default::default(),
+            #[cfg(test)]
+            row_changes_injected: None,
             completion_loads: completion::CompletionLoads::default(),
             format_ui: sql_editor::FormatUi::default(),
             snippets: snippets_ui::SnippetsUi::new(if scenario_enabled {
@@ -1285,6 +1291,10 @@ mod tests {
     mod object_dependencies_ui {
         use super::*;
         include!("tests/object_dependencies.rs");
+    }
+    mod row_changes_ui {
+        use super::*;
+        include!("tests/row_changes.rs");
     }
     mod multi_run_ui {
         use super::*;
