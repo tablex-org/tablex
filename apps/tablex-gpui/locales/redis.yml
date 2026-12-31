@@ -832,3 +832,115 @@ redis:
     en: "%{channel} · %{time} · truncated"
     vi: "%{channel} · %{time} · đã cắt bớt"
     zh-CN: "%{channel} · %{time} · 已截断"
+  copy_key_to:
+    en: "Copy to Database…"
+    vi: "Chép sang database khác…"
+    zh-CN: "复制到其他数据库…"
+  copy_keys_to:
+    en: "Copy Keys to Database…"
+    vi: "Chép các key sang database khác…"
+    zh-CN: "将键复制到其他数据库…"
+  copy_title:
+    en: "Copy Redis Keys"
+    vi: "Chép key Redis"
+    zh-CN: "复制 Redis 键"
+  copy_one:
+    en: "Copies the key %{key} of db%{db}"
+    vi: "Chép key %{key} của db%{db}"
+    zh-CN: "复制 db%{db} 中的键 %{key}"
+  copy_matching:
+    en: "Copies the keys %{filter} of db%{db}"
+    vi: "Chép các key %{filter} của db%{db}"
+    zh-CN: "复制 db%{db} 中匹配 %{filter} 的键"
+  copy_all:
+    en: "Copies every key of db%{db}"
+    vi: "Chép mọi key của db%{db}"
+    zh-CN: "复制 db%{db} 的所有键"
+  copy_to_connection:
+    en: "To connection"
+    vi: "Sang kết nối"
+    zh-CN: "目标连接"
+  copy_to_database:
+    en: "To database"
+    vi: "Sang database"
+    zh-CN: "目标数据库"
+  copy_when_it_exists:
+    en: "When the key is there already"
+    vi: "Khi key đã có sẵn"
+    zh-CN: "键已存在时"
+  copy_keep:
+    en: "Keep it"
+    vi: "Giữ nguyên"
+    zh-CN: "保留"
+  copy_replace:
+    en: "Replace it"
+    vi: "Ghi đè"
+    zh-CN: "替换"
+  copy_connect_another:
+    en: "Connect another Redis server to copy to it."
+    vi: "Hãy mở kết nối tới máy chủ Redis khác để chép sang đó."
+    zh-CN: "连接另一台 Redis 服务器后即可复制过去。"
+  copy_needs_a_database:
+    en: "Type the number of the database, such as 0"
+    vi: "Hãy nhập số của database, ví dụ 0"
+    zh-CN: "请输入数据库编号，例如 0"
+  copy_same_database:
+    en: "The keys are in this database already: choose another one"
+    vi: "Các key đang ở chính database này: hãy chọn database khác"
+    zh-CN: "这些键已在此数据库中：请选择其他数据库"
+  copy_asks:
+    en: "This writes to %{subject}."
+    vi: "Thao tác này ghi vào %{subject}."
+    zh-CN: "此操作将写入 %{subject}。"
+  copy_anyway:
+    en: "Copy Anyway"
+    vi: "Vẫn chép"
+    zh-CN: "仍然复制"
+  copy_writing_is:
+    en: "Copying keys is"
+    vi: "Chép key"
+    zh-CN: "复制键"
+  copy_old_driver:
+    en: "This Redis driver cannot copy keys: update it in the Driver Manager."
+    vi: "Driver Redis này chưa chép key được: hãy cập nhật trong Driver Manager."
+    zh-CN: "此 Redis 驱动无法复制键：请在驱动管理器中更新。"
+  copy_copied:
+    en: "%{count} copied"
+    vi: "Đã chép %{count}"
+    zh-CN: "已复制 %{count}"
+  copy_skipped:
+    en: "%{count} there already, kept"
+    vi: "%{count} đã có, giữ nguyên"
+    zh-CN: "%{count} 个已存在，已保留"
+  copy_failed_count:
+    en: "%{count} failed"
+    vi: "%{count} lỗi"
+    zh-CN: "%{count} 个失败"
+  copy_more_failures:
+    en: "and %{count} more"
+    vi: "và %{count} key nữa"
+    zh-CN: "以及另外 %{count} 个"
+  copy_stop:
+    en: "Stop"
+    vi: "Dừng"
+    zh-CN: "停止"
+  copy_stopping:
+    en: "Stopping…"
+    vi: "Đang dừng…"
+    zh-CN: "正在停止…"
+  copy_stopped:
+    en: "Stopped. The keys copied so far stay."
+    vi: "Đã dừng. Các key đã chép vẫn còn."
+    zh-CN: "已停止。已复制的键会保留。"
+  copy_ended_early:
+    en: "It ended early: %{error}"
+    vi: "Dừng giữa chừng: %{error}"
+    zh-CN: "提前结束：%{error}"
+  copy_without_groups:
+    en: "Streams copied without their consumer groups: %{count}"
+    vi: "Số stream chép thiếu consumer group: %{count}"
+    zh-CN: "未包含消费者组的流：%{count}"
+  copy_close:
+    en: "Close"
+    vi: "Đóng"
+    zh-CN: "关闭"

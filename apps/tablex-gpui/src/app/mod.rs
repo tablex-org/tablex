@@ -113,6 +113,7 @@ mod dashboard;
 mod user_dashboard;
 mod recovery;
 mod redis;
+mod redis_copy;
 mod nats;
 mod redis_pubsub;
 mod redis_session;
@@ -348,6 +349,9 @@ pub struct AppRoot {
     /// Test double: where Find Data tabs get their sessions from.
     #[cfg(test)]
     find_data_injected: Option<Arc<find_data::InjectedFind>>,
+    /// What the last copy of Redis keys came to.
+    #[cfg(test)]
+    last_redis_copy: Option<redis_copy::Counts>,
     #[cfg(test)]
     data_dictionary_mongo_injected: Option<Arc<data_dictionary::InjectedMongo>>,
     /// Test double: where Schema Compare tabs read a schema from.
@@ -726,6 +730,8 @@ impl AppRoot {
             data_compare_injected: None,
             #[cfg(test)]
             find_data_injected: None,
+            #[cfg(test)]
+            last_redis_copy: None,
             #[cfg(test)]
             data_dictionary_mongo_injected: None,
             #[cfg(test)]
@@ -1186,6 +1192,7 @@ mod tests {
     include!("tests/more_rows.rs");
     include!("tests/script_together.rs");
     include!("tests/rename_alias.rs");
+    include!("tests/redis_copy.rs");
     include!("tests/live_verify_b.rs");
     include!("tests/connection_isolation_live.rs");
     include!("tests/live_verify_c.rs");

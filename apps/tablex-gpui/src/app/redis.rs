@@ -10,6 +10,7 @@
 //! shared confirm-and-resend dialog), and an edit is one `MutationRequest`
 //! with a host-allocated operation id.
 
+use super::redis_copy::{CopySource, Keys};
 use super::*;
 use crate::navigator::redis_tree::{DATABASE, KEY, NAMESPACE};
 use crate::redis::{self, Edit, KeyFilter, KeyInfo, KeyType, StringView, Ttl};
@@ -1068,6 +1069,14 @@ impl AppRoot {
             });
         })
         .detach();
+    }
+
+    /// The value tabs of the keys of database `db` re-read them (keys were copied into it).
+    pub(super) fn refresh_redis_database_tabs(&mut self, connection: &str, db: &str, cx: &mut Context<Self>) {
+        let keys: Vec<String> = self.workspace.tabs().iter().filter(|tab| tab.connection_id == connection && tab.database == db && tab.query_mode.is_redis_key()).map(|tab| tab.collection.clone()).collect();
+        for key in keys {
+            self.refresh_redis_key_tabs(connection, db, &key, cx);
+        }
     }
 
     /// The value tabs of `key_raw` on `connection` re-read the key.
@@ -2132,10 +2141,14 @@ pub(super) fn build_redis_node_menu(
                     this.open_redis_ttl_dialog(tab_id, window, cx);
                 }))
             };
+            let copy_to = {
+                let source = CopySource { connection: connection.clone(), db: db.clone(), keys: Keys::One(key_raw.clone()) };
+                item(tstatic!("redis.copy_key_to"), menu_icon(super::navigator_ui::SidebarGlyph::CopyPlus), &root, Box::new(move |this, window, cx| this.open_redis_copy(source.clone(), window, cx)))
+            };
             let delete = item(tstatic!("redis.delete"), menu_icon(Lucide::Trash), &root, Box::new(move |this, window, cx| {
                 this.confirm_delete_redis_key_named(&connection, &db, &key_raw, &display, window, cx);
             }));
-            menu.item(open).item(copy).separator().item(rename).item(ttl).separator().item(delete)
+            menu.item(open).item(copy).separator().item(rename).item(ttl).item(copy_to).separator().item(delete)
         }
         RedisTarget::Namespace { connection, db, prefix } => {
             let copy = {
@@ -2144,13 +2157,21 @@ pub(super) fn build_redis_node_menu(
                     cx.write_to_clipboard(gpui::ClipboardItem::new_string(prefix.clone()));
                 }))
             };
+            let copy_to = {
+                let (connection, db, prefix) = (connection.clone(), db.clone(), prefix.clone());
+                item(tstatic!("redis.copy_keys_to"), menu_icon(super::navigator_ui::SidebarGlyph::CopyPlus), &root, Box::new(move |this, window, cx| {
+                    let pattern = redis::subtree_pattern(&prefix, this.navigator.redis_delimiter(&connection));
+                    let keys = Keys::Matching(KeyFilter { pattern, ..KeyFilter::default() });
+                    this.open_redis_copy(CopySource { connection: connection.clone(), db: db.clone(), keys }, window, cx);
+                }))
+            };
             let only = item(tstatic!("redis.show_only_this_namespace"), menu_icon(super::navigator_ui::SidebarGlyph::Filter), &root, Box::new(move |this, _, cx| {
                 let node = NavigatorNodeId::Provider { connection: connection.clone(), node: format!("database:{db}") };
                 let mut filter = this.navigator.redis_filter(&node);
                 filter.pattern = redis::subtree_pattern(&prefix, this.navigator.redis_delimiter(&connection));
                 this.apply_redis_filter(&node, filter, cx);
             }));
-            menu.item(copy).item(only)
+            menu.item(copy).item(only).item(copy_to)
         }
         RedisTarget::Database { connection, db, node } => {
             let new_key = {
@@ -2163,6 +2184,14 @@ pub(super) fn build_redis_node_menu(
                 let node = node.clone();
                 item(tstatic!("redis.filter_keys"), menu_icon(super::navigator_ui::SidebarGlyph::Filter), &root, Box::new(move |this, window, cx| {
                     this.open_redis_filter_dialog(node.clone(), window, cx);
+                }))
+            };
+            // Those the filter of the database leaves, when it has one: the dialog says which.
+            let copy_to = {
+                let (connection, db, node) = (connection.clone(), db.clone(), node.clone());
+                item(tstatic!("redis.copy_keys_to"), menu_icon(super::navigator_ui::SidebarGlyph::CopyPlus), &root, Box::new(move |this, window, cx| {
+                    let keys = Keys::Matching(this.navigator.redis_filter(&node));
+                    this.open_redis_copy(CopySource { connection: connection.clone(), db: db.clone(), keys }, window, cx);
                 }))
             };
             let clear = {
@@ -2206,7 +2235,7 @@ pub(super) fn build_redis_node_menu(
                     this.reload_redis_database(&connection, &db, cx);
                 }))
             };
-            menu.item(new_key).item(filter).item(clear).separator().item(console).item(info).item(slowlog).item(pubsub).item(refresh)
+            menu.item(new_key).item(filter).item(clear).item(copy_to).separator().item(console).item(info).item(slowlog).item(pubsub).item(refresh)
         }
     }
 }
