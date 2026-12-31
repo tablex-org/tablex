@@ -328,6 +328,13 @@ const SWEEP_SCRIPTS: &[(&str, &str, &str, SweepScript)] = &[
     ("grid-rows-menu-sort", "result-grid", "populated", |c| sweep_rows_menu(c, &[("down", 10), ("right", 1)])),
     ("grid-rows-bulk-edit", "result-grid", "populated", |c| sweep_rows_menu(c, &[("down", 4), ("enter", 1)])),
     ("grid-rows-menu-mongo", "mongo-grid", "populated", |c| sweep_rows_menu(c, &[])),
+    ("v129-decoded", "result-grid", "populated", |c| sweep_v129_decoded(c, 0)),
+    ("v129-decoded-protobuf", "result-grid", "populated", |c| sweep_v129_decoded(c, 1)),
+    ("v129-redis-copy", "redis", "sample", sweep_v129_redis_copy),
+    ("v129-rename-alias", "connection-tree", "sample", sweep_v129_rename_alias),
+    ("v129-refresh-staged", "result-grid", "populated", sweep_v129_refresh_staged),
+    ("v129-settings-scroll", "settings-ai", "sample", |c| sweep_settings_jump(c, "results.load_on_scroll")),
+    ("v129-settings-notify", "settings-ai", "sample", |c| sweep_settings_jump(c, "query.notify_after_secs")),
     ("grid-clone-staged", "result-grid", "populated", |c| sweep_clone_row(c, CloneSweep::Staged)),
     ("grid-clone-applied", "result-grid", "populated", |c| sweep_clone_row(c, CloneSweep::Applied)),
     ("grid-add-row-staged", "result-grid", "populated", |c| sweep_clone_row(c, CloneSweep::Added)),
@@ -593,6 +600,70 @@ fn sweep_grid_drag(c: &mut SweepCapture, menu: bool) -> Result<(), String> {
     }
     let name = c.name.clone();
     c.shot_all(&name)
+}
+
+/// The value panel on compressed JSON, which opens unpacked, or on a Protobuf message, where Decoded is picked.
+fn sweep_v129_decoded(c: &mut SweepCapture, row: usize) -> Result<(), String> {
+    let packed = crate::value_codec::tests::gzip(br#"{"order":70412,"customer":{"id":88,"tier":"gold"},"items":[{"sku":"KB-104","qty":1},{"sku":"MS-20","qty":2}],"paid":true}"#);
+    let values = vec![Some(packed.as_slice()), Some(b"\x08\x8c\xa6\x04\x12\x0eAda's bookshop\x1a\x04\x08\x58\x10\x02".as_slice())];
+    let schema = Arc::new(arrow_schema::Schema::new(vec![arrow_schema::Field::new("id", arrow_schema::DataType::Int64, false), arrow_schema::Field::new("payload", arrow_schema::DataType::Binary, true)]));
+    let batch = arrow_array::RecordBatch::try_new(schema, vec![Arc::new(arrow_array::Int64Array::from(vec![1, 2])) as arrow_array::ArrayRef, Arc::new(arrow_array::BinaryArray::from(values))]).map_err(|error| error.to_string())?;
+    c.with_app(|this, _, cx| {
+        this.set_active_grid(GridState::new(GridContentSource::Arrow(ArrowGridSource::new(vec![Arc::new(batch)]))));
+        this.reset_active_view();
+        let tab = this.active_id();
+        let position = crate::grid::CellPosition { row, column: 1 };
+        this.select_grid_cell(tab, position);
+        this.open_cell_detail_tab(tab, CellDetailTab::Details, cx);
+        this.set_cell_detail_placement(tab, CellDetailPlacement::Right, cx);
+        if row == 1 {
+            this.set_binary_mode(tab, position, results::binary_view::BinaryMode::Decoded, cx);
+        }
+    });
+    c.settle();
+    c.settle();
+    let name = c.name.clone();
+    c.shot_all(&name)
+}
+
+fn sweep_v129_redis_copy(c: &mut SweepCapture) -> Result<(), String> {
+    c.settle();
+    c.with_app(|this, window, cx| {
+        let keys = super::redis_copy::Keys::Matching(crate::redis::KeyFilter { pattern: "user:*".into(), ..Default::default() });
+        this.open_redis_copy(super::redis_copy::CopySource { connection: crate::ui_fixture::REDIS_ID.into(), db: "0".into(), keys }, window, cx);
+    });
+    c.settle();
+    let name = c.name.clone();
+    c.shot(&name, c.handle)
+}
+
+fn sweep_v129_rename_alias(c: &mut SweepCapture) -> Result<(), String> {
+    let editor = sweep_v018_query_editor(c)?;
+    let sql = "select o.id, o.total\nfrom orders o\nwhere o.total > 100\norder by o.id";
+    c.with_app(|this, window, cx| {
+        editor.update(cx, |state, cx| {
+            state.set_value(sql, window, cx);
+            state.set_selected_range(8..8, cx);
+            state.focus(window, cx);
+        });
+        this.open_rename_alias_dialog(window, cx);
+    });
+    c.settle();
+    let name = c.name.clone();
+    c.shot(&name, c.handle)
+}
+
+fn sweep_v129_refresh_staged(c: &mut SweepCapture) -> Result<(), String> {
+    c.settle();
+    c.with_app(|this, window, cx| {
+        let tab = this.active_id();
+        this.select_grid_cell(tab, crate::grid::CellPosition { row: 2, column: 1 });
+        this.stage_empty_sql_insert(tab, cx);
+        this.refresh_tab_results(tab, window, cx);
+    });
+    c.settle();
+    let name = c.name.clone();
+    c.shot(&name, c.handle)
 }
 
 fn sweep_value_panel(c: &mut SweepCapture, placement: CellDetailPlacement) -> Result<(), String> {
