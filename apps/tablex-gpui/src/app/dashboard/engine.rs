@@ -78,6 +78,8 @@ impl Family {
             ConnectionKind::Dynamodb => None,
             // N/A: an instance's load is in Cloud Monitoring, another service, not in Spanner's API.
             ConnectionKind::Spanner => None,
+            // N/A: BigQuery has no server whose load there is to watch; its jobs are in Cloud Monitoring and billed queries.
+            ConnectionKind::Bigquery => None,
         }
     }
 

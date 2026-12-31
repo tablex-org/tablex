@@ -561,6 +561,11 @@ pub fn endpoint_of(uri: &str) -> Option<String> {
         let decoded = percent_encoding::percent_decode_str(&whole).decode_utf8_lossy();
         return Some(decoded.chars().filter(|ch| !ch.is_control()).take(400).collect());
     }
+    // A BigQuery connection's database is its project (the path names a default dataset).
+    if scheme.eq_ignore_ascii_case("bigquery") {
+        let decoded = percent_encoding::percent_decode_str(hosts).decode_utf8_lossy();
+        return Some(decoded.chars().filter(|ch| !ch.is_control()).take(200).collect());
+    }
     // Firebird's database is a path or an alias after the first `/` (an absolute one starts with a second `/`): the navigator calls it by
     // the last part, so does the endpoint.
     let database = if scheme.eq_ignore_ascii_case("firebird") {
@@ -2984,7 +2989,16 @@ mod tests {
     /// A kind added to `records::ConnectionKind` must be added to
     /// `engine_agent::ConnectionKind` (classification, read-only scope, explain, transactions,
     /// blocked functions), or listed here so that leaving it out is a decision, not an oversight.
-    const NOT_SERVED_BY_AGENTS: &[(ConnectionKind, &str)] = &[];
+    const NOT_SERVED_BY_AGENTS: &[(ConnectionKind, &str)] =
+        // BigQuery: next
+        &[(ConnectionKind::Bigquery, "the agent tools do not judge its statements yet")];
+
+    #[test]
+    fn a_bigquery_endpoint_is_its_project() {
+        for (uri, shown) in [("bigquery://my-project/sales?credentials=%2Fkeys%2Fsa.json", "my-project"), ("bigquery://example.com%3Aapp", "example.com:app")] {
+            assert_eq!(endpoint_of(uri).as_deref(), Some(shown), "{uri}");
+        }
+    }
 
     #[test]
     fn a_spanner_endpoint_ends_in_its_database_and_shows_no_key_path() {
@@ -3018,12 +3032,13 @@ mod tests {
                 | ConnectionKind::Elasticsearch
                 | ConnectionKind::Kafka
                 | ConnectionKind::Dynamodb
-                | ConnectionKind::Spanner => engine_agent::Language::Sql,
+                | ConnectionKind::Spanner
+                | ConnectionKind::Bigquery => engine_agent::Language::Sql,
                 ConnectionKind::Nats => engine_agent::Language::Other,
             }
         }
         let settings = ProfileSettings::default();
-        assert_eq!(ConnectionKind::ALL.len(), 19);
+        assert_eq!(ConnectionKind::ALL.len(), 20);
         for kind in ConnectionKind::ALL {
             let unsupported = NOT_SERVED_BY_AGENTS.iter().find(|(listed, _)| *listed == kind);
             let mapped = engine_agent::ConnectionKind::from_driver_id(kind.driver_id());

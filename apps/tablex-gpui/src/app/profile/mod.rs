@@ -46,6 +46,7 @@ impl AppRoot {
     pub(in crate::app) fn profile_target_of(&self, id: &NavigatorNodeId) -> Option<ProfileTarget> {
         let NavigatorNodeId::Object { connection, database, schema, object } = id else { return None };
         // N/A on Spanner for now: a profile reads the whole table (billed) with functions written for a kind's one dialect.
+        // N/A on BigQuery for now: a profile is several queries, each billed, and its functions are not written for GoogleSQL.
         if !self.find_data_supported(connection) || !self.compares_structure(connection) {
             return None;
         }

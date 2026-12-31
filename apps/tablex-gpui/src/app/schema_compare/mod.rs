@@ -80,9 +80,10 @@ impl AppRoot {
     }
 
     /// N/A on Spanner for now: a comparison writes DDL in one dialect per kind, and Spanner cannot change a key or rename a column.
+    /// N/A on BigQuery for now: a comparison writes a column change as `ALTER COLUMN`, which its dialect here does not write.
     /// Find Data, virtual keys and related rows, which share [`Self::schema_compare_supported`], are offered.
     pub(in crate::app) fn compares_structure(&self, connection: &str) -> bool {
-        !self.saved_connections.iter().any(|saved| saved.matches_id(connection) && saved.kind == ConnectionKind::Spanner)
+        !self.saved_connections.iter().any(|saved| saved.matches_id(connection) && saved.kind.signs_in_with_google())
     }
 
     /// The open connections a schema of `source`'s kind can be compared with.

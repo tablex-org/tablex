@@ -121,6 +121,29 @@ fn a_script_shows_a_tab_per_result_set_and_a_statistics_tab(cx: &mut TestAppCont
     assert_eq!(rig.column_cells(1), ["a", "b", "c", "d", "e"]);
 }
 
+/// A script of BigQuery is one job (its variables, temporary tables and transaction live in it): the editor's text is not
+/// cut into statements. The session here is SQLite's; only the connection's kind says BigQuery.
+#[gpui::test]
+fn a_script_of_bigquery_goes_whole_as_one_run(cx: &mut TestAppContext) {
+    let db = SqliteDb::new(SCRIPT_SEED);
+    let mut rig = SqlRig::sqlite(cx, &db);
+    let (tab, key) = (rig.tab, rig.key.clone());
+    rig.app.update(rig.visual, |this, _| {
+        this.saved_connections.iter_mut().find(|saved| saved.matches_id(&key)).expect("the rig's connection").kind = ConnectionKind::Bigquery;
+    });
+    let script = "SELECT 1; SELECT 2";
+    rig.run_script(script);
+    rig.wait_script_done();
+    rig.app.read_with(rig.visual, |this, _| {
+        let runtime = this.workspace.runtime(tab).unwrap();
+        assert!(runtime.script.is_none(), "no statement-by-statement run");
+        assert_eq!(runtime.last_executed_query.as_deref(), Some(script));
+        // Nor at once: what only reads cannot be told there yet.
+        assert!(!this.runs_queries_at_once(tab));
+        assert!(this.together_problem(tab, &["SELECT 1", "DELETE FROM items"]).is_some());
+    });
+}
+
 #[gpui::test]
 fn switching_tabs_shows_each_result_and_keeps_one_grid(cx: &mut TestAppContext) {
     let db = SqliteDb::new(SCRIPT_SEED);

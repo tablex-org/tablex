@@ -54,7 +54,7 @@ pub(in crate::app) fn count_sql(kind: ConnectionKind, dialect: SqlDialect, quali
     let dialect = if kind == ConnectionKind::Spanner { dialect } else { SqlDialect::for_kind(kind) };
     let filter = jump_filter(dialect, BinaryLiteral::of(kind, dialect), parts)?;
     let quoted = match kind {
-        ConnectionKind::Spanner => qualified_table(dialect, qualifier, table).map_err(|_| Blocked::Unwritable)?,
+        ConnectionKind::Spanner | ConnectionKind::Bigquery => qualified_table(dialect, qualifier, table).map_err(|_| Blocked::Unwritable)?,
         _ => quoted_table(kind, qualifier, table).map_err(|_| Blocked::Unwritable)?,
     };
     let sql = probe(kind, &format!("{quoted} WHERE {filter}"), COUNT_CAP + 1);
@@ -451,7 +451,7 @@ impl AppRoot {
     pub(in crate::app) fn sync_related_rows(&mut self, tab_id: u64, cx: &mut Context<Self>) {
         let Some(row) = self.related_rows_row(tab_id) else { return self.hide_related_rows(tab_id) };
         let production = self.workspace.tab(tab_id).and_then(|tab| self.connection_type_of(&tab.connection_id)).is_some_and(|ty| ty.is_production());
-        let spanner = self.tab_connection_kind(tab_id) == Some(ConnectionKind::Spanner);
+        let billed = self.tab_connection_kind(tab_id).is_some_and(|kind| kind.signs_in_with_google());
         let grid = self.grid(tab_id);
         let Some(runtime) = self.workspace.runtime(tab_id) else { return };
         let props = &runtime.columns_panel.props;
@@ -472,8 +472,9 @@ impl AppRoot {
             cancel_off_thread(related.counts.forget());
         }
         (related.page, related.shown, related.section) = (Some(page), Some(shown), section);
-        // Spanner bills the rows a query reads, and a count over a key with no index reads the whole table: counted when asked.
-        let (cancel, generation) = related.counts.want(wanted, !production && !spanner);
+        // Spanner and BigQuery bill what a query reads, and a count over a key with no index (BigQuery has none) reads the whole
+        // table: counted when asked.
+        let (cancel, generation) = related.counts.want(wanted, !production && !billed);
         cancel_off_thread(cancel);
         if let Some(generation) = generation {
             let task = self.spawn_related_counts(tab_id, generation, DEBOUNCE, cx);
@@ -785,6 +786,8 @@ mod tests {
         let sql = |kind, qualifier| count_sql(kind, SqlDialect::for_kind(kind), qualifier, "lines", &parts).unwrap();
         let spanner = |dialect| count_sql(ConnectionKind::Spanner, dialect, None, "lines", &parts).unwrap();
         assert_eq!(spanner(SqlDialect::SPANNER), r"SELECT COUNT(*) FROM (SELECT 1 AS tx_one FROM `lines` WHERE `order_id` = 10 AND `note` = 'it\'s' LIMIT 1001) AS s");
+        // BigQuery's names and literals are its own dialect's, whatever the connection advertised.
+        assert_eq!(count_sql(ConnectionKind::Bigquery, SqlDialect::POSTGRES, Some("s"), "lines", &parts).unwrap(), r"SELECT COUNT(*) FROM (SELECT 1 AS tx_one FROM `s`.`lines` WHERE `order_id` = 10 AND `note` = 'it\'s' LIMIT 1001) AS s");
         assert_eq!(spanner(SqlDialect::SPANNER_POSTGRES), r#"SELECT COUNT(*) FROM (SELECT 1 AS tx_one FROM "lines" WHERE "order_id" = 10 AND "note" = 'it''s' LIMIT 1001) AS s"#);
         for kind in [ConnectionKind::Postgres, ConnectionKind::Duckdb, ConnectionKind::Trino] {
             assert_eq!(sql(kind, Some("s")), r#"SELECT COUNT(*) FROM (SELECT 1 AS tx_one FROM "s"."lines" WHERE "order_id" = 10 AND "note" = 'it''s' LIMIT 1001) AS s"#, "{kind:?}");

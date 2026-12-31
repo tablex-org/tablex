@@ -824,8 +824,8 @@ impl TransferView {
                     // A table: in the order of its key, which the server reads from its index. A unique key whose columns can be
                     // compared through a literal also lets each page start after the last key of the one before (see `reader`);
                     // a table without one is ordered by every column the server can order. The key of a ClickHouse table is a
-                    // sorting key, not a unique one.
-                    let unique = kind != ConnectionKind::Clickhouse;
+                    // sorting key, not a unique one; a primary key of BigQuery is not enforced.
+                    let unique = !matches!(kind, ConnectionKind::Clickhouse | ConnectionKind::Bigquery);
                     let select = crate::sql_table::base_select(dialect, Some(self.source.schema.as_str()), &job.source_table).unwrap_or_default();
                     let target = super::super::results::copy::SqlTarget { dialect, binary: crate::sql_table::BinaryLiteral::of(kind, dialect) };
                     let key_pairs: Vec<(String, String)> = primary_key.iter().filter_map(|name| columns.iter().find(|column| column.name == *name)).map(|column| (column.name.clone(), column.data_type.clone())).collect();
@@ -1220,8 +1220,8 @@ impl TransferView {
     pub(super) fn transactions(&self) -> bool {
         match self.target_conn_kind {
             _ if self.target_kind == TargetKind::File => false,
-            // Spanner: no transaction a session holds open.
-            ConnectionKind::Clickhouse | ConnectionKind::Spanner => false,
+            // Spanner and BigQuery: no transaction a session holds open.
+            ConnectionKind::Clickhouse | ConnectionKind::Spanner | ConnectionKind::Bigquery => false,
             ConnectionKind::Mysql | ConnectionKind::Mariadb => {
                 self.jobs.iter().filter(|job| job.active()).all(|job| job.target.ready().and_then(|target| target.engine.as_deref()).is_some_and(mapping::is_transactional_engine))
             }
@@ -1234,7 +1234,7 @@ impl TransferView {
             return None;
         }
         Some(match self.target_conn_kind {
-            ConnectionKind::Clickhouse | ConnectionKind::Spanner => t!("data_transfer.this_database_has_no_transactions_every").into_owned(),
+            ConnectionKind::Clickhouse | ConnectionKind::Spanner | ConnectionKind::Bigquery => t!("data_transfer.this_database_has_no_transactions_every").into_owned(),
             _ => t!("data_transfer.a_table_of_this_transfer_uses_a_storage").into_owned(),
         })
     }

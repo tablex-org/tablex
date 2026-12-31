@@ -258,6 +258,8 @@ impl ObjectGroup {
             Some(ConnectionKind::Cassandra) => &[Tables, MaterializedViews, Types, Functions],
             // The topics, the consumer groups and the brokers are the tables of three schemas: no views, no routines.
             Some(ConnectionKind::Kafka) => &[Tables],
+            // A dataset holds these; BigQuery has no sequences, triggers or types to browse.
+            Some(ConnectionKind::Bigquery) => &[Tables, Views, MaterializedViews, Functions, Procedures],
             // Spanner has sequences beside them; no routines, triggers or types (indexes are in a table's properties).
             Some(ConnectionKind::Spanner) => &[Tables, Views, Sequences],
             // DynamoDB has tables, and nothing else to list.
@@ -320,6 +322,8 @@ impl TableFolder {
             Some(ConnectionKind::Cassandra) if !view => &[Columns, Indexes],
             // Primary key and check constraints, the interleaving and foreign keys; Spanner has no triggers.
             Some(ConnectionKind::Spanner) if !view => &[Columns, Indexes, Constraints, ForeignKeys],
+            // Declared (never enforced) primary and foreign keys, partitioning and clustering; BigQuery has no indexes or triggers.
+            Some(ConnectionKind::Bigquery) if !view => &[Columns, Constraints, ForeignKeys],
             // The global and local secondary indexes.
             Some(ConnectionKind::Dynamodb) if !view => &[Columns, Indexes],
             Some(
@@ -338,7 +342,8 @@ impl TableFolder {
                 | ConnectionKind::Elasticsearch
                 | ConnectionKind::Kafka
                 | ConnectionKind::Dynamodb
-                | ConnectionKind::Spanner,
+                | ConnectionKind::Spanner
+                | ConnectionKind::Bigquery,
             ) => &[Columns],
             _ => &[],
         }
@@ -2900,11 +2905,12 @@ pub fn driver_title(kind: ConnectionKind) -> &'static str {
         ConnectionKind::Nats => "NATS",
         ConnectionKind::Dynamodb => "DynamoDB",
         ConnectionKind::Spanner => "Google Cloud Spanner",
+        ConnectionKind::Bigquery => "Google BigQuery",
     }
 }
 
 /// The order of the database-type sections.
-const DRIVER_SECTIONS: [ConnectionKind; 19] = [
+const DRIVER_SECTIONS: [ConnectionKind; 20] = [
     ConnectionKind::Postgres,
     ConnectionKind::Mysql,
     ConnectionKind::Mariadb,
@@ -2924,6 +2930,7 @@ const DRIVER_SECTIONS: [ConnectionKind; 19] = [
     ConnectionKind::Nats,
     ConnectionKind::Dynamodb,
     ConnectionKind::Spanner,
+    ConnectionKind::Bigquery,
 ];
 
 pub fn quote_identifier(value: &str) -> String {
@@ -4540,6 +4547,11 @@ mod tests {
         assert_eq!(driver_title(ConnectionKind::Trino), "Trino");
         assert!(crate::navigator::sql_driver::is_sql_kind(ConnectionKind::Trino));
         // Cassandra: keyspaces hold tables, materialized views, types and functions; a table has its columns and its secondary indexes.
+        assert_eq!(titles(ConnectionKind::Bigquery), ["Tables", "Views", "Materialized Views", "Functions", "Procedures"]);
+        assert_eq!(crate::navigator::TableFolder::for_kind(Some(ConnectionKind::Bigquery), false), [TableFolder::Columns, TableFolder::Constraints, TableFolder::ForeignKeys]);
+        assert_eq!(crate::navigator::TableFolder::for_kind(Some(ConnectionKind::Bigquery), true), [TableFolder::Columns]);
+        assert_eq!(driver_title(ConnectionKind::Bigquery), "Google BigQuery");
+        assert!(crate::navigator::sql_driver::is_sql_kind(ConnectionKind::Bigquery));
         assert_eq!(titles(ConnectionKind::Cassandra), ["Tables", "Materialized Views", "Types", "Functions"]);
         assert_eq!(crate::navigator::TableFolder::for_kind(Some(ConnectionKind::Cassandra), false), [TableFolder::Columns, TableFolder::Indexes]);
         assert_eq!(crate::navigator::TableFolder::for_kind(Some(ConnectionKind::Cassandra), true), [TableFolder::Columns]);

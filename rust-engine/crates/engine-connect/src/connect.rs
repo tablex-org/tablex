@@ -1402,10 +1402,10 @@ impl AgentConnections {
             .read_saved_secrets(&record)
             .map_err(ReadFailure::Credentials)?;
         let mut masks = saved.mask_texts();
-        // A Spanner sign-in is a file of this computer, which the driver's errors name: an agent is not told where it is,
+        // A Google sign-in is a file of this computer, which the driver's errors name: an agent is not told where it is,
         // whether the address names it or the driver finds it by itself.
-        if record.db_type == crate::records::DB_TYPE_SPANNER {
-            masks.extend(crate::records::spanner_key_path(&record.uri).map(SecretText::new));
+        if crate::records::ConnectionKind::from_persisted(&record.db_type).is_some_and(|kind| kind.signs_in_with_google()) {
+            masks.extend(crate::records::google_key_path(&record.uri).map(SecretText::new));
             let env = |name: &str| std::env::var(name).ok();
             masks.extend(crate::records::google_sign_in_paths(&env, cfg!(windows)).into_iter().map(SecretText::new));
         }

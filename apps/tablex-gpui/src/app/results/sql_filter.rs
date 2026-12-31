@@ -179,6 +179,7 @@ impl AppRoot {
             }
         }
         let kind = column_kind_of(resolved.as_deref());
+        // Spanner only: BigQuery reads a `TIMESTAMP` literal with no zone as UTC itself.
         let spanner = || self.tab_connection_kind(tab_id) == Some(crate::connections::ConnectionKind::Spanner);
         if kind == SqlFilterColumnKind::Temporal && resolved.as_deref().is_some_and(|name| super::column_type::base_type_head(name) == "timestamp") && spanner() {
             return SqlFilterColumnKind::Instant;

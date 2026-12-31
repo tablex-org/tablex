@@ -1000,6 +1000,34 @@ connection_dialog:
     en: "Optional: localhost:9020 for the emulator, or another endpoint"
     vi: "Không bắt buộc: localhost:9020 cho emulator, hoặc endpoint khác"
     zh-CN: "可选：模拟器用 localhost:9020，或其他终端节点"
+  bigquery_dataset:
+    en: "Default dataset"
+    vi: "Dataset mặc định"
+    zh-CN: "默认数据集"
+  bigquery_location:
+    en: "Location"
+    vi: "Location"
+    zh-CN: "位置"
+  bigquery_location_placeholder:
+    en: "Optional, such as EU or us-central1: without it, where the data is"
+    vi: "Không bắt buộc, ví dụ EU hoặc us-central1: để trống thì theo nơi đặt dữ liệu"
+    zh-CN: "可选，例如 EU 或 us-central1：留空则跟随数据所在位置"
+  bigquery_max_bytes:
+    en: "Maximum bytes billed"
+    vi: "Byte tính phí tối đa"
+    zh-CN: "计费字节上限"
+  bigquery_max_bytes_placeholder:
+    en: "Optional, per query, in bytes: 1000000000 is 1 GB"
+    vi: "Không bắt buộc, cho mỗi truy vấn, tính bằng byte: 1000000000 là 1 GB"
+    zh-CN: "可选，每个查询，以字节为单位：1000000000 为 1 GB"
+  bigquery_endpoint:
+    en: "Endpoint (advanced)"
+    vi: "Endpoint (nâng cao)"
+    zh-CN: "终端节点（高级）"
+  bigquery_endpoint_placeholder:
+    en: "Optional: localhost:9050 for the emulator, or another endpoint"
+    vi: "Không bắt buộc: localhost:9050 cho emulator, hoặc endpoint khác"
+    zh-CN: "可选：模拟器用 localhost:9050，或其他终端节点"
   dynamodb_region:
     en: "Region"
     vi: "Region"

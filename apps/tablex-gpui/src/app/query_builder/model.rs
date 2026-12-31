@@ -55,6 +55,7 @@ pub(in crate::app) enum Engine {
     Db2,
     Firebird,
     Trino,
+    Bigquery,
 }
 
 impl Engine {
@@ -71,6 +72,7 @@ impl Engine {
             ConnectionKind::Db2 => Self::Db2,
             ConnectionKind::Firebird => Self::Firebird,
             ConnectionKind::Trino => Self::Trino,
+            ConnectionKind::Bigquery => Self::Bigquery,
             // N/A: CQL has no join, no `GROUP BY` over a table, no `OR` and no `OFFSET`: a `SELECT` of one table is the Generate SQL one.
             // Nor has Elasticsearch's SQL a join: a search is a request, not a built query.
             // Nor has PartiQL a join or a GROUP BY.

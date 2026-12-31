@@ -131,6 +131,7 @@ pub fn manual_unavailable(kind: ConnectionKind, read_only: bool, in_memory: bool
         ConnectionKind::Nats => Some("NATS has no transactions: each command of a tab runs on its own."),
         ConnectionKind::Dynamodb => Some("DynamoDB has no transactions a tab can hold open: each statement runs on its own (Apply sends staged rows as one)."),
         ConnectionKind::Spanner => Some("Spanner tabs run each statement on its own: an idle transaction loses its locks within seconds (Apply sends staged rows as one)."),
+        ConnectionKind::Bigquery => Some("BigQuery tabs run each query as a job of its own, so a transaction cannot stay open: write BEGIN TRANSACTION to COMMIT TRANSACTION in one script (Apply sends staged rows as one)."),
         ConnectionKind::Redis => Some("Redis commands run one at a time; there is no commit mode."),
         ConnectionKind::Mongodb => Some("MongoDB tabs do not use SQL transactions."),
         _ if read_only => Some(
@@ -167,6 +168,8 @@ pub fn database_name(kind: ConnectionKind, uri: &str, name: &str) -> String {
                 std::path::Path::new(path).file_stem().map(|stem| stem.to_string_lossy().into_owned()).unwrap_or_default()
             }
         }
+        // A BigQuery connection's database is its project (the path names a default dataset).
+        ConnectionKind::Bigquery => uri.split_once("://").map_or("", |(_, rest)| rest.split(['/', '?', '#']).next().unwrap_or_default()).replace("%3A", ":"),
         _ => uri
             .split_once("://")
             .and_then(|(_, rest)| rest.split_once('/'))
@@ -973,7 +976,7 @@ mod tests {
     #[test]
     fn every_kind_with_a_manual_mode_opens_its_transaction() {
         use ConnectionKind::*;
-        let kinds = [Postgres, Mysql, Mariadb, Sqlite, Clickhouse, Redis, Mongodb, Mssql, Oracle, Duckdb, Db2, Firebird, Trino, Cassandra, Elasticsearch, Kafka, Nats, Dynamodb, Spanner];
+        let kinds = [Postgres, Mysql, Mariadb, Sqlite, Clickhouse, Redis, Mongodb, Mssql, Oracle, Duckdb, Db2, Firebird, Trino, Cassandra, Elasticsearch, Kafka, Nats, Dynamodb, Spanner, Bigquery];
         for kind in kinds.into_iter().filter(|&kind| manual_unavailable(kind, false, false).is_none()) {
             assert!(begin_statement(kind).is_some() || session_setup(kind).is_some(), "{kind:?} would commit by itself");
         }
@@ -1011,6 +1014,7 @@ mod tests {
         assert!(!same_database(duck, "duckdb:///data/shop.duckdb", "", "other"));
         assert!(same_database(duck, "duckdb://:memory:", "", "memory"));
         assert!(same_database(ConnectionKind::Sqlite, "sqlite:///a.db", "", "main"));
+        assert!(same_database(ConnectionKind::Bigquery, "bigquery://example.com%3Aapp/sales?location=EU", "", "example.com:app"));
         assert!(!same_database(ConnectionKind::Sqlite, "sqlite:///a.db", "", "temp"));
         assert!(mentions_autocommit("set @@AutoCommit = 0") && !mentions_autocommit("SELECT 1"));
     }

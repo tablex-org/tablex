@@ -22,6 +22,7 @@ pub struct Hints {
     pub passthrough_temporal: bool,
     /// The target is Spanner: its driver takes a timestamp as RFC 3339 in UTC only (one with no zone is taken to be UTC, as a
     /// transfer's session is) and bytes as `0x` + hex in either dialect.
+    /// Not set for BigQuery, whose driver takes a timestamp as any other server does and bytes as a `BYTES` column's `0x` + hex.
     pub spanner: bool,
 }
 

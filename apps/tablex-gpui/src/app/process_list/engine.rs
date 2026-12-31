@@ -312,7 +312,8 @@ impl ProcessEngine {
             // is stopped by a request of its own (`POST _tasks/<id>/_cancel`).
             // N/A: DynamoDB is a service with no sessions of clients.
             // N/A: Spanner has no sessions of users to list or end (its query statistics are `SPANNER_SYS` tables, queried in a tab).
-            ConnectionKind::Spanner | ConnectionKind::Sqlite | ConnectionKind::Duckdb | ConnectionKind::Cassandra | ConnectionKind::Elasticsearch | ConnectionKind::Kafka | ConnectionKind::Nats | ConnectionKind::Dynamodb => None,
+            // N/A: BigQuery has no process list in SQL (its jobs are billed `INFORMATION_SCHEMA` queries or the API).
+            ConnectionKind::Spanner | ConnectionKind::Bigquery | ConnectionKind::Sqlite | ConnectionKind::Duckdb | ConnectionKind::Cassandra | ConnectionKind::Elasticsearch | ConnectionKind::Kafka | ConnectionKind::Nats | ConnectionKind::Dynamodb => None,
         }
     }
 

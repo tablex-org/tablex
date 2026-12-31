@@ -154,7 +154,7 @@ impl PickerEntry {
     }
 }
 
-const CATALOG: [PickerEntry; 54] = [
+const CATALOG: [PickerEntry; 55] = [
     PickerEntry {
         id: "mysql",
         label: "MySQL",
@@ -273,6 +273,13 @@ const CATALOG: [PickerEntry; 54] = [
         category: PickerCategory::Relational,
         kind: Some(ConnectionKind::Spanner),
         monogram: "CS",
+    },
+    PickerEntry {
+        id: "bigquery",
+        label: "Google BigQuery",
+        category: PickerCategory::Analytics,
+        kind: Some(ConnectionKind::Bigquery),
+        monogram: "BQ",
     },
     PickerEntry {
         id: "iris",
@@ -572,6 +579,7 @@ pub(crate) fn logo_asset(id: &str) -> Option<&'static str> {
         "nats" => Some("icons/nats.svg"),
         "cockroachdb" => Some("icons/cockroachlabs.svg"),
         "cloud-spanner" => Some("icons/cloud-spanner.svg"),
+        "bigquery" => Some("icons/bigquery.svg"),
         "db2" => Some("icons/db2.svg"),
         "informix" => Some("icons/informix.svg"),
         "iris" | "intersystems-cache" => Some("icons/iris.svg"),

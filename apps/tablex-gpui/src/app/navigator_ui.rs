@@ -296,6 +296,7 @@ pub(super) fn connection_brand_asset(
         crate::connections::ConnectionKind::Nats => Some("icons/nats.svg"),
         crate::connections::ConnectionKind::Dynamodb => Some("icons/dynamodb.svg"),
         crate::connections::ConnectionKind::Spanner => Some("icons/cloud-spanner.svg"),
+        crate::connections::ConnectionKind::Bigquery => Some("icons/bigquery.svg"),
     }
 }
 
@@ -4104,10 +4105,11 @@ impl AppRoot {
         self.notify_chrome(cx);
     }
 
-    /// [`NavigatorState::preview_sql`] in the dialect of the row's database, which the tree does not know for Spanner.
+    /// [`NavigatorState::preview_sql`] in the dialect of the row's database, which the tree does not know for Spanner (and it
+    /// writes BigQuery's names with no `"…"`, which GoogleSQL reads as a string).
     pub(super) fn preview_sql_of(&self, id: &NavigatorNodeId) -> Option<String> {
         if let NavigatorNodeId::Object { connection, schema, object, .. } = id {
-            if self.saved_connections.iter().any(|saved| saved.matches_id(connection) && saved.kind == crate::connections::ConnectionKind::Spanner) {
+            if self.saved_connections.iter().any(|saved| saved.matches_id(connection) && saved.kind.signs_in_with_google()) {
                 let table = crate::sql_table::qualified_table(self.sql_dialect_for_connection(connection)?, Some(schema), object).ok()?;
                 return Some(format!("SELECT *\nFROM {table}\nLIMIT 200;"));
             }

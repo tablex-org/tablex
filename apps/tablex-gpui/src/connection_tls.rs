@@ -80,6 +80,7 @@ impl TlsFamily {
             // N/A: HTTPS with Google's public certificate to Google's endpoint, plain HTTP only to this computer (the emulator):
             // there is no certificate or mode to choose.
             | ConnectionKind::Spanner
+            | ConnectionKind::Bigquery
             | ConnectionKind::Kafka | ConnectionKind::Nats => None,
         }
     }

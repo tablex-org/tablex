@@ -102,7 +102,7 @@ pub(in crate::app) fn check_name<'a>(name: &str, taken: impl Iterator<Item = (&'
 pub(super) fn kind_has_diagrams(kind: crate::connections::ConnectionKind) -> bool {
     use crate::connections::ConnectionKind::*;
     match kind {
-        Postgres | Sqlite | Mysql | Mariadb | Clickhouse | Duckdb | Mssql | Oracle | Db2 | Firebird | Spanner => true,
+        Postgres | Sqlite | Mysql | Mariadb | Clickhouse | Duckdb | Mssql | Oracle | Db2 | Firebird | Spanner | Bigquery => true,
         Trino | Cassandra | Elasticsearch | Kafka | Dynamodb | Mongodb | Redis | Nats => false,
     }
 }

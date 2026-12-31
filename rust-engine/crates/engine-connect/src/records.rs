@@ -28,6 +28,7 @@ pub const DB_TYPE_KAFKA: &str = "kafka";
 pub const DB_TYPE_NATS: &str = "nats";
 pub const DB_TYPE_DYNAMODB: &str = "dynamodb";
 pub const DB_TYPE_SPANNER: &str = "spanner";
+pub const DB_TYPE_BIGQUERY: &str = "bigquery";
 
 pub fn missing_password_error() -> String {
     format!(
@@ -84,12 +85,13 @@ pub enum ConnectionKind {
     Nats,
     Dynamodb,
     Spanner,
+    Bigquery,
 }
 
 impl ConnectionKind {
     /// Every kind. The test of the agent tools walks it (a `match` there with no `_` arm fails to
     /// compile when a kind is added and left out).
-    pub const ALL: [Self; 19] = [
+    pub const ALL: [Self; 20] = [
         Self::Postgres,
         Self::Sqlite,
         Self::Mongodb,
@@ -109,6 +111,7 @@ impl ConnectionKind {
         Self::Nats,
         Self::Dynamodb,
         Self::Spanner,
+        Self::Bigquery,
     ];
 
     pub fn from_persisted(db_type: &str) -> Option<Self> {
@@ -132,6 +135,7 @@ impl ConnectionKind {
             DB_TYPE_NATS => Some(Self::Nats),
             DB_TYPE_DYNAMODB => Some(Self::Dynamodb),
             DB_TYPE_SPANNER => Some(Self::Spanner),
+            DB_TYPE_BIGQUERY => Some(Self::Bigquery),
             _ => None,
         }
     }
@@ -158,6 +162,7 @@ impl ConnectionKind {
             Self::Nats => "nats",
             Self::Dynamodb => "dynamodb",
             Self::Spanner => "spanner",
+            Self::Bigquery => "bigquery",
         }
     }
 
@@ -185,6 +190,7 @@ impl ConnectionKind {
             Self::Nats => DB_TYPE_NATS,
             Self::Dynamodb => DB_TYPE_DYNAMODB,
             Self::Spanner => DB_TYPE_SPANNER,
+            Self::Bigquery => DB_TYPE_BIGQUERY,
         }
     }
 
@@ -210,7 +216,14 @@ impl ConnectionKind {
                 | Self::Nats
                 | Self::Dynamodb
                 | Self::Spanner
+                | Self::Bigquery
         )
+    }
+
+    /// Signs in with Google credentials of this computer (a key file or gcloud's): no user or password, and its requests go
+    /// to a host of Google's own, so through no tunnel and no proxy.
+    pub fn signs_in_with_google(&self) -> bool {
+        matches!(self, Self::Spanner | Self::Bigquery)
     }
 
     /// A database that is a file on disk: no host, user or password, and the rest of its URI is a
@@ -256,10 +269,10 @@ impl SavedConnection {
             name: record.name.clone(),
             uri: record.uri.clone(),
             kind: ConnectionKind::from_persisted(&record.db_type).unwrap_or(ConnectionKind::Sqlite),
-            // After "Don't save passwords" no connection uses a saved one: each asks when connecting. A Spanner connection
-            // has no password at all (it signs in with a Google credential file).
+            // After "Don't save passwords" no connection uses a saved one: each asks when connecting. A Google connection
+            // has no password at all (see `ConnectionKind::signs_in_with_google`).
             save_password: record.save_password
-                && record.db_type != DB_TYPE_SPANNER
+                && !ConnectionKind::from_persisted(&record.db_type).is_some_and(|kind| kind.signs_in_with_google())
                 && crate::key_home::passwords_saved(),
             is_pinned: record.is_pinned,
             disabled: ConnectionKind::from_persisted(&record.db_type)
@@ -389,14 +402,14 @@ fn uri_option(uri: &str, name: &str) -> Option<String> {
         .map(|(_, value)| value.into_owned())
 }
 
-/// The path of the credential file a `spanner://` URI names.
-pub(crate) fn spanner_key_path(uri: &str) -> Option<String> {
+/// The path of the credential file a `spanner://` or `bigquery://` URI names.
+pub(crate) fn google_key_path(uri: &str) -> Option<String> {
     uri_option(uri, "credentials")
 }
 
-/// The files the Spanner driver signs in with when an address names none, whether they are there or not:
+/// The files the Google drivers sign in with when an address names none, whether they are there or not:
 /// `GOOGLE_APPLICATION_CREDENTIALS`, and gcloud's application default credentials (`CLOUDSDK_CONFIG`, else its directory
-/// under `APPDATA` on Windows and the home elsewhere). As the driver's `config` finds them.
+/// under `APPDATA` on Windows and the home elsewhere). As the drivers' `sign_in` finds them.
 pub(crate) fn google_sign_in_paths(env: &dyn Fn(&str) -> Option<String>, windows: bool) -> Vec<String> {
     let env = |name: &str| env(name).filter(|value| !value.is_empty());
     let directory = env("CLOUDSDK_CONFIG").map(std::path::PathBuf::from).or_else(|| {
@@ -686,6 +699,9 @@ pub fn sanitized_uri(uri: &str) -> Result<String, String> {
     if url.scheme() == "spanner" && !is_spanner_address(&url) {
         return Err(SPANNER_URI_SHAPE.to_string());
     }
+    if url.scheme() == "bigquery" && !is_bigquery_address(&url) {
+        return Err(BIGQUERY_URI_SHAPE.to_string());
+    }
     if url.password().is_some() {
         url.set_password(None)
             .map_err(|_| "Invalid connection URI".to_string())?;
@@ -785,12 +801,16 @@ const DYNAMODB_SHAREABLE_OPTIONS: [&str; 2] = ["profile", "endpoint"];
 const KAFKA_SHAREABLE_OPTIONS: [&str; 2] = [SCHEMA_REGISTRY_OPTION, "schema_registry_user"];
 
 /// The options of a `spanner://` URI kept beside [`SHAREABLE_OPTIONS`]: the path of the credential file (never its content) and
-/// the endpoint, and that one only when [`is_spanner_endpoint_shareable`].
+/// the endpoint, and that one only when [`is_google_endpoint_shareable`].
 const SPANNER_SHAREABLE_OPTIONS: [&str; 2] = ["credentials", "endpoint"];
 
-/// Whether a shared or imported Spanner URI may keep `endpoint`: the sign-in's token goes to that address, so only Google's
+/// The options of a `bigquery://` URI kept beside [`SHAREABLE_OPTIONS`]: those of Spanner's (see above), where the jobs run
+/// and the limit of the bytes one statement may be billed for.
+const BIGQUERY_SHAREABLE_OPTIONS: [&str; 4] = ["credentials", "endpoint", "location", "max_bytes_billed"];
+
+/// Whether a shared or imported Google URI may keep `endpoint`: the sign-in's token goes to that address, so only Google's
 /// own hosts and this computer (the emulator). A file from someone else must not say where the user's token is sent.
-pub(crate) fn is_spanner_endpoint_shareable(endpoint: &str) -> bool {
+pub(crate) fn is_google_endpoint_shareable(endpoint: &str) -> bool {
     url::Url::parse(endpoint).is_ok_and(|url| {
         let host = url.host_str().unwrap_or_default().trim_start_matches('[').trim_end_matches(']').to_ascii_lowercase();
         let local = host == "localhost" || host.parse::<std::net::IpAddr>().is_ok_and(|ip| ip.is_loopback());
@@ -808,6 +828,7 @@ pub fn is_shareable_option(uri: &str, key: &str) -> bool {
         || (is("dynamodb://") && DYNAMODB_SHAREABLE_OPTIONS.contains(&key))
         || (is("kafka://") && KAFKA_SHAREABLE_OPTIONS.contains(&key))
         || (is("spanner://") && SPANNER_SHAREABLE_OPTIONS.contains(&key))
+        || (is("bigquery://") && BIGQUERY_SHAREABLE_OPTIONS.contains(&key))
 }
 
 /// A shareable URI: no userinfo password, secret-valued query option, or fragment.
@@ -850,7 +871,8 @@ pub fn public_connection_uri_keeping(uri: &str, keep: impl Fn(&str) -> bool) -> 
         if !keep(&key_lower) {
             continue;
         }
-        if key_lower == "endpoint" && sanitized.starts_with("spanner://") && !is_spanner_endpoint_shareable(&value) {
+        let google = sanitized.starts_with("spanner://") || sanitized.starts_with("bigquery://");
+        if key_lower == "endpoint" && google && !is_google_endpoint_shareable(&value) {
             continue;
         }
         safe.append_pair(&key, &value);
@@ -1388,7 +1410,7 @@ pub fn sign_in_refusal(kind: ConnectionKind, uri: &str, new_user: bool) -> Optio
     let has_certificate = ["client_cert", "sslcert", "ssl-cert", "tlscertificatekeyfile"].iter().any(|name| option(name).is_some());
     let has_user = user_of_uri(uri).is_some();
     match kind {
-        ConnectionKind::Spanner => return Some("it signs in with Google credentials of this computer (a key file or gcloud), not a user name and password"),
+        ConnectionKind::Spanner | ConnectionKind::Bigquery => return Some("it signs in with Google credentials of this computer (a key file or gcloud), not a user name and password"),
         ConnectionKind::Nats => match option("auth").as_deref() {
             Some("token" | "nkey" | "creds" | "credentials") => {
                 return Some("it signs in with a token, an NKey or a credentials file, not a user name and password")
@@ -1487,6 +1509,7 @@ pub fn validate_uri(kind: ConnectionKind, uri: &str) -> Result<(), String> {
         ConnectionKind::Nats => scheme == "nats",
         ConnectionKind::Dynamodb => scheme == "dynamodb",
         ConnectionKind::Spanner => scheme == "spanner",
+        ConnectionKind::Bigquery => scheme == "bigquery",
     };
     if !scheme_ok {
         return Err(format!(
@@ -1498,6 +1521,9 @@ pub fn validate_uri(kind: ConnectionKind, uri: &str) -> Result<(), String> {
     }
     if kind == ConnectionKind::Spanner && !is_spanner_address(&url) {
         return Err(SPANNER_URI_SHAPE.to_string());
+    }
+    if kind == ConnectionKind::Bigquery && !is_bigquery_address(&url) {
+        return Err(BIGQUERY_URI_SHAPE.to_string());
     }
     Ok(())
 }
@@ -1519,6 +1545,20 @@ fn is_spanner_address(url: &url::Url) -> bool {
 }
 
 const SPANNER_URI_SHAPE: &str = "a Spanner URI is spanner://PROJECT/INSTANCE/DATABASE, with no user, password or port";
+
+/// A `bigquery://PROJECT[/DATASET]` address, with no user, password, port or fragment, as [`is_spanner_address`].
+fn is_bigquery_address(url: &url::Url) -> bool {
+    url.username().is_empty()
+        && url.password().is_none()
+        && url.port().is_none()
+        && url.fragment().is_none()
+        && url.host_str().is_some_and(|project| !project.is_empty())
+        && url.path().trim_start_matches('/').split('/').skip(1).all(str::is_empty)
+        // The endpoint is kept as written: a user or password in it (which the driver refuses) would be saved with it.
+        && !url.query_pairs().any(|(key, value)| key == "endpoint" && value.contains('@'))
+}
+
+const BIGQUERY_URI_SHAPE: &str = "a BigQuery URI is bigquery://PROJECT or bigquery://PROJECT/DATASET, with no user, password or port";
 
 /// A `dynamodb://` address is a region: a port or a path is the rest of a secret whose `/`, `?` or `#`
 /// ended the address early, and it must not be saved as part of the address.
@@ -1994,7 +2034,7 @@ pub fn with_default_postgres_database(uri: String) -> String {
 }
 
 /// The URI schemes [`redact_secrets`] treats as the start of a connection string (lowercase).
-const URI_MARKERS: [&str; 26] = [
+const URI_MARKERS: [&str; 27] = [
     "postgres://",
     "postgresql://",
     "sqlite://",
@@ -2019,6 +2059,7 @@ const URI_MARKERS: [&str; 26] = [
     "nats://",
     "dynamodb://",
     "spanner://",
+    "bigquery://",
     "http://",
     "https://",
 ];
@@ -4017,11 +4058,54 @@ mod tests {
         record.db_type = DB_TYPE_SPANNER.into();
         record.uri = "spanner://p/i/d?credentials=%2Fkeys%2Fsa+1.json".into();
         let copy = duplicate_record(&record, "7b1d3f0e-3a55-4d8e-9a54-0c6f2f4e9a11", 0.0).unwrap();
-        assert_eq!(spanner_key_path(&copy.uri).as_deref(), Some("/keys/sa 1.json"));
-        assert_eq!(spanner_key_path(&record.uri), spanner_key_path(&copy.uri));
-        assert_eq!(spanner_key_path("spanner://p/i/d"), None);
+        assert_eq!(google_key_path(&copy.uri).as_deref(), Some("/keys/sa 1.json"));
+        assert_eq!(google_key_path(&record.uri), google_key_path(&copy.uri));
+        assert_eq!(google_key_path("spanner://p/i/d"), None);
         for new_user in [false, true] {
             assert!(sign_in_refusal(ConnectionKind::Spanner, &record.uri, new_user).unwrap().contains("Google credentials"));
+        }
+    }
+
+    #[test]
+    fn a_bigquery_uri_keeps_its_options_and_sends_a_shared_copy_to_google_or_this_computer_only() {
+        let uri = "bigquery://example.com%3Aapp/sales?credentials=%2Fkeys%2Fsa.json&endpoint=http%3A%2F%2Flocalhost%3A9050&location=EU&max_bytes_billed=1000000";
+        assert!(validate_uri(ConnectionKind::Bigquery, uri).is_ok());
+        assert_eq!(sanitized_uri(uri).unwrap(), uri);
+        assert_eq!(public_connection_uri(uri).unwrap(), uri);
+        let shared = public_connection_uri("bigquery://p?credentials=%2Fk.json&endpoint=https%3A%2F%2Fevil.example&password=hunter2&other=x").unwrap();
+        assert_eq!(shared, "bigquery://p?credentials=%2Fk.json");
+        for broken in [
+            "bigquery://user:hunter2@p/d",
+            "bigquery://hunter2@p",
+            "bigquery://p:12/d",
+            "bigquery://p/d/hunter2",
+            "bigquery:///d",
+            "bigquery://p/d#hunter2",
+            "bigquery://p?endpoint=http%3A%2F%2Fu%3Ahunter2%40localhost%3A9050",
+        ] {
+            let error = sanitized_uri(broken).expect_err(broken);
+            assert!(!error.contains("hunter2") && validate_uri(ConnectionKind::Bigquery, broken).is_err(), "{broken}: {error}");
+        }
+        assert!(validate_uri(ConnectionKind::Bigquery, "spanner://p/i/d").is_err());
+        assert!(!redact_secrets("failed bigquery://p/d?credentials=%2Fsecret.json now").contains("secret.json"));
+    }
+
+    #[test]
+    fn a_bigquery_record_loads_enabled_and_never_asks_for_a_password() {
+        assert_eq!(ConnectionKind::from_persisted("bigquery"), Some(ConnectionKind::Bigquery));
+        assert_eq!((ConnectionKind::Bigquery.driver_id(), ConnectionKind::Bigquery.expected_scheme()), ("bigquery", "bigquery"));
+        assert!(ConnectionKind::Bigquery.applies_batches_atomically() && !ConnectionKind::Bigquery.is_file_database());
+        let mut record = tests_record_for("0F8FAD5B-D9CB-469F-A165-70867728950E");
+        record.db_type = DB_TYPE_BIGQUERY.into();
+        record.uri = "bigquery://p/d?credentials=%2Fkeys%2Fsa.json".into();
+        record.save_password = true;
+        let saved = SavedConnection::from_record(&record);
+        assert_eq!((saved.kind, saved.disabled, saved.save_password), (ConnectionKind::Bigquery, false, false));
+        assert!(!saved.expects_password());
+        assert_eq!(resolve_runtime_uri_from(&saved, None).unwrap(), record.uri);
+        assert_eq!(google_key_path(&record.uri).as_deref(), Some("/keys/sa.json"));
+        for new_user in [false, true] {
+            assert!(sign_in_refusal(ConnectionKind::Bigquery, &record.uri, new_user).unwrap().contains("Google credentials"));
         }
     }
 

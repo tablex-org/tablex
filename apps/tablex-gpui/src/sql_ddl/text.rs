@@ -27,7 +27,8 @@ struct Top {
     words: Vec<String>,
 }
 
-fn scan(quoting: SqlDialect, label: &str, text: &str) -> Result<Top, String> {
+/// `angles`: `<…>` brackets too, as in GoogleSQL's `STRUCT<a INT64, b STRING>`.
+fn scan(quoting: SqlDialect, label: &str, text: &str, angles: bool) -> Result<Top, String> {
     let mut chars = text.chars().peekable();
     let mut quote: Option<char> = None;
     let mut depth: i32 = 0;
@@ -69,6 +70,8 @@ fn scan(quoting: SqlDialect, label: &str, text: &str) -> Result<Top, String> {
             '-' if chars.peek() == Some(&'-') => return Err(format!("{label}: comments are not allowed")),
             '/' if chars.peek() == Some(&'*') => return Err(format!("{label}: comments are not allowed")),
             '(' => depth += 1,
+            '<' if angles => depth += 1,
+            '>' if angles => depth -= 1,
             ')' => {
                 depth -= 1;
                 if depth < 0 {
@@ -91,7 +94,7 @@ fn scan(quoting: SqlDialect, label: &str, text: &str) -> Result<Top, String> {
 
 /// Checks a typed column type.
 pub(super) fn check_type(quoting: SqlDialect, text: &str) -> Result<(), String> {
-    let top = scan(quoting, "Type", text)?;
+    let top = scan(quoting, "Type", text, quoting.google)?;
     match top.words.iter().find(|word| TYPE_KEYWORDS.contains(&word.as_str())) {
         Some(word) => Err(format!("Type: {word} cannot be part of a type")),
         None => Ok(()),
@@ -101,7 +104,7 @@ pub(super) fn check_type(quoting: SqlDialect, text: &str) -> Result<(), String> 
 /// Checks the bound of a partition (`FROM ('a') TO ('b')`, `IN (1, 2)`, `LESS THAN (10)`, `WITH (MODULUS 4, REMAINDER 0)`): one
 /// expression, whose commas sit inside parentheses.
 pub(super) fn check_bound(quoting: SqlDialect, text: &str) -> Result<(), String> {
-    let top = scan(quoting, "Bound", text)?;
+    let top = scan(quoting, "Bound", text, false)?;
     match top.words.iter().find(|word| DEFAULT_KEYWORDS.contains(&word.as_str())) {
         Some(word) => Err(format!("Bound: {word} cannot be part of a bound")),
         None => Ok(()),
@@ -110,7 +113,7 @@ pub(super) fn check_bound(quoting: SqlDialect, text: &str) -> Result<(), String>
 
 /// Checks a typed default expression.
 pub(super) fn check_default(quoting: SqlDialect, text: &str) -> Result<(), String> {
-    let top = scan(quoting, "Default", text)?;
+    let top = scan(quoting, "Default", text, false)?;
     match top.words.iter().find(|word| DEFAULT_KEYWORDS.contains(&word.as_str())) {
         Some(word) => Err(format!("Default: {word} cannot be part of a default expression")),
         None => Ok(()),

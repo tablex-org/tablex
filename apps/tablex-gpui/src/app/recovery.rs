@@ -74,13 +74,14 @@ pub(super) enum PingKind {
     Sql,
     /// `PING` through the command path (Redis).
     Redis,
-    /// The navigator's top level (MongoDB: no SQL, and listing databases is a round trip).
+    /// The navigator's top level (MongoDB: no SQL, and listing databases is a round trip. BigQuery: every `SELECT 1` would be
+    /// a job of its own and there is no connection to keep, so the project node, which asks the server nothing).
     Navigator,
 }
 
 impl PingKind {
     pub(super) fn of(capabilities: &engine_driver_api::DriverCapabilities) -> Self {
-        if capabilities.has(Capability::QuerySql) {
+        if capabilities.has(Capability::QuerySql) && capabilities.driver != engine_connect::records::DB_TYPE_BIGQUERY {
             Self::Sql
         } else if capabilities.has(Capability::QueryRedisCommand) {
             Self::Redis

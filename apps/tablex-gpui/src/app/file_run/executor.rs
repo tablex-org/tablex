@@ -47,6 +47,9 @@ struct Payload<'a> {
     /// Capability `query.read_only`: the connection is read-only.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     read_only: bool,
+    /// BigQuery: the dataset bare names are in, said with each statement (no session holds it).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    schema: Option<&'a str>,
 }
 
 /// How a statement is sent.
@@ -89,6 +92,8 @@ pub(in crate::app) struct DriverExecutor {
     kind: ConnectionKind,
     /// The database the next statement is sent for: the one chosen, then the one a `USE` or `\connect` of the file selects.
     database: Option<String>,
+    /// BigQuery: the dataset chosen, sent with each statement as where bare names are.
+    dataset: Option<String>,
     /// MySQL and MariaDB: how a `USE` hidden in a versioned comment is read.
     mysql: Option<Comments>,
     /// The driver runs a statement exactly as written (capability `query.run_to_end`); else it pages it as usual.
@@ -119,7 +124,8 @@ impl DriverExecutor {
             mariadb: kind == ConnectionKind::Mariadb,
             ansi_quotes: session.connection_dialect().is_some_and(|dialect| dialect.double_quote_identifiers),
         });
-        let mut executor = Self { session, handle, control, kind, database: database.filter(|database| !database.is_empty()), mysql, run_to_end, _tunnel: tunnel };
+        let dataset = schema.filter(|schema| kind == ConnectionKind::Bigquery && !schema.is_empty()).map(str::to_owned);
+        let mut executor = Self { session, handle, control, kind, database: database.filter(|database| !database.is_empty()), dataset, mysql, run_to_end, _tunnel: tunnel };
         if let Some(schema) = schema.filter(|schema| !schema.is_empty()) {
             // Spanner has no statement that makes a schema the session's: a bare name is always the default schema's (`public`
             // in the PostgreSQL dialect), so the file would write other tables than those of the schema chosen.
@@ -194,7 +200,7 @@ impl DriverExecutor {
             object: None,
             offset: 0,
             limit: keep,
-            payload: Payload { sql, run_to_end: how.run_to_end, confirmed: how.confirmed, read_only: how.read_only },
+            payload: Payload { sql, run_to_end: how.run_to_end, confirmed: how.confirmed, read_only: how.read_only, schema: self.dataset.as_deref() },
         };
         let json = serde_json::to_string(&request).map_err(|error| Failure::Lost(error.to_string()));
         let page = json.and_then(|json| self.session.open_query(&json).map_err(|error| self.failure(&error)));
@@ -273,7 +279,8 @@ pub(in crate::app) fn search_path_sql(schema: &str) -> String {
 }
 
 /// The statement that makes `schema` the one a bare table name is looked up in, for the engines that have one per session besides PostgreSQL
-/// (its `search_path` is [`search_path_sql`]). `None` for the others: SQL Server has no default schema per session, and the rest have none.
+/// (its `search_path` is [`search_path_sql`]). `None` for the others: SQL Server has no default schema per session, BigQuery's dataset
+/// goes with each statement instead, and the rest have none.
 pub(in crate::app) fn session_schema_sql(kind: ConnectionKind, schema: &str) -> Option<String> {
     match kind {
         ConnectionKind::Oracle => Some(format!("ALTER SESSION SET CURRENT_SCHEMA = {}", crate::navigator::quote_identifier(schema))),

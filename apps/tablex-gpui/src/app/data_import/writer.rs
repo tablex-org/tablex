@@ -33,7 +33,7 @@ pub(in crate::app) struct DriverWriter {
     kind: ConnectionKind,
     /// The bytes of cells one batch may hold, when the server's packet limit says (MySQL and MariaDB): half of it.
     packet_cap: Option<usize>,
-    /// The rows one batch may hold, when the server limits what one commit changes (Spanner).
+    /// The rows one batch may hold, when the server limits what one commit changes (Spanner) or one request holds (BigQuery).
     row_cap: Option<usize>,
     /// This session's own SSH tunnel, when the connection has one. Declared last: it goes after the session
     /// has disconnected through it.
@@ -90,6 +90,9 @@ impl DriverWriter {
     /// Spanner refuses a commit of more than [`SPANNER_COMMIT_MUTATIONS`], and a batch is one commit: the rows of one are
     /// counted from the table as it is, so that a load stays under the limit whatever batch size was asked for.
     fn learn_mutation_limit(&mut self) {
+        if self.kind == ConnectionKind::Bigquery {
+            return self.learn_request_limit();
+        }
         if self.kind != ConnectionKind::Spanner {
             return;
         }
@@ -100,6 +103,16 @@ impl DriverWriter {
             let indexes = table.indexes.iter().flatten().filter(|index| !index.primary).count();
             spanner_rows_per_commit(table.columns.len(), indexes, table.foreign_keys.as_ref().map_or(0, Vec::len))
         }));
+    }
+
+    /// A batch of BigQuery is one script whose values are parameters: its driver takes [`BIGQUERY_PARAMETERS`] of them, and a
+    /// text and a request of limited size.
+    fn learn_request_limit(&mut self) {
+        let object = serde_json::json!({ "database": self.table.database, "schema": self.table.schema, "object": self.table.object });
+        let described = self.session.describe_object(&object).ok().and_then(|reply| serde_json::from_value::<TableProperties>(reply).ok());
+        // A table that cannot be described is written in batches small enough for a wide one.
+        self.row_cap = Some(described.map_or(20, |table| bigquery_rows_per_batch(table.columns.len())));
+        self.packet_cap = Some(BIGQUERY_CELL_BYTES);
     }
 
     /// `rows` is how many rows the failed request carried (a partly applied batch the driver's report cannot be read
@@ -257,6 +270,16 @@ fn each_database_gets_a_begin_it_understands() {
     assert_eq!(begin_statement(ConnectionKind::Oracle), "SET TRANSACTION READ WRITE");
 }
 
+/// What the BigQuery driver takes in one request: its parameters (one for each value), and of the rows of one script its
+/// text (1 MB, a statement for each row) and the whole request (10 MB), which the other two caps stay under.
+const BIGQUERY_PARAMETERS: usize = 10_000;
+const BIGQUERY_ROWS: usize = 500;
+const BIGQUERY_CELL_BYTES: usize = 4 * 1024 * 1024;
+
+fn bigquery_rows_per_batch(columns: usize) -> usize {
+    (BIGQUERY_PARAMETERS / columns.max(1)).clamp(1, BIGQUERY_ROWS)
+}
+
 /// Spanner's quota "mutations per commit (including indexes)": one for each column written to each row, and more for each index
 /// the row is put into (<https://cloud.google.com/spanner/quotas#limits-for-creating-reading-updating-and-deleting-data>).
 const SPANNER_COMMIT_MUTATIONS: usize = 80_000;
@@ -348,6 +371,18 @@ pub(in crate::app) fn insert_supported(capabilities: &engine_driver_api::DriverC
         return Err(tstatic!("data_import.this_driver_cannot_insert_rows"));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod bigquery_tests {
+    use super::*;
+
+    #[test]
+    fn a_batch_stays_under_what_one_request_holds() {
+        for (columns, rows) in [(0, 500), (1, 500), (20, 500), (21, 476), (100, 100), (10_000, 1), (20_000, 1)] {
+            assert_eq!(bigquery_rows_per_batch(columns), rows, "{columns} columns");
+        }
+    }
 }
 
 #[cfg(test)]

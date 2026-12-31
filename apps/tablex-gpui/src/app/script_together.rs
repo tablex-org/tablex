@@ -228,7 +228,9 @@ impl Reader for DriverReader {
 impl AppRoot {
     /// Whether the tab has queries that can run at once: a SQL editor (the consoles of Redis and MongoDB run commands and scripts).
     pub(super) fn runs_queries_at_once(&self, tab_id: u64) -> bool {
-        self.workspace.tab(tab_id).is_some_and(|tab| RunKind::of_tab(tab) == RunKind::Sql && !tab.query_mode.is_mongo() && !tab.query_mode.is_table_data())
+        // Not on a kind the agent crate does not know (see [`Self::together_problem`]).
+        self.tab_connection_kind(tab_id).is_none_or(|kind| engine_agent::ConnectionKind::from_driver_id(kind.driver_id()).is_some())
+            && self.workspace.tab(tab_id).is_some_and(|tab| RunKind::of_tab(tab) == RunKind::Sql && !tab.query_mode.is_mongo() && !tab.query_mode.is_table_data())
     }
 
     /// Why `statements` cannot run at once on the tab's connection, in words.
@@ -241,7 +243,10 @@ impl AppRoot {
         if !self.open_transaction_tabs([tab_id]).is_empty() {
             return Some(t!("script_run.at_once_transaction").into_owned());
         }
-        let kind = engine_agent::ConnectionKind::from_driver_id(saved.kind.driver_id())?;
+        // BigQuery: next — what only reads is judged by the agent crate, which does not know this kind yet.
+        let Some(kind) = engine_agent::ConnectionKind::from_driver_id(saved.kind.driver_id()) else {
+            return Some(t!("script_run.at_once_not_offered").into_owned());
+        };
         let lex = self.sql_lex(tab_id);
         let at = statements.iter().position(|sql| !only_reads(sql, saved.kind, kind, &lex))?;
         Some(t!("script_run.at_once_not_a_read", number = at + 1, statement = one_line(statements[at], 60)).into_owned())

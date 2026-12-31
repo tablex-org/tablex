@@ -13,7 +13,7 @@ enum Cover {
     NotApplicable(&'static str),
 }
 
-pub(super) const EVERY_KIND: [ConnectionKind; 19] = [
+pub(super) const EVERY_KIND: [ConnectionKind; 20] = [
     ConnectionKind::Postgres,
     ConnectionKind::Mysql,
     ConnectionKind::Mariadb,
@@ -33,6 +33,7 @@ pub(super) const EVERY_KIND: [ConnectionKind; 19] = [
     ConnectionKind::Redis,
     ConnectionKind::Dynamodb,
     ConnectionKind::Spanner,
+    ConnectionKind::Bigquery,
 ];
 
 fn dashboard_cover(kind: ConnectionKind) -> Cover {
@@ -55,6 +56,7 @@ fn dashboard_cover(kind: ConnectionKind) -> Cover {
         ConnectionKind::Kafka => Cover::NotApplicable("a broker's counters are JMX metrics, which no request of the protocol reads"),
         ConnectionKind::Dynamodb => Cover::NotApplicable("a table's load is in CloudWatch, another service, not in DynamoDB's API"),
         ConnectionKind::Spanner => Cover::NotApplicable("an instance's load is in Cloud Monitoring, another service, not in Spanner's API"),
+        ConnectionKind::Bigquery => Cover::NotApplicable("there is no server whose load to watch: jobs are in Cloud Monitoring and in billed queries"),
     }
 }
 
@@ -78,6 +80,7 @@ fn process_list_cover(kind: ConnectionKind) -> Cover {
         ConnectionKind::Kafka => Cover::NotApplicable("a cluster has no sessions of clients to list or end: the consumer groups are `SHOW GROUPS`"),
         ConnectionKind::Dynamodb => Cover::NotApplicable("a service with no sessions of clients to list or end"),
         ConnectionKind::Spanner => Cover::NotApplicable("a service with no sessions of users to list or end"),
+        ConnectionKind::Bigquery => Cover::NotApplicable("no process list in SQL: jobs are listed by billed queries or the API"),
     }
 }
 

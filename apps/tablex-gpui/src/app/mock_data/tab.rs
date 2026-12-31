@@ -73,7 +73,7 @@ impl AppRoot {
         }
         let saved = self.saved_connections.iter().find(|saved| saved.matches_id(connection))?;
         crate::sql_ddl::dialect_for(saved.kind)?;
-        // N/A on Spanner for now: the generated rows are written as literals of a kind's one dialect.
+        // N/A on Spanner for now: the generated rows are written as literals of a kind's one dialect. BigQuery has one.
         if saved.kind == crate::connections::ConnectionKind::Spanner {
             return None;
         }

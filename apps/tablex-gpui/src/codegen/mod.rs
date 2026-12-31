@@ -13,9 +13,15 @@ pub use engine_agent::codegen::{template_for, type_name_of, Column, Language, Na
 
 use crate::connections::ConnectionKind;
 
-/// The agent's kind of the same server (every kind of the app has a driver id the agent knows).
+/// Whether code can be written from a table of a `server` connection: the type names are the agent's.
+// BigQuery: next — its driver id is not one the agent crate knows yet, so Generate Code is not offered there.
+pub fn supports(server: ConnectionKind) -> bool {
+    engine_agent::ConnectionKind::from_driver_id(server.driver_id()).is_some()
+}
+
+/// The agent's kind of the same server (for a kind [`supports`] says yes to).
 fn agent_kind(server: ConnectionKind) -> engine_agent::ConnectionKind {
-    engine_agent::ConnectionKind::from_driver_id(server.driver_id()).expect("every connection kind of the app is one of the agent's")
+    engine_agent::ConnectionKind::from_driver_id(server.driver_id()).expect("offered only for a kind the agent knows")
 }
 
 /// The names a template can use for `table` on a server of `server`, written for `language` (see `engine_agent::codegen::context`).

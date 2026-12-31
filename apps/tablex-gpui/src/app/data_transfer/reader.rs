@@ -124,7 +124,9 @@ pub(in crate::app) fn key_type_allowed(kind: ConnectionKind, data_type: &str) ->
         // same type (a date needs `DATE '…'`): its pages are read by offset.
         // CQL orders a read by its clustering columns only, so no key can be paged by: its pages are read by offset (the driver keeps the
         // server's paging state between pages).
-        ConnectionKind::Clickhouse | ConnectionKind::Trino | ConnectionKind::Cassandra | ConnectionKind::Elasticsearch | ConnectionKind::Kafka | ConnectionKind::Nats | ConnectionKind::Mongodb | ConnectionKind::Redis | ConnectionKind::Dynamodb => false,
+        // BigQuery has no index: each page by key would be a new query, billed for the whole table. Its driver reads the later
+        // pages of one query from that query's result instead, so its pages are read by offset.
+        ConnectionKind::Bigquery | ConnectionKind::Clickhouse | ConnectionKind::Trino | ConnectionKind::Cassandra | ConnectionKind::Elasticsearch | ConnectionKind::Kafka | ConnectionKind::Nats | ConnectionKind::Mongodb | ConnectionKind::Redis | ConnectionKind::Dynamodb => false,
         // Exact numbers, text, dates, timestamps (the grid's text ends in `Z`) and UUIDs compare through a literal as Spanner orders
         // them; a float, bytes, JSON and arrays do not.
         ConnectionKind::Spanner => matches!(head, "int64" | "bigint" | "numeric" | "string" | "character" | "varchar" | "text" | "date" | "timestamp" | "uuid"),
@@ -594,6 +596,7 @@ impl PageReader {
             ConnectionKind::Dynamodb => SnapshotState::Unavailable("DynamoDB has no snapshot across requests"),
             // Every read is a read-only transaction of its own; the driver holds none across statements.
             ConnectionKind::Spanner => SnapshotState::Unavailable("Spanner reads each statement as of its own start"),
+            ConnectionKind::Bigquery => SnapshotState::Unavailable("BigQuery reads each statement as of its own start"),
             ConnectionKind::Mongodb | ConnectionKind::Redis => SnapshotState::Unavailable("not a SQL connection"),
         }
     }
@@ -680,11 +683,8 @@ pub(in crate::app) fn read_refusal(sql: &str, options: &engine_driver_kit::sql::
 impl PageFeed for PageReader {
     fn dialect(&self) -> Option<SqlTarget> {
         let info = self.session.connection_dialect()?;
-        let dialect = crate::sql_table::SqlDialect {
-            national_strings: self.kind == ConnectionKind::Mssql,
-            google: self.kind == ConnectionKind::Spanner && info.identifier_quote == "`",
-            ..crate::sql_table::SqlDialect::from_capabilities(info)
-        };
+        let dialect = crate::sql_table::SqlDialect { national_strings: self.kind == ConnectionKind::Mssql, ..crate::sql_table::SqlDialect::from_capabilities(info) }
+            .with_google_of(self.kind);
         Some(SqlTarget { dialect, binary: crate::sql_table::BinaryLiteral::of(self.kind, dialect) })
     }
 
@@ -973,6 +973,8 @@ mod tests {
 
     #[test]
     fn spanner_takes_no_row_comparison_so_a_composite_key_is_written_as_ranges() {
+        // BigQuery: a page by key would be a new billed query, so no key is paged by.
+        assert!(keyset(ConnectionKind::Bigquery, &[("a", "INT64")]).is_none());
         let keyset = keyset(ConnectionKind::Spanner, &[("a", "INT64"), ("b", "STRING(MAX)")]).expect("a keyset");
         let sql = keyset.after(&["1".to_owned(), "x".to_owned()], mysql()).unwrap();
         assert!(sql.contains("`a` > 1 OR (`a` = 1 AND `b` > 'x')") && !sql.contains("(`a`, `b`)"), "{sql}");

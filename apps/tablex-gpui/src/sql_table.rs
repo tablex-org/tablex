@@ -66,8 +66,12 @@ pub struct SqlDialect {
     pub partiql: bool,
     /// Spanner's GoogleSQL: a backslash escapes in strings and in backtick names (a quote is never doubled, and a string cannot hold
     /// a raw line break), and bytes are `FROM_HEX('…')`. The driver cannot advertise it: a connection's own kind and its advertised
-    /// backtick quote set it (a Spanner database in the PostgreSQL dialect quotes with `"`).
+    /// backtick quote set it (a Spanner database in the PostgreSQL dialect quotes with `"`). BigQuery's GoogleSQL reads text the
+    /// same way.
     pub google: bool,
+    /// BigQuery: set with `google`, for what its GoogleSQL has and Spanner's does not (`BIGNUMERIC`, `GEOGRAPHY`, `INTERVAL` and
+    /// `RANGE` literals). Set by a connection's own kind, like `cql`.
+    pub bigquery: bool,
 }
 
 impl SqlDialect {
@@ -84,6 +88,7 @@ impl SqlDialect {
         kafka: false,
         partiql: false,
         google: false,
+        bigquery: false,
     };
     pub const SQLITE: Self = Self {
         identifier_quote: '"',
@@ -98,6 +103,7 @@ impl SqlDialect {
         kafka: false,
         partiql: false,
         google: false,
+        bigquery: false,
     };
     pub const MYSQL: Self = Self {
         identifier_quote: '`',
@@ -112,6 +118,7 @@ impl SqlDialect {
         kafka: false,
         partiql: false,
         google: false,
+        bigquery: false,
     };
     /// What the SQL Server driver advertises: `"…"` and `[…]` both name things (the session sets
     /// `QUOTED_IDENTIFIER ON`), a backslash is an ordinary character. Statements the app writes for it
@@ -129,6 +136,7 @@ impl SqlDialect {
         kafka: false,
         partiql: false,
         google: false,
+        bigquery: false,
     };
     /// What the Oracle driver advertises: `"…"` names, a backslash is an ordinary character, `LIKE` takes any operand.
     pub const ORACLE: Self = Self { like_requires_text_cast: false, ..Self::POSTGRES };
@@ -154,6 +162,8 @@ impl SqlDialect {
     pub const SPANNER: Self = Self { google: true, ..Self::MYSQL };
     /// What the Spanner driver advertises for a PostgreSQL-dialect database.
     pub const SPANNER_POSTGRES: Self = Self::POSTGRES;
+    /// What the BigQuery driver advertises: what Spanner's advertises for GoogleSQL.
+    pub const BIGQUERY: Self = Self { bigquery: true, ..Self::SPANNER };
     /// What the ClickHouse driver advertises: backticks, `"…"` a name too, a backslash an escape.
     pub const CLICKHOUSE: Self = Self { double_quote_identifiers: true, ..Self::MYSQL };
 
@@ -173,8 +183,16 @@ impl SqlDialect {
             ConnectionKind::Kafka => Self::KAFKA,
             ConnectionKind::Dynamodb => Self::DYNAMODB,
             ConnectionKind::Spanner => Self::SPANNER,
+            ConnectionKind::Bigquery => Self::BIGQUERY,
             _ => Self::POSTGRES,
         }
+    }
+
+    /// These advertised flags with the GoogleSQL ones of a `kind` connection, which no driver advertises: Spanner's (one of
+    /// two dialects per database) by its quote, BigQuery's by its kind.
+    pub fn with_google_of(self, kind: ConnectionKind) -> Self {
+        let google = matches!(kind, ConnectionKind::Spanner | ConnectionKind::Bigquery) && self.identifier_quote == '`';
+        Self { google, bigquery: google && kind == ConnectionKind::Bigquery, ..self }
     }
 
     /// Dialect a SQL driver advertises (`DriverCapabilities::sql_dialect`).
@@ -202,6 +220,7 @@ impl SqlDialect {
             kafka: false,
             partiql: false,
             google: false,
+            bigquery: false,
         }
     }
 
@@ -282,7 +301,7 @@ pub enum BinaryLiteral {
     /// `X'DEADBEEF'`, and a date, a time and a timestamp as typed literals: Trino compares and inserts only what has the same type
     /// (`date_column = '2024-01-31'` is an error there).
     Trino,
-    /// `FROM_HEX('DEADBEEF')`: Spanner's GoogleSQL.
+    /// `FROM_HEX('DEADBEEF')`: GoogleSQL (Spanner's and BigQuery's).
     FromHex,
     /// `'\xDEADBEEF'::bytea`: Spanner's PostgreSQL dialect, which has no `decode` (its strings take no backslash escapes, ever).
     ByteaHex,
@@ -304,7 +323,7 @@ impl BinaryLiteral {
             ConnectionKind::Mssql | ConnectionKind::Dynamodb => Self::Hex0x,
             ConnectionKind::Oracle => Self::HexToRaw,
             ConnectionKind::Db2 => Self::Blob,
-            ConnectionKind::Spanner => Self::FromHex,
+            ConnectionKind::Spanner | ConnectionKind::Bigquery => Self::FromHex,
             _ => Self::Postgres,
         }
     }
@@ -1599,5 +1618,25 @@ mod spanner_tests {
         }
         assert!(validate_fragment(pg, "WHERE", r"a = 'x\' AND b = $$;$$").is_ok());
         assert!(validate_fragment(pg, "WHERE", r"a = 'it\'s; DROP'").is_err());
+    }
+}
+
+#[cfg(test)]
+mod bigquery_tests {
+    use super::*;
+
+    #[test]
+    fn names_and_bytes_are_written_as_bigquery_reads_them() {
+        let dialect = SqlDialect::for_kind(ConnectionKind::Bigquery);
+        assert_eq!(dialect, SqlDialect::BIGQUERY);
+        assert_eq!(dialect.quote("a`b\\c"), "`a\\`b\\\\c`");
+        assert_eq!(qualified_table(dialect, Some("sales"), "Orders").unwrap(), "`sales`.`Orders`");
+        assert_eq!(BinaryLiteral::of(ConnectionKind::Bigquery, dialect).literal("0AFF"), "FROM_HEX('0AFF')");
+        // The GoogleSQL flags come from the kind, never from what a driver advertises alone.
+        let advertised = SqlDialect::MYSQL;
+        assert_eq!(advertised.with_google_of(ConnectionKind::Bigquery), SqlDialect::BIGQUERY);
+        assert_eq!(advertised.with_google_of(ConnectionKind::Spanner), SqlDialect::SPANNER);
+        assert_eq!(advertised.with_google_of(ConnectionKind::Mysql), SqlDialect::MYSQL);
+        assert_eq!(SqlDialect::POSTGRES.with_google_of(ConnectionKind::Spanner), SqlDialect::SPANNER_POSTGRES);
     }
 }

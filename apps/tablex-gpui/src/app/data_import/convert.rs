@@ -194,6 +194,18 @@ mod tests {
         assert!(convert("BYTES(MAX)", "text").is_err());
     }
 
+    /// BigQuery's driver takes bytes as `0x` + hex, and a timestamp as written or, from a transfer, as its UTC wall clock.
+    #[test]
+    fn bigquery_takes_the_values_of_its_types() {
+        assert_eq!(convert("BYTES", r"\x00ff"), Ok(json!("0x00ff")));
+        assert_eq!(convert("BIGNUMERIC", "0.1234567890123456789012345678901234567"), Ok(json!("0.1234567890123456789012345678901234567")));
+        assert_eq!(convert("ARRAY<INT64>", "[1,2]"), Ok(json!("[1,2]")));
+        let transfer = Hints { offsets_to_utc: true, ..Hints::default() };
+        for data_type in ["TIMESTAMP", "DATETIME"] {
+            assert_eq!(Converter::new(data_type).convert("2024-03-31T10:00:00+02:00", &transfer).map_err(|error| error.to_string()), Ok(json!("2024-03-31 08:00:00")), "{data_type}");
+        }
+    }
+
     #[test]
     fn numbers_keep_the_exact_text_the_cell_editor_would_send() {
         assert_eq!(convert("bigint", "42"), Ok(json!(42)));

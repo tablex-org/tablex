@@ -821,3 +821,11 @@ fn a_connection_that_did_not_answer_in_time_is_checked_at_once(cx: &mut TestAppC
     rig.wait_status("the read after it", ready);
     assert_eq!(rig.connection_status(), ConnectionStatus::Connected);
 }
+
+/// Every `SELECT 1` of BigQuery would be a job of its own: its idle check asks the server nothing.
+#[test]
+fn bigquery_is_not_pinged_by_a_query() {
+    let capabilities = |driver: &str| engine_driver_api::DriverCapabilities::new(driver, driver, vec![engine_driver_api::Capability::QuerySql.as_str().to_owned()]);
+    assert_eq!(super::recovery::PingKind::of(&capabilities("bigquery")), super::recovery::PingKind::Navigator);
+    assert_eq!(super::recovery::PingKind::of(&capabilities("spanner")), super::recovery::PingKind::Sql);
+}

@@ -96,6 +96,7 @@ fn kind_name(kind: ConnectionKind) -> &'static str {
         ConnectionKind::Nats => "NATS",
         ConnectionKind::Dynamodb => "DynamoDB",
         ConnectionKind::Spanner => "Spanner",
+        ConnectionKind::Bigquery => "BigQuery",
     }
 }
 
@@ -228,6 +229,9 @@ impl TunnelPlan {
             ConnectionKind::Spanner => {
                 return Err(PlanError::InvalidUri("the Spanner driver checks the certificate of Google's own host name, so it cannot go through a tunnel"))
             }
+            ConnectionKind::Bigquery => {
+                return Err(PlanError::InvalidUri("the BigQuery driver checks the certificate of Google's own host name, so it cannot go through a tunnel"))
+            }
             // Every bootstrap server is forwarded (the cluster hands out the addresses of its other brokers, which are only
             // reached when they are listed here too): see `kafka_targets`.
             ConnectionKind::Kafka => {
@@ -278,7 +282,7 @@ impl TunnelPlan {
                 return Err(PlanError::NoNetworkEndpoint(self.kind))
             }
             // Never planned.
-            ConnectionKind::Dynamodb | ConnectionKind::Spanner => return Err(PlanError::RewriteMismatch),
+            ConnectionKind::Dynamodb | ConnectionKind::Spanner | ConnectionKind::Bigquery => return Err(PlanError::RewriteMismatch),
             // Rewritten above: it forwards several endpoints.
             ConnectionKind::Kafka => return Err(PlanError::RewriteMismatch),
         };
@@ -1318,10 +1322,12 @@ mod tests {
     }
 
     #[test]
-    fn a_spanner_connection_is_refused_a_tunnel_and_a_proxy_with_the_reason() {
-        let error = refusal(ConnectionKind::Spanner, "spanner://p/i/d");
-        assert!(error.explain(Route::Ssh).contains("certificate"), "{}", error.explain(Route::Ssh));
-        assert!(error.explain(Route::Proxy).contains("certificate"), "{}", error.explain(Route::Proxy));
+    fn a_google_connection_is_refused_a_tunnel_and_a_proxy_with_the_reason() {
+        for (kind, uri) in [(ConnectionKind::Spanner, "spanner://p/i/d"), (ConnectionKind::Bigquery, "bigquery://p/d")] {
+            let error = refusal(kind, uri);
+            assert!(error.explain(Route::Ssh).contains("certificate"), "{}", error.explain(Route::Ssh));
+            assert!(error.explain(Route::Proxy).contains("certificate"), "{}", error.explain(Route::Proxy));
+        }
     }
 
     // --- PostgreSQL -------------------------------------------------------------------------

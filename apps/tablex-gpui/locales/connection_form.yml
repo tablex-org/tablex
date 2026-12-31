@@ -232,6 +232,30 @@ connection_form:
     en: "An endpoint outside googleapis.com needs a service account key file: the Google Cloud login of this computer is sent to Google only"
     vi: "Endpoint ngoài googleapis.com cần tệp khoá service account: đăng nhập Google Cloud của máy này chỉ được gửi tới Google"
     zh-CN: "googleapis.com 以外的终端节点需要服务账号密钥文件：本机的 Google Cloud 登录只发送给 Google"
+  bigquery_project_needed:
+    en: "Enter the project ID"
+    vi: "Nhập project ID"
+    zh-CN: "请填写项目 ID"
+  bigquery_project_invalid:
+    en: "A project ID has letters, digits, '-', '_', '.' and ':' only"
+    vi: "Project ID chỉ gồm chữ, số, '-', '_', '.' và ':'"
+    zh-CN: "项目 ID 只能包含字母、数字、'-'、'_'、'.' 和 ':'"
+  bigquery_dataset_invalid:
+    en: "A dataset ID has letters, digits and '_' only"
+    vi: "Dataset ID chỉ gồm chữ, số và '_'"
+    zh-CN: "数据集 ID 只能包含字母、数字和 '_'"
+  bigquery_location_invalid:
+    en: "A location is a name such as EU or us-central1"
+    vi: "Location là tên như EU hoặc us-central1"
+    zh-CN: "位置应为 EU 或 us-central1 这样的名称"
+  bigquery_max_bytes_invalid:
+    en: "Maximum bytes billed is a whole number of bytes above 0"
+    vi: "Số byte tính phí tối đa là số byte nguyên lớn hơn 0"
+    zh-CN: "计费字节上限必须是大于 0 的整数（单位：字节）"
+  bigquery_option_unknown:
+    en: "A BigQuery address takes the options credentials, endpoint, location and max_bytes_billed only. Remove from the URL: %{name}"
+    vi: "Địa chỉ BigQuery chỉ nhận các tuỳ chọn credentials, endpoint, location và max_bytes_billed. Hãy bỏ khỏi URL: %{name}"
+    zh-CN: "BigQuery 地址只接受 credentials、endpoint、location 和 max_bytes_billed 选项。请从 URL 中删除：%{name}"
   dynamodb_region_invalid:
     en: "A region is a name such as eu-west-1"
     vi: "Region là tên như eu-west-1"

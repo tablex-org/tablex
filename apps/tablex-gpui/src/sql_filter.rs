@@ -80,7 +80,7 @@ pub enum TextCast {
     /// DynamoDB's PartiQL: `contains` and `begins_with` instead of `LIKE` (and no `ends_with`), `NOT (…)` around a negated
     /// `BETWEEN` or `IN`, `IS MISSING` for an attribute an item lacks, bytes bare as `0x` + hex.
     PartiQl,
-    /// Spanner's GoogleSQL: `CAST(col AS STRING)` (no JSON cast: `TO_JSON_STRING`; a date or a timestamp reads as its JSON text,
+    /// GoogleSQL (Spanner's and BigQuery's): `CAST(col AS STRING)` (no JSON cast: `TO_JSON_STRING`; a date or a timestamp reads as its JSON text,
     /// in UTC), no `ESCAPE` clause (a backslash escapes every pattern), and `'v' IN UNNEST(col)` for an array.
     GoogleSql,
     /// Spanner's PostgreSQL dialect: `col::text` as PostgreSQL, but a date or a timestamp through `to_jsonb` (its `::text` is in
@@ -106,6 +106,7 @@ impl TextCast {
             ConnectionKind::Dynamodb => Self::PartiQl,
             ConnectionKind::Spanner if dialect.google => Self::GoogleSql,
             ConnectionKind::Spanner => Self::SpannerPostgres,
+            ConnectionKind::Bigquery => Self::GoogleSql,
             _ => Self::of_flags(dialect),
         }
     }
@@ -628,14 +629,19 @@ fn literal_of_for(dialect: SqlDialect, cast: TextCast, kind: SqlFilterColumnKind
 
 /// A number as GoogleSQL compares it exactly: it reads `1.5` as a FLOAT64, and a NUMERIC column compared with one is compared as
 /// floats (two values can then be equal). A number with a fraction, or too large for an INT64, is written `NUMERIC '…'` where a
-/// NUMERIC holds it (29 digits before the point, 9 after); a FLOAT64 column compared with that still works.
-pub(crate) fn google_number(text: &str) -> String {
+/// NUMERIC holds it (29 digits before the point, 9 after); a FLOAT64 column compared with that still works. In BigQuery
+/// (`dialect.bigquery`) one past that is written `BIGNUMERIC '…'` where that holds it (38 digits on each side).
+pub(crate) fn google_number(dialect: SqlDialect, text: &str) -> String {
     let text = text.trim();
     let digits = text.strip_prefix(['+', '-']).unwrap_or(text);
     let (whole, fraction) = digits.split_once('.').unwrap_or((digits, ""));
     let plain = |part: &str| part.bytes().all(|byte| byte.is_ascii_digit());
-    let exact = plain(whole) && plain(fraction) && whole.len() <= 29 && fraction.len() <= 9 && (digits.contains('.') || text.parse::<i64>().is_err());
-    if exact { format!("NUMERIC '{text}'") } else { text.to_string() }
+    let exact = plain(whole) && plain(fraction) && (digits.contains('.') || text.parse::<i64>().is_err());
+    match () {
+        () if exact && whole.len() <= 29 && fraction.len() <= 9 => format!("NUMERIC '{text}'"),
+        () if exact && dialect.bigquery && whole.len() <= 38 && fraction.len() <= 38 => format!("BIGNUMERIC '{text}'"),
+        () => text.to_string(),
+    }
 }
 
 /// `NaN` or an infinity, as a user types it or the grid shows a float that holds one.
@@ -753,7 +759,7 @@ fn trino_temporal(text: &str) -> Option<String> {
 fn literal_of(dialect: SqlDialect, kind: SqlFilterColumnKind, text: &str) -> String {
     match kind {
         SqlFilterColumnKind::Number | SqlFilterColumnKind::Unknown if is_numeric_literal(text) => {
-            if dialect.google { google_number(text) } else { text.to_string() }
+            if dialect.google { google_number(dialect, text) } else { text.to_string() }
         }
         SqlFilterColumnKind::Boolean if text.eq_ignore_ascii_case("true") => "TRUE".into(),
         SqlFilterColumnKind::Boolean if text.eq_ignore_ascii_case("false") => "FALSE".into(),
@@ -1813,5 +1819,37 @@ mod spanner_tests {
         assert_eq!(condition(GOOGLE, Kind::Text, IsNull, ""), "`c` IS NULL");
         assert_eq!(condition(GOOGLE, Kind::Text, In, "null, 'NULL'"), "(`c` IS NULL OR `c` IN ('NULL'))");
         assert_eq!(utc_timestamp("soon"), None);
+    }
+}
+
+#[cfg(test)]
+mod bigquery_tests {
+    use super::*;
+
+    fn condition(kind: SqlFilterColumnKind, mode: SqlFilterMode, value: &str) -> String {
+        let dialect = SqlDialect::BIGQUERY;
+        let rule = SqlFilterRule { column: "c".into(), mode, value: value.into(), ..SqlFilterRule::default() };
+        rule_condition_with(dialect, TextCast::for_connection(ConnectionKind::Bigquery, dialect), kind, &rule).expect("active")
+    }
+
+    #[test]
+    fn bigquerys_conditions_are_googlesqls() {
+        assert_eq!(condition(SqlFilterColumnKind::Text, SqlFilterMode::Equals, "it's"), r"`c` = 'it\'s'");
+        assert_eq!(condition(SqlFilterColumnKind::Number, SqlFilterMode::Like, "45"), "CAST(`c` AS STRING) LIKE '%45%'");
+        assert_eq!(condition(SqlFilterColumnKind::Temporal, SqlFilterMode::BeginsWith, "2024"), "JSON_VALUE(TO_JSON(`c`)) LIKE '2024%'");
+        assert_eq!(condition(SqlFilterColumnKind::Json, SqlFilterMode::Like, "a"), "TO_JSON_STRING(`c`) LIKE '%a%'");
+    }
+
+    #[test]
+    fn a_number_past_numeric_is_a_bignumeric() {
+        let big = |text: &str| google_number(SqlDialect::BIGQUERY, text);
+        assert_eq!(big("42"), "42");
+        assert_eq!(big("1.5"), "NUMERIC '1.5'");
+        assert_eq!(big("0.1234567891"), "BIGNUMERIC '0.1234567891'");
+        assert_eq!(big("-123456789012345678901234567890"), "BIGNUMERIC '-123456789012345678901234567890'");
+        let past = format!("0.{}", "1".repeat(39));
+        assert_eq!(big(&past), past);
+        // Spanner has no BIGNUMERIC.
+        assert_eq!(google_number(SqlDialect::SPANNER, "0.1234567891"), "0.1234567891");
     }
 }

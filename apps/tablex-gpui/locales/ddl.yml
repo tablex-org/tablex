@@ -220,6 +220,10 @@ ddl:
     en: "%{count} foreign key(s) are not copied: %{label} has none to create from here."
     vi: "%{count} khoá ngoại không được sao chép: %{label} không có khoá ngoại nào để tạo từ đây."
     zh-CN: 有 %{count} 个外键未复制：%{label} 无法在此处创建。
+  duplicate_note_bigquery:
+    en: "Partitioning, clustering and table options are not copied. To keep them, write CREATE TABLE ... LIKE or COPY in a SQL tab."
+    vi: "Phân vùng, clustering và tuỳ chọn bảng không được sao chép. Để giữ chúng, hãy viết CREATE TABLE ... LIKE hoặc COPY trong tab SQL."
+    zh-CN: "不会复制分区、聚簇和表选项。如需保留，请在 SQL 标签页中编写 CREATE TABLE ... LIKE 或 COPY。"
   duplicate_note_clickhouse:
     en: "The engine, partitioning and TTL of the table are not copied: the copy is a MergeTree table ordered by the same key."
     vi: "Engine, phân vùng và TTL của bảng không được sao chép: bản sao là bảng MergeTree sắp xếp theo cùng khoá."

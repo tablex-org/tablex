@@ -24,6 +24,10 @@ script_run:
     en: "Running %{total} queries at once, %{done} done…"
     vi: "Đang chạy %{total} truy vấn cùng lúc, xong %{done}…"
     zh-CN: 正在同时运行 %{total} 条查询，已完成 %{done} 条…
+  at_once_not_offered:
+    en: "Running queries at once is not offered on this kind of connection yet. Run them as one script."
+    vi: "Loại kết nối này chưa hỗ trợ chạy các truy vấn cùng lúc. Hãy chạy chúng thành một script."
+    zh-CN: "此类连接暂不支持同时运行多个查询。请将它们作为一个脚本运行。"
   at_once_not_a_read:
     en: "Only queries that read can run at once, and statement %{number} is not one: %{statement}. Run Script runs them one after the other."
     vi: "Chỉ các truy vấn đọc mới chạy cùng lúc được, câu lệnh %{number} thì không phải: %{statement}. Chạy script sẽ chạy lần lượt từng câu."

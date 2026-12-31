@@ -174,6 +174,7 @@ pub fn kind_label(kind: ConnectionKind) -> &'static str {
         ConnectionKind::Nats => "NATS",
         ConnectionKind::Dynamodb => "DynamoDB",
         ConnectionKind::Spanner => "Google Cloud Spanner",
+        ConnectionKind::Bigquery => "Google BigQuery",
     }
 }
 
@@ -525,8 +526,8 @@ impl ImportedConnection {
                         }
                         ConnectionKind::Oracle | ConnectionKind::Db2 => form.uri_options = "tls=true".into(),
                         // Firebird has no TLS: a source that asks for it asks for something there is not.
-                        // No source imports a DynamoDB or a Spanner connection.
-                        ConnectionKind::Firebird | ConnectionKind::Sqlite | ConnectionKind::Duckdb | ConnectionKind::Dynamodb | ConnectionKind::Spanner => {}
+                        // No source imports a DynamoDB, a Spanner or a BigQuery connection.
+                        ConnectionKind::Firebird | ConnectionKind::Sqlite | ConnectionKind::Duckdb | ConnectionKind::Dynamodb | ConnectionKind::Spanner | ConnectionKind::Bigquery => {}
                     }
                 }
                 if kind == &ConnectionKind::Firebird {
@@ -849,6 +850,7 @@ const PRODUCTS: &[Product] = &[
     product("snowflake", "Snowflake", None),
     product("cassandra", "Cassandra", Some(ConnectionKind::Cassandra)),
     product("scylla", "ScyllaDB", Some(ConnectionKind::Cassandra)),
+    // N/A: another tool's BigQuery sign-in does not carry over, so it is set up in New Connection.
     product("bigquery", "BigQuery", None),
     product("elasticsearch", "Elasticsearch", Some(ConnectionKind::Elasticsearch)),
     product("kafka", "Apache Kafka", Some(ConnectionKind::Kafka)),

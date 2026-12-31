@@ -137,7 +137,9 @@ impl AppRoot {
         let read_only = capabilities.is_some_and(|capabilities| capabilities.has(engine_driver_api::Capability::QueryReadOnly));
         let dialect = super::explain::explain_dialect(saved.kind);
         let info = capabilities.and_then(|capabilities| capabilities.sql_dialect.as_ref());
-        let lex = dialect.map_or_else(engine_driver_kit::sql::SqlLexOptions::postgres, |dialect| super::explain::lex_options(dialect, info, self.driver_runtime.server_versions.get(&id).copied()));
+        // BigQuery has no explain dialect to take its GoogleSQL from.
+        let plain = if saved.kind == ConnectionKind::Bigquery { engine_driver_kit::sql::SqlLexOptions::googlesql } else { engine_driver_kit::sql::SqlLexOptions::postgres };
+        let lex = dialect.map_or_else(plain, |dialect| super::explain::lex_options(dialect, info, self.driver_runtime.server_versions.get(&id).copied()));
         Ok(WidgetContext {
             connection: id.clone(),
             kind: saved.kind,

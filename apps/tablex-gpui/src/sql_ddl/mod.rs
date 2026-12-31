@@ -32,6 +32,7 @@ use crate::sql_filter::sql_string_literal;
 use crate::sql_table::SqlDialect;
 
 pub mod apply;
+mod bigquery;
 mod cassandra;
 mod classify;
 pub use classify::Flavor;
@@ -675,6 +676,7 @@ pub fn dialect_for(kind: ConnectionKind) -> Option<&'static dyn DdlDialect> {
         ConnectionKind::Cassandra => Some(&cassandra::Cassandra),
         // GoogleSQL's: what a Spanner connection can do is the same in both of its dialects, what it writes is not (`dialect_of`).
         ConnectionKind::Spanner => Some(&spanner::GOOGLE),
+        ConnectionKind::Bigquery => Some(&bigquery::BigQuery),
         // No SQL DDL: an index is made by a request (`PUT idx {...}`), which the create templates write and Show DDL reads back.
         // PartiQL has no DDL: a table is made by the API, and its properties show the request. With no dialect, DynamoDB has no
         // structure editor, Generate SQL, create templates, maintenance, import, transfer, export of whole tables, mock data,

@@ -68,6 +68,8 @@ impl AppRoot {
     /// key that does that is reported by the walk (a repeated key) instead of compared wrongly.
     pub(in crate::app) fn data_compare_supported(&self, connection: &str) -> bool {
         // N/A on Spanner for now: the rows' literals and keys are written from a kind's one dialect.
+        // N/A on BigQuery for now: each row of the sync script would be a job of its own, billed for the whole table, and its
+        // primary keys are not enforced.
         self.schema_compare_supported(connection) && self.compares_structure(connection)
     }
 

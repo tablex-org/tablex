@@ -68,7 +68,7 @@ pub(in crate::app) enum ColKind {
 
 /// Regular expressions are asked of the server: SQLite and SQL Server have none to ask.
 pub(in crate::app) fn supports_regex(kind: ConnectionKind) -> bool {
-    matches!(kind, ConnectionKind::Postgres | ConnectionKind::Mysql | ConnectionKind::Mariadb | ConnectionKind::Clickhouse | ConnectionKind::Duckdb | ConnectionKind::Oracle | ConnectionKind::Trino | ConnectionKind::Spanner)
+    matches!(kind, ConnectionKind::Postgres | ConnectionKind::Mysql | ConnectionKind::Mariadb | ConnectionKind::Clickhouse | ConnectionKind::Duckdb | ConnectionKind::Oracle | ConnectionKind::Trino | ConnectionKind::Spanner | ConnectionKind::Bigquery)
 }
 
 /// Whether a column of this declared type is searched, and as what. Decided on the base type (`column_type::base_type_head`), never by
@@ -218,20 +218,24 @@ fn regex_match(kind: ConnectionKind, subject: &str, pattern: &str, case_sensitiv
     }
 }
 
-/// The dialect a Spanner search is written in.
-fn spanner_dialect(options: &SearchOptions) -> SqlDialect {
-    if options.spanner_postgres { SqlDialect::SPANNER_POSTGRES } else { SqlDialect::SPANNER }
+/// The dialect a Spanner or a BigQuery search is written in.
+fn google_dialect(kind: ConnectionKind, options: &SearchOptions) -> SqlDialect {
+    match kind {
+        ConnectionKind::Bigquery => SqlDialect::BIGQUERY,
+        _ if options.spanner_postgres => SqlDialect::SPANNER_POSTGRES,
+        _ => SqlDialect::SPANNER,
+    }
 }
 
-/// [`predicate`] for Spanner. Its `LIKE` has no `ESCAPE` clause (a backslash escapes), GoogleSQL has no `ILIKE`, and both dialects
+/// [`predicate`] for Spanner and BigQuery (which reads what Spanner's GoogleSQL does). Its `LIKE` has no `ESCAPE` clause (a backslash escapes), GoogleSQL has no `ILIKE`, and both dialects
 /// match regular expressions with the same library (`(?i)`: any case).
-fn spanner_predicate(column: &str, col: ColKind, options: &SearchOptions) -> Result<Option<String>, String> {
+fn google_predicate(kind: ConnectionKind, column: &str, col: ColKind, options: &SearchOptions) -> Result<Option<String>, String> {
     let (text, cs) = (options.text.as_str(), options.case_sensitive);
-    let dialect = spanner_dialect(options);
+    let dialect = google_dialect(kind, options);
     let literal = |text: &str| sql_string_literal(dialect, text);
     if col == ColKind::Number {
         let number = text.trim();
-        let written = || if options.spanner_postgres { number.to_owned() } else { google_number(number) };
+        let written = || if options.spanner_postgres { number.to_owned() } else { google_number(dialect, number) };
         return Ok((options.mode != MatchMode::Regex && is_numeric_literal(number)).then(|| format!("{column} = {}", written())));
     }
     let subject = match (col, options.spanner_postgres) {
@@ -262,8 +266,8 @@ fn spanner_predicate(column: &str, col: ColKind, options: &SearchOptions) -> Res
 
 /// The condition that says `column` (declared as `col`) holds the needle; `Err` when the dialect cannot say it.
 pub(in crate::app) fn predicate(kind: ConnectionKind, column: &str, col: ColKind, options: &SearchOptions) -> Result<Option<String>, String> {
-    if kind == ConnectionKind::Spanner {
-        return spanner_predicate(column, col, options);
+    if kind.signs_in_with_google() {
+        return google_predicate(kind, column, col, options);
     }
     let text = options.text.as_str();
     let cs = options.case_sensitive;
@@ -318,7 +322,7 @@ pub(in crate::app) fn plan(kind: ConnectionKind, qualifier: Option<&str>, table:
     if options.text.contains('\0') {
         return Err("The text has a NUL character, which no column can hold.".to_owned());
     }
-    let session = (kind == ConnectionKind::Spanner).then(|| spanner_dialect(options));
+    let session = kind.signs_in_with_google().then(|| google_dialect(kind, options));
     let dialect: &dyn DdlDialect = dialect_of(kind, session).ok_or("This connection has no SQL dialect.")?;
     let quote = |what: &str, name: &str| ident(dialect, what, name).map_err(|error| error.to_string());
     let from = table_sql(dialect, &TableId { schema: qualifier.map(str::to_owned), name: table.to_owned() }).map_err(|error| error.to_string())?;
@@ -941,5 +945,25 @@ mod tests {
         assert_eq!(key_filter(SqlDialect::CLICKHOUSE, BinaryLiteral::ClickHouse, &key(&[("a\\b", "int")]), &values(&[Some("1")])), None);
         // A boolean key is a keyword.
         assert_eq!(key_filter(pg, BinaryLiteral::Postgres, &key(&[("on", "boolean")]), &values(&[Some("true")])).as_deref(), Some("\"on\" = TRUE"));
+    }
+}
+
+#[cfg(test)]
+mod bigquery_tests {
+    use super::*;
+
+    #[test]
+    fn a_search_is_written_in_googlesql() {
+        let columns = |data_type: &str| TableColumn { name: data_type.to_ascii_lowercase(), data_type: data_type.into(), ..Default::default() };
+        let columns: Vec<TableColumn> = ["STRING", "BIGNUMERIC", "JSON", "ARRAY<STRING>", "STRUCT<a STRING>", "GEOGRAPHY", "BYTES", "TIMESTAMP"].iter().map(|data_type| columns(data_type)).collect();
+        let options = SearchOptions { text: "1.5".into(), json: true, ..SearchOptions::default() };
+        let planned = plan(ConnectionKind::Bigquery, Some("shop"), "orders", &columns, &options).unwrap().expect("columns to search");
+        assert!(planned.sql.contains("FROM `shop`.`orders`"), "{}", planned.sql);
+        assert!(planned.sql.contains("LOWER(`string`) LIKE LOWER('%1.5%')"), "{}", planned.sql);
+        assert!(planned.sql.contains("`bignumeric` = NUMERIC '1.5'"), "{}", planned.sql);
+        assert!(planned.sql.contains("LOWER(TO_JSON_STRING(`json`)) LIKE LOWER('%1.5%')"), "{}", planned.sql);
+        for unsearched in ["array<string>", "struct<a string>", "geography", "bytes", "timestamp"] {
+            assert!(!planned.sql.contains(&format!("`{unsearched}`")), "{unsearched}: {}", planned.sql);
+        }
     }
 }

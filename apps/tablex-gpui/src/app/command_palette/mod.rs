@@ -575,6 +575,7 @@ fn kind_label(kind: ConnectionKind) -> &'static str {
         ConnectionKind::Nats => "NATS",
         ConnectionKind::Dynamodb => "DynamoDB",
         ConnectionKind::Spanner => "Google Cloud Spanner",
+        ConnectionKind::Bigquery => "Google BigQuery",
     }
 }
 

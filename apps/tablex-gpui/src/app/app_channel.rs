@@ -196,6 +196,7 @@ impl AppRoot {
             // A driver without schemas has one schema named like its database.
             let schema = match schema.filter(|schema| !schema.is_empty()) {
                 Some(schema) => schema,
+                // BigQuery has no default dataset to take here: its `schema` is required.
                 // Spanner's default schema needs no naming. GoogleSQL's has no name; the PostgreSQL dialect's is `public`,
                 // which the locate puts in once the connection has said which dialect it has.
                 None if saved.kind == ConnectionKind::Spanner => String::new(),

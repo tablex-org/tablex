@@ -96,9 +96,9 @@ impl ConfigTab {
 
     /// Tabs shown for `kind`; file databases have no network layers.
     pub fn for_kind(kind: ConnectionKind) -> Vec<Self> {
-        // DynamoDB is HTTPS unless its endpoint says `http://`, and a signed request goes through no tunnel. Spanner is HTTPS to
-        // Google's host, whose certificate a tunnel would break.
-        if kind.is_file_database() || matches!(kind, ConnectionKind::Dynamodb | ConnectionKind::Spanner) {
+        // DynamoDB is HTTPS unless its endpoint says `http://`, and a signed request goes through no tunnel. Spanner and
+        // BigQuery are HTTPS to Google's host, whose certificate a tunnel would break.
+        if kind.is_file_database() || kind == ConnectionKind::Dynamodb || kind.signs_in_with_google() {
             vec![Self::Connection, Self::Advanced, Self::Overrides]
         } else if matches!(kind, ConnectionKind::Clickhouse | ConnectionKind::Redis | ConnectionKind::Trino | ConnectionKind::Cassandra | ConnectionKind::Elasticsearch | ConnectionKind::Kafka | ConnectionKind::Nats) {
             // TLS lives on the Connection tab (Secure toggle, ClickHouse and Trino: + CA certificate): none of
@@ -218,13 +218,18 @@ pub struct ConnectionDialogInputs {
     aws_endpoint: Entity<InputState>,
     aws_session_token: Entity<InputState>,
     pub aws_temporary: Rc<Cell<bool>>,
-    /// Spanner: the instance id, the key file's path, the endpoint, and whether it signs in with a key file (and the `Select`
-    /// that picks it). The project id is the host field, the database id the database field.
+    /// Spanner: the instance id. The project id is the host field, the database id the database field.
     spanner_instance: Entity<InputState>,
+    /// Spanner and BigQuery: the key file's path, the endpoint, and whether it signs in with a key file (and the `Select` that
+    /// picks it).
     google_key_path: Entity<InputState>,
     google_endpoint: Entity<InputState>,
     pub google_key_file: Rc<Cell<bool>>,
     google_sign_in_select: Entity<SelectState<Vec<gpui::SharedString>>>,
+    /// BigQuery: the location and the limit of billed bytes. The project id is the host field, the default dataset the
+    /// database field.
+    bigquery_location: Entity<InputState>,
+    bigquery_max_bytes: Entity<InputState>,
     /// DuckDB: open the file read-only (`?mode=ro`).
     pub read_only: Rc<Cell<bool>>,
     /// The TLS/SSL tab (PostgreSQL, MySQL / MariaDB, MongoDB).
@@ -625,6 +630,8 @@ impl ConnectionDialogInputs {
         let spanner_instance = redis_input(window, cx, &form.spanner_instance, String::new(), false);
         let google_key_path = redis_input(window, cx, &form.google_key_path, t!("connection_dialog.google_key_placeholder").into_owned(), false);
         let google_endpoint = redis_input(window, cx, &form.google_endpoint, t!("connection_dialog.spanner_endpoint_placeholder").into_owned(), false);
+        let bigquery_location = redis_input(window, cx, &form.bigquery_location, t!("connection_dialog.bigquery_location_placeholder").into_owned(), false);
+        let bigquery_max_bytes = redis_input(window, cx, &form.bigquery_max_bytes, t!("connection_dialog.bigquery_max_bytes_placeholder").into_owned(), false);
         let google_sign_in_select = cx.new(|cx| {
             SelectState::new(
                 vec![gpui::SharedString::from(t!("connection_dialog.google_gcloud").into_owned()), gpui::SharedString::from(t!("connection_dialog.google_key_file").into_owned())],
@@ -650,6 +657,8 @@ impl ConnectionDialogInputs {
             google_endpoint,
             google_key_file: Rc::new(Cell::new(form.google_key_file)),
             google_sign_in_select,
+            bigquery_location,
+            bigquery_max_bytes,
             cassandra_datacenter,
             cassandra_request_timeout,
             cassandra_consistency: Rc::new(Cell::new(form.cassandra_consistency)),
@@ -1038,6 +1047,8 @@ impl ConnectionDialogInputs {
         form.google_key_file = self.google_key_file.get();
         form.google_key_path = self.google_key_path.read(cx).value().trim().to_string();
         form.google_endpoint = self.google_endpoint.read(cx).value().trim().to_string();
+        form.bigquery_location = self.bigquery_location.read(cx).value().trim().to_string();
+        form.bigquery_max_bytes = self.bigquery_max_bytes.read(cx).value().trim().to_string();
         form.read_only = self.read_only.get();
         form.tls = self.tls.read(cx);
         form.color_hex = self.color.borrow().clone();
@@ -1050,9 +1061,9 @@ impl ConnectionDialogInputs {
         let mut ssh = self.ssh.read(cx);
         // Files have no network layer; a stale switch must not survive a change of kind.
         let networked = !form.kind.is_file_database();
-        // A DynamoDB request is signed for the service's own host name, and Spanner's certificate names Google's: neither goes
-        // through a tunnel or a proxy.
-        let networked = networked && !matches!(form.kind, ConnectionKind::Dynamodb | ConnectionKind::Spanner);
+        // A DynamoDB request is signed for the service's own host name, and the certificate of Spanner and BigQuery names
+        // Google's: none goes through a tunnel or a proxy.
+        let networked = networked && form.kind != ConnectionKind::Dynamodb && !form.kind.signs_in_with_google();
         ssh.enabled &= networked;
         ssh.proxy.enabled &= networked;
         form.ssh = Some(ssh);
@@ -1267,6 +1278,12 @@ impl ConnectionDialogInputs {
                 "",
                 "my-project",
             ),
+            ConnectionKind::Bigquery => (
+                "bigquery://project/dataset?credentials=/path/key.json",
+                t!("connection_dialog.optional"),
+                "",
+                "my-project",
+            ),
             ConnectionKind::Redis => (
                 "redis://user:password@host:6379/0",
                 t!("connection_dialog.database_index_defaults_to_0"),
@@ -1283,6 +1300,10 @@ impl ConnectionDialogInputs {
         set(&self.port, port.into(), window, cx);
         set(&self.host, host.into(), window, cx);
         set(&self.auth_database, t!("connection_dialog.optional_often_admin").into(), window, cx);
+        if kind.signs_in_with_google() {
+            let endpoint = if kind == ConnectionKind::Bigquery { t!("connection_dialog.bigquery_endpoint_placeholder") } else { t!("connection_dialog.spanner_endpoint_placeholder") };
+            set(&self.google_endpoint, endpoint.into(), window, cx);
+        }
         set(&self.username, if kind == ConnectionKind::Firebird { t!("connection_dialog.firebird_user_placeholder").into() } else { "".into() }, window, cx);
         set(
             &self.uri_options,
@@ -1531,8 +1552,8 @@ impl ConnectionDialogInputs {
             return self.dynamodb_rows();
         }
         // Ids of Google's resources instead of a host and port, and a Google sign-in instead of a user and password.
-        if kind == ConnectionKind::Spanner {
-            return self.spanner_rows();
+        if kind.signs_in_with_google() {
+            return self.google_rows(kind);
         }
         let mut fields = div().flex().flex_col().gap(px(14.0));
         let host_and_port = div()
@@ -2833,6 +2854,8 @@ impl ConnectionDialogInputs {
             &self.spanner_instance,
             &self.google_key_path,
             &self.google_endpoint,
+            &self.bigquery_location,
+            &self.bigquery_max_bytes,
         ] {
             let field_handler = handler.clone();
             subscriptions.push(cx.subscribe(input, move |_, event: &InputEvent, cx| {
@@ -2885,7 +2908,7 @@ impl ConnectionDialogInputs {
                 defer_sync(handle, &auth_handler, cx, Self::sync_url_from_fields);
             }
         }));
-        // How Spanner signs in: the URL box says the key file, and its row shows.
+        // How Spanner and BigQuery sign in: the URL box says the key file, and its row shows.
         let key_file = self.google_key_file.clone();
         let sign_in_handler = handler.clone();
         subscriptions.push(cx.subscribe(&self.google_sign_in_select, move |select, event: &SelectEvent<Vec<gpui::SharedString>>, cx| {
@@ -3098,15 +3121,20 @@ impl ConnectionDialogInputs {
         }
     }
 
-    /// Spanner: the ids of a URL or a resource name that was read. A resource name says nothing about the sign-in or the
-    /// endpoint, so those typed stay.
-    fn set_spanner_options(&self, form: &ConnectionFormState, window: &mut Window, cx: &mut App) {
-        if form.kind != ConnectionKind::Spanner {
+    /// Spanner and BigQuery: the options of a URL or a resource name that was read. A resource name says nothing about the
+    /// sign-in or the endpoint, so those typed stay.
+    fn set_google_options(&self, form: &ConnectionFormState, window: &mut Window, cx: &mut App) {
+        if !form.kind.signs_in_with_google() {
             return;
         }
-        replace_input(&self.spanner_instance, &form.spanner_instance, window, cx);
-        if crate::connection_form::spanner_resource(&form.uri).is_some() {
-            return;
+        if form.kind == ConnectionKind::Spanner {
+            replace_input(&self.spanner_instance, &form.spanner_instance, window, cx);
+            if crate::connection_form::spanner_resource(&form.uri).is_some() {
+                return;
+            }
+        } else {
+            replace_input(&self.bigquery_location, &form.bigquery_location, window, cx);
+            replace_input(&self.bigquery_max_bytes, &form.bigquery_max_bytes, window, cx);
         }
         self.google_key_file.set(form.google_key_file);
         self.google_sign_in_select
@@ -3129,8 +3157,10 @@ impl ConnectionDialogInputs {
         self.sync_url_from_fields(window, cx);
     }
 
-    /// Spanner: the three ids, how it signs in (gcloud's login, or a key file and the button that picks it) and the endpoint.
-    fn spanner_rows(&self) -> AnyElement {
+    /// Spanner and BigQuery: the ids (Spanner's three; BigQuery's project and default dataset), how it signs in (gcloud's
+    /// login, or a key file and the button that picks it), BigQuery's location and limit of billed bytes, and the endpoint.
+    fn google_rows(&self, kind: ConnectionKind) -> AnyElement {
+        let bigquery = kind == ConnectionKind::Bigquery;
         let note = |selector: &'static str, text: std::borrow::Cow<'static, str>| {
             div()
                 .debug_selector(move || selector.into())
@@ -3144,8 +3174,14 @@ impl ConnectionDialogInputs {
             .flex_col()
             .gap(px(14.0))
             .child(config_row(t!("connection_dialog.spanner_project"), "connection-config-host", Input::new(&self.host).appearance(true)))
-            .child(config_row(t!("connection_dialog.spanner_instance"), "connection-config-spanner-instance", Input::new(&self.spanner_instance).appearance(true)))
-            .child(config_row(t!("connection_dialog.spanner_database"), "connection-config-database", Input::new(&self.database).appearance(true)))
+            .when(!bigquery, |rows| {
+                rows.child(config_row(t!("connection_dialog.spanner_instance"), "connection-config-spanner-instance", Input::new(&self.spanner_instance).appearance(true)))
+            })
+            .child(config_row(
+                if bigquery { t!("connection_dialog.bigquery_dataset") } else { t!("connection_dialog.spanner_database") },
+                "connection-config-database",
+                Input::new(&self.database).appearance(true),
+            ))
             .child(config_row(
                 t!("connection_dialog.google_sign_in"),
                 "connection-config-google-sign-in",
@@ -3195,7 +3231,13 @@ impl ConnectionDialogInputs {
         } else {
             rows = rows.child(note("connection-config-google-gcloud-hint", t!("connection_dialog.google_gcloud_hint")));
         }
-        rows.child(config_row(t!("connection_dialog.spanner_endpoint"), "connection-config-google-endpoint", Input::new(&self.google_endpoint).appearance(true)))
+        if bigquery {
+            rows = rows
+                .child(config_row(t!("connection_dialog.bigquery_location"), "connection-config-bigquery-location", Input::new(&self.bigquery_location).appearance(true)))
+                .child(config_row(t!("connection_dialog.bigquery_max_bytes"), "connection-config-bigquery-max-bytes", Input::new(&self.bigquery_max_bytes).appearance(true)));
+        }
+        let endpoint = if bigquery { t!("connection_dialog.bigquery_endpoint") } else { t!("connection_dialog.spanner_endpoint") };
+        rows.child(config_row(endpoint, "connection-config-google-endpoint", Input::new(&self.google_endpoint).appearance(true)))
             .into_any_element()
     }
 
@@ -3319,6 +3361,8 @@ impl ConnectionDialogInputs {
             google_key_file: self.google_key_file.get(),
             google_key_path: self.google_key_path.read(cx).value().trim().to_string(),
             google_endpoint: self.google_endpoint.read(cx).value().trim().to_string(),
+            bigquery_location: self.bigquery_location.read(cx).value().trim().to_string(),
+            bigquery_max_bytes: self.bigquery_max_bytes.read(cx).value().trim().to_string(),
             tls: self.tls.read(cx),
             tls_secure_default: self.tls_secure_default,
             ssh: Some(crate::ssh_tunnel::SshSettings { enabled: self.ssh.enabled.get(), ..Default::default() }),
@@ -3569,7 +3613,7 @@ impl ConnectionDialogInputs {
                 self.search_system_indices.set(form.search_system_indices);
                 self.set_nats_options(&form, window, cx);
                 self.set_dynamodb_options(&form, window, cx);
-                self.set_spanner_options(&form, window, cx);
+                self.set_google_options(&form, window, cx);
                 self.read_only.set(form.read_only);
                 self.tls.fill(&form.tls, window, cx);
                 replace_input(&self.file_path, &form.file_path, window, cx);
@@ -3932,6 +3976,7 @@ pub(crate) fn kind_named_by(uri: &str) -> Option<ConnectionKind> {
         "mariadb" => ConnectionKind::Mariadb,
         "mongodb" | "mongodb+srv" => ConnectionKind::Mongodb,
         "spanner" => ConnectionKind::Spanner,
+        "bigquery" => ConnectionKind::Bigquery,
         "redis" | "rediss" => ConnectionKind::Redis,
         "clickhouse" => ConnectionKind::Clickhouse,
         "sqlserver" | "mssql" => ConnectionKind::Mssql,
@@ -4576,6 +4621,7 @@ fn database_asset(kind: ConnectionKind) -> Option<&'static str> {
         ConnectionKind::Nats => Some("icons/nats.svg"),
         ConnectionKind::Dynamodb => Some("icons/dynamodb.svg"),
         ConnectionKind::Spanner => Some("icons/cloud-spanner.svg"),
+        ConnectionKind::Bigquery => Some("icons/bigquery.svg"),
     }
 }
 
@@ -4661,7 +4707,7 @@ fn category_for_kind(kind: ConnectionKind) -> PickerCategory {
         | ConnectionKind::Db2
         | ConnectionKind::Firebird
         | ConnectionKind::Spanner => PickerCategory::Relational,
-        ConnectionKind::Clickhouse | ConnectionKind::Duckdb | ConnectionKind::Trino => PickerCategory::Analytics,
+        ConnectionKind::Clickhouse | ConnectionKind::Duckdb | ConnectionKind::Trino | ConnectionKind::Bigquery => PickerCategory::Analytics,
         ConnectionKind::Sqlite => PickerCategory::Lightweight,
         ConnectionKind::Mongodb | ConnectionKind::Redis | ConnectionKind::Cassandra | ConnectionKind::Elasticsearch | ConnectionKind::Dynamodb => PickerCategory::DocsCacheSearch,
         ConnectionKind::Kafka => PickerCategory::MessageQueues,
@@ -4711,6 +4757,7 @@ pub(crate) fn kind_label(kind: ConnectionKind) -> &'static str {
         ConnectionKind::Nats => "NATS",
         ConnectionKind::Dynamodb => "DynamoDB",
         ConnectionKind::Spanner => "Google Cloud Spanner",
+        ConnectionKind::Bigquery => "Google BigQuery",
     }
 }
 
@@ -4914,6 +4961,7 @@ mod tests {
             ("trino", "icons/trino.svg"),
             ("cockroachdb", "icons/cockroachlabs.svg"),
             ("cloud-spanner", "icons/cloud-spanner.svg"),
+            ("bigquery", "icons/bigquery.svg"),
             ("db2", "icons/db2.svg"),
             ("informix", "icons/informix.svg"),
             ("iris", "icons/iris.svg"),
@@ -5321,6 +5369,7 @@ mod tests {
         cx.simulate_click(category.center(), Default::default());
         cx.run_until_parked();
         assert!(cx.debug_bounds("connection-picker-clickhouse").is_some());
+        assert!(cx.debug_bounds("connection-picker-bigquery").is_some());
         assert!(cx.debug_bounds("connection-picker-logo-clickhouse").is_some());
         assert_eq!(
             connection_picker_catalog::all_entries()
@@ -6803,6 +6852,36 @@ mod tests {
         cx.update(|window, app| inputs.database.update(app, |state, cx| state.focus(window, cx)));
         settle_dialog(cx);
         assert_eq!((text_of(cx, &inputs.host), text_of(cx, &inputs.spanner_instance), text_of(cx, &inputs.database)), ("p4".to_owned(), "i4".to_owned(), "d4".to_owned()));
+    }
+
+    /// The BigQuery tile's form: a project, a default dataset, a sign-in, where jobs run and the limit of billed bytes; a pasted
+    /// URL fills them.
+    #[gpui::test]
+    fn the_bigquery_form_asks_for_a_project_and_a_sign_in_and_offers_no_tunnel(cx: &mut TestAppContext) {
+        cx.dispatcher.allow_parking();
+        assert_eq!(ConfigTab::for_kind(ConnectionKind::Bigquery), [ConfigTab::Connection, ConfigTab::Advanced, ConfigTab::Overrides]);
+        let (cx, inputs) = open_form(cx, ConnectionFormState::new(ConnectionKind::Bigquery));
+        settle_dialog(cx);
+        for shown in ["connection-config-host", "connection-config-database", "connection-config-google-sign-in", "connection-config-google-gcloud-hint", "connection-config-bigquery-location", "connection-config-bigquery-max-bytes", "connection-config-google-endpoint"] {
+            assert!(cx.debug_bounds(shown).is_some(), "{shown}");
+        }
+        for hidden in ["connection-config-port", "connection-config-username", "connection-config-password", "connection-config-save-password", "connection-config-uri-options", "connection-config-tab-tunnel", "connection-config-tab-tls", "connection-config-google-key", "connection-config-spanner-instance"] {
+            assert!(cx.debug_bounds(hidden).is_none(), "{hidden}");
+        }
+        type_in(cx, &inputs.host, "my-project");
+        assert_eq!(text_of(cx, &inputs.uri), "bigquery://my-project");
+        type_in(cx, &inputs.database, "sales");
+        type_in(cx, &inputs.bigquery_max_bytes, "1000000");
+        assert_eq!(text_of(cx, &inputs.uri), "bigquery://my-project/sales?max_bytes_billed=1000000");
+
+        paste_in(cx, &inputs.uri, "bigquery://p2/d2?credentials=%2Fk.json&location=EU&endpoint=http%3A%2F%2Flocalhost%3A9050");
+        assert!(cx.debug_bounds("connection-config-google-key").is_some() && cx.debug_bounds("connection-config-google-gcloud-hint").is_none());
+        let form = cx.read(|app| inputs.read_form(app, ConnectionFormState::new(ConnectionKind::Bigquery)));
+        assert_eq!(
+            (form.host.as_str(), form.database.as_str(), form.google_key_file, form.google_key_path.as_str(), form.google_endpoint.as_str(), form.bigquery_location.as_str(), form.bigquery_max_bytes.as_str()),
+            ("p2", "d2", true, "/k.json", "http://localhost:9050", "EU", "")
+        );
+        assert_eq!(form.ssh.as_ref().map(|ssh| ssh.enabled), Some(false));
     }
 
     #[gpui::test]

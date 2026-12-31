@@ -334,7 +334,7 @@ impl FileRunView {
 
     /// Whether this connection has transactions to make one of.
     pub(super) fn transactions_available(&self) -> bool {
-        !matches!(self.kind, ConnectionKind::Clickhouse | ConnectionKind::Cassandra | ConnectionKind::Dynamodb | ConnectionKind::Spanner)
+        !matches!(self.kind, ConnectionKind::Clickhouse | ConnectionKind::Cassandra | ConnectionKind::Dynamodb | ConnectionKind::Spanner | ConnectionKind::Bigquery)
     }
 
     /// A transaction mode on a server that commits by itself at DDL cannot be rolled back whole.

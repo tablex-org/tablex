@@ -428,6 +428,23 @@ const SPANNER_POSTGRES: Table = &[
     ),
 ];
 
+/// BigQuery: routines beside views; keys are declared and never enforced, and there are no indexes or sequences.
+const BIGQUERY: Table = &[
+    (CreateKind::View, "-- Name the view and write its query, then run the statement.\nCREATE VIEW {ns}{q:new_view} AS\nSELECT column_name\nFROM table_name;"),
+    (
+        CreateKind::MaterializedView,
+        "-- Name the materialized view and write its query (BigQuery takes aggregates of one table and some joins).\nCREATE MATERIALIZED VIEW {ns}{q:new_materialized_view} AS\nSELECT column_name, COUNT(*) AS row_count\nFROM table_name\nGROUP BY column_name;",
+    ),
+    (CreateKind::Function, "-- Name the function, list its parameters and write its expression.\nCREATE FUNCTION {ns}{q:new_function}(input INT64)\nRETURNS INT64 AS (\n  input\n);"),
+    (CreateKind::Procedure, "-- Name the procedure, list its parameters and write its body; run it with CALL.\nCREATE PROCEDURE {ns}{q:new_procedure}(IN input INT64)\nBEGIN\n  SELECT input;\nEND;"),
+    (CreateKind::Column, "-- Name the column and set its type, then run the statement.\nALTER TABLE {tbl}\n  ADD COLUMN {q:new_column} STRING;"),
+    (CreateKind::Constraint, "-- A primary key is declared, never enforced: rows are edited by it, so keep its values unique.\nALTER TABLE {tbl}\n  ADD PRIMARY KEY ({q:column_name}) NOT ENFORCED;"),
+    (
+        CreateKind::ForeignKey,
+        "-- Name the foreign key, the column, and the table and column it references.\nALTER TABLE {tbl}\n  ADD CONSTRAINT {q:new_foreign_key} FOREIGN KEY ({q:column_name})\n  REFERENCES {ns}{q:referenced_table} ({q:referenced_column}) NOT ENFORCED;",
+    ),
+];
+
 /// The tables that hold the templates of a connection kind (none for a kind that is not SQL).
 fn tables(kind: ConnectionKind) -> [Table; 2] {
     match kind {
@@ -445,6 +462,7 @@ fn tables(kind: ConnectionKind) -> [Table; 2] {
         ConnectionKind::Cassandra => [CASSANDRA, &[]],
         // GoogleSQL's: a PostgreSQL-dialect database creates the same things, spelled by [`template`].
         ConnectionKind::Spanner => [SPANNER, &[]],
+        ConnectionKind::Bigquery => [BIGQUERY, &[]],
         ConnectionKind::Mongodb | ConnectionKind::Redis | ConnectionKind::Elasticsearch | ConnectionKind::Kafka | ConnectionKind::Nats | ConnectionKind::Dynamodb => [&[], &[]],
     }
 }
@@ -580,6 +598,17 @@ mod tests {
             }
         }
         all
+    }
+
+    #[test]
+    fn bigquery_offers_routines_and_declared_keys_and_no_index() {
+        use CreateKind::*;
+        assert_eq!(offered(ConnectionKind::Bigquery, Level::Namespace), [View, MaterializedView, Function, Procedure]);
+        assert_eq!(offered(ConnectionKind::Bigquery, Level::Table), [Column, Constraint, ForeignKey]);
+        for create in CreateKind::ALL.into_iter().filter(|create| source(ConnectionKind::Bigquery, *create).is_some()) {
+            let text = template(ConnectionKind::Bigquery, SqlDialect::BIGQUERY, create, Some("shop"), Some("orders")).unwrap().unwrap().text;
+            assert!(!text.contains('"') && text.contains("`shop`."), "{text}");
+        }
     }
 
     #[test]

@@ -565,7 +565,8 @@ fn kind_logs_rows(kind: ConnectionKind) -> bool {
         | ConnectionKind::Kafka
         | ConnectionKind::Nats
         | ConnectionKind::Dynamodb
-        | ConnectionKind::Spanner => false,
+        | ConnectionKind::Spanner
+        | ConnectionKind::Bigquery => false,
     }
 }
 

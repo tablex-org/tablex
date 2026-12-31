@@ -154,7 +154,7 @@ pub fn default_port(uri: &str) -> u16 {
         "elasticsearch" | "opensearch" => 9200,
         "kafka" => 9092,
         "nats" => 4222,
-        "dynamodb" | "spanner" => 443,
+        "dynamodb" | "spanner" | "bigquery" => 443,
         _ => 0,
     }
 }
@@ -214,16 +214,14 @@ fn dynamodb_endpoint(uri: &str) -> Option<String> {
     }
 }
 
-/// Where a `spanner://` URI goes: its `endpoint`, else Google's service (the authority names a project, not a host). `None` for
-/// another scheme.
-fn spanner_endpoint(uri: &str) -> Option<String> {
+/// Where a `spanner://` or `bigquery://` URI goes: its `endpoint`, else Google's service (the authority names a project, not
+/// a host). `None` for another scheme.
+fn google_endpoint(uri: &str) -> Option<String> {
     let (scheme, rest) = uri.split_once("://")?;
-    if !scheme.eq_ignore_ascii_case("spanner") {
-        return None;
-    }
+    let service = ["spanner", "bigquery"].into_iter().find(|service| scheme.eq_ignore_ascii_case(service))?;
     let query = rest.split_once('?').map_or("", |(_, query)| query.split('#').next().unwrap_or_default());
     let endpoint = url::form_urlencoded::parse(query.as_bytes()).find(|(key, value)| key == "endpoint" && !value.is_empty());
-    Some(endpoint.map_or_else(|| "https://spanner.googleapis.com".to_owned(), |(_, value)| value.into_owned()))
+    Some(endpoint.map_or_else(|| format!("https://{service}.googleapis.com"), |(_, value)| value.into_owned()))
 }
 
 /// Every server a saved URI reaches, with its port: the hosts of the authority (a replica set, a
@@ -232,7 +230,7 @@ fn spanner_endpoint(uri: &str) -> Option<String> {
 /// of `hostaddr` being the one reached); for an address the driver refuses, everything it writes. Empty for
 /// a database file.
 pub fn servers_of(uri: &str) -> Vec<(String, u16)> {
-    let endpoint = dynamodb_endpoint(uri).or_else(|| spanner_endpoint(uri));
+    let endpoint = dynamodb_endpoint(uri).or_else(|| google_endpoint(uri));
     let uri = endpoint.as_deref().unwrap_or(uri);
     let Some((scheme, rest)) = uri.split_once("://") else {
         return Vec::new();
@@ -343,7 +341,7 @@ fn server_keys(uri: &str) -> BTreeSet<String> {
 /// database is **not** part of it: the credentials that reach one database of a server reach the
 /// others, so a new connection to the same server is the same address as an old one.
 fn address_key(uri: &str) -> String {
-    let endpoint = dynamodb_endpoint(uri).or_else(|| spanner_endpoint(uri));
+    let endpoint = dynamodb_endpoint(uri).or_else(|| google_endpoint(uri));
     let uri = endpoint.as_deref().unwrap_or(uri);
     let lower = uri.to_ascii_lowercase();
     for scheme in ["sqlite://", "duckdb://"] {
@@ -522,6 +520,9 @@ fn from_fields(new: &NewConnection) -> Result<String, String> {
     if new.kind == ConnectionKind::Spanner {
         return Err(SPANNER_IN_THE_APP.into());
     }
+    if new.kind == ConnectionKind::Bigquery {
+        return Err(BIGQUERY_IN_THE_APP.into());
+    }
     let host = check_text("host", new.host.as_deref().unwrap_or_default(), HOST_MAX_CHARS)?;
     if !host
         .chars()
@@ -588,7 +589,7 @@ fn from_fields(new: &NewConnection) -> Result<String, String> {
             // `verify_full` is HTTPS checked against the web roots (and `ca_cert`); `require` is HTTPS that accepts any certificate (the
             // driver's `tls_verify=false`). A password or an API key is sent only over either.
             (ConnectionKind::Elasticsearch, Tls::Disable) => None,
-            (ConnectionKind::Dynamodb | ConnectionKind::Spanner, _) => None,
+            (ConnectionKind::Dynamodb | ConnectionKind::Spanner | ConnectionKind::Bigquery, _) => None,
             (ConnectionKind::Elasticsearch, Tls::VerifyFull) => Some(("secure", "true")),
             (ConnectionKind::Elasticsearch, Tls::Require) => {
                 url.query_pairs_mut().append_pair("secure", "true");
@@ -659,15 +660,17 @@ fn has_password(uri: &str) -> bool {
 
 const SPANNER_IN_THE_APP: &str = "a Spanner connection signs in with Google credentials of this computer, so it is set up in the tablex app; only the emulator, which takes none, is added here, with a `uri` such as spanner://PROJECT/INSTANCE/DATABASE?endpoint=http://localhost:9020";
 
-/// Whether `uri` (a valid `spanner://` one) is the emulator on this computer and nothing else: plain http to loopback and no
-/// other option, so the driver reads no file and sends no token.
-fn is_spanner_emulator(uri: &str) -> bool {
+const BIGQUERY_IN_THE_APP: &str = "a BigQuery connection signs in with Google credentials of this computer, so it is set up in the tablex app; only the emulator, which takes none, is added here, with a `uri` such as bigquery://PROJECT/DATASET?endpoint=http://localhost:9050";
+
+/// Whether `uri` (a valid `spanner://` or `bigquery://` one) is an emulator on this computer and nothing else: plain http to
+/// loopback and no other option, so the driver reads no file and sends no token.
+fn is_google_emulator(uri: &str) -> bool {
     let Ok(url) = url::Url::parse(uri) else {
         return false;
     };
     let options: Vec<_> = url.query_pairs().collect();
     matches!(options.as_slice(), [(key, endpoint)] if key == "endpoint"
-        && records::is_spanner_endpoint_shareable(endpoint)
+        && records::is_google_endpoint_shareable(endpoint)
         && url::Url::parse(endpoint).is_ok_and(|endpoint| endpoint.scheme() == "http"))
 }
 
@@ -689,10 +692,11 @@ fn from_uri(kind: ConnectionKind, uri: &str) -> Result<String, String> {
         return Err("`uri` has a fragment (#), which is not accepted".into());
     }
     records::validate_uri(kind, &uri)?;
-    // Every Spanner sign-in but the emulator's is read from this machine (a key file, which an agent may not choose, or
+    // Every Google sign-in but an emulator's is read from this machine (a key file, which an agent may not choose, or
     // gcloud's credentials), and an endpoint says where it is sent.
-    if kind == ConnectionKind::Spanner {
-        return if is_spanner_emulator(&uri) { records::sanitized_uri(&uri) } else { Err(SPANNER_IN_THE_APP.into()) };
+    if kind.signs_in_with_google() {
+        let refused = if kind == ConnectionKind::Bigquery { BIGQUERY_IN_THE_APP } else { SPANNER_IN_THE_APP };
+        return if is_google_emulator(&uri) { records::sanitized_uri(&uri) } else { Err(refused.into()) };
     }
     if has_password(&uri) {
         return Err("the `uri` has a password in it; leave it out of the `uri` and give it as `password`".into());
@@ -1162,6 +1166,26 @@ mod tests {
         assert_eq!(address_key("spanner://my-project/i/d"), "spanner.googleapis.com:443");
         assert_eq!(address_key("spanner://p/i/d?endpoint=http%3A%2F%2F127.0.0.1%3A9020"), "localhost:9020");
         assert_eq!(servers_of("spanner://p/i/d?endpoint=http://localhost:9020"), [("localhost".to_owned(), 9020)]);
+    }
+
+    #[test]
+    fn a_bigquery_connection_is_set_up_in_the_app_and_is_reached_at_its_endpoint() {
+        let add = |uri: &str| build_record(&NewConnection { uri: Some(uri.into()), ..new(ConnectionKind::Bigquery) }, ID, 0.0).map(|record| record.uri);
+        for uri in ["bigquery://p?endpoint=http://localhost:9050", "bigquery://p/d?endpoint=http%3A%2F%2F127.0.0.1%3A9050"] {
+            assert_eq!(add(uri).unwrap(), uri);
+        }
+        for uri in [
+            "bigquery://p",
+            "bigquery://p/d?credentials=/keys/sa.json",
+            "bigquery://p/d?endpoint=http://localhost:9050&credentials=/keys/sa.json",
+            "bigquery://p/d?endpoint=https://bigquery.googleapis.com",
+            "bigquery://p/d?endpoint=http://example.com:9050",
+        ] {
+            assert!(add(uri).unwrap_err().contains("BigQuery"), "{uri}");
+        }
+        assert!(build_record(&fields(ConnectionKind::Bigquery), ID, 0.0).unwrap_err().contains("in the tablex app"));
+        assert_eq!(address_key("bigquery://my-project/d"), "bigquery.googleapis.com:443");
+        assert_eq!(servers_of("bigquery://p?endpoint=http://localhost:9050"), [("localhost".to_owned(), 9050)]);
     }
 
     #[test]

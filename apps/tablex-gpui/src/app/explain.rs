@@ -61,7 +61,7 @@ pub(super) fn is_pure_read(sql: &str, lex: &SqlLexOptions) -> bool {
 /// has an explain dialect, CQL and DynamoDB's PartiQL, which have none, and Elasticsearch and OpenSearch, whose editor also takes console requests
 /// (`PUT idx`, `DELETE idx`: [`crate::ddl_refresh::search_ddl_targets`] says what they change in the navigator).
 pub(super) fn speaks_sql(kind: ConnectionKind) -> bool {
-    explain_dialect(kind).is_some() || matches!(kind, ConnectionKind::Cassandra | ConnectionKind::Elasticsearch | ConnectionKind::Kafka | ConnectionKind::Dynamodb)
+    explain_dialect(kind).is_some() || matches!(kind, ConnectionKind::Cassandra | ConnectionKind::Elasticsearch | ConnectionKind::Kafka | ConnectionKind::Dynamodb | ConnectionKind::Bigquery)
 }
 
 /// The explain dialect of a connection kind; `None` for MongoDB, Redis and SQL Server. It also says the connection speaks SQL
@@ -90,7 +90,9 @@ pub(super) fn explain_dialect(kind: ConnectionKind) -> Option<ExplainDialect> {
         // is a timing tree of Lucene queries, neither of which is a plan of tables and joins.
         // N/A: a Kafka command reads or changes a topic, a group or a broker: it has no plan.
         // N/A: DynamoDB explains nothing; whether a read was a Query or a Scan is in its page (`READ_SUMMARY_METADATA`).
-        ConnectionKind::Mssql | ConnectionKind::Cassandra | ConnectionKind::Elasticsearch | ConnectionKind::Kafka | ConnectionKind::Nats | ConnectionKind::Mongodb | ConnectionKind::Redis | ConnectionKind::Dynamodb => None,
+        // N/A: BigQuery has no EXPLAIN statement. With no explain dialect there is no preview of affected rows either, which
+        // would count and read them, billed.
+        ConnectionKind::Bigquery | ConnectionKind::Mssql | ConnectionKind::Cassandra | ConnectionKind::Elasticsearch | ConnectionKind::Kafka | ConnectionKind::Nats | ConnectionKind::Mongodb | ConnectionKind::Redis | ConnectionKind::Dynamodb => None,
     }
 }
 
@@ -162,6 +164,8 @@ impl AppRoot {
                 None if saved.kind == ConnectionKind::Elasticsearch => SqlLexOptions::elasticsearch(),
                 // PartiQL: `"…"` names, `''` strings, no escapes, as Trino reads them.
                 None if saved.kind == ConnectionKind::Dynamodb => SqlLexOptions::trino(),
+                // BigQuery's GoogleSQL.
+                None if saved.kind == ConnectionKind::Bigquery => SqlLexOptions::googlesql(),
                 None => SqlLexOptions::postgres(),
             })
     }

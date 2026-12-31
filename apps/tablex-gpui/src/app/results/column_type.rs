@@ -48,7 +48,7 @@ pub(in crate::app) fn array_element_type(type_name: &str) -> Option<&str> {
     if lower.starts_with("array(") && lower.ends_with(')') {
         return Some(name["array(".len()..name.len() - 1].trim());
     }
-    // Spanner's GoogleSQL: `ARRAY<STRING(MAX)>`.
+    // GoogleSQL (Spanner, BigQuery): `ARRAY<STRING(MAX)>`.
     if lower.starts_with("array<") && lower.ends_with('>') {
         return Some(name["array<".len()..name.len() - 1].trim());
     }
@@ -152,7 +152,7 @@ pub(in crate::app) fn value_kind(type_name: &str) -> ValueKind {
         | "uint8" | "uint16" | "uint32" | "uint64" | "uint128" | "uint256" | "serial"
         | "smallserial" | "bigserial" | "serial2" | "serial4" | "serial8" | "varint" | "unsigned_long" => ValueKind::Integer,
         "numeric" | "decimal" | "dec" | "fixed" | "decimal32" | "decimal64" | "decimal128"
-        | "decimal256" => ValueKind::Decimal,
+        | "decimal256" | "bignumeric" => ValueKind::Decimal,
         "real" | "float" | "float4" | "float8" | "float32" | "float64" | "double" | "number" | "half_float" | "scaled_float" => {
             ValueKind::Float
         }

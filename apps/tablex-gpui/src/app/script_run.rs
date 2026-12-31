@@ -43,9 +43,12 @@ impl AppRoot {
         let console = self.search_console_ranges(tab_id, &sql);
         // Run Queries at Once: for this text (another one was run since when it is not).
         let at_once = self.workspace.runtime_mut(tab_id).and_then(|runtime| runtime.run_at_once.take()).is_some_and(|text| text == sql);
+        // A script of BigQuery is one job, in which its variables, temporary tables and transaction live: its text goes whole
+        // (the result is its last `SELECT`'s). "Run Queries at Once" asks for a job each.
+        let whole = !at_once && self.tab_connection_kind(tab_id) == Some(ConnectionKind::Bigquery);
         let ranges = match &console {
             Some(ranges) => ranges.clone(),
-            None if splits => crate::sql_script::statement_ranges(&sql, &self.sql_lex(tab_id)),
+            None if splits && !whole => crate::sql_script::statement_ranges(&sql, &self.sql_lex(tab_id)),
             None => Vec::new(),
         };
         if ranges.len() < 2 {

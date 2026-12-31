@@ -398,6 +398,7 @@ mod tests {
         let sql = generate(&limited, ConnectionKind::Trino).unwrap();
         assert!(sql.ends_with("\nLIMIT 10") && sql.contains("INNER JOIN \"public\".\"customers\" ON \"orders\".\"customer_id\" = \"customers\".\"id\""), "{sql}");
         assert_eq!(generate(&builder, ConnectionKind::Trino).unwrap(), generate(&builder, ConnectionKind::Postgres).unwrap());
+        assert_eq!(Engine::of(ConnectionKind::Bigquery).unwrap().join_kinds(), &JoinKind::ALL, "BigQuery has FULL JOIN");
         assert_eq!(Engine::of(ConnectionKind::Trino).unwrap().join_kinds(), &JoinKind::ALL);
     }
 

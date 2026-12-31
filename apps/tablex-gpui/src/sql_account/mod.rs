@@ -47,8 +47,9 @@ impl AccountEngine {
             ConnectionKind::Mysql => Some(Self::Mysql),
             ConnectionKind::Mariadb => Some(Self::Mariadb),
             ConnectionKind::Sqlite | ConnectionKind::Duckdb | ConnectionKind::Clickhouse | ConnectionKind::Mssql | ConnectionKind::Oracle | ConnectionKind::Db2 | ConnectionKind::Firebird | ConnectionKind::Trino | ConnectionKind::Cassandra | ConnectionKind::Elasticsearch | ConnectionKind::Kafka | ConnectionKind::Nats | ConnectionKind::Mongodb | ConnectionKind::Redis | ConnectionKind::Dynamodb
-            // N/A: who may do what on a Spanner database is Google Cloud IAM, not SQL accounts.
-            | ConnectionKind::Spanner => None,
+            // N/A: who may do what on a Spanner database or a BigQuery project is Google Cloud IAM, not SQL accounts.
+            | ConnectionKind::Spanner
+            | ConnectionKind::Bigquery => None,
         }
     }
 

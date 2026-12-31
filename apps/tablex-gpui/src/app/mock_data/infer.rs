@@ -62,6 +62,8 @@ fn classify(data_type: &str) -> Class {
             "uuid" | "uniqueidentifier" => Class::Uuid,
             "year" => Class::Integer,
             "bytea" => Class::Binary,
+            // `ARRAY<..>`, `STRUCT<..>`, `RANGE<..>`: whatever they hold, no generator writes them.
+            _ if head.contains('<') => Class::Other,
             _ if head.contains("char") || head.contains("text") || head.contains("string") || head.contains("clob") || matches!(head.as_str(), "citext" | "name" | "bpchar" | "enum" | "enum8" | "enum16" | "set") => Class::Text,
             _ => Class::Other,
         },
@@ -220,6 +222,15 @@ mod tests {
         assert_eq!(enum_values_of("Nullable(Enum16('a' = 1))"), Some(vec!["a".into()]));
         assert_eq!(enum_values_of("varchar(10)"), None);
         assert_eq!(enum_values_of("int"), None);
+    }
+
+    /// BigQuery's nested types: a field of one may be a `STRING`, but the column takes no generated text.
+    #[test]
+    fn a_nested_type_is_not_taken_for_what_it_holds() {
+        for data_type in ["ARRAY<STRING>", "STRUCT<a STRING>", "RANGE<DATE>"] {
+            assert_eq!(classify(data_type), Class::Other, "{data_type}");
+        }
+        assert_eq!(classify("BIGNUMERIC"), Class::Decimal);
     }
 
     #[test]

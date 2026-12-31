@@ -393,13 +393,18 @@ pub struct ConnectionFormState {
     pub aws_endpoint: String,
     pub aws_temporary: bool,
     pub aws_session_token: String,
-    /// Spanner: the host is the project id and the database the database id; the instance id is here. It signs in with
-    /// gcloud's application default credentials, or (`google_key_file`) with the service account key file at
-    /// `google_key_path` (only the path is kept). `google_endpoint` is an emulator or another address than Google's.
+    /// Spanner: the host is the project id and the database the database id; the instance id is here.
     pub spanner_instance: String,
+    /// Spanner and BigQuery sign in with gcloud's application default credentials, or (`google_key_file`) with the service
+    /// account key file at `google_key_path` (only the path is kept). `google_endpoint` is an emulator or another address
+    /// than Google's.
     pub google_key_file: bool,
     pub google_key_path: String,
     pub google_endpoint: String,
+    /// BigQuery: the host is the project id and the database the default dataset (may be empty); where its jobs run, and the
+    /// most bytes one statement may be billed for.
+    pub bigquery_location: String,
+    pub bigquery_max_bytes: String,
 }
 
 impl Default for ConnectionFormState {
@@ -467,6 +472,8 @@ impl Default for ConnectionFormState {
             google_key_file: false,
             google_key_path: String::new(),
             google_endpoint: String::new(),
+            bigquery_location: String::new(),
+            bigquery_max_bytes: String::new(),
         }
     }
 }
@@ -614,6 +621,7 @@ impl ConnectionFormState {
         self.validate_nats()?;
         self.validate_dynamodb()?;
         self.validate_spanner()?;
+        self.validate_bigquery()?;
         if self.kind == ConnectionKind::Mongodb && connections::has_unencoded_mongodb_password(&uri) {
             return Err(t!("connection_form.mongo_password_encoding").into_owned());
         }
@@ -645,8 +653,8 @@ impl ConnectionFormState {
             || self
                 .password_from_uri()
                 .is_some_and(|password| !password.trim().is_empty());
-        // A DynamoDB connection that signs in with a profile or the environment has no secret of its own; a Spanner one never has.
-        let signs_in_elsewhere = self.kind == ConnectionKind::Spanner || self.kind == ConnectionKind::Dynamodb && self.username.trim().is_empty();
+        // A DynamoDB connection that signs in with a profile or the environment has no secret of its own; a Google one never has.
+        let signs_in_elsewhere = self.kind.signs_in_with_google() || self.kind == ConnectionKind::Dynamodb && self.username.trim().is_empty();
         if !self.kind.is_file_database() && !signs_in_elsewhere && !has_password {
             return Err(t!("connection_form.password_required").into_owned());
         }
@@ -675,7 +683,7 @@ impl ConnectionFormState {
         let uri = self.effective_uri()?;
         // A NATS login with no secret (none, a credentials file) keeps what was typed in the password field to itself, and so
         // does a DynamoDB one with no access key id.
-        if self.kind.is_file_database() || self.password.is_empty() || self.nats_hides_secret() || self.dynamodb_hides_secret() || self.kind == ConnectionKind::Spanner {
+        if self.kind.is_file_database() || self.password.is_empty() || self.nats_hides_secret() || self.dynamodb_hides_secret() || self.kind.signs_in_with_google() {
             return Ok(connections::with_default_postgres_database(uri));
         }
         connections::runtime_uri(&uri, &self.password)
@@ -734,8 +742,8 @@ impl ConnectionFormState {
         if self.dynamodb_hides_secret() {
             self.password.clear();
         }
-        // Spanner has no password at all.
-        if self.kind == ConnectionKind::Spanner {
+        // A Google sign-in has no password at all.
+        if self.kind.signs_in_with_google() {
             self.password.clear();
             self.save_password = false;
         }
@@ -790,6 +798,7 @@ impl ConnectionFormState {
             ConnectionKind::Nats => connections::DB_TYPE_NATS.to_string(),
             ConnectionKind::Dynamodb => connections::DB_TYPE_DYNAMODB.to_string(),
             ConnectionKind::Spanner => connections::DB_TYPE_SPANNER.to_string(),
+            ConnectionKind::Bigquery => connections::DB_TYPE_BIGQUERY.to_string(),
         };
         let reuses_saved_password = self.password.is_empty()
             && original.is_some_and(|original| {
@@ -865,6 +874,10 @@ impl ConnectionFormState {
         }
         if self.kind == ConnectionKind::Spanner {
             self.parse_spanner_uri();
+            return;
+        }
+        if self.kind == ConnectionKind::Bigquery {
+            self.parse_bigquery_uri();
             return;
         }
         if self.kind == ConnectionKind::Kafka {
@@ -1797,6 +1810,7 @@ impl ConnectionFormState {
             || (self.kind == ConnectionKind::Dynamodb
                 && [&self.username, &self.aws_profile, &self.aws_endpoint].iter().any(|field| !field.trim().is_empty()))
             || (self.kind == ConnectionKind::Spanner && [&self.spanner_instance, &self.database].iter().any(|field| !field.trim().is_empty()))
+            || (self.kind == ConnectionKind::Bigquery && !self.database.trim().is_empty())
     }
 
     /// A DynamoDB form with no access key id signs in with a profile or the environment: what is in the password field is not sent.
@@ -1943,14 +1957,7 @@ impl ConnectionFormState {
             return Err(t!("connection_form.spanner_ids_needed").into_owned());
         }
         let mut uri = format!("spanner://{}/{}/{}", cassandra_escape(&project), cassandra_escape(&instance), cassandra_escape(&database));
-        let mut options = Vec::new();
-        if self.google_key_file && !self.google_key_path.trim().is_empty() {
-            options.push(format!("credentials={}", cassandra_escape(self.google_key_path.trim())));
-        }
-        if !self.google_endpoint.trim().is_empty() {
-            let endpoint = self.google_endpoint_url().map_or_else(|| self.google_endpoint.trim().to_owned(), |url| url.as_str().trim_end_matches('/').to_owned());
-            options.push(format!("endpoint={}", cassandra_escape(&endpoint)));
-        }
+        let mut options = self.google_options();
         if !self.uri_options.trim().is_empty() {
             options.push(self.uri_options.trim().to_owned());
         }
@@ -2000,6 +2007,147 @@ impl ConnectionFormState {
         self.use_uri = false;
     }
 
+    /// Why the endpoint typed for a Google service is refused (the locale key), `None` when it is fine or none is typed.
+    fn google_endpoint_problem(&self) -> Option<&'static str> {
+        if self.google_endpoint.trim().is_empty() {
+            return None;
+        }
+        let shaped = |url: &url::Url| {
+            matches!(url.scheme(), "http" | "https")
+                && url.host_str().is_some()
+                && url.username().is_empty()
+                && url.password().is_none()
+                && matches!(url.path(), "" | "/")
+                && url.query().is_none()
+        };
+        let Some(url) = self.google_endpoint_url().filter(shaped) else {
+            return Some("connection_form.google_endpoint_invalid");
+        };
+        let host = url.host_str().unwrap_or_default();
+        if url.scheme() == "http" && !is_this_computer(host) {
+            Some("connection_form.google_endpoint_plain")
+        } else if !self.google_key_file && url.scheme() == "https" && !(host == "googleapis.com" || host.ends_with(".googleapis.com")) {
+            // The sign-in of this computer goes to Google's own hosts only.
+            Some("connection_form.google_endpoint_needs_key")
+        } else {
+            None
+        }
+    }
+
+    /// The `credentials` and `endpoint` options of a Google address, each percent-encoded.
+    fn google_options(&self) -> Vec<String> {
+        let mut options = Vec::new();
+        if self.google_key_file && !self.google_key_path.trim().is_empty() {
+            options.push(format!("credentials={}", cassandra_escape(self.google_key_path.trim())));
+        }
+        if !self.google_endpoint.trim().is_empty() {
+            let endpoint = self.google_endpoint_url().map_or_else(|| self.google_endpoint.trim().to_owned(), |url| url.as_str().trim_end_matches('/').to_owned());
+            options.push(format!("endpoint={}", cassandra_escape(&endpoint)));
+        }
+        options
+    }
+
+    /// `bigquery://PROJECT[/DATASET][?credentials=PATH&endpoint=URL&location=LOC&max_bytes_billed=N]`.
+    fn bigquery_uri(&self) -> Result<String, String> {
+        let project = self.host.trim();
+        if project.is_empty() {
+            return Err(t!("connection_form.bigquery_project_needed").into_owned());
+        }
+        let mut uri = format!("bigquery://{}", cassandra_escape(project));
+        if !self.database.trim().is_empty() {
+            uri.push('/');
+            uri.push_str(&cassandra_escape(self.database.trim()));
+        }
+        let mut options = self.google_options();
+        for (name, value) in [("location", &self.bigquery_location), ("max_bytes_billed", &self.bigquery_max_bytes)] {
+            if !value.trim().is_empty() {
+                options.push(format!("{name}={}", cassandra_escape(value.trim())));
+            }
+        }
+        if !self.uri_options.trim().is_empty() {
+            options.push(self.uri_options.trim().to_owned());
+        }
+        if !options.is_empty() {
+            uri.push('?');
+            uri.push_str(&options.join("&"));
+        }
+        Ok(uri)
+    }
+
+    /// Reads a `bigquery://` URI into the fields.
+    fn parse_bigquery_uri(&mut self) {
+        let Ok(url) = url::Url::parse(self.uri.trim()) else {
+            return;
+        };
+        if url.scheme() != "bigquery" || !url.username().is_empty() {
+            return;
+        }
+        self.host = decode_uri_component(url.host_str().unwrap_or_default());
+        self.database = decode_uri_component(url.path().trim_matches('/'));
+        self.port.clear();
+        self.username.clear();
+        self.password.clear();
+        self.google_key_file = false;
+        self.google_key_path.clear();
+        self.google_endpoint.clear();
+        self.bigquery_location.clear();
+        self.bigquery_max_bytes.clear();
+        let mut kept = Vec::new();
+        for part in url.query().unwrap_or_default().split('&').filter(|part| !part.is_empty()) {
+            let (key, value) = url::form_urlencoded::parse(part.as_bytes())
+                .next()
+                .map_or((String::new(), String::new()), |(key, value)| (key.into_owned(), value.into_owned()));
+            match key.as_str() {
+                "credentials" => {
+                    self.google_key_file = !value.is_empty();
+                    self.google_key_path = value;
+                }
+                "endpoint" => self.google_endpoint = value,
+                "location" => self.bigquery_location = value,
+                "max_bytes_billed" => self.bigquery_max_bytes = value,
+                _ => kept.push(part),
+            }
+        }
+        self.uri_options = kept.join("&");
+        self.use_uri = false;
+    }
+
+    /// What the BigQuery driver refuses, said before the connection is saved.
+    fn validate_bigquery(&self) -> Result<(), String> {
+        if self.kind != ConnectionKind::Bigquery || self.use_uri || !self.has_address() {
+            return Ok(());
+        }
+        // Each option of the address has a field: anything else of a pasted one has none to be seen in.
+        let unknown: Vec<&str> = self.uri_options.split('&').filter_map(|part| part.split('=').next()).map(str::trim).filter(|name| !name.is_empty()).collect();
+        if !unknown.is_empty() {
+            return Err(t!("connection_form.bigquery_option_unknown", name = unknown.join(", ")).into_owned());
+        }
+        // What the driver takes in a name that goes into a request.
+        let name = |text: &str, extra: &str| {
+            text.len() <= 1024 && text.chars().any(|ch| ch.is_ascii_alphanumeric() || ch == '_') && text.chars().all(|ch| ch.is_ascii_alphanumeric() || extra.contains(ch))
+        };
+        let (project, dataset, location, bytes) = (self.host.trim(), self.database.trim(), self.bigquery_location.trim(), self.bigquery_max_bytes.trim());
+        let key = if project.is_empty() {
+            Some("connection_form.bigquery_project_needed")
+        } else if !name(project, "-_.:") {
+            Some("connection_form.bigquery_project_invalid")
+        } else if !(dataset.is_empty() || name(dataset, "_")) {
+            Some("connection_form.bigquery_dataset_invalid")
+        } else if !(location.is_empty() || name(location, "-")) {
+            Some("connection_form.bigquery_location_invalid")
+        } else if !(bytes.is_empty() || bytes.bytes().all(|byte| byte.is_ascii_digit()) && bytes.parse::<i64>().is_ok_and(|bytes| bytes > 0)) {
+            Some("connection_form.bigquery_max_bytes_invalid")
+        } else if self.google_key_file && self.google_key_path.trim().is_empty() {
+            Some("connection_form.google_key_needed")
+        } else {
+            self.google_endpoint_problem()
+        };
+        match key {
+            Some(key) => Err(t!(key).into_owned()),
+            None => Ok(()),
+        }
+    }
+
     /// What the driver refuses, said before the connection is saved.
     fn validate_spanner(&self) -> Result<(), String> {
         if self.kind != ConnectionKind::Spanner || self.use_uri || !self.has_address() {
@@ -2013,34 +2161,14 @@ impl ConnectionFormState {
         let (project, instance, database) = self.spanner_ids();
         // What Google's ids have: they go into the request's path.
         let id = |text: &str| !text.is_empty() && text.len() <= 128 && text.chars().all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '-' | '_' | '.' | ':'));
-        let endpoint = self.google_endpoint_url();
-        let typed = !self.google_endpoint.trim().is_empty();
-        let shaped = |url: &url::Url| {
-            matches!(url.scheme(), "http" | "https")
-                && url.host_str().is_some()
-                && url.username().is_empty()
-                && url.password().is_none()
-                && matches!(url.path(), "" | "/")
-                && url.query().is_none()
-        };
         let key = if project.is_empty() || instance.is_empty() || database.is_empty() {
             Some("connection_form.spanner_ids_needed")
         } else if !(id(&project) && id(&instance) && id(&database)) {
             Some("connection_form.spanner_id_invalid")
         } else if self.google_key_file && self.google_key_path.trim().is_empty() {
             Some("connection_form.google_key_needed")
-        } else if typed && !endpoint.as_ref().is_some_and(shaped) {
-            Some("connection_form.google_endpoint_invalid")
-        } else if typed && endpoint.as_ref().is_some_and(|url| url.scheme() == "http" && !url.host_str().is_some_and(is_this_computer)) {
-            Some("connection_form.google_endpoint_plain")
-        } else if typed
-            && !self.google_key_file
-            && endpoint.as_ref().is_some_and(|url| url.scheme() == "https" && !url.host_str().is_some_and(|host| host == "googleapis.com" || host.ends_with(".googleapis.com")))
-        {
-            // The sign-in of this computer goes to Google's own hosts only.
-            Some("connection_form.google_endpoint_needs_key")
         } else {
-            None
+            self.google_endpoint_problem()
         };
         match key {
             Some(key) => Err(t!(key).into_owned()),
@@ -2058,6 +2186,9 @@ impl ConnectionFormState {
         }
         if self.kind == ConnectionKind::Spanner {
             return if self.has_address() { self.spanner_uri() } else { Ok(connections::normalize_uri_scheme(self.uri.trim())) };
+        }
+        if self.kind == ConnectionKind::Bigquery {
+            return if self.has_address() { self.bigquery_uri() } else { Ok(connections::normalize_uri_scheme(self.uri.trim())) };
         }
         if self.kind.is_file_database() {
             let uri = self.uri.trim();
@@ -3891,6 +4022,54 @@ mod tests {
         assert_eq!((pasted.host.as_str(), pasted.username.as_str(), pasted.password.as_str(), pasted.aws_temporary, pasted.aws_session_token.as_str()), ("cn-north-1", "AKID", "s+1", true, "abc"));
         assert!(crate::connection_tls::TlsFamily::of(ConnectionKind::Dynamodb).is_none());
         assert!(ConnectionKind::Dynamodb.applies_batches_atomically());
+    }
+
+    /// The BigQuery form: the project and a default dataset are the address, the sign-in as Spanner's, where jobs run and the
+    /// limit of billed bytes are options.
+    #[test]
+    fn a_bigquery_form_writes_the_project_the_dataset_and_its_options() {
+        let mut form = ConnectionFormState { kind: ConnectionKind::Bigquery, host: "example.com:app".into(), ..ConnectionFormState::new(ConnectionKind::Bigquery) };
+        assert_eq!(form.generated_uri().unwrap(), "bigquery://example.com%3Aapp");
+        form.database = "sales_2024".into();
+        assert_eq!(form.runtime_uri().unwrap(), "bigquery://example.com%3Aapp/sales_2024", "no password goes into the address");
+        form.google_key_file = true;
+        form.google_key_path = "/keys/a b+c.json".into();
+        form.google_endpoint = "localhost:9050".into();
+        form.bigquery_location = "europe-west4".into();
+        form.bigquery_max_bytes = "1000000000".into();
+        let uri = form.generated_uri().unwrap();
+        assert_eq!(uri, "bigquery://example.com%3Aapp/sales_2024?credentials=%2Fkeys%2Fa%20b%2Bc.json&endpoint=http%3A%2F%2Flocalhost%3A9050&location=europe-west4&max_bytes_billed=1000000000");
+        let mut read = ConnectionFormState::new(ConnectionKind::Bigquery);
+        read.uri = uri.clone();
+        read.parse_uri_fields();
+        assert_eq!(
+            (read.host.as_str(), read.database.as_str(), read.google_key_file, read.google_key_path.as_str(), read.google_endpoint.as_str(), read.bigquery_location.as_str(), read.bigquery_max_bytes.as_str(), read.use_uri),
+            ("example.com:app", "sales_2024", true, "/keys/a b+c.json", "http://localhost:9050", "europe-west4", "1000000000", false)
+        );
+        let record = read.to_record_saving(1.0, None, true).unwrap();
+        assert_eq!((record.db_type.as_str(), record.uri.as_str(), record.save_password), ("bigquery", uri.as_str(), false));
+        assert!(read.validate_recovery().is_ok(), "nothing to type to connect");
+        let refused = |change: fn(&mut ConnectionFormState), key: &str| {
+            let mut bad = ConnectionFormState { kind: ConnectionKind::Bigquery, host: "p".into(), database: "d".into(), ..ConnectionFormState::new(ConnectionKind::Bigquery) };
+            change(&mut bad);
+            assert_eq!(bad.validate().unwrap_err(), t!(key), "{key}");
+        };
+        refused(|bad| bad.host.clear(), "connection_form.bigquery_project_needed");
+        refused(|bad| bad.host = "a/b".into(), "connection_form.bigquery_project_invalid");
+        refused(|bad| bad.database = "p.d".into(), "connection_form.bigquery_dataset_invalid");
+        refused(|bad| bad.bigquery_location = "eu west".into(), "connection_form.bigquery_location_invalid");
+        for bytes in ["0", "10GB", "-1", "+5", "99999999999999999999"] {
+            let bad = ConnectionFormState { kind: ConnectionKind::Bigquery, host: "p".into(), bigquery_max_bytes: bytes.into(), ..ConnectionFormState::new(ConnectionKind::Bigquery) };
+            assert_eq!(bad.validate().unwrap_err(), t!("connection_form.bigquery_max_bytes_invalid"), "{bytes}");
+        }
+        refused(|bad| bad.google_key_file = true, "connection_form.google_key_needed");
+        refused(|bad| bad.google_endpoint = "http://bigquery.googleapis.com".into(), "connection_form.google_endpoint_plain");
+        refused(|bad| bad.google_endpoint = "https://proxy.example.com".into(), "connection_form.google_endpoint_needs_key");
+        let mut pasted = ConnectionFormState { use_uri: true, uri: "bigquery://p?dataset=d&timeout=3".into(), ..ConnectionFormState::new(ConnectionKind::Bigquery) };
+        pasted.parse_uri_fields();
+        assert_eq!(pasted.validate().unwrap_err(), t!("connection_form.bigquery_option_unknown", name = "dataset, timeout"));
+        assert_eq!(ConnectionFormState::new(ConnectionKind::Bigquery).validate().unwrap_err(), t!("connection_form.uri_required"));
+        assert!(crate::connection_tls::TlsFamily::of(ConnectionKind::Bigquery).is_none());
     }
 
     /// The Spanner form: the three ids are the address, the sign-in is gcloud's or a key file's path, the endpoint an emulator;

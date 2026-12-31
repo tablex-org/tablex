@@ -172,16 +172,18 @@ impl AppRoot {
             )
             .and_then(|capabilities| capabilities.sql_dialect.as_ref());
         match advertised {
-            Some(info) => Some(SqlDialect {
-                cql: saved.is_some_and(|saved| saved.kind == crate::connections::ConnectionKind::Cassandra),
-                search: saved.is_some_and(|saved| matches!(saved.kind, crate::connections::ConnectionKind::Elasticsearch | crate::connections::ConnectionKind::Kafka)),
-                kafka: saved.is_some_and(|saved| saved.kind == crate::connections::ConnectionKind::Kafka),
-                partiql: saved.is_some_and(|saved| saved.kind == crate::connections::ConnectionKind::Dynamodb),
-                national_strings: saved.is_some_and(|saved| saved.kind == crate::connections::ConnectionKind::Mssql),
+            Some(info) => {
+                let dialect = SqlDialect {
+                    cql: saved.is_some_and(|saved| saved.kind == crate::connections::ConnectionKind::Cassandra),
+                    search: saved.is_some_and(|saved| matches!(saved.kind, crate::connections::ConnectionKind::Elasticsearch | crate::connections::ConnectionKind::Kafka)),
+                    kafka: saved.is_some_and(|saved| saved.kind == crate::connections::ConnectionKind::Kafka),
+                    partiql: saved.is_some_and(|saved| saved.kind == crate::connections::ConnectionKind::Dynamodb),
+                    national_strings: saved.is_some_and(|saved| saved.kind == crate::connections::ConnectionKind::Mssql),
+                    ..SqlDialect::from_capabilities(info)
+                };
                 // The driver reports each Spanner database's dialect in its connect reply: GoogleSQL quotes with backticks.
-                google: saved.is_some_and(|saved| saved.kind == crate::connections::ConnectionKind::Spanner) && info.identifier_quote == "`",
-                ..SqlDialect::from_capabilities(info)
-            }),
+                Some(saved.map_or(dialect, |saved| dialect.with_google_of(saved.kind)))
+            }
             None => saved.map(|saved| SqlDialect::for_kind(saved.kind)),
         }
     }

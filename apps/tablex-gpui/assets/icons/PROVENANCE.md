@@ -210,3 +210,6 @@ Lucide set ([ISC](https://github.com/lucide/lucide/blob/main/LICENSE)).
 `messages-square.svg` (a topic), `users.svg` (a consumer group) and `server.svg` (a broker) are not files of this folder: they are the
 Lucide icons `MessagesSquare`, `Users` and `Server` of the `gpui-kit-assets` Lucide set ([ISC](https://github.com/lucide/lucide/blob/main/LICENSE)),
 embedded through `icon_assets!` in `src/assets.rs`.
+
+`bigquery.svg` is an original picture drawn for tablex (columns of stored blocks; not Google's logo or an icon of its set),
+under the licence of this repository.

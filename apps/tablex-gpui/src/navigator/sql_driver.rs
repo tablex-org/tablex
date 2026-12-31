@@ -41,7 +41,8 @@ pub fn is_sql_kind(kind: ConnectionKind) -> bool {
         | ConnectionKind::Elasticsearch
         | ConnectionKind::Kafka
         | ConnectionKind::Dynamodb
-        | ConnectionKind::Spanner => true,
+        | ConnectionKind::Spanner
+        | ConnectionKind::Bigquery => true,
         ConnectionKind::Mongodb | ConnectionKind::Redis | ConnectionKind::Nats => false,
     }
 }

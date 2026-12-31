@@ -93,7 +93,7 @@ pub(in crate::app) fn lex_options(kind: ConnectionKind) -> SqlLexOptions {
         ConnectionKind::Elasticsearch => SqlLexOptions::elasticsearch(),
         ConnectionKind::Dynamodb => SqlLexOptions::trino(),
         // Until the dialect is known (see `dialect_lex_options` and `session_lex_options`).
-        ConnectionKind::Spanner => SqlLexOptions::googlesql(),
+        ConnectionKind::Spanner | ConnectionKind::Bigquery => SqlLexOptions::googlesql(),
         _ => SqlLexOptions::postgres(),
     }
 }

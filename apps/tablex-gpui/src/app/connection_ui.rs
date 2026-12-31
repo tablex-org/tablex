@@ -1004,7 +1004,8 @@ impl AppRoot {
         // which would win over the saved one (see `Connector::read_saved_secrets`): one typed only to Test goes with the
         // dialog, and Save keeps it.
         if let Some(record) = original_record.as_ref().filter(|record| {
-            !matches!(form.kind, ConnectionKind::Dynamodb | ConnectionKind::Spanner)
+            form.kind != ConnectionKind::Dynamodb
+                && !form.kind.signs_in_with_google()
                 && !(form.save_password && engine_connect::key_home::passwords_saved())
                 && !form.password.is_empty()
                 && form.persisted_uri().is_ok_and(|uri| {

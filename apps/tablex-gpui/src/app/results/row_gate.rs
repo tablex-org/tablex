@@ -39,7 +39,8 @@ pub(in crate::app) const fn kind_rows(kind: ConnectionKind) -> KindRows {
         | ConnectionKind::Trino
         | ConnectionKind::Elasticsearch
         | ConnectionKind::Dynamodb
-        | ConnectionKind::Spanner => rows(true, true),
+        | ConnectionKind::Spanner
+        | ConnectionKind::Bigquery => rows(true, true),
         // CQL orders a read by its clustering columns only (an `ORDER BY` of any other is an error).
         ConnectionKind::Cassandra => rows(true, false),
         // A message is appended and read, never changed in place.
@@ -74,7 +75,8 @@ pub(in crate::app) const fn unsaid_columns(kind: ConnectionKind) -> (Unsaid, Uns
         | ConnectionKind::Db2
         | ConnectionKind::Firebird
         | ConnectionKind::Dynamodb
-        | ConnectionKind::Spanner => (Unsaid::OldDriver, Unsaid::OldDriver),
+        | ConnectionKind::Spanner
+        | ConnectionKind::Bigquery => (Unsaid::OldDriver, Unsaid::OldDriver),
         // ClickHouse (`MATERIALIZED`, `ALIAS`, `EPHEMERAL`), DuckDB and Elasticsearch (multi-fields) mark each generated
         // column and have no auto-increment; CQL has neither.
         ConnectionKind::Clickhouse | ConnectionKind::Duckdb | ConnectionKind::Elasticsearch | ConnectionKind::Cassandra => {
@@ -439,7 +441,7 @@ mod tests {
         let expected = [
             (Postgres, OldDriver), (Sqlite, OldDriver), (Mongodb, No), (Mysql, OldDriver), (Mariadb, OldDriver), (Redis, No),
             (Clickhouse, No), (Duckdb, No), (Mssql, OldDriver), (Oracle, OldDriver), (Db2, OldDriver), (Firebird, OldDriver),
-            (Trino, Unknown), (Cassandra, No), (Elasticsearch, No), (Kafka, No), (Nats, No), (Dynamodb, OldDriver), (Spanner, OldDriver),
+            (Trino, Unknown), (Cassandra, No), (Elasticsearch, No), (Kafka, No), (Nats, No), (Dynamodb, OldDriver), (Spanner, OldDriver), (Bigquery, OldDriver),
         ];
         assert_eq!(expected.map(|(kind, _)| kind), ConnectionKind::ALL);
         for (kind, unsaid) in expected {
@@ -472,6 +474,7 @@ mod tests {
             (Nats, false, false),
             (Dynamodb, true, true),
             (Spanner, true, true),
+            (Bigquery, true, true),
         ];
         assert_eq!(expected.map(|(kind, ..)| kind), ConnectionKind::ALL);
         for (kind, change, database_sort) in expected {

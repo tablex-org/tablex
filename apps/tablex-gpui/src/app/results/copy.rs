@@ -245,6 +245,12 @@ enum SqlForm {
     /// A type CQL cannot write back from text (a collection, a tuple, a user-defined type, a `duration`, a `counter`): refused for CQL,
     /// text elsewhere.
     ReadOnlyText,
+    /// A value with named fields (`STRUCT<..>`, or an array of them), shown as JSON text: written as that text, refused for
+    /// BigQuery, which takes no text for one.
+    Struct,
+    /// The text of a `GEOGRAPHY`, an `INTERVAL` or a `RANGE<..>` (the lower-case type), which BigQuery converts by a function; text
+    /// elsewhere.
+    Converted(String),
     /// Bytes, written as the engine's binary literal.
     Binary,
     /// The value cannot be written as SQL; the reason is shown to the user.
@@ -314,6 +320,7 @@ impl CopyCell {
             ValueKind::Float if matches!(trimmed, "NaN" | "Infinity" | "-Infinity") => SqlForm::BareWord,
             // As a float that is not a number of the language is shown.
             ValueKind::Float if matches!(trimmed, "inf" | "-inf") => SqlForm::Infinity,
+            _ if ["struct<", "array<struct<"].iter().any(|open| base_type_head(data_type).starts_with(open)) => SqlForm::Struct,
             _ if data_type.trim_end().ends_with(" (read-only)") || cql_unwritable_type(data_type) => SqlForm::ReadOnlyText,
             _ if array_element_type(data_type).is_some_and(|element| !element.is_empty()) => {
                 SqlForm::Array(array_element_type(data_type).unwrap_or_default().to_owned())
@@ -335,6 +342,7 @@ impl CopyCell {
                 "json" => SqlForm::TypedText("JSON"),
                 "uuid" | "timeuuid" => SqlForm::TypedText("UUID"),
                 "ipaddress" => SqlForm::TypedText("IPADDRESS"),
+                head if head == "geography" || head == "interval" || head.starts_with("range<") => SqlForm::Converted(head.to_owned()),
                 head if cql_user_type(head) => SqlForm::ReadOnlyText,
                 _ => SqlForm::Text,
             },
@@ -415,7 +423,7 @@ fn form_literal(form: &SqlForm, raw: &str, target: SqlTarget) -> Result<String, 
         SqlForm::Null => "NULL".into(),
         SqlForm::Boolean(value) => if *value { "TRUE" } else { "FALSE" }.into(),
         SqlForm::Number => raw.trim().to_string(),
-        SqlForm::Exact if target.binary == BinaryLiteral::FromHex => google_number(raw),
+        SqlForm::Exact if target.binary == BinaryLiteral::FromHex => google_number(target.dialect, raw),
         SqlForm::Exact => raw.trim().to_string(),
         SqlForm::Array(element) if matches!(target.binary, BinaryLiteral::FromHex | BinaryLiteral::ByteaHex) => spanner_array(raw, element, target)?,
         SqlForm::Array(_) if target.binary == BinaryLiteral::Cql => {
@@ -458,6 +466,17 @@ fn form_literal(form: &SqlForm, raw: &str, target: SqlTarget) -> Result<String, 
         SqlForm::Timestamp => sql_string_literal(target.dialect, raw),
         SqlForm::TypedText(keyword) if target.binary == crate::sql_table::BinaryLiteral::Trino => format!("{keyword} {}", sql_string_literal(target.dialect, raw)),
         SqlForm::TypedText(_) => sql_string_literal(target.dialect, raw),
+        SqlForm::Struct if target.dialect.bigquery => return Err("A STRUCT cannot be written back as text".into()),
+        SqlForm::Struct => sql_string_literal(target.dialect, raw),
+        SqlForm::Converted(head) if target.dialect.bigquery => {
+            let text = sql_string_literal(target.dialect, raw);
+            match head.as_str() {
+                "geography" => format!("ST_GEOGFROMTEXT({text})"),
+                "interval" => format!("CAST({text} AS INTERVAL)"),
+                range => format!("CAST({text} AS {})", range.to_ascii_uppercase()),
+            }
+        }
+        SqlForm::Converted(_) => sql_string_literal(target.dialect, raw),
         SqlForm::Binary => {
             let trimmed = raw.trim();
             let hex = trimmed
@@ -2237,5 +2256,46 @@ mod spanner_tests {
             assert_eq!(sql_literal(value, pg_type, PG).as_deref(), Ok(pg), "{value:?} {pg_type}");
         }
         assert!(sql_literal(Some("not json"), "ARRAY<INT64>", GOOGLE).is_err());
+    }
+}
+
+#[cfg(test)]
+mod bigquery_tests {
+    use super::*;
+
+    const TARGET: SqlTarget = SqlTarget { dialect: SqlDialect::BIGQUERY, binary: BinaryLiteral::FromHex };
+
+    #[test]
+    fn a_value_is_written_as_bigquery_takes_one_of_its_type() {
+        for (data_type, raw, literal) in [
+            ("INT64", "9223372036854775807", "9223372036854775807"),
+            ("NUMERIC(10, 2)", "1.50", "NUMERIC '1.50'"),
+            ("BIGNUMERIC", "1.0000000000000000000000000000000000001", "BIGNUMERIC '1.0000000000000000000000000000000000001'"),
+            ("FLOAT64", "NaN", "CAST('NaN' AS FLOAT64)"),
+            ("STRING", "it's \\ a\nline", r"'it\'s \\ a\nline'"),
+            ("STRING(10)", "x", "'x'"),
+            ("BYTES", "0x00ff", "FROM_HEX('00ff')"),
+            ("BOOL", "true", "TRUE"),
+            ("DATE", "2024-01-31", "'2024-01-31'"),
+            ("DATETIME", "2024-01-31T10:00:00", "'2024-01-31T10:00:00'"),
+            ("TIMESTAMP", "2024-01-31T10:00:00.5Z", "'2024-01-31T10:00:00.500Z'"),
+            ("JSON", "{\"a\":1}", "JSON '{\"a\":1}'"),
+            ("GEOGRAPHY", "POINT(1 2)", "ST_GEOGFROMTEXT('POINT(1 2)')"),
+            ("INTERVAL", "1-2 3 4:5:6", "CAST('1-2 3 4:5:6' AS INTERVAL)"),
+            ("RANGE<DATE>", "[2024-01-01, 2024-02-01)", "CAST('[2024-01-01, 2024-02-01)' AS RANGE<DATE>)"),
+            ("ARRAY<STRING(MAX)>", "[\"a\",\"b\"]", "ARRAY<STRING>['a', 'b']"),
+            ("ARRAY<NUMERIC(10, 2)>", "[1.5]", "ARRAY<NUMERIC>[NUMERIC '1.5']"),
+            ("ARRAY<GEOGRAPHY>", "[\"POINT(1 2)\"]", "ARRAY<GEOGRAPHY>[ST_GEOGFROMTEXT('POINT(1 2)')]"),
+        ] {
+            assert_eq!(sql_literal(Some(raw), data_type, TARGET).as_deref(), Ok(literal), "{data_type}");
+        }
+        assert_eq!(sql_literal(None, "STRUCT<a INT64>", TARGET).as_deref(), Ok("NULL"));
+        for data_type in ["STRUCT<a INT64>", "STRUCT<a INT64> (read-only)", "ARRAY<STRUCT<a INT64>> (read-only)", "ARRAY<STRUCT<a INT64>>"] {
+            assert!(sql_literal(Some("[{\"a\":1}]"), data_type, TARGET).unwrap_err().contains("STRUCT"), "{data_type}");
+        }
+        // Elsewhere those types are written as their text, as before.
+        let postgres = SqlTarget { dialect: SqlDialect::POSTGRES, binary: BinaryLiteral::Postgres };
+        assert_eq!(sql_literal(Some("1 day"), "interval", postgres).as_deref(), Ok("'1 day'"));
+        assert_eq!(sql_literal(Some("0101"), "geography", postgres).as_deref(), Ok("'0101'"));
     }
 }
