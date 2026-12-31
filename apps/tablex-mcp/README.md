@@ -252,7 +252,8 @@ reads a key file or gcloud's credentials of this computer and is set up in the t
 file's path, a copy keeps it, and `update_connection` changes no Spanner sign-in.
 
 Google BigQuery (`bigquery://PROJECT[/DATASET]`): a connection is one project (name it in `agent.production_databases` to
-close writes; a change that names another project of that list is told from its text), and its datasets are the schemas.
+close writes; a change that names another project of that list is told from its text), and its datasets are the schemas. The
+other projects the user listed in the connection are databases beside it, and are only read.
 Every query is billed by the bytes of the columns it reads, so `explain_query` is BigQuery's dry run: it says how many bytes
 a statement would read, needs only access `read` even for a change, and runs nothing. The limit of what one statement may
 bill for is `max_bytes_billed` in the connection's address, which no tool can raise. A read is sent only after BigQuery itself

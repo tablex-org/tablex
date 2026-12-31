@@ -67,7 +67,7 @@ pub(crate) fn is_production_write(
     let mut targets = Targets::default();
     // The endpoint of an Elasticsearch connection ends in a path prefix, not a database: the cluster is the database.
     let own = if info.kind == ConnectionKind::Bigquery {
-        // The endpoint of a BigQuery connection is its project, the one database.
+        // The endpoint of a BigQuery connection is its project, the only one it changes.
         info.endpoint.clone()
     } else if matches!(info.kind, ConnectionKind::Elasticsearch | ConnectionKind::Kafka | ConnectionKind::Dynamodb) { None } else { endpoint_database(info.endpoint.as_deref()) };
     targets.add(current.or(own).or(listed));

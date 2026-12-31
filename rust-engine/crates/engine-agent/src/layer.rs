@@ -2183,6 +2183,8 @@ impl ToolLayer {
             },
         )?;
         match page.nodes.as_slice() {
+            // The connection's own project comes first, then the others it only reads.
+            [own, ..] if slot.info.kind == ConnectionKind::Bigquery => Ok(own.name.clone()),
             [only] if page.next_cursor.is_none() => Ok(only.name.clone()),
             _ => Err(AgentError::invalid(
                 "`database` is required; call list_namespaces to see the databases",
@@ -2190,18 +2192,40 @@ impl ToolLayer {
         }
     }
 
-    /// DynamoDB, Spanner and BigQuery: a connection has one database (its region; the database or project its address names), and another
-    /// `database` would pass the allowed-databases and production checks under a name the call never runs in.
+    /// DynamoDB, Spanner and BigQuery: a connection has one database (its region; the database or project its address names; BigQuery
+    /// also reads the other projects the address lists), and another `database` would pass the allowed-databases and production checks under a name the call never runs in.
     fn check_region(&self, slot: &OpenSession, database: Option<&str>) -> Result<(), AgentError> {
         let kind = slot.info.kind;
         let Some(database) = database.filter(|_| Self::has_one_database(kind)) else {
             return Ok(());
         };
         let own = self.resolve_database(slot, None)?;
-        if database == own {
+        if database == own || (kind == ConnectionKind::Bigquery && Self::reads_project(slot, database)?) {
             return Ok(());
         }
         Err(Self::not_the_database(kind, &own, "leave `database` out"))
+    }
+
+    /// Whether `database` is one of the projects a BigQuery connection lists.
+    fn reads_project(slot: &OpenSession, database: &str) -> Result<bool, AgentError> {
+        let page = slot.session.list_nodes(NodeLevel::Databases, &NodeQuery { limit: 1000, ..NodeQuery::default() })?;
+        Ok(page.nodes.iter().any(|node| node.name == database))
+    }
+
+    /// A change in another project than the BigQuery connection's own, which the driver refuses: said before anyone is asked.
+    fn check_own_project(&self, slot: &OpenSession, database: Option<&str>, class: StatementClass) -> Result<(), AgentError> {
+        let Some(database) = database.filter(|_| slot.info.kind == ConnectionKind::Bigquery && class != StatementClass::Read) else {
+            return Ok(());
+        };
+        let own = self.resolve_database(slot, None)?;
+        if database == own {
+            return Ok(());
+        }
+        Err(AgentError::Unsupported(format!(
+            "this connection only reads the project `{}`: a change runs in its own project `{}` (leave `database` out)",
+            clean_name(database, MAX_NAME_CHARS),
+            clean_name(&own, MAX_NAME_CHARS)
+        )))
     }
 
     /// [`check_region`](Self::check_region) for the tools that need no session: the open one's database, else the one the
@@ -2221,6 +2245,11 @@ impl ToolLayer {
         };
         match own {
             Some(own) if own == database => Ok(()),
+            Some(own) if info.kind == ConnectionKind::Bigquery => Err(Self::not_the_database(
+                info.kind,
+                own,
+                "give that, or call open_session first when this is one of the other projects it reads (list_namespaces names them)",
+            )),
             Some(own) => Err(Self::not_the_database(info.kind, own, "give that")),
             None => Err(AgentError::invalid(
                 "the database of this connection is not in its address: call open_session first, then list_namespaces names it",
@@ -2234,14 +2263,16 @@ impl ToolLayer {
 
     fn not_the_database(kind: ConnectionKind, own: &str, then: &str) -> AgentError {
         let what = match kind {
-            ConnectionKind::Dynamodb => "its region ",
+            ConnectionKind::Dynamodb => "one database, its region ",
             ConnectionKind::Bigquery => "its project ",
-            _ => "",
+            _ => "one database, ",
         };
+        let others = if kind == ConnectionKind::Bigquery { " and the other projects the user listed in it" } else { "" };
         AgentError::invalid(format!(
-            "a {} connection has one database, {what}`{}`: {then}",
+            "a {} connection has {what}`{}`{}: {then}",
             kind.display_name(),
-            clean_name(own, MAX_NAME_CHARS)
+            clean_name(own, MAX_NAME_CHARS),
+            others
         ))
     }
 
@@ -2738,6 +2769,7 @@ impl ToolLayer {
         }
         if slot.info.kind == ConnectionKind::Bigquery {
             crate::bigquery::check(&request.statement, &lex)?;
+            self.check_own_project(&slot, request.database.as_deref(), classified.class)?;
         }
         if let Some(token) = &request.next_token {
             if slot.info.kind != ConnectionKind::Dynamodb {
@@ -2912,7 +2944,9 @@ impl ToolLayer {
                 crate::spanner::check(text, &lex).map_err(|error| Self::in_script(error, number))?;
             }
             if slot.info.kind == ConnectionKind::Bigquery {
-                crate::bigquery::check(text, &lex).map_err(|error| Self::in_script(error, number))?;
+                crate::bigquery::check(text, &lex)
+                    .and_then(|()| self.check_own_project(&slot, request.database.as_deref(), classified.class))
+                    .map_err(|error| Self::in_script(error, number))?;
             }
             if in_transaction {
                 Self::check_in_transaction(slot.info.kind, &classified)

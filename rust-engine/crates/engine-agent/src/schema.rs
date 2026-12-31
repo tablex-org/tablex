@@ -464,7 +464,8 @@ macro_rules! execute_query_bigquery_text {
         " On a BigQuery connection the statement is GoogleSQL, a schema is a dataset (write dataset.table) and every query is \
         billed by the bytes of the columns it reads, whatever its LIMIT: call explain_query first on a table whose size you do \
         not know, name the columns and filter on the partition column. Scripts (DECLARE, IF, LOOP, BEGIN), CREATE PROCEDURE, \
-        EXTERNAL_QUERY and calls that send rows to a model are refused; CALL, EXPORT and CREATE OR REPLACE TABLE are dangerous."
+        EXTERNAL_QUERY and calls that send rows to a model are refused; CALL, EXPORT and CREATE OR REPLACE TABLE are dangerous. \
+        `database` may be another project list_namespaces names, which is only read."
     };
 }
 

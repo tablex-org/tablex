@@ -1,5 +1,5 @@
 //! What the tools do on a BigQuery connection, against a fake session: the guards of the statements, the dry run in place of
-//! a plan, what is not offered with its reason, and the project as the one database. `live_bigquery` runs the same through
+//! a plan, what is not offered with its reason, and the projects a connection reads. `live_bigquery` runs the same through
 //! the real driver.
 
 use engine_agent::result::ResultColumn;
@@ -20,9 +20,13 @@ struct Rig {
 }
 
 fn rig(access: AgentAccess) -> Rig {
+    rig_of(access, &[PROJECT])
+}
+
+fn rig_of(access: AgentAccess, projects: &[&str]) -> Rig {
     let mut session = FakeSession::new(ConnectionKind::Bigquery);
     session.info.supports_schemas = true;
-    session.databases = vec![PROJECT.into()];
+    session.databases = projects.iter().map(|project| (*project).to_owned()).collect();
     session.schemas = vec!["sales".into()];
     let session = session.arc();
     let mut info = connection("b", ConnectionKind::Bigquery, Some(access));
@@ -210,4 +214,25 @@ fn a_query_is_run_in_the_app_only_when_it_is_one_read() {
     for query in ["DELETE d.t WHERE true", "SELECT 1; DROP TABLE d.t", "FROM d.t |> CREATE TABLE d.u", "CALL d.p()", "DECLARE x INT64", "SELECT AI.GENERATE('x')"] {
         assert!(runs(query).is_err(), "{query}");
     }
+}
+
+#[test]
+fn the_other_projects_of_a_connection_are_read_and_never_changed() {
+    let rig = rig_of(AgentAccess::ReadWrite, &[PROJECT, "public-data"]);
+    let run = |database: Option<&str>, statement: &str| rig.call("execute_query", json!({"database": database, "statement": statement, "dangerous": true}));
+    assert!(!run(Some("public-data"), "SELECT a FROM sales.t").is_error());
+    // The project meant when none is named is the connection's own, though it lists several.
+    assert!(!rig.call("list_tables", json!({"schema": "sales"})).is_error());
+    let sent = rig.session.run_count();
+    for statement in ["DROP TABLE sales.t", "INSERT sales.t (a) VALUES (1)"] {
+        let (code, message) = refused(run(Some("public-data"), statement), statement);
+        assert_eq!(code, "agent.unsupported", "{message}");
+        assert!(message.contains("only reads the project `public-data`") && message.contains("`my-project`"), "{message}");
+    }
+    let (_, message) = refused(rig.call("execute_batch", json!({"database": "public-data", "script": "SELECT 1; DROP TABLE sales.t"})), "a script");
+    assert!(message.contains("only reads"), "{message}");
+    let (_, message) = refused(run(Some("unlisted"), "SELECT 1"), "an unlisted project");
+    assert!(message.contains("`my-project`") && message.contains("other projects"), "{message}");
+    assert_eq!((rig.session.run_count(), rig.asked()), (sent, 0), "nothing ran and nobody was asked");
+    assert!(!run(None, "INSERT sales.t (a) VALUES (1)").is_error());
 }

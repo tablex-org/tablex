@@ -804,9 +804,9 @@ const KAFKA_SHAREABLE_OPTIONS: [&str; 2] = [SCHEMA_REGISTRY_OPTION, "schema_regi
 /// the endpoint, and that one only when [`is_google_endpoint_shareable`].
 const SPANNER_SHAREABLE_OPTIONS: [&str; 2] = ["credentials", "endpoint"];
 
-/// The options of a `bigquery://` URI kept beside [`SHAREABLE_OPTIONS`]: those of Spanner's (see above), where the jobs run
+/// The options of a `bigquery://` URI kept beside [`SHAREABLE_OPTIONS`]: those of Spanner's (see above), the other projects, where the jobs run
 /// and the limit of the bytes one statement may be billed for.
-const BIGQUERY_SHAREABLE_OPTIONS: [&str; 4] = ["credentials", "endpoint", "location", "max_bytes_billed"];
+const BIGQUERY_SHAREABLE_OPTIONS: [&str; 5] = ["projects", "credentials", "endpoint", "location", "max_bytes_billed"];
 
 /// Whether a shared or imported Google URI may keep `endpoint`: the sign-in's token goes to that address, so only Google's
 /// own hosts and this computer (the emulator). A file from someone else must not say where the user's token is sent.
@@ -4068,7 +4068,7 @@ mod tests {
 
     #[test]
     fn a_bigquery_uri_keeps_its_options_and_sends_a_shared_copy_to_google_or_this_computer_only() {
-        let uri = "bigquery://example.com%3Aapp/sales?credentials=%2Fkeys%2Fsa.json&endpoint=http%3A%2F%2Flocalhost%3A9050&location=EU&max_bytes_billed=1000000";
+        let uri = "bigquery://example.com%3Aapp/sales?projects=bigquery-public-data&credentials=%2Fkeys%2Fsa.json&endpoint=http%3A%2F%2Flocalhost%3A9050&location=EU&max_bytes_billed=1000000";
         assert!(validate_uri(ConnectionKind::Bigquery, uri).is_ok());
         assert_eq!(sanitized_uri(uri).unwrap(), uri);
         assert_eq!(public_connection_uri(uri).unwrap(), uri);
