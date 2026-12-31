@@ -123,6 +123,10 @@ capabilities! {
     // MySQL and MariaDB: a query of kind `sql_row_changes` reads the row changes of one table back from the server's binary
     // log, each with the statement that undoes it (nothing is run).
     QueryRowChanges => "query.row_changes",
+    // BigQuery: `QueryRequest.kind == "sql_estimate"` (payload as for `sql`) is a dry run, which never runs the statement. It
+    // answers one row: `bytes` (INT64, what it would read), `accuracy` (STRING: `PRECISE`, `LOWER_BOUND`, `UPPER_BOUND`
+    // or `UNKNOWN`) and `statement_type` (STRING).
+    QuerySqlEstimate => "query.sql_estimate",
 }
 
 const MUTATION_PREFIX: &str = "mutation.";
@@ -257,7 +261,7 @@ mod tests {
             assert_eq!(token.parse::<Capability>(), Ok(capability));
             assert_eq!(capability.to_string(), token);
         }
-        assert_eq!(Capability::ALL.len(), 60);
+        assert_eq!(Capability::ALL.len(), 61);
     }
 
     #[test]
