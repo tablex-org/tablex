@@ -1004,6 +1004,14 @@ connection_dialog:
     en: "Default dataset"
     vi: "Dataset mặc định"
     zh-CN: "默认数据集"
+  bigquery_projects:
+    en: "Other projects"
+    vi: "Project khác"
+    zh-CN: "其他项目"
+  bigquery_projects_placeholder:
+    en: "Optional, read only: bigquery-public-data"
+    vi: "Không bắt buộc, chỉ đọc: bigquery-public-data"
+    zh-CN: "可选，只读：bigquery-public-data"
   bigquery_location:
     en: "Location"
     vi: "Location"

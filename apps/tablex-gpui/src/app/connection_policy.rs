@@ -276,7 +276,24 @@ impl AppRoot {
         if self.mongo_commit_running(tab_id) {
             return Some(t!("grid.wait_for_commit").into_owned());
         }
+        if let Some(message) = self.workspace.tab(tab_id).and_then(|tab| self.read_only_project_message(&tab.connection_id, &tab.database)) {
+            return Some(message);
+        }
         self.read_only_message(tab_id, tstatic!("app_text.editing_is"))
+    }
+
+    /// Whether `database` is another project than the one its BigQuery connection runs in: listed beside it, and only read
+    /// (the driver refuses a change there). No other kind has such a database.
+    pub(in crate::app) fn is_read_only_project(&self, connection: &str, database: &str) -> bool {
+        !database.is_empty()
+            && self.saved_connections.iter().find(|saved| saved.matches_id(connection)).is_some_and(|saved| {
+                saved.kind == ConnectionKind::Bigquery && !crate::transaction::same_database(saved.kind, &saved.uri, database, "")
+            })
+    }
+
+    /// Why nothing can be changed in `database`, when [`Self::is_read_only_project`].
+    pub(in crate::app) fn read_only_project_message(&self, connection: &str, database: &str) -> Option<String> {
+        self.is_read_only_project(connection, database).then(|| t!("app_text.other_project_is_only_read", project = database).into_owned())
     }
 
     pub(super) fn connection_is_read_only(&self, tab_id: u64) -> bool {

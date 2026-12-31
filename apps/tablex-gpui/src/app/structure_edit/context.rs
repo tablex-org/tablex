@@ -135,6 +135,7 @@ impl AppRoot {
             && std::env::var("TABLEX_SEED_DIAGRAM").is_ok_and(|spec| spec.split(',').any(|token| token == "readonly"));
         let disabled = self
             .read_only_connection_message(connection, "Structure editing is")
+            .or_else(|| self.read_only_project_message(connection, database))
             .or_else(|| {
                 (saved.kind.is_file_database() && sqlite_is_in_memory(&saved.uri)).then(|| {
                     format!(

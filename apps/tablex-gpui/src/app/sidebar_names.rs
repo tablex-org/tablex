@@ -67,6 +67,17 @@ impl AppRoot {
             .map(str::to_owned)
     }
 
+    /// What goes before `dataset.table` where names are looked up in the database `scope` (empty: the connection's own): the
+    /// project, on a BigQuery connection that reads several, when it is another one; else nothing.
+    pub(super) fn project_prefix(&self, connection: &str, database: &str, scope: &str) -> Result<String, String> {
+        let Some(saved) = self.saved_connections.iter().find(|saved| saved.matches_id(connection)) else { return Ok(String::new()) };
+        if saved.kind != crate::connections::ConnectionKind::Bigquery || database.is_empty() || crate::transaction::same_database(saved.kind, &saved.uri, database, scope) {
+            return Ok(String::new());
+        }
+        let dialect = self.name_dialect(connection).ok_or("the connection has no SQL dialect")?;
+        Ok(format!("{}.", dialect.checked_quote(database).map_err(|error| error.to_string())?))
+    }
+
     /// The text of the row `id`, as `style` says. `Ok(None)`: the row has no name to give.
     pub(super) fn navigator_name_text(&self, id: &NavigatorNodeId, style: NameStyle) -> Named {
         let qualified = style == NameStyle::Qualified;
@@ -77,14 +88,17 @@ impl AppRoot {
         let table = |connection: &str, database: &str, schema: &str, object: &str| -> Result<String, String> {
             let dialect = self.name_dialect(connection).ok_or("the connection has no SQL dialect")?;
             let namespace = self.name_namespace(connection, database, schema);
-            qualified_table(dialect, namespace.as_deref(), object).map_err(|error| error.to_string())
+            let name = qualified_table(dialect, namespace.as_deref(), object).map_err(|error| error.to_string())?;
+            Ok(format!("{}{name}", self.project_prefix(connection, database, "")?))
         };
         let text = match id {
             NavigatorNodeId::Connection { connection } => self.saved_connections.iter().find(|saved| saved.matches_id(connection)).map(|saved| saved.name.clone()),
             NavigatorNodeId::Group { id } => self.navigator.preferences().groups.iter().find(|group| &group.id == id).map(|group| group.name.clone()),
             NavigatorNodeId::Database { connection, database } if qualified => Some(quote_one(connection, database)?),
             NavigatorNodeId::Database { database, .. } => Some(database.clone()),
-            NavigatorNodeId::Schema { connection, schema, .. } if qualified => Some(quote_one(connection, schema)?),
+            NavigatorNodeId::Schema { connection, database, schema } if qualified => {
+                Some(format!("{}{}", self.project_prefix(connection, database, "")?, quote_one(connection, schema)?))
+            }
             NavigatorNodeId::Schema { schema, .. } => Some(schema.clone()),
             NavigatorNodeId::Object { connection, database, schema, object } if qualified => Some(table(connection, database, schema, object)?),
             NavigatorNodeId::Object { object, .. } => Some(object.clone()),
@@ -135,7 +149,9 @@ impl AppRoot {
                 let scope_namespace = self.name_namespace(&scope.connection, &scope.database, scope.schema.as_deref().unwrap_or_default());
                 let same_namespace = scope.connection == *connection && scope.database == *database && scope_namespace == namespace;
                 let name = qualified_table(dialect, if same_namespace { None } else { namespace.as_deref() }, object);
-                Ok(Some(name.map_err(|error| error.to_string())?))
+                // An editor of another connection reads the names as this row's own connection would.
+                let project = self.project_prefix(connection, database, if scope.connection == *connection { &scope.database } else { "" })?;
+                Ok(Some(format!("{project}{}", name.map_err(|error| error.to_string())?)))
             }
             NavigatorNodeId::Column { connection, column, .. } => {
                 let dialect = self.name_dialect(connection).ok_or("the connection has no SQL dialect")?;

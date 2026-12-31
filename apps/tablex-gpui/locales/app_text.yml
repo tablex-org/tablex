@@ -120,6 +120,10 @@ app_text:
     en: "%{verb} was cancelled after it was sent: the change may have been applied. Check the cluster before running it again."
     vi: "%{verb} bị huỷ sau khi đã gửi: thay đổi có thể đã được áp dụng. Hãy kiểm tra cụm trước khi chạy lại."
     zh-CN: "%{verb} 在发送后被取消：更改可能已经生效。再次运行前请先检查集群。"
+  other_project_is_only_read:
+    en: "This connection only reads the project %{project}: connect to that project to change it"
+    vi: "Kết nối này chỉ đọc project %{project}: hãy kết nối tới project đó để thay đổi"
+    zh-CN: "此连接只读取项目 %{project}：如需更改，请连接到该项目"
   kafka_messages_are_not_edited:
     en: "A Kafka message is never changed in place: produce a new one (right-click the topic > Produce Message)"
     vi: "Tin nhắn Kafka không bao giờ được sửa tại chỗ: hãy tạo tin mới (chuột phải vào topic > Gửi tin nhắn)"

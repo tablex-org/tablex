@@ -4108,10 +4108,11 @@ impl AppRoot {
     /// [`NavigatorState::preview_sql`] in the dialect of the row's database, which the tree does not know for Spanner (and it
     /// writes BigQuery's names with no `"…"`, which GoogleSQL reads as a string).
     pub(super) fn preview_sql_of(&self, id: &NavigatorNodeId) -> Option<String> {
-        if let NavigatorNodeId::Object { connection, schema, object, .. } = id {
+        if let NavigatorNodeId::Object { connection, database, schema, object } = id {
             if self.saved_connections.iter().any(|saved| saved.matches_id(connection) && saved.kind.signs_in_with_google()) {
                 let table = crate::sql_table::qualified_table(self.sql_dialect_for_connection(connection)?, Some(schema), object).ok()?;
-                return Some(format!("SELECT *\nFROM {table}\nLIMIT 200;"));
+                let project = self.project_prefix(connection, database, "").ok()?;
+                return Some(format!("SELECT *\nFROM {project}{table}\nLIMIT 200;"));
             }
         }
         self.navigator.preview_sql(id)

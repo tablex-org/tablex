@@ -78,8 +78,11 @@ fn row_changes_are_offered_on_the_tables_of_mysql_and_mariadb_only(cx: &mut Test
 fn a_bigquery_table_offers_what_bigquery_can_do(cx: &mut TestAppContext) {
     let (app, visual, ..) = oa_pg(cx);
     let items = app.update(visual, |this, _| {
-        this.saved_connections.iter_mut().find(|saved| saved.matches_id(OA_PG)).unwrap().kind = ConnectionKind::Bigquery;
-        this.object_menu_items(&oa_pg_object("orders"))
+        let orders = oa_pg_object("orders");
+        let NavigatorNodeId::Object { database, .. } = &orders else { panic!("an object") };
+        let saved = this.saved_connections.iter_mut().find(|saved| saved.matches_id(OA_PG)).unwrap();
+        (saved.kind, saved.uri) = (ConnectionKind::Bigquery, format!("bigquery://{database}"));
+        this.object_menu_items(&orders)
     });
     for offered in [ObjectMenuItem::DuplicateTable, ObjectMenuItem::Truncate, ObjectMenuItem::ImportData, ObjectMenuItem::TransferData, ObjectMenuItem::GenerateTestData, ObjectMenuItem::GenerateCode] {
         assert!(items.contains(&offered), "{offered:?}: {items:?}");
@@ -87,6 +90,49 @@ fn a_bigquery_table_offers_what_bigquery_can_do(cx: &mut TestAppContext) {
     for hidden in [ObjectMenuItem::Dependencies, ObjectMenuItem::ProfileTable, ObjectMenuItem::RowChanges] {
         assert!(!items.contains(&hidden), "{hidden:?}: {items:?}");
     }
+}
+
+/// A project that is only read offers nothing that writes there, says why its rows are not edited, and its names carry it.
+#[gpui::test]
+fn another_project_of_a_bigquery_connection_offers_no_change(cx: &mut TestAppContext) {
+    let (app, visual, ..) = oa_pg(cx);
+    let orders = oa_pg_object("orders");
+    let NavigatorNodeId::Object { connection, database, schema, .. } = orders.clone() else { panic!("an object") };
+    let column = NavigatorNodeId::Column { connection: connection.clone(), database: database.clone(), schema: schema.clone(), object: "orders".into(), column: "id".into() };
+    let of = |this: &mut AppRoot, uri: &str| {
+        let saved = this.saved_connections.iter_mut().find(|saved| saved.matches_id(OA_PG)).unwrap();
+        (saved.kind, saved.uri) = (ConnectionKind::Bigquery, uri.into());
+    };
+    app.update(visual, |this, _| {
+        of(this, &format!("bigquery://{database}"));
+        assert!(!this.create_menu_kinds(&orders).is_empty() && this.generate_sql_kinds(&orders).len() > 1);
+        assert_eq!(this.read_only_project_message(&connection, &database), None);
+        let own = this.navigator_name_text(&orders, NameStyle::Qualified).unwrap().unwrap();
+        assert!(!own.contains(&database), "{own}");
+
+        of(this, &format!("bigquery://billed?projects={database}"));
+        let items = this.object_menu_items(&orders);
+        for offered in [ObjectMenuItem::TransferData, ObjectMenuItem::ExportData, ObjectMenuItem::BuildQuery, ObjectMenuItem::CopyObjects] {
+            assert!(items.contains(&offered), "{offered:?}: {items:?}");
+        }
+        for hidden in [ObjectMenuItem::Truncate, ObjectMenuItem::ImportData, ObjectMenuItem::DuplicateTable, ObjectMenuItem::GenerateTestData, ObjectMenuItem::Drop(crate::app::object_actions::ObjectKind::Table)] {
+            assert!(!items.contains(&hidden), "{hidden:?}: {items:?}");
+        }
+        assert_eq!(this.object_menu_items(&column).iter().filter(|item| matches!(item, ObjectMenuItem::DropColumn | ObjectMenuItem::RenameColumn)).count(), 0);
+        assert!(this.create_menu_kinds(&orders).is_empty() && this.maintenance_ops_of(&orders).is_empty());
+        assert_eq!(this.generate_sql_kinds(&orders).len(), 1, "SELECT only");
+        assert!(this.read_only_project_message(&connection, &database).unwrap().contains(&database));
+        assert_eq!(this.read_only_project_message(&connection, "billed"), None);
+
+        // Its name says the project, but in an editor that is in it.
+        let named = this.navigator_name_text(&orders, NameStyle::Qualified).unwrap().unwrap();
+        assert!(named.contains(&database) && named.ends_with(&own), "{named}");
+        let dropped = |this: &AppRoot, scope: &str| {
+            let scope = crate::app::sidebar_names::EditorScope { connection: connection.clone(), database: scope.into(), schema: None };
+            this.editor_drop_text(&orders, &scope).unwrap().unwrap()
+        };
+        assert_eq!((dropped(this, "billed"), dropped(this, ""), dropped(this, &database)), (named.clone(), named, own));
+    });
 }
 
 #[gpui::test]

@@ -403,6 +403,8 @@ pub struct ConnectionFormState {
     pub google_endpoint: String,
     /// BigQuery: the host is the project id and the database the default dataset (may be empty); where its jobs run, and the
     /// most bytes one statement may be billed for.
+    /// BigQuery: the other projects that are read beside its own, separated by commas.
+    pub bigquery_projects: String,
     pub bigquery_location: String,
     pub bigquery_max_bytes: String,
 }
@@ -472,6 +474,7 @@ impl Default for ConnectionFormState {
             google_key_file: false,
             google_key_path: String::new(),
             google_endpoint: String::new(),
+            bigquery_projects: String::new(),
             bigquery_location: String::new(),
             bigquery_max_bytes: String::new(),
         }
@@ -2047,7 +2050,7 @@ impl ConnectionFormState {
         options
     }
 
-    /// `bigquery://PROJECT[/DATASET][?credentials=PATH&endpoint=URL&location=LOC&max_bytes_billed=N]`.
+    /// `bigquery://PROJECT[/DATASET][?projects=A,B&credentials=PATH&endpoint=URL&location=LOC&max_bytes_billed=N]`.
     fn bigquery_uri(&self) -> Result<String, String> {
         let project = self.host.trim();
         if project.is_empty() {
@@ -2058,7 +2061,12 @@ impl ConnectionFormState {
             uri.push('/');
             uri.push_str(&cassandra_escape(self.database.trim()));
         }
-        let mut options = self.google_options();
+        let mut options = Vec::new();
+        let others: Vec<String> = self.other_projects().map(cassandra_escape).collect();
+        if !others.is_empty() {
+            options.push(format!("projects={}", others.join(",")));
+        }
+        options.extend(self.google_options());
         for (name, value) in [("location", &self.bigquery_location), ("max_bytes_billed", &self.bigquery_max_bytes)] {
             if !value.trim().is_empty() {
                 options.push(format!("{name}={}", cassandra_escape(value.trim())));
@@ -2072,6 +2080,10 @@ impl ConnectionFormState {
             uri.push_str(&options.join("&"));
         }
         Ok(uri)
+    }
+
+    fn other_projects(&self) -> impl Iterator<Item = &str> {
+        self.bigquery_projects.split(',').map(str::trim).filter(|name| !name.is_empty())
     }
 
     /// Reads a `bigquery://` URI into the fields.
@@ -2090,6 +2102,7 @@ impl ConnectionFormState {
         self.google_key_file = false;
         self.google_key_path.clear();
         self.google_endpoint.clear();
+        self.bigquery_projects.clear();
         self.bigquery_location.clear();
         self.bigquery_max_bytes.clear();
         let mut kept = Vec::new();
@@ -2103,6 +2116,7 @@ impl ConnectionFormState {
                     self.google_key_path = value;
                 }
                 "endpoint" => self.google_endpoint = value,
+                "projects" => self.bigquery_projects = value,
                 "location" => self.bigquery_location = value,
                 "max_bytes_billed" => self.bigquery_max_bytes = value,
                 _ => kept.push(part),
@@ -2131,6 +2145,8 @@ impl ConnectionFormState {
             Some("connection_form.bigquery_project_needed")
         } else if !name(project, "-_.:") {
             Some("connection_form.bigquery_project_invalid")
+        } else if !self.other_projects().all(|other| name(other, "-_.:")) {
+            Some("connection_form.bigquery_projects_invalid")
         } else if !(dataset.is_empty() || name(dataset, "_")) {
             Some("connection_form.bigquery_dataset_invalid")
         } else if !(location.is_empty() || name(location, "-")) {
@@ -4035,10 +4051,11 @@ mod tests {
         form.google_key_file = true;
         form.google_key_path = "/keys/a b+c.json".into();
         form.google_endpoint = "localhost:9050".into();
+        form.bigquery_projects = " bigquery-public-data, example.com:b ,".into();
         form.bigquery_location = "europe-west4".into();
         form.bigquery_max_bytes = "1000000000".into();
         let uri = form.generated_uri().unwrap();
-        assert_eq!(uri, "bigquery://example.com%3Aapp/sales_2024?credentials=%2Fkeys%2Fa%20b%2Bc.json&endpoint=http%3A%2F%2Flocalhost%3A9050&location=europe-west4&max_bytes_billed=1000000000");
+        assert_eq!(uri, "bigquery://example.com%3Aapp/sales_2024?projects=bigquery-public-data,example.com%3Ab&credentials=%2Fkeys%2Fa%20b%2Bc.json&endpoint=http%3A%2F%2Flocalhost%3A9050&location=europe-west4&max_bytes_billed=1000000000");
         let mut read = ConnectionFormState::new(ConnectionKind::Bigquery);
         read.uri = uri.clone();
         read.parse_uri_fields();
@@ -4046,6 +4063,7 @@ mod tests {
             (read.host.as_str(), read.database.as_str(), read.google_key_file, read.google_key_path.as_str(), read.google_endpoint.as_str(), read.bigquery_location.as_str(), read.bigquery_max_bytes.as_str(), read.use_uri),
             ("example.com:app", "sales_2024", true, "/keys/a b+c.json", "http://localhost:9050", "europe-west4", "1000000000", false)
         );
+        assert_eq!(read.bigquery_projects, "bigquery-public-data,example.com:b");
         let record = read.to_record_saving(1.0, None, true).unwrap();
         assert_eq!((record.db_type.as_str(), record.uri.as_str(), record.save_password), ("bigquery", uri.as_str(), false));
         assert!(read.validate_recovery().is_ok(), "nothing to type to connect");
@@ -4057,6 +4075,7 @@ mod tests {
         refused(|bad| bad.host.clear(), "connection_form.bigquery_project_needed");
         refused(|bad| bad.host = "a/b".into(), "connection_form.bigquery_project_invalid");
         refused(|bad| bad.database = "p.d".into(), "connection_form.bigquery_dataset_invalid");
+        refused(|bad| bad.bigquery_projects = "good, b/ad".into(), "connection_form.bigquery_projects_invalid");
         refused(|bad| bad.bigquery_location = "eu west".into(), "connection_form.bigquery_location_invalid");
         for bytes in ["0", "10GB", "-1", "+5", "99999999999999999999"] {
             let bad = ConnectionFormState { kind: ConnectionKind::Bigquery, host: "p".into(), bigquery_max_bytes: bytes.into(), ..ConnectionFormState::new(ConnectionKind::Bigquery) };

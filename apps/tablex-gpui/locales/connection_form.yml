@@ -240,6 +240,10 @@ connection_form:
     en: "A project ID has letters, digits, '-', '_', '.' and ':' only"
     vi: "Project ID chỉ gồm chữ, số, '-', '_', '.' và ':'"
     zh-CN: "项目 ID 只能包含字母、数字、'-'、'_'、'.' 和 ':'"
+  bigquery_projects_invalid:
+    en: "Other projects are project IDs separated by commas, such as bigquery-public-data"
+    vi: "Project khác là các project ID cách nhau bằng dấu phẩy, ví dụ bigquery-public-data"
+    zh-CN: "其他项目应为以逗号分隔的项目 ID，例如 bigquery-public-data"
   bigquery_dataset_invalid:
     en: "A dataset ID has letters, digits and '_' only"
     vi: "Dataset ID chỉ gồm chữ, số và '_'"
@@ -253,9 +257,9 @@ connection_form:
     vi: "Số byte tính phí tối đa là số byte nguyên lớn hơn 0"
     zh-CN: "计费字节上限必须是大于 0 的整数（单位：字节）"
   bigquery_option_unknown:
-    en: "A BigQuery address takes the options credentials, endpoint, location and max_bytes_billed only. Remove from the URL: %{name}"
-    vi: "Địa chỉ BigQuery chỉ nhận các tuỳ chọn credentials, endpoint, location và max_bytes_billed. Hãy bỏ khỏi URL: %{name}"
-    zh-CN: "BigQuery 地址只接受 credentials、endpoint、location 和 max_bytes_billed 选项。请从 URL 中删除：%{name}"
+    en: "A BigQuery address takes the options projects, credentials, endpoint, location and max_bytes_billed only. Remove from the URL: %{name}"
+    vi: "Địa chỉ BigQuery chỉ nhận các tuỳ chọn projects, credentials, endpoint, location và max_bytes_billed. Hãy bỏ khỏi URL: %{name}"
+    zh-CN: "BigQuery 地址只接受 projects、credentials、endpoint、location 和 max_bytes_billed 选项。请从 URL 中删除：%{name}"
   dynamodb_region_invalid:
     en: "A region is a name such as eu-west-1"
     vi: "Region là tên như eu-west-1"

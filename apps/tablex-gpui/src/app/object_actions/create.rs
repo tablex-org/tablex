@@ -60,6 +60,9 @@ impl AppRoot {
             _ => return Vec::new(),
         };
         let Some(kind) = self.sql_kind_of(connection) else { return Vec::new() };
+        if self.is_in_read_only_project(id) {
+            return Vec::new();
+        }
         match id {
             NavigatorNodeId::Database { .. } | NavigatorNodeId::Schema { .. } => create_templates::offered(kind, Level::Namespace),
             NavigatorNodeId::ObjectGroup { group, .. } => create_templates::for_group(kind, *group),

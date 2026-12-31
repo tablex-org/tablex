@@ -624,6 +624,8 @@ fn the_state_the_sidebar_draws_is_only_written_through_the_watch() {
     ];
     // Called while the pane draws: scanned, with everything they call in turn.
     const DRAW_HELPERS: &[&str] = &[
+        "is_in_read_only_project",
+        "is_read_only_project",
         "mark_sidebar_drawn",
         "sidebar_search_input",
         "connected_in_scope",

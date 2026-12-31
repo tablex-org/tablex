@@ -228,6 +228,7 @@ pub struct ConnectionDialogInputs {
     google_sign_in_select: Entity<SelectState<Vec<gpui::SharedString>>>,
     /// BigQuery: the location and the limit of billed bytes. The project id is the host field, the default dataset the
     /// database field.
+    bigquery_projects: Entity<InputState>,
     bigquery_location: Entity<InputState>,
     bigquery_max_bytes: Entity<InputState>,
     /// DuckDB: open the file read-only (`?mode=ro`).
@@ -630,6 +631,7 @@ impl ConnectionDialogInputs {
         let spanner_instance = redis_input(window, cx, &form.spanner_instance, String::new(), false);
         let google_key_path = redis_input(window, cx, &form.google_key_path, t!("connection_dialog.google_key_placeholder").into_owned(), false);
         let google_endpoint = redis_input(window, cx, &form.google_endpoint, t!("connection_dialog.spanner_endpoint_placeholder").into_owned(), false);
+        let bigquery_projects = redis_input(window, cx, &form.bigquery_projects, t!("connection_dialog.bigquery_projects_placeholder").into_owned(), false);
         let bigquery_location = redis_input(window, cx, &form.bigquery_location, t!("connection_dialog.bigquery_location_placeholder").into_owned(), false);
         let bigquery_max_bytes = redis_input(window, cx, &form.bigquery_max_bytes, t!("connection_dialog.bigquery_max_bytes_placeholder").into_owned(), false);
         let google_sign_in_select = cx.new(|cx| {
@@ -657,6 +659,7 @@ impl ConnectionDialogInputs {
             google_endpoint,
             google_key_file: Rc::new(Cell::new(form.google_key_file)),
             google_sign_in_select,
+            bigquery_projects,
             bigquery_location,
             bigquery_max_bytes,
             cassandra_datacenter,
@@ -1047,6 +1050,7 @@ impl ConnectionDialogInputs {
         form.google_key_file = self.google_key_file.get();
         form.google_key_path = self.google_key_path.read(cx).value().trim().to_string();
         form.google_endpoint = self.google_endpoint.read(cx).value().trim().to_string();
+        form.bigquery_projects = self.bigquery_projects.read(cx).value().trim().to_string();
         form.bigquery_location = self.bigquery_location.read(cx).value().trim().to_string();
         form.bigquery_max_bytes = self.bigquery_max_bytes.read(cx).value().trim().to_string();
         form.read_only = self.read_only.get();
@@ -2854,6 +2858,7 @@ impl ConnectionDialogInputs {
             &self.spanner_instance,
             &self.google_key_path,
             &self.google_endpoint,
+            &self.bigquery_projects,
             &self.bigquery_location,
             &self.bigquery_max_bytes,
         ] {
@@ -3133,6 +3138,7 @@ impl ConnectionDialogInputs {
                 return;
             }
         } else {
+            replace_input(&self.bigquery_projects, &form.bigquery_projects, window, cx);
             replace_input(&self.bigquery_location, &form.bigquery_location, window, cx);
             replace_input(&self.bigquery_max_bytes, &form.bigquery_max_bytes, window, cx);
         }
@@ -3157,7 +3163,7 @@ impl ConnectionDialogInputs {
         self.sync_url_from_fields(window, cx);
     }
 
-    /// Spanner and BigQuery: the ids (Spanner's three; BigQuery's project and default dataset), how it signs in (gcloud's
+    /// Spanner and BigQuery: the ids (Spanner's three; BigQuery's project, default dataset and other projects), how it signs in (gcloud's
     /// login, or a key file and the button that picks it), BigQuery's location and limit of billed bytes, and the endpoint.
     fn google_rows(&self, kind: ConnectionKind) -> AnyElement {
         let bigquery = kind == ConnectionKind::Bigquery;
@@ -3182,6 +3188,9 @@ impl ConnectionDialogInputs {
                 "connection-config-database",
                 Input::new(&self.database).appearance(true),
             ))
+            .when(bigquery, |rows| {
+                rows.child(config_row(t!("connection_dialog.bigquery_projects"), "connection-config-bigquery-projects", Input::new(&self.bigquery_projects).appearance(true)))
+            })
             .child(config_row(
                 t!("connection_dialog.google_sign_in"),
                 "connection-config-google-sign-in",
@@ -3361,6 +3370,7 @@ impl ConnectionDialogInputs {
             google_key_file: self.google_key_file.get(),
             google_key_path: self.google_key_path.read(cx).value().trim().to_string(),
             google_endpoint: self.google_endpoint.read(cx).value().trim().to_string(),
+            bigquery_projects: self.bigquery_projects.read(cx).value().trim().to_string(),
             bigquery_location: self.bigquery_location.read(cx).value().trim().to_string(),
             bigquery_max_bytes: self.bigquery_max_bytes.read(cx).value().trim().to_string(),
             tls: self.tls.read(cx),
@@ -6862,7 +6872,7 @@ mod tests {
         assert_eq!(ConfigTab::for_kind(ConnectionKind::Bigquery), [ConfigTab::Connection, ConfigTab::Advanced, ConfigTab::Overrides]);
         let (cx, inputs) = open_form(cx, ConnectionFormState::new(ConnectionKind::Bigquery));
         settle_dialog(cx);
-        for shown in ["connection-config-host", "connection-config-database", "connection-config-google-sign-in", "connection-config-google-gcloud-hint", "connection-config-bigquery-location", "connection-config-bigquery-max-bytes", "connection-config-google-endpoint"] {
+        for shown in ["connection-config-host", "connection-config-database", "connection-config-google-sign-in", "connection-config-google-gcloud-hint", "connection-config-bigquery-projects", "connection-config-bigquery-location", "connection-config-bigquery-max-bytes", "connection-config-google-endpoint"] {
             assert!(cx.debug_bounds(shown).is_some(), "{shown}");
         }
         for hidden in ["connection-config-port", "connection-config-username", "connection-config-password", "connection-config-save-password", "connection-config-uri-options", "connection-config-tab-tunnel", "connection-config-tab-tls", "connection-config-google-key", "connection-config-spanner-instance"] {
@@ -6873,6 +6883,8 @@ mod tests {
         type_in(cx, &inputs.database, "sales");
         type_in(cx, &inputs.bigquery_max_bytes, "1000000");
         assert_eq!(text_of(cx, &inputs.uri), "bigquery://my-project/sales?max_bytes_billed=1000000");
+        type_in(cx, &inputs.bigquery_projects, "bigquery-public-data");
+        assert_eq!(text_of(cx, &inputs.uri), "bigquery://my-project/sales?projects=bigquery-public-data&max_bytes_billed=1000000");
 
         paste_in(cx, &inputs.uri, "bigquery://p2/d2?credentials=%2Fk.json&location=EU&endpoint=http%3A%2F%2Flocalhost%3A9050");
         assert!(cx.debug_bounds("connection-config-google-key").is_some() && cx.debug_bounds("connection-config-google-gcloud-hint").is_none());

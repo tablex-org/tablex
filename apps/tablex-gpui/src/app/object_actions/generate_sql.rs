@@ -204,6 +204,7 @@ impl AppRoot {
             return &[];
         }
         match super::ObjectKind::of(self.navigator.object_kind(id)) {
+            Some(super::ObjectKind::Table) if self.is_in_read_only_project(id) => &GenerateKind::ALL[..1],
             Some(super::ObjectKind::Table) if has_row_identifying_key(saved.kind) => &GenerateKind::ALL,
             Some(super::ObjectKind::Table) => &GenerateKind::ALL[..2],
             Some(super::ObjectKind::View | super::ObjectKind::MaterializedView) => &GenerateKind::ALL[..1],

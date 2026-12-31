@@ -267,6 +267,52 @@ impl ObjectMenuItem {
         }
     }
 
+    /// Whether it writes where the row is; the others read, or write elsewhere.
+    fn changes_the_row(self) -> bool {
+        match self {
+            Self::CopyObjects
+            | Self::CompareDdl
+            | Self::CompareDdlWith
+            | Self::CompareSchemas
+            | Self::CompareSchemaWith
+            | Self::FindData
+            | Self::CompareData
+            | Self::BuildQuery
+            | Self::AddBookmark
+            | Self::ProfileTable
+            | Self::VirtualKeys
+            | Self::TransferData
+            | Self::ExportData
+            | Self::DataDictionary
+            | Self::GenerateCode
+            | Self::Dependencies
+            | Self::RowChanges
+            | Self::Backup => false,
+            Self::PasteObjects
+            | Self::NewTable
+            | Self::ImportData
+            | Self::GenerateTestData
+            | Self::RunSqlFile
+            | Self::Restore
+            | Self::NewNamespace(_)
+            | Self::Truncate
+            | Self::DuplicateTable
+            | Self::Rename(_)
+            | Self::Drop(_)
+            | Self::RenameNamespace(_)
+            | Self::DropNamespace(_)
+            | Self::RenameColumn
+            | Self::DropColumn
+            | Self::DetachPartition
+            | Self::AttachPartition
+            | Self::CreatePartition
+            | Self::DropPartition
+            | Self::TruncatePartition
+            | Self::AddPartition
+            | Self::ConvertPartition => true,
+        }
+    }
+
     fn destructive(self) -> bool {
         matches!(self, Self::Truncate | Self::Drop(_) | Self::DropNamespace(_) | Self::DropColumn | Self::DropPartition | Self::TruncatePartition)
     }
@@ -420,7 +466,23 @@ impl AppRoot {
                 _ => true,
             });
         }
+        if self.is_in_read_only_project(id) {
+            items.retain(|item| !item.changes_the_row());
+        }
         items
+    }
+
+    /// Whether the row `id` is in a database of [`Self::is_read_only_project`]: nothing that writes there is offered.
+    pub(in crate::app) fn is_in_read_only_project(&self, id: &NavigatorNodeId) -> bool {
+        match id {
+            NavigatorNodeId::Database { connection, database }
+            | NavigatorNodeId::Schema { connection, database, .. }
+            | NavigatorNodeId::ObjectGroup { connection, database, .. }
+            | NavigatorNodeId::Object { connection, database, .. }
+            | NavigatorNodeId::Column { connection, database, .. }
+            | NavigatorNodeId::TableFolder { connection, database, .. } => self.is_read_only_project(connection, database),
+            _ => false,
+        }
     }
 
     fn object_menu_items_of_dialect(&self, id: &NavigatorNodeId) -> Vec<ObjectMenuItem> {
@@ -568,6 +630,9 @@ impl AppRoot {
         }) else {
             return Vec::new();
         };
+        if self.is_in_read_only_project(id) {
+            return Vec::new();
+        }
         if scope == MaintenanceScope::Table {
             let table = ObjectKind::of(self.navigator.object_kind(id)) == Some(ObjectKind::Table);
             let selected_several = self.navigator.selected_ids().len() > 1 && self.navigator.selected_ids().contains(id);
