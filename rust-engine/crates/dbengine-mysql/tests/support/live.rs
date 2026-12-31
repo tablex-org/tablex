@@ -52,6 +52,8 @@ pub struct Cfg {
 
 use super::CFG;
 
+mod row_changes;
+
 // ---------------------------------------------------------------- environment
 
 fn uri() -> String {

@@ -120,6 +120,9 @@ capabilities! {
     // SQL drivers: `QueryRequest.payload.run_to_end == true` runs the one statement exactly as written, to its end (no
     // paging wrapper, no `LIMIT`), keeping at most `limit` rows and discarding the rest; used by a script run.
     QueryRunToEnd => "query.run_to_end",
+    // MySQL and MariaDB: a query of kind `sql_row_changes` reads the row changes of one table back from the server's binary
+    // log, each with the statement that undoes it (nothing is run).
+    QueryRowChanges => "query.row_changes",
 }
 
 const MUTATION_PREFIX: &str = "mutation.";
@@ -254,7 +257,7 @@ mod tests {
             assert_eq!(token.parse::<Capability>(), Ok(capability));
             assert_eq!(capability.to_string(), token);
         }
-        assert_eq!(Capability::ALL.len(), 59);
+        assert_eq!(Capability::ALL.len(), 60);
     }
 
     #[test]

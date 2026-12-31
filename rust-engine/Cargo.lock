@@ -1782,7 +1782,7 @@ dependencies = [
 
 [[package]]
 name = "dbengine-mariadb"
-version = "0.1.7"
+version = "0.1.8"
 dependencies = [
  "arrow",
  "arrow-array",
@@ -1862,7 +1862,7 @@ dependencies = [
 
 [[package]]
 name = "dbengine-mysql"
-version = "0.1.7"
+version = "0.1.8"
 dependencies = [
  "arrow",
  "arrow-array",
@@ -4342,6 +4342,7 @@ checksum = "0f27695f286b461da077b8c2f72f47feaa04ce3c3f9c0976257410e90e21208a"
 dependencies = [
  "base64 0.22.1",
  "bitflags",
+ "bitvec",
  "btoi 0.5.0",
  "byteorder",
  "bytes",
@@ -4358,6 +4359,7 @@ dependencies = [
  "sha2 0.10.9",
  "thiserror 2.0.18",
  "uuid 1.29.3",
+ "zstd",
 ]
 
 [[package]]

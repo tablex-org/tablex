@@ -1,6 +1,6 @@
 [package]
 name = "dbengine-mysql"
-version = "0.1.7"
+version = "0.1.8"
 edition = "2021"
 license = "Apache-2.0"
 
@@ -25,8 +25,8 @@ futures-core = "0.3"
 # TLS: rustls on the `ring` provider (one TLS stack for every driver; no OpenSSL,
 # no native-tls, no aws-lc/cmake). `flate2` uses its pure-Rust backend. 0.34's
 # rustls feature pulled aws-lc through rustls' default features; 0.37 lets the
-# provider be chosen.
-mysql_async = { version = "0.37", default-features = false, features = ["rustls-tls", "ring", "tls12", "minimal-rust"] }
+# provider be chosen. `binlog` reads row changes back (`family/row_changes.rs`).
+mysql_async = { version = "0.37", default-features = false, features = ["rustls-tls", "ring", "tls12", "minimal-rust", "binlog"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 rustls-native-certs = "0.8"
 percent-encoding = "2"

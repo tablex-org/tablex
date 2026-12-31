@@ -18,7 +18,7 @@ use tokio::sync::Notify;
 
 /// `ER_QUERY_INTERRUPTED`: the statement was stopped by `KILL QUERY`.
 pub(super) const ER_QUERY_INTERRUPTED: u16 = 1317;
-const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
+pub(super) const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 const KILL_TIMEOUT: Duration = Duration::from_secs(5);
 /// After a cancel was requested and the statement is still running, `KILL QUERY`
 /// is sent again after a pause that starts at [`REDELIVERY_FIRST`] and doubles up
@@ -748,6 +748,11 @@ impl MyConnection {
             .lock()
             .ok()
             .and_then(|state| state.lex.server_version)
+    }
+
+    /// Another connection opened as the session was (TLS, login), with no default database.
+    pub(super) async fn open_like_session(&self) -> mysql_async::Result<Conn> {
+        Conn::new(self.kill_opts.clone()).await
     }
 
     pub(super) fn canceller(&self) -> MyCanceller {

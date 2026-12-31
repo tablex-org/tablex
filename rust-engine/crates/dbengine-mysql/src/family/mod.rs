@@ -55,6 +55,7 @@ mod inline;
 mod mutate;
 mod navigator;
 mod query;
+mod row_changes;
 mod schema_objects;
 mod sql;
 mod tls;
@@ -163,6 +164,7 @@ pub fn capabilities<F: Flavor>() -> DriverCapabilities {
             Capability::MetadataSchemaProperties,
             Capability::QueryReadOnly,
             Capability::QueryRunToEnd,
+            Capability::QueryRowChanges,
         ]
         .map(|capability| capability.as_str().to_owned())
         .into(),
@@ -252,6 +254,9 @@ impl<F: Flavor> DriverBackend for Backend<F> {
         request: &QueryRequest,
         operation: &mut OperationGuard<'_>,
     ) -> Result<QueryOutput, BackendError> {
+        if request.kind == row_changes::KIND {
+            return row_changes::open(connection, request, operation);
+        }
         query::open_query(connection, request, operation)
     }
 
