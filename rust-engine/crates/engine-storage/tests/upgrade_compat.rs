@@ -12,7 +12,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 /// The releases whose fixture sets are checked. Append the version when its fixtures are added.
-const VERSIONS: &[&str] = &["v0.1.10", "v0.1.11", "v0.1.12", "v0.1.13", "v0.1.14", "v0.1.15", "v0.1.16", "v0.1.17", "v0.1.18", "v0.1.19", "v0.1.20", "v0.1.21", "v0.1.22", "v0.1.23", "v0.1.24", "v0.1.25", "v0.1.26", "v0.1.27"];
+const VERSIONS: &[&str] = &["v0.1.10", "v0.1.11", "v0.1.12", "v0.1.13", "v0.1.14", "v0.1.15", "v0.1.16", "v0.1.17", "v0.1.18", "v0.1.19", "v0.1.20", "v0.1.21", "v0.1.22", "v0.1.23", "v0.1.24", "v0.1.25", "v0.1.26", "v0.1.27", "v0.1.28"];
 
 /// Whether a set was written by `first` or later.
 fn since(version: &str, first: &str) -> bool {
@@ -827,4 +827,10 @@ fn the_v0_1_26_set_is_at_the_schema_of_v0_1_25_and_only_holds_more_rows() {
 fn the_v0_1_27_set_is_at_the_schema_of_v0_1_26_and_only_holds_more_rows() {
     let rows = assert_only_more_rows("v0.1.26", "v0.1.27", &[("saved_connections", 3), ("query_history", 2), ("saved_aggregates", 1)]);
     assert_eq!(connections_of(&rows, "spanner"), 3);
+}
+
+/// 0.1.28: no new row and no new column.
+#[test]
+fn the_v0_1_28_set_holds_what_the_v0_1_27_one_does() {
+    assert_only_more_rows("v0.1.27", "v0.1.28", &[]);
 }

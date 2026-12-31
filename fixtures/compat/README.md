@@ -168,6 +168,10 @@ order and filter rule, and an Aggregate tab with that preview input limit; in `a
 and `settings.json` and the sidebar preferences did not change. An older tablex lists a Spanner connection as disabled and keeps the others,
 shows an `unconfirmed` run as one that worked, and drops the preview input limit when it writes that tab or pipeline again.
 
+From v0.1.28 on: nothing new in the data dir. The `v0.1.27..v0.1.28` diff touches no setting, no sidebar field, no session field, no
+migration and no stored row, so the set is the v0.1.27 data written by the 0.1.28 build (a checkout of the tag); in the driver store the
+IBM Db2 driver 0.1.1 (0.1.0 the way back), `tablex-mcp` 0.1.23 as the installed tool and the marker saying `0.1.28`.
+
 The session of a MongoDB find tab (0.1.22): `mongo-find-query/` is not a release's data dir but the two forms of the part of the session that
 changed. `session-v0.1.21.json` is what 0.1.21 wrote (a find tab with no query of its own), `session-v0.1.22.json` what 0.1.22 writes for a
 find tab with a filter, sort, projection and the query builder's rules (`tabs[].mongo_query`, left out of the file while the tab is what a new
