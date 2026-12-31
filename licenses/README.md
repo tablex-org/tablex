@@ -28,6 +28,7 @@ with the client library of its database, which keeps its own licence:
 | NATS | `async-nats` (the official NATS client, Apache-2.0, on `tokio-rustls` with `ring`), and what it brings in (`nkeys` and `nuid` Apache-2.0, `ed25519-dalek` and `curve25519-dalek` BSD-3-Clause, `signatory` Apache-2.0 OR MIT, `fiat-crypto` MIT OR Apache-2.0 OR BSD-1-Clause, `tryhard` and `serde_nanos` MIT OR Apache-2.0, `tokio-stream` MIT, and from the same crypto stack `ed25519`, `signature`, `der`, `pkcs8`, `spki`, `const-oid` and `pem-rfc7468`, Apache-2.0 OR MIT) | Apache-2.0 |
 | DynamoDB | none (HTTP with `ureq`, as ClickHouse; requests are signed in the driver with `hmac` and `sha2`, no AWS SDK) | MIT OR Apache-2.0 |
 | Google Cloud Spanner | none (the REST API over `ureq`, as ClickHouse, with no Google SDK; a service account's JWT is signed with `ring`, and `chrono` (MIT OR Apache-2.0) reads the sign-in server's date) | MIT OR Apache-2.0 |
+| Google BigQuery | none (the REST API over `ureq`, as ClickHouse, with no Google SDK; the sign-in as Spanner's, and `base64` for BYTES) | MIT OR Apache-2.0 |
 
 ## Pictures
 
