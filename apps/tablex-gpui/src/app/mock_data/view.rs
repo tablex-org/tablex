@@ -289,7 +289,12 @@ impl MockView {
             }
         }
         self.uniques = keys;
-        let foreign_keys = properties.foreign_keys.clone().unwrap_or_default();
+        // Not on BigQuery, which does not enforce a foreign key: reading the parent's keys would be a billed query nobody asked
+        // for, so its columns are filled like any other.
+        let foreign_keys = match self.kind {
+            ConnectionKind::Bigquery => Vec::new(),
+            _ => properties.foreign_keys.clone().unwrap_or_default(),
+        };
         for (index, key) in foreign_keys.iter().enumerate() {
             for name in &key.columns {
                 if let Some(info) = infos.iter_mut().find(|info| &info.name == name).filter(|info| info.reference.is_none()) {
