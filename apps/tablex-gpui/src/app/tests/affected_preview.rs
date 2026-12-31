@@ -79,6 +79,8 @@ impl SqlRig<'_> {
 
 fn production_rig<'a>(cx: &'a mut TestAppContext, db: &SqliteDb) -> SqlRig<'a> {
     let mut rig = SqlRig::sqlite(cx, db);
+    // The type starts in manual commit; what a statement did is read from the file here.
+    rig.set_settings(|settings| settings.connection_types.iter_mut().filter(|ty| ty.id == PRODUCTION).for_each(|ty| ty.auto_commit = true));
     rig.give_profile(typed(PRODUCTION));
     rig
 }
