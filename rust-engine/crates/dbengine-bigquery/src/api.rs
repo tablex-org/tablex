@@ -253,17 +253,22 @@ pub(crate) fn retried<T>(cancelled: &dyn Fn() -> bool, request: impl Fn() -> Res
 
 pub(crate) struct Api {
     client: Client,
-    /// `scheme://host[:port]/bigquery/v2/projects/P/`.
-    base: String,
+    /// `scheme://host[:port]/bigquery/v2/`.
+    root: String,
+    /// `projects/P/` of the connection's own project, where every job runs.
+    own: String,
     pub(crate) project: String,
     /// Where jobs run, when the address says.
     pub(crate) location: Option<String>,
 }
 
+/// How a path of another project starts (see [`Api::datasets`]): no resource of a project is called that.
+const ELSEWHERE: &str = "projects/";
+
 impl Api {
     pub(crate) fn new(endpoint: &str, project: String, location: Option<String>, tokens: Option<TokenSource>) -> Self {
-        let base = format!("{endpoint}/bigquery/v2/projects/{}/", segment(&project));
-        Self { client: Client::new("bigquery", tokens), base, project, location }
+        let own = format!("{ELSEWHERE}{}/", segment(&project));
+        Self { client: Client::new("bigquery", tokens), root: format!("{endpoint}/bigquery/v2/"), own, project, location }
     }
 
     fn refusal(&self, error: SendError) -> ApiError {
@@ -282,7 +287,15 @@ impl Api {
         self.client.sign_in(cancelled).map_err(|error| self.refusal(error))
     }
 
-    /// One request whose reply is one JSON document; `path` is under the project.
+    /// The path of the datasets of `project`.
+    pub(crate) fn datasets(&self, project: &str) -> String {
+        match project == self.project {
+            true => "datasets".into(),
+            false => format!("{ELSEWHERE}{}/datasets", segment(project)),
+        }
+    }
+
+    /// One request whose reply is one JSON document; `path` is under the connection's project, or one of [`Self::datasets`].
     pub(crate) fn send(
         &self,
         method: &'static str,
@@ -291,7 +304,8 @@ impl Api {
         idle: Duration,
         cancelled: &dyn Fn() -> bool,
     ) -> Result<Value, ApiError> {
-        let url = format!("{}{path}", self.base);
+        let own = if path.starts_with(ELSEWHERE) { "" } else { self.own.as_str() };
+        let url = format!("{}{own}{path}", self.root);
         let mut reply = self.client.send(method, &url, body, idle, cancelled).map_err(|error| self.refusal(error))?;
         let text = reply.read_all(MAX_REPLY, cancelled).map_err(ApiError::Transport)?;
         serde_json::from_slice(&text).map_err(|_| ApiError::Protocol("the server's reply is not JSON".into()))

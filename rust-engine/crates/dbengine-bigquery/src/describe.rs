@@ -10,7 +10,7 @@ use crate::api::{segment, Area, SHORT};
 use crate::catalog;
 use crate::ddl;
 use crate::dialect::qualified;
-use crate::mutation::rows_allowed;
+use crate::mutation::{rows_allowed, READ_ONLY_PROJECT};
 use crate::Connection;
 use engine_driver_kit::api::sql::{
     codes, ConstraintKind, SchemaObjectKind, SchemaObjectRef, SchemaObjectSource, SqlObjectRef, TableConstraint,
@@ -72,12 +72,11 @@ fn foreign_keys(table: &Value, project: &str, dataset: &str, name: &str) -> Vec<
         .collect()
 }
 
-fn table(connection: &Connection, dataset: &str, name: &str) -> Result<Value, BackendError> {
-    let resource = catalog::table(connection, dataset, name).map_err(|error| match error.not_found() {
+fn table(connection: &Connection, project: &str, dataset: &str, name: &str) -> Result<Value, BackendError> {
+    let resource = catalog::table(connection, project, dataset, name).map_err(|error| match error.not_found() {
         true => not_found(name),
         false => catalog::failed(connection, Area::Describe, error),
     })?;
-    let project = &connection.api.project;
     let written = ddl::table(&resource, &qualified(&[project, dataset, name]));
     // A materialized view is stored: it has partitioning and clustering of its own.
     let view = resource["type"] == "VIEW";
@@ -97,7 +96,10 @@ fn table(connection: &Connection, dataset: &str, name: &str) -> Result<Value, Ba
             reply[to] = count.into();
         }
     }
-    let (insert, change) = rows_allowed(&resource);
+    let (insert, change) = match connection.elsewhere(project) {
+        true => (false, Err(READ_ONLY_PROJECT)),
+        false => rows_allowed(&resource),
+    };
     reply["insert_rows"] = insert.into();
     reply["change_rows"] = change.is_ok().into();
     if let Err(why) = change {
@@ -107,42 +109,39 @@ fn table(connection: &Connection, dataset: &str, name: &str) -> Result<Value, Ba
 }
 
 /// The statement that makes a function or a procedure.
-fn routine(connection: &Connection, dataset: &str, name: &str) -> Result<String, BackendError> {
-    let path = format!("datasets/{}/routines/{}", segment(dataset), segment(name));
+fn routine(connection: &Connection, project: &str, dataset: &str, name: &str) -> Result<String, BackendError> {
+    let path = format!("{}/{}/routines/{}", connection.api.datasets(project), segment(dataset), segment(name));
     let resource = catalog::bounded(connection, |cancelled| connection.api.read(&path, SHORT, cancelled)).map_err(|error| {
         match error.not_found() {
             true => not_found(name),
             false => catalog::failed(connection, Area::Describe, error),
         }
     })?;
-    Ok(ddl::routine(&resource, &qualified(&[&connection.api.project, dataset, name])))
+    Ok(ddl::routine(&resource, &qualified(&[project, dataset, name])))
 }
 
 pub(crate) fn describe_object(connection: &Connection, request: &Value) -> Result<Value, BackendError> {
     connection.check_open(Area::Describe)?;
     let bad = |message: String| BackendError::with_code("describe.bad_request", message);
-    let dataset_of = |schema: &Option<String>| {
-        let asked = schema.clone().filter(|schema| !schema.is_empty()).or_else(|| connection.dataset.clone());
+    let dataset_of = |project: &str, schema: &Option<String>| {
+        // The dataset of the address is one of the connection's own project.
+        let default = || connection.dataset.clone().filter(|_| !connection.elsewhere(project));
+        let asked = schema.clone().filter(|schema| !schema.is_empty()).or_else(default);
         asked.ok_or_else(|| bad("missing dataset (schema)".into()))
     };
-    let project_of = |database: &Option<String>| match database.as_deref() {
-        Some(database) if !database.is_empty() && database != connection.api.project => {
-            Err(bad("a BigQuery connection is one project".into()))
-        }
-        _ => Ok(()),
-    };
+    let project_of = |database: &Option<String>| connection.project(database.as_deref()).map_err(bad);
     if request.get("kind").is_some() {
         let object: SchemaObjectRef = serde_json::from_value(request.clone()).map_err(|error| bad(error.to_string()))?;
         if !matches!(object.kind, SchemaObjectKind::Function | SchemaObjectKind::Procedure) {
             return Err(bad("the database has no objects of this kind".into()));
         }
-        project_of(&object.database)?;
-        let source = routine(connection, &dataset_of(&object.schema)?, &object.name)?;
+        let project = project_of(&object.database)?;
+        let source = routine(connection, project, &dataset_of(project, &object.schema)?, &object.name)?;
         return serde_json::to_value(SchemaObjectSource { source }).map_err(|error| bad(error.to_string()));
     }
     let object: SqlObjectRef = serde_json::from_value(request.clone()).map_err(|error| bad(error.to_string()))?;
-    project_of(&object.database)?;
-    table(connection, &dataset_of(&object.schema)?, &object.object)
+    let project = project_of(&object.database)?;
+    table(connection, project, &dataset_of(project, &object.schema)?, &object.object)
 }
 
 #[cfg(test)]

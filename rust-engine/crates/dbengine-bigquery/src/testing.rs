@@ -23,7 +23,7 @@ pub(crate) struct Sent {
     /// `query` (`jobs.query`), `results` (`getQueryResults`), `insert`, `dry` (an insert with `dryRun`), `job`, `cancel`,
     /// `children` (`jobs.list`), else `GET` or `POST`.
     pub verb: &'static str,
-    /// Under the project, with its query string.
+    /// Under the project, with its query string; of another project, from its `projects/`.
     pub path: String,
     pub body: Value,
 }
@@ -64,7 +64,8 @@ pub(crate) fn fake(script: impl Fn(&Sent, usize) -> Response + Send + Sync + 'st
         if let Some(reply) = connect_reply(request) {
             return reply;
         }
-        let path = request.path.strip_prefix(PROJECT).expect("a call of the project").trim_start_matches('/').to_owned();
+        let own = request.path.strip_prefix(PROJECT).map(|path| path.trim_start_matches('/'));
+        let path = own.or_else(|| request.path.strip_prefix("/bigquery/v2/")).expect("a call of a project").to_owned();
         let body = request.json();
         let call = Sent { verb: verb(request, &path, &body), path, body };
         let number = {

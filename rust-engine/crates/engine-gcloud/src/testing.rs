@@ -470,8 +470,19 @@ macro_rules! kit_harness {
                 schema: Option<&str>,
                 payload: serde_json::Value,
             ) -> Result<serde_json::Value, serde_json::Value> {
+                self.mutate_in(None, kind, object, schema, payload)
+            }
+
+            pub(crate) fn mutate_in(
+                &self,
+                database: Option<&str>,
+                kind: &str,
+                object: &str,
+                schema: Option<&str>,
+                payload: serde_json::Value,
+            ) -> Result<serde_json::Value, serde_json::Value> {
                 let request = c_string(&serde_json::json!({
-                    "operation_id": self.operation(), "kind": kind, "database": null, "object": object,
+                    "operation_id": self.operation(), "kind": kind, "database": database, "object": object,
                     "identity": { "schema": schema }, "payload": payload,
                 }));
                 // SAFETY: as above.

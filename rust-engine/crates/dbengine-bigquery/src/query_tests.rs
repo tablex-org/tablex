@@ -741,3 +741,44 @@ fn a_shutdown_ends_a_request_that_waits_for_the_server() {
     assert_eq!(error["code"], "query.cancelled", "{error}");
     assert!(started.elapsed() < Duration::from_secs(5), "{:?}", started.elapsed());
 }
+
+#[test]
+fn another_project_of_the_address_is_read_and_never_written() {
+    let (kit, calls, _server) = connect_with("&projects=public-data&location=EU", |call, _| match call.verb {
+        "dry" => ok(done(json!({"statementType": "SELECT", "totalBytesProcessed": "7"}))),
+        _ => ok(numbers(&[1])),
+    });
+    let ask = |database: &str, kind: &str, payload: Value, offset: u64| {
+        kit.request(kit.operation(), json!({"kind": kind, "database": database, "offset": offset, "limit": 1, "payload": payload}))
+    };
+    let sql = "SELECT n FROM d.t";
+    ask("public-data", "sql", json!({"sql": sql}), 0).expect("a read there");
+    let there = sent(&calls, "query", 0);
+    // The job is the connection's own project's, wherever the data is: its place is not the one the address gives.
+    assert_eq!(there.path, "queries");
+    assert_eq!(there.body["connectionProperties"], json!([{"key": "dataset_project_id", "value": "public-data"}]));
+    assert!(there.body["location"].is_null() && there.body["defaultDataset"].is_null(), "{}", there.body);
+    // The same text here is another query: its pages are not those of the other project's.
+    ask("tablex-test", "sql", json!({"sql": sql}), 1).expect("a page here");
+    let here = sent(&calls, "query", 1).body;
+    assert_eq!((here["location"].as_str(), &here["connectionProperties"]), (Some("EU"), &Value::Null));
+    assert_eq!(here["defaultDataset"], json!({"projectId": "tablex-test", "datasetId": "demo"}));
+
+    ask("public-data", "sql", json!({"sql": sql, "schema": "d"}), 0).expect("a read of its dataset");
+    assert_eq!(sent(&calls, "query", 2).body["defaultDataset"], json!({"projectId": "public-data", "datasetId": "d"}));
+    ask("public-data", "sql_estimate", json!({"sql": "DELETE FROM d.t WHERE true"}), 0).expect("an estimate runs nothing");
+    let dry = sent(&calls, "dry", 0).body;
+    assert!(dry["jobReference"]["location"].is_null() && dry["configuration"]["query"]["connectionProperties"].is_array(), "{dry}");
+
+    let before = verbs(&calls).len();
+    for sql in ["DROP TABLE d.t", "INSERT d.t (n) VALUES (1)", "SELECT 1; DELETE FROM d.t WHERE n = 1", "CREATE SCHEMA d"] {
+        for confirmed in [false, true] {
+            let error = ask("public-data", "sql", json!({"sql": sql, "confirmed": confirmed}), 0).expect_err(sql);
+            assert_eq!(error["code"], "query.unsupported", "{error}");
+            assert!(error["message"].as_str().unwrap().contains("only reads the project `public-data`"), "{error}");
+        }
+    }
+    let error = ask("unlisted", "sql", json!({"sql": "SELECT 1"}), 0).expect_err("not of this connection");
+    assert!(error["message"].as_str().unwrap().contains("add `unlisted`"), "{error}");
+    assert_eq!(verbs(&calls).len(), before, "nothing was sent");
+}

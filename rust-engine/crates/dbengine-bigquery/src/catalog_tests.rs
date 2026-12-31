@@ -334,3 +334,39 @@ fn connect_says_what_is_wrong() {
     assert!(error("p/nope").starts_with("no such dataset: p.nope."), "{}", error("p/nope"));
     assert_eq!(error("p"), "permission denied: Access Denied: Project p");
 }
+
+#[test]
+fn the_other_projects_of_the_address_are_listed_and_only_read() {
+    let (kit, calls, _server) = connect_with("&projects=public-data,example.com:app", |call, _| match call.path.split('?').next().unwrap() {
+        "projects/public-data/datasets" => ok(json!({"datasets": [{"datasetReference": {"datasetId": "demo"}}]})),
+        "projects/public-data/datasets/demo/tables" => ok(json!({"tables": [{"tableReference": {"tableId": "items"}, "type": "TABLE"}]})),
+        "projects/public-data/datasets/demo/tables/items" => ok(items()),
+        "projects/public-data/datasets/demo/routines/f" => ok(json!({"routineType": "SCALAR_FUNCTION", "language": "SQL", "definitionBody": "1"})),
+        other => panic!("{other}"),
+    });
+    assert_eq!(shown(&navigate(&kit, json!({}))), ["database tablex-test", "database public-data", "database example.com:app"]);
+    let at = json!({"database": "public-data", "schema": "demo"});
+    let datasets = navigate(&kit, json!({"database": "public-data"}));
+    assert_eq!((datasets["nodes"][0]["payload"].clone(), &datasets["nodes"][0]["id"]), (at.clone(), &json!("schema:public-data:demo")));
+    let tables = navigate(&kit, at.clone());
+    assert_eq!(tables["nodes"][0]["payload"], json!({"database": "public-data", "schema": "demo", "object": "items"}));
+    let mut table = at.clone();
+    table["object"] = "items".into();
+    assert_eq!(shown(&navigate(&kit, table.clone())).len(), 4);
+
+    let described = kit.describe(table.clone()).expect("describe");
+    assert_eq!((&described["insert_rows"], &described["change_rows"]), (&json!(false), &json!(false)));
+    assert!(described["change_rows_reason"].as_str().unwrap().contains("only reads"), "{described}");
+    assert!(described["ddl"].as_str().unwrap().contains("`public-data`.`demo`.`items`"), "{described}");
+    let source = kit.describe(json!({"database": "public-data", "schema": "demo", "kind": "function", "name": "f"})).expect("source");
+    assert!(source["source"].as_str().unwrap().contains("`public-data`.`demo`.`f`"), "{source}");
+    // The dataset of the address is not one of the other project's.
+    let error = kit.describe(json!({"database": "public-data", "object": "items"})).expect_err("no dataset");
+    assert_eq!(error["code"], "describe.bad_request", "{error}");
+
+    let before = calls.lock().unwrap().len();
+    let delete = change("delete", json!({"tenant": 1, "id": 2}), json!({}));
+    let error = kit.mutate_in(Some("public-data"), "delete", "items", Some("demo"), delete).expect_err("read only");
+    assert_eq!(error["code"], "mutation.unsupported", "{error}");
+    assert_eq!(calls.lock().unwrap().len(), before, "nothing was sent");
+}

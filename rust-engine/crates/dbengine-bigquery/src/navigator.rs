@@ -1,8 +1,8 @@
-//! `dbengine_list_nav_nodes`: the project -> datasets -> objects -> columns.
+//! `dbengine_list_nav_nodes`: the projects -> datasets -> objects -> columns.
 //!
 //! | request                                        | lists                                     |
 //! |------------------------------------------------|-------------------------------------------|
-//! | no `database`                                  | the connection's one project              |
+//! | no `database`                                  | the connection's project, then the others its address names |
 //! | `database`                                     | its datasets, as schemas                  |
 //! | `database` + `schema`                          | tables, views and materialized views      |
 //! | `database` + `schema` + `kind`                 | materialized views, functions, procedures (other kinds: an empty page) |
@@ -138,10 +138,10 @@ fn objects(
         Some(name) => Some(SchemaObjectKind::parse(name).ok_or_else(|| bad_request(format!("unknown object kind `{name}`")))?),
     };
     let filter = payload_str(request, "filter");
-    let dataset = segment(schema);
+    let dataset = format!("{}/{}", connection.api.datasets(database), segment(schema));
     match kind {
         None | Some(SchemaObjectKind::MaterializedView) => {
-            let path = format!("datasets/{dataset}/tables");
+            let path = format!("{dataset}/tables");
             let mut found = listed(connection, &path, "tables", ("tableReference", "tableId", "type"), filter)?;
             if kind.is_some() {
                 found.retain(|(_, kind)| kind == "MATERIALIZED_VIEW");
@@ -156,7 +156,7 @@ fn objects(
             }))
         }
         Some(kind @ (SchemaObjectKind::Function | SchemaObjectKind::Procedure)) => {
-            let path = format!("datasets/{dataset}/routines");
+            let path = format!("{dataset}/routines");
             let mut found = listed(connection, &path, "routines", ("routineReference", "routineId", "routineType"), filter)?;
             // Scalar, table and aggregate functions are all functions.
             found.retain(|(_, routine)| (routine == "PROCEDURE") == (kind == SchemaObjectKind::Procedure));
@@ -175,28 +175,27 @@ pub(crate) fn list_nav_nodes(connection: &Connection, request: &NavigatorRequest
         .filter(|database| !database.is_empty())
         .or_else(|| payload_str(request, "database"));
     let page = window(request)?;
-    let own = connection.api.project.as_str();
     let Some(database) = database else {
-        let project = node("database", format!("database:{own}"), own, json!({ "database": own }), true, &["refresh"]);
-        return Ok(page_of(vec![project], page, |node| node));
+        let projects: Vec<&str> = std::iter::once(&connection.api.project).chain(&connection.others).map(String::as_str).collect();
+        return Ok(page_of(projects, page, |project| {
+            node("database", format!("database:{project}"), project, json!({ "database": project }), true, &["refresh"])
+        }));
     };
-    if database != own {
-        return Err(bad_request("a BigQuery connection is one project"));
-    }
+    let project = connection.project(Some(database)).map_err(bad_request)?;
     let schema = payload_str(request, "schema");
     let object = payload_str(request, "object");
     match (schema, object) {
         (None, None) => {
-            let found = listed(connection, "datasets", "datasets", ("datasetReference", "datasetId", "kind"), None)?;
+            let found = listed(connection, &connection.api.datasets(project), "datasets", ("datasetReference", "datasetId", "kind"), None)?;
             Ok(page_of(found, page, |(name, _)| {
-                let payload = json!({ "database": own, "schema": name });
-                node("schema", format!("schema:{own}:{name}"), &name, payload, true, &["refresh"])
+                let payload = json!({ "database": project, "schema": name });
+                node("schema", format!("schema:{project}:{name}"), &name, payload, true, &["refresh"])
             }))
         }
-        (Some(schema), None) => objects(connection, own, schema, request, page),
+        (Some(schema), None) => objects(connection, project, schema, request, page),
         (Some(schema), Some(object)) => {
-            let table = catalog::table(connection, schema, object).map_err(|error| catalog::failed(connection, Area::Navigator, error))?;
-            Ok(page_of(catalog::columns(&table), page, |column| column_node(own, schema, object, column)))
+            let table = catalog::table(connection, project, schema, object).map_err(|error| catalog::failed(connection, Area::Navigator, error))?;
+            Ok(page_of(catalog::columns(&table), page, |column| column_node(project, schema, object, column)))
         }
         (None, Some(_)) => Err(bad_request("an object parent needs its dataset")),
     }

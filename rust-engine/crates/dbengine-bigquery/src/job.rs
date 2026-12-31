@@ -197,6 +197,12 @@ pub(crate) fn page_at(api: &Api, job: &JobRef, row: u64, max: u64, cancelled: &d
     page(api, job, At::Row(row), max, cancelled).and_then(whole)
 }
 
+/// Where a job of `query` runs, when the address says. Data of another project is where that project put it, so BigQuery
+/// places a query about it by what it names.
+fn place(api: &Api, query: &Value) -> Option<String> {
+    api.location.clone().filter(|_| query["connectionProperties"].is_null())
+}
+
 /// Starts the read `query` (the fields of a `QueryRequest` that say what runs) and returns its job and first page.
 pub(crate) fn read(api: &Arc<Api>, query: &Value, max: u64, cancelled: &dyn Fn() -> bool) -> Result<(JobRef, Value), ApiError> {
     let mut body = query.clone();
@@ -204,8 +210,8 @@ pub(crate) fn read(api: &Arc<Api>, query: &Value, max: u64, cancelled: &dyn Fn()
     body["maxResults"] = max.into();
     body["timeoutMs"] = WAIT_MS.into();
     body["formatOptions"] = json!({ "useInt64Timestamp": true });
-    if let Some(location) = &api.location {
-        body["location"] = location.as_str().into();
+    if let Some(location) = place(api, query) {
+        body["location"] = location.into();
     }
     let reply = retried(cancelled, || submit(api, "queries", body.clone(), None, cancelled))?;
     // Every query has a job unless asked otherwise.
@@ -216,7 +222,7 @@ pub(crate) fn read(api: &Arc<Api>, query: &Value, max: u64, cancelled: &dyn Fn()
 
 /// A job of `configuration` under an id of its own.
 fn new_job(api: &Api, configuration: Value) -> (JobRef, Value) {
-    let job = JobRef { id: format!("tablex_{}", engine_gcloud::unique_id()), location: api.location.clone() };
+    let job = JobRef { id: format!("tablex_{}", engine_gcloud::unique_id()), location: place(api, &configuration["query"]) };
     let mut reference = json!({ "projectId": api.project, "jobId": job.id });
     if let Some(location) = &job.location {
         reference["location"] = location.as_str().into();

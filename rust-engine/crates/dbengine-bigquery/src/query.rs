@@ -14,6 +14,8 @@
 //!   and a script that leaves one open, are refused.
 //! * `payload.read_only` takes reads only, and BigQuery's dry run must also call each of them a `SELECT`.
 //! * `payload.run_to_end` sends the statement as written: the job runs it whole; the rows past `limit` are not fetched.
+//! * `database` may be one of the other projects of the address: names without a project are then looked up there, and only
+//!   reads are taken. The job itself is the connection's own project's, as is its bill.
 //! * `kind: "sql_estimate"` (capability `query.sql_estimate`) is a dry run alone: one row `bytes`, `accuracy`,
 //!   `statement_type`. Nothing runs.
 
@@ -21,7 +23,7 @@ use crate::api::{ApiError, Area};
 use crate::dialect::{split, Script, Statement};
 use crate::job::{self, JobRef, WriteError};
 use crate::types::{Column, Ty};
-use crate::{Connection, Kept, PageKey};
+use crate::{Connection, Kept, PageKey, Place};
 use arrow_array::RecordBatch;
 use arrow_schema::{Field, Schema};
 use engine_driver_kit::api::sql::codes;
@@ -238,10 +240,14 @@ fn results(connection: &Connection, job: &JobRef, window: Window, cancelled: &dy
 }
 
 /// The fields of a request that say what runs, for `jobs.query` and `jobs.insert` alike.
-pub(crate) fn query_fields(connection: &Connection, sql: &str, dataset: Option<&str>) -> Value {
+pub(crate) fn query_fields(connection: &Connection, sql: &str, (project, dataset): &Place) -> Value {
     let mut fields = json!({ "query": sql, "useLegacySql": false });
     if let Some(dataset) = dataset {
-        fields["defaultDataset"] = json!({ "projectId": connection.api.project, "datasetId": dataset });
+        fields["defaultDataset"] = json!({ "projectId": project, "datasetId": dataset });
+    }
+    if connection.elsewhere(project) {
+        // `dataset.table` is looked up there; a name with its project is what it says.
+        fields["connectionProperties"] = json!([{ "key": "dataset_project_id", "value": project }]);
     }
     if let Some(bytes) = connection.max_bytes_billed {
         fields["maximumBytesBilled"] = bytes.to_string().into();
@@ -405,11 +411,8 @@ fn refused(code: &'static str, message: impl Into<String>) -> BackendError {
     BackendError::with_code(code, message)
 }
 
-/// The text of the request, on the connection's project.
-fn sql_of<'a>(project: &str, request: &'a QueryRequest) -> Result<&'a str, BackendError> {
-    if request.database.as_deref().is_some_and(|database| !database.is_empty() && database != project) {
-        return Err(refused("query.unsupported", "a BigQuery connection is one project: connect to the other one to query it"));
-    }
+/// The text of the request.
+fn sql_of(request: &QueryRequest) -> Result<&str, BackendError> {
     let sql = request.payload.get("sql").and_then(Value::as_str).unwrap_or_default().trim_ascii();
     match sql.is_empty() {
         true => Err(refused("query.bad_request", "missing SQL payload")),
@@ -418,11 +421,18 @@ fn sql_of<'a>(project: &str, request: &'a QueryRequest) -> Result<&'a str, Backe
 }
 
 /// Everything that can be refused before anything is sent.
-fn plan(project: &str, request: &QueryRequest) -> Result<(Script, bool), BackendError> {
-    let sql = sql_of(project, request)?;
+fn plan(connection: &Connection, project: &str, request: &QueryRequest) -> Result<(Script, bool), BackendError> {
+    let sql = sql_of(request)?;
     let script = split(sql).map_err(|reason| refused("query.failed", reason))?;
     if script.statements.is_empty() {
         return Err(refused("query.bad_request", "missing SQL payload"));
+    }
+    if connection.elsewhere(project) && !script.statements.iter().all(|statement| statement.reads) {
+        let own = &connection.api.project;
+        return Err(refused(
+            "query.unsupported",
+            format!("this connection only reads the project `{project}`: run this in a tab of `{own}`, or connect to `{project}` to change it"),
+        ));
     }
     if flag(request, "read_only") && !script.statements.iter().all(|statement| statement.reads) {
         return Err(refused(codes::QUERY_READ_ONLY_VIOLATION, "a read-only execution takes queries only"));
@@ -451,10 +461,13 @@ fn plan(project: &str, request: &QueryRequest) -> Result<(Script, bool), Backend
     Ok((script, pageable))
 }
 
-/// The dataset unqualified names are in: the tab's, else the address's.
-fn dataset<'a>(connection: &'a Connection, request: &'a QueryRequest) -> Option<&'a str> {
+/// Where unqualified names are: in the tab's project and dataset, else the address's.
+fn place(connection: &Connection, request: &QueryRequest) -> Result<Place, BackendError> {
+    let project = connection.project(request.database.as_deref()).map_err(|message| refused("query.unsupported", message))?;
     let asked = request.payload.get("schema").and_then(Value::as_str).filter(|schema| !schema.is_empty());
-    asked.or(connection.dataset.as_deref())
+    // The dataset of the address is one of the connection's own project.
+    let dataset = asked.or_else(|| connection.dataset.as_deref().filter(|_| !connection.elsewhere(project)));
+    Ok((project.to_owned(), dataset.map(str::to_owned)))
 }
 
 fn page(rows: Rows, take: usize, pageable: bool) -> Result<QueryOutput, BackendError> {
@@ -489,7 +502,8 @@ fn estimate(
     request: &QueryRequest,
     operation: &mut OperationGuard<'_>,
 ) -> Result<QueryOutput, BackendError> {
-    let sql = sql_of(&connection.api.project, request)?;
+    let sql = sql_of(request)?;
+    let place = place(connection, request)?;
     if request.offset > 0 {
         return Err(refused(codes::QUERY_NOT_PAGEABLE, "an estimate is one row"));
     }
@@ -497,7 +511,7 @@ fn estimate(
     let guard = connection.lock(Area::Query)?;
     let active = operation.activate(guard)?;
     let cancelled = || active.cancel_requested();
-    let query = query_fields(connection, sql, dataset(connection, request));
+    let query = query_fields(connection, sql, &place);
     let job = job::dry_run(&connection.api, &query, &cancelled).map_err(|error| read_error(error, cancelled()))?;
     page(estimate_rows(&job)?, 1, false)
 }
@@ -512,7 +526,8 @@ pub(crate) fn open_query(
         "sql_estimate" => return estimate(connection, request, operation),
         _ => return Err(refused("query.unsupported", "driver accepts kind=sql and sql_estimate")),
     }
-    let (script, pageable) = plan(&connection.api.project, request)?;
+    let place = place(connection, request)?;
+    let (script, pageable) = plan(connection, &place.0, request)?;
     connection.check_open(Area::Query)?;
     let take = page_rows(request.limit);
     let window = Window { take, lookahead: pageable };
@@ -523,7 +538,7 @@ pub(crate) fn open_query(
     // A script goes as it was written; one statement goes without its `;`.
     let sql = match single {
         Some(statement) => statement.sql.clone(),
-        None => sql_of(&connection.api.project, request)?.to_owned(),
+        None => sql_of(request)?.to_owned(),
     };
     let guard = connection.lock(Area::Query)?;
     let active = operation.activate(guard)?;
@@ -531,8 +546,7 @@ pub(crate) fn open_query(
     if cancelled() {
         return Err(Area::Query.error("cancelled", "operation cancelled"));
     }
-    let dataset = dataset(connection, request);
-    let key: PageKey = (sql.clone(), dataset.map(str::to_owned));
+    let key: PageKey = (sql.clone(), place.clone());
     let paged = single.filter(|_| pageable);
     if paged.is_some() {
         match request.offset {
@@ -545,11 +559,11 @@ pub(crate) fn open_query(
             }
         }
     }
-    let query = query_fields(connection, &sql, dataset);
+    let query = query_fields(connection, &sql, &place);
     if flag(request, "read_only") {
         // The server's own word on what each statement is, beside the lexer's.
         for statement in &script.statements {
-            let asked = query_fields(connection, &statement.sql, dataset);
+            let asked = query_fields(connection, &statement.sql, &place);
             let job = job::dry_run(&connection.api, &asked, &cancelled).map_err(|error| read_error(error, cancelled()))?;
             let kind = job["statistics"]["query"]["statementType"].as_str().unwrap_or_default();
             if kind != "SELECT" {
@@ -566,7 +580,7 @@ pub(crate) fn open_query(
         None if script.statements.iter().all(|statement| statement.reads) => {
             read(connection, &query, single.is_none(), window, &cancelled)?
         }
-        None => write(connection, query, single.is_none(), dataset, window, &cancelled)?,
+        None => write(connection, query, single.is_none(), place.1.as_deref(), window, &cancelled)?,
     };
     match outcome {
         Outcome::Rows(rows) => page(rows, take, pageable),

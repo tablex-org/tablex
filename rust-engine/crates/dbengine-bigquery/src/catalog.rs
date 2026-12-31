@@ -29,13 +29,13 @@ pub(crate) fn bounded<T>(connection: &Connection, calls: impl FnOnce(&dyn Fn() -
     calls(&|| connection.is_closed() || started.elapsed() > TIMEOUT)
 }
 
-pub(crate) fn table_path(dataset: &str, table: &str) -> String {
-    format!("datasets/{}/tables/{}", segment(dataset), segment(table))
+pub(crate) fn table_path(connection: &Connection, project: &str, dataset: &str, table: &str) -> String {
+    format!("{}/{}/tables/{}", connection.api.datasets(project), segment(dataset), segment(table))
 }
 
 /// The `Table` resource.
-pub(crate) fn table(connection: &Connection, dataset: &str, table: &str) -> Result<Value, ApiError> {
-    bounded(connection, |cancelled| connection.api.read(&table_path(dataset, table), SHORT, cancelled))
+pub(crate) fn table(connection: &Connection, project: &str, dataset: &str, table: &str) -> Result<Value, ApiError> {
+    bounded(connection, |cancelled| connection.api.read(&table_path(connection, project, dataset, table), SHORT, cancelled))
 }
 
 /// The declared primary key, which BigQuery does not enforce.

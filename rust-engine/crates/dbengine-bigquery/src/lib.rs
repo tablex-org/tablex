@@ -37,8 +37,11 @@ const GATE_WAIT: Duration = Duration::from_secs(30);
 /// Results whose later pages can be read without running their query again.
 const KEPT_RESULTS: usize = 8;
 
-/// What makes two requests pages of one result: the text and its default dataset.
-pub(crate) type PageKey = (String, Option<String>);
+/// What makes two requests pages of one result: the text and where its unqualified names are.
+pub(crate) type PageKey = (String, Place);
+
+/// The project and the dataset unqualified names are looked up in.
+pub(crate) type Place = (String, Option<String>);
 
 /// A job that ran a paged query, and which rows of the whole its result holds.
 pub(crate) struct Kept {
@@ -48,9 +51,11 @@ pub(crate) struct Kept {
     pub end: u64,
 }
 
-/// One kit connection: one project.
+/// One kit connection: one project, where everything runs, and the others that are read beside it.
 pub struct Connection {
     pub(crate) api: Arc<Api>,
+    /// The other projects of the address.
+    pub(crate) others: Vec<String>,
     /// Where unqualified names are looked up when a request names no dataset.
     pub(crate) dataset: Option<String>,
     pub(crate) max_bytes_billed: Option<u64>,
@@ -89,6 +94,7 @@ impl Connection {
         let locations = config.dataset.iter().map(location).collect();
         Ok(Self {
             api: Arc::new(api),
+            others: config.others,
             results: Mutex::default(),
             locations: Mutex::new(locations),
             dataset: config.dataset,
@@ -96,6 +102,22 @@ impl Connection {
             gate: Mutex::new(()),
             closed: AtomicBool::new(false),
         })
+    }
+
+    /// The project `database` names, the connection's own when it names none. `Err`: what to say of one it does not read.
+    pub(crate) fn project(&self, database: Option<&str>) -> Result<&str, String> {
+        let own = self.api.project.as_str();
+        let Some(asked) = database.filter(|asked| !asked.is_empty() && *asked != own) else {
+            return Ok(own);
+        };
+        self.others.iter().map(String::as_str).find(|other| *other == asked).ok_or_else(|| {
+            format!("this connection reads the project `{own}` and the other projects its address lists: add `{asked}` to those (`projects`) to read it")
+        })
+    }
+
+    /// Whether `project` is one of [`Self::others`].
+    pub(crate) fn elsewhere(&self, project: &str) -> bool {
+        project != self.api.project
     }
 
     fn results(&self) -> MutexGuard<'_, Vec<Kept>> {

@@ -66,6 +66,9 @@ pub(crate) fn rows_allowed(resource: &Value) -> (bool, Result<(), &'static str>)
     }
 }
 
+/// Said of a table of another project than the connection's.
+pub(crate) const READ_ONLY_PROJECT: &str = "is in another project, which this connection only reads: connect to that project to change it";
+
 const NO_KEY: &str = "has no primary key, so an existing row cannot be named: rows can be added, not changed or deleted";
 
 fn unsupported(name: &str, why: &str) -> BackendError {
@@ -523,8 +526,8 @@ pub(crate) fn mutate(
     };
     let name = request.object.as_deref().filter(|name| !name.is_empty()).ok_or_else(|| bad_request("missing table (object)"))?;
     let project = &connection.api.project;
-    if request.database.as_deref().is_some_and(|database| !database.is_empty() && database != project) {
-        return Err(bad_request("a BigQuery connection is one project"));
+    if connection.elsewhere(connection.project(request.database.as_deref()).map_err(bad_request)?) {
+        return Err(BackendError::with_code(codes::MUTATION_UNSUPPORTED, format!("`{name}` {READ_ONLY_PROJECT}")));
     }
     let dataset = identity.schema.filter(|schema| !schema.is_empty()).or_else(|| connection.dataset.clone());
     let dataset = dataset.ok_or_else(|| bad_request("missing dataset (schema)"))?;
@@ -535,7 +538,7 @@ pub(crate) fn mutate(
     let nothing_sent = || Area::Mutation.error("cancelled", "operation cancelled; nothing was changed");
     let resource = connection
         .api
-        .read(&catalog::table_path(&dataset, name), catalog::TIMEOUT, &cancelled)
+        .read(&catalog::table_path(connection, project, &dataset, name), catalog::TIMEOUT, &cancelled)
         .map_err(|error| match error.cancelled() {
             true => nothing_sent(),
             false => error.into_backend(Area::Mutation),
@@ -544,7 +547,7 @@ pub(crate) fn mutate(
     let batch = request.kind == "batch";
     // Every change is checked before anything is sent.
     let script = script(&table, &changes, batch)?;
-    let mut query = query_fields(connection, &script.sql, None);
+    let mut query = query_fields(connection, &script.sql, &(project.clone(), None));
     if !script.params.is_empty() {
         query["parameterMode"] = "NAMED".into();
         query["queryParameters"] = script.params.into();

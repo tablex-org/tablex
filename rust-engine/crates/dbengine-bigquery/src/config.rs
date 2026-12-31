@@ -1,8 +1,10 @@
 //! Connection URI.
 //!
-//! `bigquery://PROJECT[/DATASET][?credentials=PATH&endpoint=URL&location=LOC&max_bytes_billed=N]`
+//! `bigquery://PROJECT[/DATASET][?projects=A,B&credentials=PATH&endpoint=URL&location=LOC&max_bytes_billed=N]`
 //!
-//! * One connection is one project. A project id with a `:` (`example.com:app`) is written `%3A`.
+//! * Every job runs in, and is billed to, `PROJECT`. A project id with a `:` (`example.com:app`) is written `%3A`.
+//! * `projects` are other projects to read beside it (`bigquery-public-data`), listed after it in the navigator. Nothing is
+//!   written there: that takes a connection to the project itself.
 //! * `DATASET` is where unqualified table names are looked up when a statement's tab names none.
 //! * `credentials` and `endpoint` (`https://bigquery.googleapis.com` unless given) are read as every Google driver reads
 //!   them (`engine_gcloud::sign_in`): plain `http` only to this computer, without a token unless a file is named; the
@@ -22,6 +24,8 @@ pub(crate) const DEFAULT_ENDPOINT: &str = "https://bigquery.googleapis.com";
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Config {
     pub project: String,
+    /// Projects that are read only, each once and never `project`, in the order they were written.
+    pub others: Vec<String>,
     pub dataset: Option<String>,
     /// `scheme://host[:port]`, no trailing slash.
     pub endpoint: String,
@@ -35,7 +39,7 @@ fn invalid(message: impl Into<String>) -> BackendError {
 }
 
 const SHAPE: &str =
-    "a BigQuery address is bigquery://PROJECT[/DATASET][?credentials=PATH&endpoint=URL&location=LOC&max_bytes_billed=N]";
+    "a BigQuery address is bigquery://PROJECT[/DATASET][?projects=A,B&credentials=PATH&endpoint=URL&location=LOC&max_bytes_billed=N]";
 
 /// A part of the address that goes into a request: only the characters such a name has.
 fn part(text: &str, what: &str, extra: &[u8]) -> Result<String, BackendError> {
@@ -76,10 +80,11 @@ impl Config {
         if segments.any(|segment| !segment.is_empty()) {
             return Err(invalid(SHAPE));
         }
-        let (mut credentials, mut endpoint, mut location, mut bytes) = (None, None, None, None);
+        let (mut projects, mut credentials, mut endpoint, mut location, mut bytes) = (None, None, None, None, None);
         for (name, value) in url.query_pairs() {
             let value = value.into_owned();
             let slot = match name.as_ref() {
+                "projects" => &mut projects,
                 "credentials" => &mut credentials,
                 "endpoint" => &mut endpoint,
                 "location" => &mut location,
@@ -88,11 +93,18 @@ impl Config {
                     // A name only: its value may be a secret.
                     let shown: String = other.chars().take(40).collect();
                     return Err(invalid(format!(
-                        "unknown URI option `{shown}` (known: credentials, endpoint, location, max_bytes_billed)"
+                        "unknown URI option `{shown}` (known: projects, credentials, endpoint, location, max_bytes_billed)"
                     )));
                 }
             };
             *slot = Some(value).filter(|value| !value.is_empty());
+        }
+        let mut others: Vec<String> = Vec::new();
+        for name in projects.as_deref().unwrap_or_default().split(',').map(str::trim).filter(|name| !name.is_empty()) {
+            let other = part(name, "list of other projects", b"-_.:")?;
+            if other != project && !others.contains(&other) {
+                others.push(other);
+            }
         }
         let location = location.map(|location| part(&location, "location", b"-")).transpose()?;
         let max_bytes_billed = bytes
@@ -103,7 +115,7 @@ impl Config {
             .transpose()?;
         let endpoint = endpoint_of(endpoint.as_deref().unwrap_or(DEFAULT_ENDPOINT)).map_err(invalid)?;
         let sign_in = sign_in(credentials, &endpoint, env).map_err(invalid)?;
-        Ok(Self { project, dataset, endpoint, sign_in, location, max_bytes_billed })
+        Ok(Self { project, others, dataset, endpoint, sign_in, location, max_bytes_billed })
     }
 }
 
@@ -129,6 +141,16 @@ mod tests {
         assert_eq!((full.project.as_str(), full.dataset.as_deref()), ("example.com:app", Some("sales_2024")));
         assert_eq!((full.location.as_deref(), full.max_bytes_billed), (Some("europe-west4"), Some(1_000_000_000)));
         assert_eq!(full.sign_in, SignIn::File("C:\\k y+.json".into()));
+        assert!(config.others.is_empty());
+    }
+
+    #[test]
+    fn other_projects_are_listed_once_and_without_the_own_one() {
+        let others = |list: &str| resolve(&format!("bigquery://own?projects={list}"), &[("GOOGLE_APPLICATION_CREDENTIALS", "/env.json")]).map(|config| config.others);
+        assert_eq!(others("bigquery-public-data,%20example.com:app%20,,own,bigquery-public-data").unwrap(), ["bigquery-public-data", "example.com:app"]);
+        for bad in ["a/b", "a%2Fb", "..", "a%3Fb"] {
+            assert_eq!(others(bad).unwrap_err().code.as_deref(), Some("connect.bad_request"), "{bad}");
+        }
     }
 
     #[test]
