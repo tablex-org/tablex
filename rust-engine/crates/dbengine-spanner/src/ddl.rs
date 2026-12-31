@@ -4,7 +4,7 @@
 //! true. A cancel only ends the wait: the change goes on on the server.
 
 use crate::api::{is_resource_name, server_error, Api, ApiError, Area, SHORT};
-use crate::http::POLL;
+use engine_gcloud::POLL;
 use engine_driver_kit::BackendError;
 use serde_json::{json, Value};
 use std::time::{Duration, Instant};

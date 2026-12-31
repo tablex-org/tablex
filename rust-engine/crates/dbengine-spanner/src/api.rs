@@ -6,10 +6,9 @@
 //! * Nothing else is sent twice here: what a failed write means is the caller's to say
 //!   ([`ApiError::outcome_unknown`]).
 
-use crate::auth::{SignInError, TokenSource};
-use crate::http::{Call, Failure, Http, Reply};
 use crate::stream::ResultStream;
 use engine_driver_kit::BackendError;
+use engine_gcloud::{Client, Failure, Reply, SendError, TokenSource, MAX_REPLY};
 use serde_json::{json, Value};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
@@ -18,8 +17,9 @@ use std::time::Duration;
 pub(crate) const SHORT: Duration = Duration::from_secs(60);
 /// A statement or a commit: Spanner itself gives up after an hour.
 pub(crate) const LONG: Duration = Duration::from_secs(3600);
-/// A reply that is read whole (not a result stream).
-pub(crate) const MAX_REPLY: usize = 64 * 1024 * 1024;
+/// What a service account's token is asked for: `spanner.data` (sessions, queries, DML) and `spanner.admin` (the database
+/// resource, DDL and its operations).
+pub(crate) const SCOPES: &str = "https://www.googleapis.com/auth/spanner.data https://www.googleapis.com/auth/spanner.admin";
 
 /// An error the server answered with.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -257,11 +257,9 @@ pub(crate) fn is_resource_name(name: &str, collection: &str) -> bool {
 }
 
 pub(crate) struct Api {
-    http: Http,
+    client: Client,
     /// `scheme://host[:port]/v1/`.
     base: String,
-    /// `None`: the emulator, which gets no `Authorization`.
-    pub(crate) tokens: Option<TokenSource>,
     /// `projects/P/instances/I/databases/D`.
     pub(crate) database: String,
     session: Mutex<Option<Arc<str>>>,
@@ -269,7 +267,7 @@ pub(crate) struct Api {
 
 impl Api {
     pub(crate) fn new(endpoint: &str, database: String, tokens: Option<TokenSource>) -> Self {
-        Self { http: Http::new(), base: format!("{endpoint}/v1/"), tokens, database, session: Mutex::default() }
+        Self { client: Client::new("spanner", tokens), base: format!("{endpoint}/v1/"), database, session: Mutex::default() }
     }
 
     /// Sends a request and returns its reply if the server accepted it.
@@ -282,59 +280,17 @@ impl Api {
         cancelled: &dyn Fn() -> bool,
     ) -> Result<Reply, ApiError> {
         let url = format!("{}{path}", self.base);
-        let body = body.map(|body| body.to_string().into_bytes());
-        let mut renewed = false;
-        loop {
-            let token = match &self.tokens {
-                Some(tokens) => Some(tokens.token(&self.http, cancelled).map_err(|error| match error {
-                    SignInError::Refused(sentence) => ApiError::SignIn(sentence),
-                    // Nothing of the request itself has left yet.
-                    SignInError::Transport(Failure::Cancelled { .. }) => ApiError::Transport(Failure::Cancelled { sent: false }),
-                    SignInError::Transport(failure) => {
-                        ApiError::Transport(Failure::NotSent(format!("the sign-in server: {failure}")))
-                    }
-                })?),
-                None => None,
-            };
-            let bearer = token.as_ref().map(|token| format!("Bearer {}", token.value));
-            let mut headers: Vec<(&'static str, &str)> = Vec::new();
-            if body.is_some() {
-                headers.push(("content-type", "application/json"));
-            }
-            if let Some(bearer) = &bearer {
-                headers.push(("authorization", bearer));
-            }
-            if let Some(project) = self.tokens.as_ref().and_then(|tokens| tokens.credentials.quota_project.as_deref()) {
-                headers.push(("x-goog-user-project", project));
-            }
-            let call = Call { method, url: &url, headers: &headers, body: body.clone(), idle };
-            let mut reply = self.http.send(call, cancelled).map_err(ApiError::Transport)?;
-            if (200..300).contains(&reply.status) {
-                return Ok(reply);
-            }
-            if reply.status == 401 && !renewed {
-                if let (Some(tokens), Some(token)) = (&self.tokens, &token) {
-                    tokens.rejected(token.generation, cancelled);
-                    renewed = true;
-                    continue;
+        self.client.send(method, &url, body, idle, cancelled).map_err(|error| match error {
+            SendError::SignIn(sentence) => ApiError::SignIn(sentence),
+            SendError::Transport(failure) => ApiError::Transport(failure),
+            SendError::Rejected { status, body } => {
+                let error = server_error(status, &body);
+                if error.status == "UNAUTHENTICATED" && !self.client.signs_in() {
+                    return ApiError::SignIn("the server wants a sign-in: give a credential file with `credentials`".into());
                 }
+                ApiError::Server(Box::new(error))
             }
-            let text = reply.read_all(MAX_REPLY, cancelled).map_err(ApiError::Transport)?;
-            let value = serde_json::from_slice(&text).unwrap_or(Value::Null);
-            let mut error = server_error(reply.status, &value);
-            // A proxy or the server may quote the request back.
-            if let Some(token) = &token {
-                if error.message.contains(token.value.as_ref()) {
-                    error.message = error.message.replace(token.value.as_ref(), "***");
-                }
-            }
-            if error.status == "UNAUTHENTICATED" && self.tokens.is_none() {
-                return Err(ApiError::SignIn(
-                    "the server wants a sign-in: give a credential file with `credentials`".into(),
-                ));
-            }
-            return Err(ApiError::Server(Box::new(error)));
-        }
+        })
     }
 
     /// A request whose reply is one JSON document.

@@ -19,14 +19,14 @@ use ureq::Agent;
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 /// How often a waiting caller looks for a cancel.
-pub(crate) const POLL: Duration = Duration::from_millis(20);
+pub const POLL: Duration = Duration::from_millis(20);
 /// What `shutdown` waits for the requests nobody waits for.
 const SHUTDOWN_GRACE: Duration = Duration::from_secs(2);
 const CHUNK: usize = 64 * 1024;
 
 /// Why a request got no whole reply.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum Failure {
+pub enum Failure {
     /// Nothing of the request left this computer.
     NotSent(String),
     /// The request was sent, no whole reply came.
@@ -74,14 +74,15 @@ enum Message {
 /// Threads of requests; those a cancel left behind stay until their request ends.
 static WORKERS: Mutex<Vec<JoinHandle<()>>> = Mutex::new(Vec::new());
 
-fn track(worker: JoinHandle<()>) {
+/// Keeps a thread nobody waits for until [`join_workers`].
+pub fn track(worker: JoinHandle<()>) {
     let mut workers = WORKERS.lock().unwrap_or_else(PoisonError::into_inner);
     workers.retain(|worker| !worker.is_finished());
     workers.push(worker);
 }
 
 /// Waits (bounded) for the requests still running: the host may unload the library afterwards.
-pub(crate) fn join_workers() {
+pub fn join_workers() {
     let workers = std::mem::take(&mut *WORKERS.lock().unwrap_or_else(PoisonError::into_inner));
     let deadline = Instant::now() + SHUTDOWN_GRACE;
     for worker in workers {
@@ -170,7 +171,7 @@ impl Transport for Guarded {
 }
 
 /// A reply, its body still arriving.
-pub(crate) struct Reply {
+pub struct Reply {
     pub status: u16,
     pub date: Option<String>,
     receiver: Receiver<Message>,
@@ -212,7 +213,7 @@ fn receive(
 
 impl Reply {
     /// The next piece of the body; `None` once the whole of it has arrived.
-    pub(crate) fn chunk(&mut self, cancelled: &dyn Fn() -> bool) -> Result<Option<Vec<u8>>, Failure> {
+    pub fn chunk(&mut self, cancelled: &dyn Fn() -> bool) -> Result<Option<Vec<u8>>, Failure> {
         if self.done {
             return Ok(None);
         }
@@ -227,7 +228,7 @@ impl Reply {
     }
 
     /// The whole body, at most `cap` bytes of it.
-    pub(crate) fn read_all(&mut self, cap: usize, cancelled: &dyn Fn() -> bool) -> Result<Vec<u8>, Failure> {
+    pub fn read_all(&mut self, cap: usize, cancelled: &dyn Fn() -> bool) -> Result<Vec<u8>, Failure> {
         let mut body = Vec::new();
         while let Some(data) = self.chunk(cancelled)? {
             if body.len() + data.len() > cap {
@@ -249,18 +250,20 @@ impl Drop for Reply {
 }
 
 pub(crate) struct Http {
+    /// The driver's name, for the request threads.
+    name: &'static str,
     /// For `https`: the system's proxy settings apply (a CONNECT tunnel keeps TLS end to end).
     secure: Agent,
     /// For `http`, which is loopback only: never through a proxy.
     local: Agent,
 }
 
-fn agent(proxy: bool) -> Agent {
+fn agent(name: &str, proxy: bool) -> Agent {
     let mut settings = Agent::config_builder()
         .http_status_as_error(false)
         .max_redirects(0)
         .timeout_connect(Some(CONNECT_TIMEOUT))
-        .user_agent("tablex-spanner-driver");
+        .user_agent(format!("tablex-{name}-driver"));
     if !proxy {
         settings = settings.proxy(None);
     }
@@ -300,8 +303,8 @@ fn work(agent: &Agent, request: ureq::http::Request<Vec<u8>>, sender: &SyncSende
 }
 
 impl Http {
-    pub(crate) fn new() -> Self {
-        Self { secure: agent(true), local: agent(false) }
+    pub(crate) fn new(name: &'static str) -> Self {
+        Self { name, secure: agent(name, true), local: agent(name, false) }
     }
 
     /// Sends `call` and waits for the status of the reply.
@@ -322,7 +325,7 @@ impl Http {
         let shared = Arc::clone(&flags);
         let (sender, receiver) = sync_channel(4);
         let worker = std::thread::Builder::new()
-            .name("dbengine-spanner".into())
+            .name(format!("dbengine-{}", self.name))
             .spawn(move || {
                 FLAGS.with(|flags| *flags.borrow_mut() = Some(shared));
                 if let Err(reason) = work(&agent, request, &sender) {

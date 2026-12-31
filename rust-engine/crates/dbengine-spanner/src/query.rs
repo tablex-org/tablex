@@ -19,7 +19,7 @@
 
 use crate::api::{Api, ApiError, Area};
 use crate::dialect::{split, Class, Dialect, Script, Statement};
-use crate::http::Failure;
+use engine_gcloud::Failure;
 use crate::stream::ResultStream;
 use crate::txn::{self, Stop, TxnError};
 use crate::types::{Column, Ty};

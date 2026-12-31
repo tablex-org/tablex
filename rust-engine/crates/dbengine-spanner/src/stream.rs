@@ -9,7 +9,7 @@
 //!   `resumeToken` is only safe to use when the read can be shown to see the same data.
 
 use crate::api::{server_error, ApiError};
-use crate::http::Reply;
+use engine_gcloud::Reply;
 use serde_json::Value;
 use std::collections::VecDeque;
 

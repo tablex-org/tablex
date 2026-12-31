@@ -1,0 +1,30 @@
+[package]
+name = "engine-gcloud"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+description = "What the Google Cloud drivers share: the sign-in, REST requests with a cancel, and the address's endpoint rules"
+
+[features]
+# The offline rig of the drivers' tests: a scripted server and a sign-in server that checks what it is sent.
+testing = ["dep:rand", "dep:rsa"]
+
+[dependencies]
+# The sign-in's JWT and PEM key are base64.
+base64 = "0.22"
+# The token server's `Date` header, to say when this computer's clock is wrong (arrow already depends on it).
+chrono = { version = "0.4", default-features = false, features = ["std"] }
+dirs = "5"
+# The rig makes its RSA keys when the test runs (ring cannot generate RSA; russh already brings `rsa`).
+rand = { version = "0.10", optional = true }
+# RS256 of the service account's JWT (the crypto provider rustls already uses here).
+ring = "0.17"
+rsa = { version = "0.10", optional = true }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+ureq = { version = "3", default-features = false, features = ["rustls"] }
+url = "2"
+
+[dev-dependencies]
+rand = "0.10"
+rsa = "0.10"

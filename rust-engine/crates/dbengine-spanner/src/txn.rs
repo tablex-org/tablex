@@ -9,7 +9,7 @@
 //!   ([`TxnError::CommitUnknown`]), never reported as a failure.
 
 use crate::api::{server_error, Api, ApiError, SHORT, LONG};
-use crate::http::{Failure, POLL};
+use engine_gcloud::{Failure, POLL};
 use crate::stream::{keep_latest, ResultStream};
 use engine_driver_kit::BackendError;
 use serde_json::{json, Map, Value};

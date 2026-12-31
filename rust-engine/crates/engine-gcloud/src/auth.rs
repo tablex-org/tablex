@@ -2,8 +2,7 @@
 //! credentials) becomes a short-lived access token at the file's `token_uri`.
 //!
 //! * `service_account`: a JWT signed with RS256 (`ring`) is exchanged for the token, for the scopes
-//!   `spanner.data` (sessions, queries, DML) and `spanner.admin` (the database resource, DDL and its
-//!   operations).
+//!   the driver asks for.
 //! * `authorized_user`: the refresh token is exchanged. No `scope` is sent: the token has what was
 //!   granted at sign-in (`cloud-platform`), and asking for a scope that was not granted by name is
 //!   refused.
@@ -23,8 +22,7 @@ use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard, TryLockError};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-pub(crate) const SCOPES: &str = "https://www.googleapis.com/auth/spanner.data https://www.googleapis.com/auth/spanner.admin";
-pub(crate) const GOOGLE_TOKEN_URI: &str = "https://oauth2.googleapis.com/token";
+pub const GOOGLE_TOKEN_URI: &str = "https://oauth2.googleapis.com/token";
 /// A credential file is a few kilobytes.
 const MAX_FILE: u64 = 64 * 1024;
 const TOKEN_TIMEOUT: Duration = Duration::from_secs(30);
@@ -38,11 +36,11 @@ enum Kind {
     User { client_id: String, client_secret: String, refresh_token: String },
 }
 
-pub(crate) struct Credentials {
+pub struct Credentials {
     kind: Kind,
     token_uri: String,
     /// Sent as `x-goog-user-project`.
-    pub quota_project: Option<String>,
+    pub(crate) quota_project: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -74,7 +72,7 @@ fn private_key(pem: &str) -> Option<RsaKeyPair> {
 }
 
 /// Reads a credential file. The sentences name the file and never a value of it.
-pub(crate) fn load(path: &Path) -> Result<Credentials, String> {
+pub fn load(path: &Path) -> Result<Credentials, String> {
     let shown = path.display();
     let metadata = std::fs::metadata(path).map_err(|error| match error.kind() {
         std::io::ErrorKind::NotFound => format!("no credential file at {shown}"),
@@ -149,8 +147,10 @@ struct Cache {
     generation: u64,
 }
 
-pub(crate) struct TokenSource {
-    pub credentials: Credentials,
+pub struct TokenSource {
+    pub(crate) credentials: Credentials,
+    /// What a service account's token is asked for, separated by spaces.
+    scopes: &'static str,
     cache: Mutex<Cache>,
 }
 
@@ -166,12 +166,12 @@ fn form(fields: &[(&str, &str)]) -> Vec<u8> {
 }
 
 impl TokenSource {
-    pub(crate) fn new(credentials: Credentials) -> Self {
-        Self { credentials, cache: Mutex::default() }
+    pub fn new(credentials: Credentials, scopes: &'static str) -> Self {
+        Self { credentials, scopes, cache: Mutex::default() }
     }
 
     /// Who signs in, for messages: the service account's address.
-    pub(crate) fn account(&self) -> Option<&str> {
+    pub fn account(&self) -> Option<&str> {
         match &self.credentials.kind {
             Kind::ServiceAccount { email, .. } => Some(email),
             Kind::User { .. } => None,
@@ -228,7 +228,7 @@ impl TokenSource {
         }
         // The audience is Google's token endpoint wherever the file sends the request, as Google's
         // documentation and libraries have it.
-        let claims = json!({ "iss": email, "scope": SCOPES, "aud": GOOGLE_TOKEN_URI, "iat": now, "exp": now + 3600 });
+        let claims = json!({ "iss": email, "scope": self.scopes, "aud": GOOGLE_TOKEN_URI, "iat": now, "exp": now + 3600 });
         let mut jwt = URL_SAFE_NO_PAD.encode(header.to_string());
         jwt.push('.');
         jwt.push_str(&URL_SAFE_NO_PAD.encode(claims.to_string()));

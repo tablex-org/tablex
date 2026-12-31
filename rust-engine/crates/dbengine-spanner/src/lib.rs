@@ -1,13 +1,11 @@
 //! Google Cloud Spanner on the shared driver kit (ABI v2), over its REST API (no Google SDK).
 
 mod api;
-mod auth;
 mod catalog;
 mod config;
 mod ddl;
 mod describe;
 mod dialect;
-mod http;
 mod mutation;
 mod navigator;
 mod query;
@@ -21,14 +19,14 @@ mod testing;
 mod txn;
 mod types;
 
-use api::{Api, Area, SHORT};
-use auth::TokenSource;
-use config::{Config, SignIn};
+use api::{Api, Area, SCOPES, SHORT};
+use config::Config;
 use dialect::Dialect;
 use engine_driver_kit::api::{
     Capability, DriverCapabilities, MutationRequest, NavigatorPage, NavigatorRequest, QueryRequest, SqlDialectInfo,
 };
 use engine_driver_kit::{BackendError, ConnectRequest, DriverBackend, MutationOutcome, OperationGuard, QueryOutput};
+use engine_gcloud::{SignIn, TokenSource};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError, TryLockError};
 use std::time::{Duration, Instant};
@@ -52,7 +50,7 @@ impl Connection {
         let failed = |message: String| BackendError::with_code("connect.failed", message);
         let tokens = match &config.sign_in {
             SignIn::None => None,
-            SignIn::File(path) => Some(TokenSource::new(auth::load(path).map_err(failed)?)),
+            SignIn::File(path) => Some(TokenSource::new(engine_gcloud::load(path).map_err(failed)?, SCOPES)),
         };
         let account = tokens.as_ref().and_then(TokenSource::account).map(str::to_owned);
         let api = Api::new(&config.endpoint, config.database_path, tokens);
@@ -157,7 +155,7 @@ impl DriverBackend for Spanner {
     }
 
     fn shutdown() {
-        http::join_workers();
+        engine_gcloud::join_workers();
     }
 
     fn disconnect(connection: &Connection) {

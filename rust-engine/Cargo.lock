@@ -1995,16 +1995,12 @@ dependencies = [
  "arrow-array",
  "arrow-schema",
  "base64 0.22.1",
- "chrono",
- "dirs",
  "engine-driver-api",
  "engine-driver-conformance",
  "engine-driver-host",
  "engine-driver-kit",
+ "engine-gcloud",
  "percent-encoding",
- "rand 0.10.4",
- "ring",
- "rsa",
  "serde",
  "serde_json",
  "ureq",
@@ -2552,6 +2548,22 @@ dependencies = [
  "serde",
  "serde_json",
  "tokio",
+]
+
+[[package]]
+name = "engine-gcloud"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "chrono",
+ "dirs",
+ "rand 0.10.4",
+ "ring",
+ "rsa",
+ "serde",
+ "serde_json",
+ "ureq",
+ "url",
 ]
 
 [[package]]

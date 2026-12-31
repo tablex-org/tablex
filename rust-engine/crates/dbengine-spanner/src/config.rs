@@ -14,25 +14,11 @@
 //! Query values are form-encoded as the other drivers read them: write a `+` of a path as `%2B`.
 
 use engine_driver_kit::BackendError;
+use engine_gcloud::{endpoint_of, sign_in, Env, SignIn};
 use percent_encoding::percent_decode_str;
-use std::net::IpAddr;
-use std::path::PathBuf;
 use url::Url;
 
-/// The environment, as a function: the tests give one of their own.
-pub(crate) type Env<'a> = &'a dyn Fn(&str) -> Option<String>;
-
 pub(crate) const DEFAULT_ENDPOINT: &str = "https://spanner.googleapis.com";
-/// gcloud's application default credentials, in its configuration directory.
-const WELL_KNOWN: &str = "application_default_credentials.json";
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum SignIn {
-    /// The emulator: no `Authorization` header, no file read.
-    None,
-    /// A credential file.
-    File(PathBuf),
-}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Config {
@@ -63,57 +49,6 @@ fn part(text: &str, what: &str) -> Result<String, BackendError> {
     } else {
         Err(invalid(format!("the {what} of the address is missing or has a character an id cannot have; {SHAPE}")))
     }
-}
-
-/// Whether `host` (as a URL writes it) is this computer.
-pub(crate) fn is_loopback(host: &str) -> bool {
-    let host = host.trim_start_matches('[').trim_end_matches(']');
-    host.eq_ignore_ascii_case("localhost") || host.parse::<IpAddr>().is_ok_and(|ip| ip.is_loopback())
-}
-
-/// `url` if it may carry a secret: `https`, or `http` to this computer.
-pub(crate) fn secure_url(url: &str) -> Option<Url> {
-    let url = Url::parse(url).ok()?;
-    let safe = match url.scheme() {
-        "https" => url.host_str().is_some(),
-        "http" => url.host_str().is_some_and(is_loopback),
-        _ => false,
-    };
-    (safe && url.username().is_empty() && url.password().is_none()).then_some(url)
-}
-
-fn endpoint_of(text: &str) -> Result<String, BackendError> {
-    let bad = || invalid("`endpoint` is https://host[:port], or http:// to this computer only, with no path or query");
-    let url = secure_url(text).ok_or_else(bad)?;
-    if !matches!(url.path(), "" | "/") || url.query().is_some() || url.fragment().is_some() {
-        return Err(bad());
-    }
-    let host = url.host_str().ok_or_else(bad)?;
-    Ok(match url.port() {
-        Some(port) => format!("{}://{host}:{port}", url.scheme()),
-        None => format!("{}://{host}", url.scheme()),
-    })
-}
-
-/// Whether `endpoint` (as [`endpoint_of`] writes it) is one of Google's own hosts over TLS.
-fn is_google(endpoint: &str) -> bool {
-    endpoint
-        .strip_prefix("https://")
-        .map(|host| host.split(':').next().unwrap_or_default())
-        .is_some_and(|host| host == "googleapis.com" || host.ends_with(".googleapis.com"))
-}
-
-/// gcloud's application default credentials file, where it would be.
-fn well_known(env: Env<'_>, windows: bool) -> Option<PathBuf> {
-    if let Some(directory) = env("CLOUDSDK_CONFIG") {
-        return Some(PathBuf::from(directory).join(WELL_KNOWN));
-    }
-    let base = if windows {
-        PathBuf::from(env("APPDATA")?)
-    } else {
-        env("HOME").map(PathBuf::from).or_else(dirs::home_dir)?.join(".config")
-    };
-    Some(base.join("gcloud").join(WELL_KNOWN))
 }
 
 impl Config {
@@ -149,28 +84,8 @@ impl Config {
             };
             *slot = Some(value).filter(|value| !value.is_empty());
         }
-        let endpoint = endpoint_of(endpoint.as_deref().unwrap_or(DEFAULT_ENDPOINT))?;
-        let sign_in = match credentials {
-            Some(path) => SignIn::File(PathBuf::from(path)),
-            // `endpoint_of` allows plain http to this computer only.
-            None if endpoint.starts_with("http://") => SignIn::None,
-            // The machine's own Google sign-in is not handed to whoever an address names.
-            None if !is_google(&endpoint) => {
-                return Err(invalid(
-                    "the default Google credentials go only to https hosts under googleapis.com: to sign in to this \
-                     endpoint, name the credential file with `credentials`",
-                ))
-            }
-            None => SignIn::File(match env("GOOGLE_APPLICATION_CREDENTIALS") {
-                Some(path) => PathBuf::from(path),
-                None => well_known(env, cfg!(windows)).filter(|path| path.is_file()).ok_or_else(|| {
-                    invalid(
-                        "no Google credentials: give a service account key file with `credentials`, set \
-                         GOOGLE_APPLICATION_CREDENTIALS, or run `gcloud auth application-default login`",
-                    )
-                })?,
-            }),
-        };
+        let endpoint = endpoint_of(endpoint.as_deref().unwrap_or(DEFAULT_ENDPOINT)).map_err(invalid)?;
+        let sign_in = sign_in(credentials, &endpoint, env).map_err(invalid)?;
         Ok(Self {
             database_path: format!("projects/{project}/instances/{instance}/databases/{database}"),
             database,
@@ -247,29 +162,9 @@ mod tests {
     }
 
     #[test]
-    fn without_a_path_the_environment_then_the_gcloud_file_is_used() {
-        let directory = std::env::temp_dir().join(format!("tablex-spanner-config-{}", std::process::id()));
-        let gcloud = directory.join(".config").join("gcloud");
-        std::fs::create_dir_all(&gcloud).unwrap();
-        let home = directory.to_str().unwrap();
-        let env_file = resolve("spanner://p/i/d", &[("GOOGLE_APPLICATION_CREDENTIALS", "/env.json"), ("HOME", home)]).unwrap();
-        assert_eq!(env_file.sign_in, SignIn::File("/env.json".into()));
-        // No file anywhere: a sentence that says what to do.
-        let missing = resolve("spanner://p/i/d", &[("HOME", home)]).map(|config| config.sign_in);
-        if !cfg!(windows) {
-            assert!(missing.expect_err("no file").message.contains("application-default login"));
-            std::fs::write(gcloud.join(WELL_KNOWN), "{}").unwrap();
-            let found = resolve("spanner://p/i/d", &[("HOME", home)]).unwrap();
-            assert_eq!(found.sign_in, SignIn::File(gcloud.join(WELL_KNOWN)));
-            let own = directory.join("own");
-            std::fs::create_dir_all(&own).unwrap();
-            std::fs::write(own.join(WELL_KNOWN), "{}").unwrap();
-            let own_config = resolve("spanner://p/i/d", &[("HOME", home), ("CLOUDSDK_CONFIG", own.to_str().unwrap())]).unwrap();
-            assert_eq!(own_config.sign_in, SignIn::File(own.join(WELL_KNOWN)));
-        }
-        let windows = well_known(&|name| (name == "APPDATA").then(|| "/appdata".to_owned()), true);
-        assert_eq!(windows, Some(PathBuf::from("/appdata").join("gcloud").join(WELL_KNOWN)));
-        std::fs::remove_dir_all(directory).unwrap();
+    fn without_a_path_the_environment_is_used() {
+        let config = resolve("spanner://p/i/d", &[("GOOGLE_APPLICATION_CREDENTIALS", "/env.json")]).unwrap();
+        assert_eq!(config.sign_in, SignIn::File("/env.json".into()));
     }
 
     #[test]

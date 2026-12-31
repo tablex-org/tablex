@@ -16,25 +16,20 @@ name = "dbengine_spanner"
 [dependencies]
 arrow-array = { version = "60", features = ["ffi"] }
 arrow-schema = "60"
-# BYTES and PROTO values travel as base64; the sign-in's JWT and PEM key are base64 too.
+# BYTES and PROTO values travel as base64.
 base64 = "0.22"
-# The token server's `Date` header, to say when this computer's clock is wrong (arrow already depends on it).
-chrono = { version = "0.4", default-features = false, features = ["std"] }
-dirs = "5"
 engine-driver-kit = { path = "../engine-driver-kit" }
+engine-gcloud = { path = "../engine-gcloud" }
 percent-encoding = "2"
-# RS256 of the service account's JWT (the crypto provider rustls already uses here).
-ring = "0.17"
 serde = { version = "1.0", features = ["derive"] }
 # `float_roundtrip`: without it a double is off in its last digit for about one in ten, and a key that holds one finds no row.
 serde_json = { version = "1.0", features = ["float_roundtrip", "raw_value"] }
-ureq = { version = "3", default-features = false, features = ["rustls"] }
 url = "2"
 
 [dev-dependencies]
-# The sign-in rig makes its RSA keys when the test runs (ring cannot generate RSA; russh already brings `rsa`).
-rand = "0.10"
-rsa = "0.10"
+engine-gcloud = { path = "../engine-gcloud", features = ["testing"] }
+# The live tests set their databases up through the API itself.
+ureq = { version = "3", default-features = false, features = ["rustls"] }
 engine-driver-conformance = { path = "../engine-driver-conformance" }
 engine-driver-api = { path = "../engine-driver-api" }
 engine-driver-host = { path = "../engine-driver-host" }
