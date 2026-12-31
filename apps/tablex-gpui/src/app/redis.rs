@@ -1431,6 +1431,7 @@ impl AppRoot {
                         this.redis_notice(&c, t!("redis.the_key_was_already_gone").into(), false, cx);
                     }
                     this.close_redis_key_tabs(&c, &d, &k, cx);
+                    this.recount_redis_databases(&c, cx);
                     cx.notify();
                 }),
                 cx,
@@ -1866,10 +1867,16 @@ impl AppRoot {
         self.reload_redis_database_node(database, cx);
     }
 
-    /// Reloads the keys of database `db` (after a create / rename).
+    /// Reloads the keys of database `db` (after a create, a rename or a copy) and how many keys each database has.
     pub(super) fn reload_redis_database(&mut self, connection: &str, db: &str, cx: &mut Context<Self>) {
         let node = NavigatorNodeId::Provider { connection: connection.to_owned(), node: format!("database:{db}") };
         self.reload_redis_database_node(&node, cx);
+        self.recount_redis_databases(connection, cx);
+    }
+
+    /// Reads the databases of `connection` again: their labels count their keys, and an empty one has no arrow.
+    fn recount_redis_databases(&mut self, connection: &str, cx: &mut Context<Self>) {
+        self.reload_navigator_node(&NavigatorNodeId::Connection { connection: connection.to_owned() }, cx);
     }
 
     fn reload_redis_database_node(&mut self, node: &NavigatorNodeId, cx: &mut Context<Self>) {
