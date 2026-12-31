@@ -344,6 +344,8 @@ impl Rig {
 /// `Kit` and `Grid`: a connection through the exported entry points, as the host makes it. Invoked in a driver's test
 /// module, which has the driver's exports (`export_driver!`) at its crate root.
 #[macro_export]
+// `crate` is the invoking driver's: its exports.
+#[allow(clippy::crate_in_macro_def)]
 macro_rules! kit_harness {
     () => {
         /// A reply's envelope, freed.

@@ -1,6 +1,6 @@
 //! Signed requests to a Google REST API: the token in its header, renewed once on a 401. Nothing else is sent twice.
 
-use crate::auth::{SignInError, TokenSource};
+use crate::auth::{SignInError, Token, TokenSource};
 use crate::http::{Call, Failure, Http, Reply};
 use serde_json::Value;
 use std::time::Duration;
@@ -35,6 +35,23 @@ impl Client {
         self.tokens.is_some()
     }
 
+    /// Gets the token a request will carry, so that a caller can be cancelled here, where nothing of its request has left.
+    pub fn sign_in(&self, cancelled: &dyn Fn() -> bool) -> Result<(), SendError> {
+        self.token(cancelled).map(drop)
+    }
+
+    fn token(&self, cancelled: &dyn Fn() -> bool) -> Result<Option<Token>, SendError> {
+        let Some(tokens) = &self.tokens else {
+            return Ok(None);
+        };
+        tokens.token(&self.http, cancelled).map(Some).map_err(|error| match error {
+            SignInError::Refused(sentence) => SendError::SignIn(sentence),
+            // Nothing of the request itself has left yet.
+            SignInError::Transport(Failure::Cancelled { .. }) => SendError::Transport(Failure::Cancelled { sent: false }),
+            SignInError::Transport(failure) => SendError::Transport(Failure::NotSent(format!("the sign-in server: {failure}"))),
+        })
+    }
+
     /// Sends a request and returns its reply if the server accepted it.
     pub fn send(
         &self,
@@ -47,17 +64,7 @@ impl Client {
         let body = body.map(|body| body.to_string().into_bytes());
         let mut renewed = false;
         loop {
-            let token = match &self.tokens {
-                Some(tokens) => Some(tokens.token(&self.http, cancelled).map_err(|error| match error {
-                    SignInError::Refused(sentence) => SendError::SignIn(sentence),
-                    // Nothing of the request itself has left yet.
-                    SignInError::Transport(Failure::Cancelled { .. }) => SendError::Transport(Failure::Cancelled { sent: false }),
-                    SignInError::Transport(failure) => {
-                        SendError::Transport(Failure::NotSent(format!("the sign-in server: {failure}")))
-                    }
-                })?),
-                None => None,
-            };
+            let token = self.token(cancelled)?;
             let bearer = token.as_ref().map(|token| format!("Bearer {}", token.value));
             let mut headers: Vec<(&'static str, &str)> = Vec::new();
             if body.is_some() {
