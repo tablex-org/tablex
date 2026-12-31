@@ -920,6 +920,37 @@ fn the_startup_check_runs_once_a_day_flags_updates_and_stays_silent_offline(cx: 
     assert_eq!(infos, 1, "an Info entry, not an error");
 }
 
+/// The daily check of an app that stays open: a new driver is counted (the dot) without a notice, and a server that cannot be reached is not logged.
+#[gpui::test]
+fn the_daily_driver_check_counts_updates_without_a_notice_and_logs_no_failure(cx: &mut TestAppContext) {
+    let mut rig = DmRig::new(cx, TrustPolicy::Developer);
+    rig.publish("1.0.0");
+    rig.open_manager();
+    rig.install_current();
+    rig.publish("2.0.0");
+    let marker = rig.store_dir.join("Drivers/v2/last-update-check");
+    let _ = std::fs::remove_file(&marker);
+    rig.update(|this, _| {
+        this.driver_ui.model = Default::default();
+        this.driver_ui.updates_available = 0;
+        this.driver_ui.updates_announced = false;
+    });
+    rig.update(|this, cx| this.check_drivers_while_open(cx));
+    rig.wait("the daily check", |this| this.driver_ui.updates_available == 1);
+    assert!(marker.exists());
+    assert!(!rig.read(|this| this.driver_ui.updates_announced), "no notice");
+
+    std::fs::remove_file(rig.root.join("manifest.json")).unwrap();
+    let _ = std::fs::remove_file(&marker);
+    rig.update(|this, cx| this.check_drivers_while_open(cx));
+    for _ in 0..20 {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        settle(rig.visual);
+    }
+    assert_eq!(rig.read(|this| this.error_log.log.len()), 0);
+    assert!(!marker.exists(), "asked again an hour later");
+}
+
 #[test]
 fn a_not_connected_rejection_is_a_lost_connection_without_parsing_text() {
     let rejected = |code: &str| {

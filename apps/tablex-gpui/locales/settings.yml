@@ -578,9 +578,9 @@ settings:
           vi: Tự động kiểm tra cập nhật
           zh-CN: 自动检查更新
         description:
-          en: "Once a day, when tablex starts, ask GitHub whether a newer version exists. Nothing but the request itself is sent. Check for Updates in the command palette works either way."
-          vi: "Mỗi ngày một lần, khi tablex khởi động, hỏi GitHub xem có phiên bản mới không. Chỉ gửi đúng yêu cầu đó. Lệnh Kiểm tra cập nhật trong bảng lệnh vẫn dùng được dù bật hay tắt."
-          zh-CN: 每天一次，在 tablex 启动时向 GitHub 查询是否有新版本。除请求本身外不会发送任何内容。无论是否开启，命令面板中的“检查更新”都可用。
+          en: "Once a day, when tablex starts and while it stays open, ask GitHub whether a newer version exists. Nothing but the request itself is sent. Check for Updates in the command palette works either way."
+          vi: "Mỗi ngày một lần, khi khởi động và cả khi tablex đang mở, hỏi GitHub xem có phiên bản mới không. Chỉ gửi đúng yêu cầu đó. Lệnh Kiểm tra cập nhật trong bảng lệnh vẫn dùng được dù bật hay tắt."
+          zh-CN: 每天一次，在 tablex 启动时以及保持打开期间向 GitHub 查询是否有新版本。除请求本身外不会发送任何内容。无论是否开启，命令面板中的“检查更新”都可用。
     editor:
       line_numbers:
         title:

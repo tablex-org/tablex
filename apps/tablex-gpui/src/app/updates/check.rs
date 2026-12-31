@@ -329,6 +329,8 @@ pub(in crate::app) fn skip_version(path: &Path, version: &Version) -> std::io::R
 pub(in crate::app) enum Mode {
     /// On launch: throttled, honours the skipped version, silent about everything but news.
     Auto,
+    /// While the app stays open: throttled like `Auto`, and news is only the dot on the title bar button.
+    Daily,
     /// On launch, when a downloaded update waits in the updates folder: like `Auto`, without the throttle
     /// (the signed manifest is fetched again to verify the file).
     Resume,
@@ -338,7 +340,7 @@ pub(in crate::app) enum Mode {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(in crate::app) enum Outcome {
-    /// Auto only: the last check was less than a day ago, nothing was fetched.
+    /// Auto and Daily only: the last check was less than a day ago, nothing was fetched.
     NotDue,
     UpToDate,
     Available(Release),
@@ -367,7 +369,7 @@ pub(in crate::app) fn run(
     let state = {
         let _guard = STATE_LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         let mut state = state_path.map(State::load).unwrap_or_default();
-        if mode == Mode::Auto && !crate::drivers::update_check_due(state.last_check_time(), now) {
+        if matches!(mode, Mode::Auto | Mode::Daily) && !crate::drivers::update_check_due(state.last_check_time(), now) {
             return Outcome::NotDue;
         }
         // The attempt counts, whether or not it succeeds: at most one automatic fetch a day.

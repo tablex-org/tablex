@@ -1,7 +1,7 @@
-//! "A newer tablex exists": the check on launch (once a day, when the preference is on) and the
+//! "A newer tablex exists": the check on launch and while the app stays open (once a day, when the preference is on) and the
 //! "Check for Updates" command, and the notice that reports them. The logic without UI is in
 //! [`check`]; installing one (the signed manifest, download, swap) is in [`install`]. Nothing runs
-//! besides the launch check and the command; nothing is sent but the requests for the latest release
+//! besides those checks and the command; nothing is sent but the requests for the latest release
 //! and, when one is newer, its update manifest. Nothing is installed without a click.
 
 pub(super) mod center;
@@ -14,6 +14,10 @@ use check::{Mode, Outcome, Release, ReleaseFetcher};
 use install::{Artifact, Bundle, Plan};
 use gpui_component::notification::{Notification, NotificationType};
 use gpui_component::ActiveTheme as _;
+
+/// How often an app that stays open looks whether a day has passed since the last check. By the clock and not by one long timer,
+/// which stands still while the computer sleeps.
+const DAILY_CHECK_TICK: Duration = Duration::from_secs(60 * 60);
 
 /// Marks the update notice, so a second one replaces the first instead of stacking.
 struct UpdateNotice;
@@ -173,6 +177,27 @@ impl AppRoot {
         }
     }
 
+    /// Keeps the once-a-day checks (the app, the drivers) going while the app stays open: a launch may be weeks ago.
+    pub(super) fn start_daily_update_checks(&mut self, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| loop {
+            cx.background_executor().timer(DAILY_CHECK_TICK).await;
+            if this.update(cx, |this, cx| this.check_updates_while_open(cx)).is_err() {
+                return;
+            }
+        })
+        .detach();
+    }
+
+    fn check_updates_while_open(&mut self, cx: &mut Context<Self>) {
+        let ui = &self.update_ui;
+        // An update that is on its way or waits for a restart is not disturbed.
+        let busy = ui.task.is_some() || ui.install.is_some() || ui.ready.is_some() || ui.pending_restart.is_some();
+        if !busy && check::auto_check_wanted(self.settings.updates.check_automatically, ui.debug_build, &ui.current) {
+            self.start_update_check(Mode::Daily, cx);
+        }
+        self.check_drivers_while_open(cx);
+    }
+
     /// "Check for Updates": opens the Update Center, which asks and says what it found (a notice
     /// when there is no window to open it in).
     pub(super) fn check_for_updates(&mut self, cx: &mut Context<Self>) {
@@ -216,7 +241,10 @@ impl AppRoot {
             }
             return;
         }
-        self.update_ui.center.checking_started();
+        // An automatic check may find that it is not due: only one that asked the server counts (see `finish_update_check`).
+        if !matches!(mode, Mode::Auto | Mode::Daily) {
+            self.update_ui.center.checking_started();
+        }
         let fetcher = Arc::clone(&self.update_ui.fetcher);
         let source = Arc::clone(&self.update_ui.source);
         let trust = self.update_ui.trust.clone();
@@ -274,6 +302,9 @@ impl AppRoot {
         if self.update_ui.pending_restart.is_some() {
             return;
         }
+        if matches!(mode, Mode::Auto | Mode::Daily) && outcome != Outcome::NotDue {
+            self.update_ui.center.checking_started();
+        }
         match (outcome, mode) {
             // An install in flight keeps its own notice.
             (Outcome::Available(_), _) if self.update_ui.install.is_some() => {}
@@ -303,9 +334,14 @@ impl AppRoot {
                 if !finished {
                     self.update_ui.ready = ready.map(|file| Ready { offer: offer.clone(), file });
                 }
-                self.show_update_notice(offer, cx)
+                // In the middle of work the dot on the title bar button says it; no notice covers what is being done.
+                if mode == Mode::Daily {
+                    self.update_ui.center.status = center::Status::Available(offer);
+                } else {
+                    self.show_update_notice(offer, cx);
+                }
             }
-            (Outcome::Failed(error), Mode::Auto | Mode::Resume) => {
+            (Outcome::Failed(error), Mode::Auto | Mode::Daily | Mode::Resume) => {
                 self.update_ui.center.status = center::Status::Failed(error.clone());
                 // Silent for the user; the Error Log keeps an Info entry.
                 let report = crate::error_log::Report::new(

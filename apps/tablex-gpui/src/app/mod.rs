@@ -901,6 +901,7 @@ impl AppRoot {
         #[cfg(not(test))]
         if !scenario_enabled {
             app.start_launch_update_check(cx);
+            app.start_daily_update_checks(cx);
         }
         if scenario_enabled {
             app.apply_scenario_theme(cx);

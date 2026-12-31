@@ -697,7 +697,7 @@ fn build_registry() -> Vec<SettingDescriptor> {
             d,
         ),
         toggle(
-            place!("updates.check_automatically", Appearance, "Updates", "Check for updates automatically", "Once a day, when tablex starts, ask GitHub whether a newer version exists. Nothing but the request itself is sent. Check for Updates in the command palette works either way."),
+            place!("updates.check_automatically", Appearance, "Updates", "Check for updates automatically", "Once a day, when tablex starts and while it stays open, ask GitHub whether a newer version exists. Nothing but the request itself is sent. Check for Updates in the command palette works either way."),
             |s| s.updates.check_automatically,
             |s, v| s.updates.check_automatically = v,
             d,

@@ -218,6 +218,37 @@ fn later_hides_the_notice_and_the_next_launch_check_shows_it_again(cx: &mut Test
     assert_eq!(rig.notifications(), 1);
 }
 
+/// An app that stays open asks once a day by itself: a release that came out since the launch is a dot on the button, no notice.
+#[gpui::test]
+fn an_app_that_stays_open_checks_every_day_and_shows_a_dot_without_a_notice(cx: &mut TestAppContext) {
+    let releases = FakeReleases::tag("v0.1.0");
+    let mut rig = UpdateRig::new(cx, releases.clone(), "0.1.0");
+    rig.launch_check();
+    assert_eq!(releases.calls(), 1);
+    rig.app.update(rig.visual, |this, cx| this.start_daily_update_checks(cx));
+    settle(rig.visual);
+    let hour = |rig: &mut UpdateRig| {
+        rig.visual.cx.executor().advance_clock(Duration::from_secs(3600));
+        rig.finish();
+    };
+    releases.set_tag("v0.2.0");
+    hour(&mut rig);
+    assert_eq!(releases.calls(), 1, "not a day yet");
+    assert!(rig.visual.debug_bounds("title-updates-dot").is_none());
+
+    rig.forget_last_check();
+    hour(&mut rig);
+    assert_eq!(releases.calls(), 2);
+    assert!(rig.visual.debug_bounds("title-updates-dot").is_some(), "the button says so");
+    assert!(rig.shown().is_empty() && rig.notifications() == 0, "and nothing covers the work: {:?}", rig.shown());
+
+    // Switched off in Settings: the timer asks nothing.
+    rig.forget_last_check();
+    rig.app.update(rig.visual, |this, _| std::sync::Arc::make_mut(&mut this.settings).updates.check_automatically = false);
+    hour(&mut rig);
+    assert_eq!(releases.calls(), 2);
+}
+
 #[gpui::test]
 fn skip_this_version_is_remembered_and_silences_later_checks(cx: &mut TestAppContext) {
     let mut rig = UpdateRig::new(cx, FakeReleases::tag("v0.2.0"), "0.1.0");

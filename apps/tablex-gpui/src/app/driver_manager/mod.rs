@@ -109,6 +109,49 @@ async fn load_snapshot(
     load_snapshot_with(trust, store, tools, source, offline).await
 }
 
+/// Fetches the catalog and shows what it has: the second half of the startup check, and the daily check of an app that stays
+/// open (`quiet`: no notice, nothing in the Error Log when the server cannot be reached; it is asked again an hour later).
+async fn check_driver_updates(
+    this: gpui::WeakEntity<AppRoot>,
+    store: Arc<InstalledDriverStore>,
+    source: String,
+    tools: Option<Arc<engine_driver_host::ToolStore>>,
+    trust: Result<engine_driver_host::ManifestTrust, engine_driver_host::ManifestTrustError>,
+    quiet: bool,
+    cx: &mut gpui::AsyncApp,
+) {
+    let check = cx.background_executor().spawn(async move {
+        let snapshot = load_snapshot(store.clone(), source, tools, trust, false).await;
+        if snapshot.as_ref().is_ok_and(|snapshot| snapshot.fetch_error.is_none()) {
+            let _ = crate::drivers::write_last_update_check(&store, SystemTime::now());
+        }
+        snapshot
+    });
+    let result = check.await;
+    let _ = this.update(cx, |this, cx| {
+        let failure = match result {
+            Ok(snapshot) => {
+                let fetch_error = snapshot.fetch_error.clone();
+                this.apply_snapshot(snapshot);
+                if fetch_error.is_none() && !quiet {
+                    this.announce_driver_updates(cx);
+                }
+                fetch_error.map(|error| error.to_string())
+            }
+            Err(error) => Some(error.to_string()),
+        };
+        // Silent for the user; the Error Log keeps an Info entry.
+        if let Some(error) = failure.filter(|_| !quiet) {
+            this.driver_info(format!("Driver update check skipped: {error}"));
+        }
+        if !quiet {
+            this.driver_ui.catalog_task = None;
+        }
+        this.on_driver_catalog_settled(cx);
+        cx.notify();
+    });
+}
+
 /// [`load_snapshot`] under an explicit `trust` (tests inject a keyless one).
 async fn load_snapshot_with(
     trust: engine_driver_host::ManifestTrust,
@@ -1040,41 +1083,30 @@ impl AppRoot {
                 this.on_driver_catalog_settled(cx);
                 cx.notify();
             });
-            if !due {
-                return;
+            if due {
+                check_driver_updates(this, store, source, tools, check_trust, false, cx).await;
             }
-            let check = cx.background_executor().spawn({
-                let store = store.clone();
-                async move {
-                    let snapshot = load_snapshot(store.clone(), source, tools, check_trust, false).await;
-                    if snapshot.as_ref().is_ok_and(|snapshot| snapshot.fetch_error.is_none()) {
-                        let _ = crate::drivers::write_last_update_check(&store, SystemTime::now());
-                    }
-                    snapshot
-                }
-            });
-            let result = check.await;
-            let _ = this.update(cx, |this, cx| {
-                match result {
-                    Ok(snapshot) => {
-                        let fetch_error = snapshot.fetch_error.clone();
-                        this.apply_snapshot(snapshot);
-                        match fetch_error {
-                            // Silent for the user; the Error Log keeps an Info entry.
-                            Some(error) => {
-                                this.driver_info(format!("Driver update check skipped: {error}"))
-                            }
-                            None => this.announce_driver_updates(cx),
-                        }
-                    }
-                    // Silent for the user; the Error Log keeps an Info entry.
-                    Err(error) => this.driver_info(format!("Driver update check skipped: {error}")),
-                }
-                this.driver_ui.catalog_task = None;
-                this.on_driver_catalog_settled(cx);
-                cx.notify();
-            });
         }));
+    }
+
+    /// The daily driver check of an app that stays open (see `start_daily_update_checks`): what it finds is the dot on the
+    /// Driver Manager button, without a notice.
+    pub(in crate::app) fn check_drivers_while_open(&mut self, cx: &mut Context<Self>) {
+        if self.scenario_ui.service.is_some() || self.driver_ui.catalog_task.is_some() {
+            return;
+        }
+        let (store, tools, source) = (self.driver_ui.store.clone(), self.driver_ui.tools.store.clone(), self.driver_ui.manifest_source());
+        let trust = self.driver_ui.manifest_trust();
+        cx.spawn(async move |this, cx| {
+            let last = {
+                let store = store.clone();
+                cx.background_executor().spawn(smol::unblock(move || crate::drivers::read_last_update_check(&store))).await
+            };
+            if crate::drivers::update_check_due(last, SystemTime::now()) {
+                check_driver_updates(this, store, source, tools, trust, true, cx).await;
+            }
+        })
+        .detach();
     }
 
     /// One info toast per run when the catalog has updates (drivers or tools): it names them and
