@@ -91,7 +91,9 @@ pub(super) enum TabGlyph {
     Pencil,
     SplitRight,
     SplitDown,
-    Rows,
+    /// Group chips over the tabs of one group; filled while the strip is shown that way.
+    Groups,
+    GroupsOn,
 }
 
 impl IconNamed for TabGlyph {
@@ -104,7 +106,8 @@ impl IconNamed for TabGlyph {
             Self::Pencil => "icons/pencil.svg",
             Self::SplitRight => "icons/panel-right.svg",
             Self::SplitDown => "icons/panel-bottom.svg",
-            Self::Rows => "icons/rows-3.svg",
+            Self::Groups => "icons/tab-groups.svg",
+            Self::GroupsOn => "icons/tab-groups-on.svg",
         }
         .into()
     }
@@ -1723,16 +1726,17 @@ impl AppRoot {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let selector = pane_selector("tab-rows-toggle", ordinal);
+        let on = self.workspace.tab_rows_of(pane);
         div()
             .flex_shrink_0()
             .pl(px(4.0))
             .child(
                 Button::new(("tab-rows-toggle", pane.get()))
                     .debug_selector(move || selector.to_string())
-                    .icon(Icon::new(TabGlyph::Rows).size(px(16.0)))
+                    .icon(Icon::new(if on { TabGlyph::GroupsOn } else { TabGlyph::Groups }).size(px(16.0)))
                     .compact()
                     .ghost()
-                    .selected(self.workspace.tab_rows_of(pane))
+                    .selected(on)
                     .tooltip(t!("tab_bar.two_rows"))
                     .on_click(cx.listener(move |this, _, _, cx| this.toggle_pane_tab_rows(pane, cx))),
             )

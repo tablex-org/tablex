@@ -558,7 +558,7 @@ impl StaticAction {
             Self::SplitEditorRight => "icons/panel-right.svg",
             Self::SplitEditorDown => "icons/panel-bottom.svg",
             Self::FocusNextPane => "icons/columns-3.svg",
-            Self::ToggleTabRows => "icons/rows-3.svg",
+            Self::ToggleTabRows => "icons/tab-groups.svg",
             Self::NextTabGroup => "icons/chevrons-up-down.svg",
             Self::PreviousTabGroup => "icons/chevrons-up-down.svg",
             Self::About => "icons/info.svg",

@@ -131,6 +131,9 @@ verbatim from the same pinned `gpui-kit-assets 0.6.6` Lucide set for the
 workspace tab bar (pinned-tab glyph, Shorten/Show Full Tab Titles, Locate in
 sidebar context-menu entries).
 
+`tab-groups.svg` and `tab-groups-on.svg` are original pictures drawn for tablex: two group chips over a row of tabs, with the
+chips filled while the groups have a row of their own.
+
 ## SQL filter builder glyphs
 
 `eye-off.svg` and `grip-vertical.svg` (rule enable/disable toggle and the
