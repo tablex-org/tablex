@@ -2478,9 +2478,8 @@ impl Render for DiagramView {
 }
 
 impl AppRoot {
-    /// The rail's Diagram button is offered for SQL table tabs only
-    /// (PostgreSQL, SQLite, MySQL, MariaDB, ClickHouse): never Mongo, never a
-    /// free-form query or editor tab.
+    /// The rail's Diagram button is offered for the table tabs of the
+    /// kinds that have diagrams, never for a free-form query or editor tab.
     pub(in crate::app) fn diagram_available(&self, tab_id: u64) -> bool {
         let Some(tab) = self.workspace.tab(tab_id) else {
             return false;
@@ -2491,20 +2490,7 @@ impl AppRoot {
                 .saved_connections
                 .iter()
                 .find(|saved| saved.matches_id(&tab.connection_id))
-                .is_some_and(|saved| {
-                    matches!(
-                        saved.kind,
-                        ConnectionKind::Postgres
-                            | ConnectionKind::Sqlite
-                            | ConnectionKind::Mysql
-                            | ConnectionKind::Mariadb
-                            | ConnectionKind::Clickhouse
-                            | ConnectionKind::Duckdb
-                            | ConnectionKind::Mssql
-                            | ConnectionKind::Db2
-                            | ConnectionKind::Firebird
-                    )
-                })
+                .is_some_and(|saved| super::named::kind_has_diagrams(saved.kind))
     }
 
     pub(in crate::app) fn diagram_presentation_active(&self, tab_id: u64) -> bool {

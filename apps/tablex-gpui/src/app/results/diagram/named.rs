@@ -97,6 +97,16 @@ pub(in crate::app) fn check_name<'a>(name: &str, taken: impl Iterator<Item = (&'
     Ok(())
 }
 
+/// The SQL engines whose driver reports foreign keys, and ClickHouse. The others report none, so a diagram of them would be boxes
+/// with no line between them.
+pub(super) fn kind_has_diagrams(kind: crate::connections::ConnectionKind) -> bool {
+    use crate::connections::ConnectionKind::*;
+    match kind {
+        Postgres | Sqlite | Mysql | Mariadb | Clickhouse | Duckdb | Mssql | Oracle | Db2 | Firebird | Spanner => true,
+        Trino | Cassandra | Elasticsearch | Kafka | Dynamodb | Mongodb | Redis | Nats => false,
+    }
+}
+
 impl AppRoot {
     /// Reads the named diagrams off the UI thread (once, at start). Without a store (tests, the
     /// headless sweep) there is nothing to read.
@@ -346,24 +356,9 @@ impl AppRoot {
         self.export_diagram_file(tab_id, file_name, t!("diagram.fmt_ddl").into_owned(), write, cx);
     }
 
-    /// Whether the connection's engine has diagrams (the SQL engines).
-    /// Oracle and Trino have none: Trino reports no foreign key, so a diagram of it would be boxes with no line between them.
+    /// Whether the connection's engine has diagrams, see [`kind_has_diagrams`].
     pub(in crate::app) fn diagram_connection_supported(&self, connection: &str) -> bool {
-        use crate::connections::ConnectionKind;
-        self.saved_connections.iter().find(|saved| saved.matches_id(connection)).is_some_and(|saved| {
-            matches!(
-                saved.kind,
-                ConnectionKind::Postgres
-                    | ConnectionKind::Sqlite
-                    | ConnectionKind::Mysql
-                    | ConnectionKind::Mariadb
-                    | ConnectionKind::Clickhouse
-                    | ConnectionKind::Duckdb
-                    | ConnectionKind::Mssql
-                    | ConnectionKind::Db2
-                    | ConnectionKind::Firebird
-            )
-        })
+        self.saved_connections.iter().find(|saved| saved.matches_id(connection)).is_some_and(|saved| kind_has_diagrams(saved.kind))
     }
 
     /// The tables a menu on the row `id` acts on: the row and, when it is part of a selection of

@@ -455,3 +455,46 @@ fn live_named_diagram_postgres_two_schemas_table_and_key_apply_and_reread(cx: &m
 fn live_named_diagram_mysql_two_databases_table_and_key_apply_and_reread(cx: &mut TestAppContext) {
     nd_live(cx, ConnectionKind::Mysql, ("dbengine-mysql", "abi-v2"), "TABLEX_TEST_MYSQL_URI");
 }
+
+/// The diagram of `schema`: the names of its tables, and the lines between them as `child -> parent`.
+fn live_schema_diagram(rig: &mut SqlRig<'_>, database: &str, schema: &str) -> (Vec<String>, Vec<String>) {
+    let id = crate::navigator::NavigatorNodeId::Schema { connection: rig.key.clone(), database: database.into(), schema: schema.into() };
+    let app = rig.app.clone();
+    assert!(app.read_with(rig.visual, |this, _| this.diagram_connection_supported(&rig.key)));
+    app.update(rig.visual, |this, cx| this.open_diagram_for_node(&id, cx));
+    diagram_wait_loaded(&app, rig.visual);
+    diagram_view(&app, rig.visual).read_with(rig.visual, |view, _| {
+        let graph = &view.snapshot.as_ref().unwrap().graph;
+        let name = |at: usize| graph.entities[at].table.table.clone();
+        let mut names: Vec<String> = (0..graph.entities.len()).map(name).collect();
+        names.sort();
+        (names, graph.relations.iter().map(|relation| format!("{} -> {}", name(relation.child.0), name(relation.parent.0))).collect())
+    })
+}
+
+#[gpui::test]
+#[ignore = "needs TABLEX_TEST_ORACLE_URI (an Oracle server of its own)"]
+fn live_diagram_of_an_oracle_schema_has_its_foreign_keys(cx: &mut TestAppContext) {
+    let Some(uri) = vc_uri("TABLEX_TEST_ORACLE_URI") else { return };
+    let (parent, child) = (vc_name("CF_DGP").to_uppercase(), vc_name("CF_DGC").to_uppercase());
+    let mut rig = nav_rig(cx, ConnectionKind::Oracle, ORACLE_DRIVER, &uri);
+    let _cleanup = OaCleanup(rig.session.clone(), vec![format!("DROP TABLE {child} PURGE"), format!("DROP TABLE {parent} PURGE")]);
+    run_confirmed(&mut rig, &format!("CREATE TABLE {parent} (ID NUMBER(10) PRIMARY KEY)"));
+    run_confirmed(&mut rig, &format!("CREATE TABLE {child} (ID NUMBER(10) PRIMARY KEY, PARENT_ID NUMBER(10) REFERENCES {parent} (ID))"));
+    let schema = oa_scalar(&mut rig, "SELECT USER FROM dual");
+    let (tables, lines) = live_schema_diagram(&mut rig, &vc_database(&uri), &schema);
+    assert!(tables.contains(&parent) && tables.contains(&child), "{tables:?}");
+    assert!(lines.contains(&format!("{child} -> {parent}")), "{lines:?}");
+}
+
+#[gpui::test]
+#[ignore = "needs TABLEX_TEST_SPANNER_ENDPOINT (a Cloud Spanner emulator of its own that may create databases)"]
+fn live_diagram_of_a_spanner_database_has_its_foreign_keys(cx: &mut TestAppContext) {
+    let Some(endpoint) = vc_uri("TABLEX_TEST_SPANNER_ENDPOINT") else { return };
+    let database = SpannerDb::new(&endpoint, false);
+    let mut rig = spanner_rig(cx, &database.uri());
+    exec_confirmed(&rig.session, "CREATE TABLE parents (id INT64 NOT NULL) PRIMARY KEY (id)");
+    exec_confirmed(&rig.session, "CREATE TABLE children (id INT64 NOT NULL, parent_id INT64, CONSTRAINT to_parent FOREIGN KEY (parent_id) REFERENCES parents (id)) PRIMARY KEY (id)");
+    let (tables, lines) = live_schema_diagram(&mut rig, &database.name, "");
+    assert_eq!((tables, lines), (vec!["children".to_owned(), "parents".to_owned()], vec!["children -> parents".to_owned()]));
+}
