@@ -149,6 +149,17 @@ pub(in crate::app) fn family_of(kind: ConnectionKind, data_type: &str) -> Family
             _ => {}
         }
     }
+    if kind == ConnectionKind::Bigquery {
+        // BigQuery: a `TIMESTAMP` is an instant (a `DATETIME` has no zone), and its two decimals are of fixed widths when
+        // declared with none.
+        match first {
+            "timestamp" => return Family::Timestamp { zoned: true },
+            "bytes" => return Family::Binary,
+            "numeric" if numbers.is_empty() => return Family::Decimal { precision: Some(38), scale: Some(9) },
+            "bignumeric" => return Family::Decimal { precision: numbers.first().copied().or(Some(76)), scale: numbers.get(1).copied().or(Some(if numbers.is_empty() { 38 } else { 0 })) },
+            _ => {}
+        }
+    }
     if kind == ConnectionKind::Firebird {
         // Firebird: a blob is text or bytes by its sub type (`blob sub_type text`, `binary`), `int128` is a decimal of 38 digits, and a
         // DECFLOAT travels as text (the driver reads it so).
@@ -236,7 +247,7 @@ fn read(kind: ConnectionKind, data_type: &str) -> Family {
 
 /// `family` in the words of the server `kind`.
 pub(in crate::app) fn render(family: Family, kind: ConnectionKind) -> String {
-    use ConnectionKind::{Clickhouse, Db2, Duckdb, Firebird, Mariadb, Mssql, Mysql, Oracle, Postgres, Spanner, Sqlite, Trino};
+    use ConnectionKind::{Bigquery, Clickhouse, Db2, Duckdb, Firebird, Mariadb, Mssql, Mysql, Oracle, Postgres, Spanner, Sqlite, Trino};
     match (kind, family) {
         // An integer past 64 bits and a decimal past 15 digits would be rounded by SQLite's NUMERIC (a double): text keeps them.
         (Sqlite, Family::Integer { bits, unsigned: true }) if bits >= 64 => "TEXT".into(),
@@ -490,6 +501,27 @@ pub(in crate::app) fn render(family: Family, kind: ConnectionKind) -> String {
         (Spanner, Family::Binary) => "BYTES(MAX)".into(),
         (Spanner, Family::Json) => "JSON".into(),
 
+        // BigQuery: `INT64` is its one integer; `NUMERIC` holds 29 digits before the point and 9 after, `BIGNUMERIC` 38 and 38;
+        // what has no counterpart travels as text.
+        (Bigquery, Family::Integer { bits, unsigned }) if bits < 64 || (bits == 64 && !unsigned) => "INT64".into(),
+        (Bigquery, Family::Integer { bits: 64, .. }) => "NUMERIC".into(),
+        (Bigquery, Family::Integer { bits: 128, .. }) => "BIGNUMERIC".into(),
+        (Bigquery, Family::Integer { .. }) => "STRING".into(),
+        (Bigquery, Family::Decimal { precision: Some(precision), scale }) if scale.unwrap_or(0) <= 9 && precision.saturating_sub(scale.unwrap_or(0)) <= 29 => "NUMERIC".into(),
+        (Bigquery, Family::Decimal { precision: Some(precision), scale }) if scale.unwrap_or(0) <= 38 && precision.saturating_sub(scale.unwrap_or(0)) <= 38 => "BIGNUMERIC".into(),
+        (Bigquery, Family::Decimal { precision: Some(_), .. }) => "STRING".into(),
+        (Bigquery, Family::Decimal { precision: None, .. }) => "BIGNUMERIC".into(),
+        (Bigquery, Family::Float { .. }) => "FLOAT64".into(),
+        (Bigquery, Family::Boolean) => "BOOL".into(),
+        (Bigquery, Family::Date) => "DATE".into(),
+        (Bigquery, Family::Time) => "TIME".into(),
+        (Bigquery, Family::Timestamp { zoned: true }) => "TIMESTAMP".into(),
+        (Bigquery, Family::Timestamp { zoned: false }) => "DATETIME".into(),
+        (Bigquery, Family::Text { length: Some(length), .. }) if length > 0 => format!("STRING({length})"),
+        (Bigquery, Family::Text { .. } | Family::Uuid | Family::Other) => "STRING".into(),
+        (Bigquery, Family::Binary) => "BYTES".into(),
+        (Bigquery, Family::Json) => "JSON".into(),
+
         // Not SQL kinds: no table is created there.
         (_, _) => "text".into(),
     }
@@ -575,7 +607,7 @@ pub(in crate::app) fn map_type(from: ConnectionKind, data_type: &str, to: Connec
 
 /// [`map_type`], with a note where the new type cannot hold everything the old one could.
 pub(in crate::app) fn map_type_noted(from: ConnectionKind, data_type: &str, to: ConnectionKind, labels: Labels) -> Mapped {
-    use ConnectionKind::{Clickhouse, Db2, Duckdb, Firebird, Mariadb, Mysql, Oracle, Postgres, Spanner, Trino};
+    use ConnectionKind::{Bigquery, Clickhouse, Db2, Duckdb, Firebird, Mariadb, Mysql, Oracle, Postgres, Spanner, Trino};
     let data_type = without_trino_labels(data_type);
     // A result column of a query is labelled by the driver with a bare type (`varchar`, `char`, `decimal`, `enum`, `datetime`): as
     // written it would make another column (CHAR(1), DECIMAL(10,0), a DATETIME with no fraction, an ENUM with no values, or an
@@ -625,6 +657,7 @@ pub(in crate::app) fn map_type_noted(from: ConnectionKind, data_type: &str, to: 
         (_, Trino, Family::Timestamp { zoned: true }) if from != Trino => Some("The instant is kept with its time zone: a timestamp(6) with time zone, read in UTC."),
         (_, Spanner, Family::Decimal { precision: None, .. }) => Some("NUMERIC holds 29 digits before the point and 9 after. Use a text type to keep every digit."),
         (_, Spanner, Family::Timestamp { zoned: false }) => Some("A time with no zone is stored as UTC."),
+        (_, Bigquery, Family::Decimal { precision: None, .. }) => Some("No precision: BIGNUMERIC holds 38 digits before the point and 38 after. Use a text type to keep every digit."),
         _ => None,
     };
     Mapped { data_type: render(family, to), note }
@@ -1226,5 +1259,50 @@ mod spanner_tests {
         assert_eq!(map_type(Spanner, "TIMESTAMP", Postgres), "timestamptz");
         // Between two Spanner databases the type is kept as the server reports it.
         assert_eq!(map_type(Spanner, "ARRAY<STRING(MAX)>", Spanner), "ARRAY<STRING(MAX)>");
+    }
+}
+
+#[cfg(test)]
+mod bigquery_tests {
+    use super::*;
+    use ConnectionKind::{Bigquery, Mysql, Postgres, Spanner};
+
+    #[test]
+    fn a_new_bigquery_table_gets_types_that_keep_the_values() {
+        for (from, data_type, bigquery) in [
+            (Postgres, "integer", "INT64"),
+            (Mysql, "bigint unsigned", "NUMERIC"),
+            (Postgres, "numeric(10,2)", "NUMERIC"),
+            (Postgres, "numeric(50,20)", "BIGNUMERIC"),
+            (Postgres, "numeric(90,45)", "STRING"),
+            (Postgres, "numeric", "BIGNUMERIC"),
+            (Postgres, "double precision", "FLOAT64"),
+            (Postgres, "timestamptz", "TIMESTAMP"),
+            (Postgres, "timestamp", "DATETIME"),
+            (Postgres, "time", "TIME"),
+            (Postgres, "varchar(20)", "STRING(20)"),
+            (Postgres, "text", "STRING"),
+            (Postgres, "uuid", "STRING"),
+            (Postgres, "bytea", "BYTES"),
+            (Postgres, "jsonb", "JSON"),
+            (Postgres, "integer[]", "STRING"),
+            (Spanner, "TIMESTAMP", "TIMESTAMP"),
+        ] {
+            assert_eq!(map_type(from, data_type, Bigquery), bigquery, "{data_type}");
+        }
+    }
+
+    #[test]
+    fn bigquerys_types_read_as_what_they_hold() {
+        assert_eq!(family_of(Bigquery, "TIMESTAMP"), Family::Timestamp { zoned: true });
+        assert_eq!(family_of(Bigquery, "DATETIME"), Family::Timestamp { zoned: false });
+        assert_eq!(family_of(Bigquery, "BYTES(16)"), Family::Binary);
+        assert_eq!(map_type(Bigquery, "NUMERIC", Postgres), "numeric(38,9)");
+        assert_eq!(map_type(Bigquery, "BIGNUMERIC", Postgres), "numeric(76,38)");
+        assert_eq!(map_type(Bigquery, "BIGNUMERIC(40, 2)", Postgres), "numeric(40,2)");
+        assert_eq!(map_type(Bigquery, "INT64", Spanner), "INT64");
+        assert_eq!(map_type(Bigquery, "GEOGRAPHY", Postgres), "text");
+        // Between two BigQuery tables the type is kept as the server reports it.
+        assert_eq!(map_type(Bigquery, "ARRAY<STRUCT<a INT64, b STRING>>", Bigquery), "ARRAY<STRUCT<a INT64, b STRING>>");
     }
 }
