@@ -458,3 +458,50 @@ fn a_sentinel_connection_with_the_wrong_master_name_says_so() {
     let text = rejected(error);
     assert!(text.contains("Redis connection failed"), "{text}");
 }
+
+#[test]
+#[ignore = "needs TABLEX_TEST_REDIS_CLUSTER_URI"]
+fn a_cluster_gives_and_takes_whole_keys_wherever_they_live() {
+    let mut driver = Driver::connect(&env("TABLEX_TEST_REDIS_CLUSTER_URI"));
+    let prefix = prefix("copy");
+    let raw = |text: &str| {
+        use base64::Engine as _;
+        base64::engine::general_purpose::STANDARD.encode(text)
+    };
+    let keys: Vec<String> = (0..40).map(|n| format!("{prefix}{n}")).collect();
+    let write = |driver: &mut Driver, verb: &str| {
+        for (n, key) in keys.iter().enumerate() {
+            driver.command(&if verb == "SET" { format!("SET {key} value-{n} EX 600") } else { format!("DEL {key}") }).unwrap_or_else(|error| panic!("{verb}: {}", rejected(error)));
+        }
+    };
+    for form in ["dump", "values"] {
+        write(&mut driver, "SET");
+        let payload = serde_json::json!({ "keys_raw": keys.iter().map(|key| raw(key)).collect::<Vec<_>>(), "form": form });
+        let page = driver.query("redis.dump", None, payload).unwrap_or_else(|error| panic!("dump: {}", rejected(error)));
+        let batch = driver.batch(&page);
+        assert_eq!(batch.num_rows(), keys.len());
+        let values = batch.column_by_name("value").unwrap().as_binary::<i32>().clone();
+        let entries: Vec<_> = keys
+            .iter()
+            .enumerate()
+            .map(|(n, key)| {
+                use base64::Engine as _;
+                serde_json::json!({ "key_raw": raw(key), "type": "string", "ttl_ms": 500_000, "value_raw": base64::engine::general_purpose::STANDARD.encode(values.value(n)) })
+            })
+            .collect();
+        for (overwrite, outcome) in [(false, "exists"), (true, "restored"), (false, "restored")] {
+            // The last time the keys are gone.
+            if outcome == "restored" && !overwrite {
+                write(&mut driver, "DEL");
+            }
+            let page = driver.query("redis.restore", None, serde_json::json!({ "keys": entries, "form": form, "overwrite": overwrite })).unwrap_or_else(|error| panic!("restore: {}", rejected(error)));
+            let batch = driver.batch(&page);
+            assert_eq!(column(&batch, "outcome"), vec![outcome.to_owned(); keys.len()], "{form} {overwrite}");
+        }
+        for (n, key) in keys.iter().enumerate() {
+            assert_eq!(driver.text(&format!("GET {key}")).unwrap(), format!("value-{n}"), "{form}");
+            assert!(driver.text(&format!("TTL {key}")).unwrap().parse::<i64>().unwrap() > 400, "{form}");
+        }
+    }
+    write(&mut driver, "DEL");
+}

@@ -107,6 +107,8 @@ capabilities! {
     MutationSlowlogReset => "mutation.slowlog_reset",
     // Redis 0.1.5: the address may name a Sentinel-managed master or a cluster (`mode=sentinel` / `mode=cluster`).
     ConnectRedisTopology => "connect.redis_topology",
+    // Redis 0.1.6: `redis.dump` and `redis.restore`, whole keys read and written to copy them elsewhere.
+    QueryRedisCopy => "query.redis_copy",
     // SQL drivers: one `MutationRequest` of kind `batch` applies a list of
     // `sql::SqlRowChange`s atomically (all-or-nothing "Apply All").
     MutationBatch => "mutation.batch",
@@ -250,7 +252,7 @@ mod tests {
             assert_eq!(token.parse::<Capability>(), Ok(capability));
             assert_eq!(capability.to_string(), token);
         }
-        assert_eq!(Capability::ALL.len(), 57);
+        assert_eq!(Capability::ALL.len(), 58);
     }
 
     #[test]

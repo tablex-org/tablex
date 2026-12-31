@@ -82,14 +82,18 @@ struct Fixture {
 
 impl Fixture {
     fn new(test: &str) -> Self {
+        Self::new_on(test, &uri())
+    }
+
+    fn new_on(test: &str, uri: &str) -> Self {
         let handle = DriverLoader
             .load(driver_path())
             .expect("load the v2 driver");
         let session = handle
-            .connect(&serde_json::json!({ "uri": uri() }).to_string())
+            .connect(&serde_json::json!({ "uri": uri }).to_string())
             .expect("connect through the driver");
         let client =
-            redis::Client::open(format!("{}/{DB}", uri().trim_end_matches('/'))).expect("client");
+            redis::Client::open(format!("{}/{DB}", uri.trim_end_matches('/'))).expect("client");
         let redis = client.get_connection().expect("direct connection");
         let mut fixture = Self {
             session,
@@ -123,6 +127,18 @@ impl Fixture {
             }
             cursor = next;
         }
+    }
+
+    /// Removes `keys` from another database than the test's own.
+    fn clear(&mut self, db: u32, keys: &[Vec<u8>]) {
+        self.cmd::<()>(&[b"SELECT", db.to_string().as_bytes()]);
+        let _: u64 = redis::cmd("DEL").arg(keys).query(&mut self.redis).expect("clear DEL");
+        self.cmd::<()>(&[b"SELECT", DB.to_string().as_bytes()]);
+    }
+
+    fn query_in(&mut self, db: u32, kind: &str, payload: serde_json::Value) -> Result<QueryPage, LoaderError> {
+        let request = serde_json::json!({ "kind": kind, "operation_id": operation().0, "database": db.to_string(), "object": null, "offset": 0, "limit": 0, "payload": payload });
+        self.session.open_query(&request.to_string())
     }
 
     fn key(&self, suffix: &str) -> String {
@@ -2180,4 +2196,176 @@ fn pubsub_drops_the_oldest_when_nobody_polls_and_ends_with_the_session() {
         std::thread::sleep(std::time::Duration::from_millis(100));
     }
     assert_eq!(left, 0, "the subscription went with the session");
+}
+
+// ---- copying whole keys --------------------------------------------------------------------------------------------------------
+
+/// The second database of the copy tests: only `<prefix>` keys of it are touched.
+const COPY_DB: u32 = 8;
+
+fn raw(bytes: &[u8]) -> String {
+    use base64::Engine as _;
+    base64::engine::general_purpose::STANDARD.encode(bytes)
+}
+
+fn blob(batch: &RecordBatch, column: &str, row: usize) -> Option<Vec<u8>> {
+    let array = batch.column_by_name(column).unwrap().as_binary::<i32>();
+    (!array.is_null(row)).then(|| array.value(row).to_vec())
+}
+
+/// Copies `keys` from `source` to `target` in `form`: the outcome and the error of each key.
+fn copy_keys(source: &mut Fixture, target: &mut Fixture, keys: &[Vec<u8>], form: &str, overwrite: bool) -> Vec<(String, Option<String>)> {
+    let mut outcomes = Vec::new();
+    let mut left = keys.to_vec();
+    while !left.is_empty() {
+        let page = source.query("redis.dump", None, serde_json::json!({ "keys_raw": left.iter().map(|key| raw(key)).collect::<Vec<_>>(), "form": form }), 0, 0).unwrap();
+        let batch = source.batch(&page);
+        assert!(batch.num_rows() > 0 && page.flags.truncated == (batch.num_rows() < left.len()));
+        let entries: Vec<_> = (0..batch.num_rows())
+            .map(|row| {
+                let value = blob(&batch, "value", row).unwrap_or_else(|| panic!("{:?}", text(&batch, "error", row)));
+                serde_json::json!({ "key_raw": raw(&blob(&batch, "key", row).unwrap()), "type": text(&batch, "type", row), "ttl_ms": int(&batch, "ttl_ms", row), "value_raw": raw(&value) })
+            })
+            .collect();
+        left.drain(..entries.len());
+        let restored = target.query_in(COPY_DB, "redis.restore", serde_json::json!({ "keys": entries, "form": form, "overwrite": overwrite })).unwrap();
+        let batch = target.batch(&restored);
+        outcomes.extend((0..batch.num_rows()).map(|row| (text(&batch, "outcome", row).unwrap(), text(&batch, "error", row))));
+    }
+    outcomes
+}
+
+/// What a key holds, as the server lists it.
+fn contents(redis: &mut redis::Connection, db: u32, key: &[u8]) -> (String, String, i64) {
+    let _: () = redis::cmd("SELECT").arg(db).query(redis).unwrap();
+    let kind: String = redis::cmd("TYPE").arg(key).query(redis).unwrap();
+    let mut read = redis::cmd(match kind.as_str() {
+        "string" => "GET",
+        "hash" => "HGETALL",
+        "list" => "LRANGE",
+        "set" => "SMEMBERS",
+        "zset" => "ZRANGE",
+        "stream" => "XRANGE",
+        _ => "EXISTS",
+    });
+    read.arg(key);
+    match kind.as_str() {
+        "list" => read.arg(0).arg(-1),
+        "zset" => read.arg(0).arg(-1).arg("WITHSCORES"),
+        "stream" => read.arg("-").arg("+"),
+        _ => &mut read,
+    };
+    let value: redis::Value = read.query(redis).unwrap();
+    let value = match value {
+        // Neither has an order of its own.
+        redis::Value::Array(mut items) if kind == "set" || kind == "hash" => {
+            if kind == "hash" {
+                items = items.chunks(2).map(|pair| redis::Value::Array(pair.to_vec())).collect();
+            }
+            items.sort_by_key(|item| format!("{item:?}"));
+            redis::Value::Array(items)
+        }
+        // Servers write the same score with more or fewer digits.
+        redis::Value::Array(items) if kind == "zset" => redis::Value::Array(
+            items.chunks(2).flat_map(|pair| [pair[0].clone(), redis::Value::Double(redis::from_redis_value(&pair[1]).expect("a score"))]).collect(),
+        ),
+        value => value,
+    };
+    let ttl: i64 = redis::cmd("PTTL").arg(key).query(redis).unwrap();
+    let _: () = redis::cmd("SELECT").arg(DB).query(redis).unwrap();
+    (kind, format!("{value:?}"), ttl)
+}
+
+fn copy_seed(fixture: &mut Fixture) -> Vec<Vec<u8>> {
+    let key = |suffix: &str| fixture.key(suffix).into_bytes();
+    let (string, empty, hash, list, set, zset, stream, expiring) = (key("string"), key("empty"), key("hash"), key("list"), key("set"), key("zset"), key("stream"), key("expiring"));
+    let mut binary = key("bin-");
+    binary.extend([0, 255, b'\n']);
+    let big = vec![b'x'; 3 << 20];
+    fixture.cmd::<()>(&[b"SET", &string, b"a \xff\x00 value"]);
+    fixture.cmd::<()>(&[b"SET", &empty, b""]);
+    fixture.cmd::<()>(&[b"SET", &binary, b"1"]);
+    fixture.cmd::<i64>(&[b"HSET", &hash, b"f\xfe", b"1", b"g", b""]);
+    for chunk in (0..2_500).collect::<Vec<u32>>().chunks(500) {
+        let items: Vec<Vec<u8>> = chunk.iter().map(|n| format!("item-{n}").into_bytes()).collect();
+        let mut push: Vec<&[u8]> = vec![b"RPUSH", &list];
+        push.extend(items.iter().map(Vec::as_slice));
+        fixture.cmd::<i64>(&push);
+    }
+    fixture.cmd::<i64>(&[b"SADD", &set, b"a", b"b\xff"]);
+    fixture.cmd::<i64>(&[b"ZADD", &zset, b"1.5", b"a", b"-inf", b"b", b"0.1", b"c", b"1e300", b"d"]);
+    fixture.cmd::<Vec<u8>>(&[b"XADD", &stream, b"5-1", b"a", b"1", b"a", b"2"]);
+    fixture.cmd::<Vec<u8>>(&[b"XADD", &stream, b"6-0", b"b", b"\xff"]);
+    fixture.cmd::<()>(&[b"SET", &expiring, b"soon", b"PX", b"600000"]);
+    let mut keys = vec![string, empty, binary, hash, list, set, zset, stream, expiring];
+    // Together more than one page.
+    for n in 0..4 {
+        let key = fixture.key(&format!("big-{n}")).into_bytes();
+        fixture.cmd::<()>(&[b"SET", &key, &big]);
+        keys.push(key);
+    }
+    keys
+}
+
+fn assert_copied(source: &mut Fixture, target: &mut Fixture, keys: &[Vec<u8>], form: &str) {
+    for key in keys {
+        let (kind, value, ttl) = contents(&mut source.redis, DB, key);
+        let (copied_kind, copied, copied_ttl) = contents(&mut target.redis, COPY_DB, key);
+        assert_eq!((&copied_kind, &copied), (&kind, &value), "{form} {}", String::from_utf8_lossy(key));
+        assert!((ttl < 0 && copied_ttl == ttl) || (ttl - copied_ttl).abs() < 5_000, "{form}: {ttl} {copied_ttl}");
+    }
+}
+
+#[test]
+#[ignore = "needs TABLEX_TEST_REDIS_URI"]
+fn whole_keys_are_copied_exactly_in_both_forms() {
+    let mut fixture = Fixture::new("copy");
+    let mut target = Fixture::new("copy");
+    let keys = copy_seed(&mut fixture);
+    for form in ["dump", "values"] {
+        target.clear(COPY_DB, &keys);
+        let restored = |count: usize| vec![("restored".to_owned(), None); count];
+        assert_eq!(copy_keys(&mut fixture, &mut target, &keys, form, false), restored(keys.len()), "{form}");
+        assert_copied(&mut fixture, &mut target, &keys, form);
+        // One that is there is left alone, unless it is to be replaced.
+        let first = &keys[..1];
+        target.cmd::<()>(&[b"SELECT", COPY_DB.to_string().as_bytes()]);
+        target.cmd::<()>(&[b"DEL", &keys[0]]);
+        target.cmd::<i64>(&[b"SADD", &keys[0], b"mine"]);
+        target.cmd::<()>(&[b"SELECT", DB.to_string().as_bytes()]);
+        assert_eq!(copy_keys(&mut fixture, &mut target, first, form, false), [("exists".to_owned(), None)], "{form}");
+        assert_eq!(contents(&mut target.redis, COPY_DB, &keys[0]).0, "set");
+        assert_eq!(copy_keys(&mut fixture, &mut target, first, form, true), restored(1), "{form}");
+        assert_copied(&mut fixture, &mut target, first, form);
+    }
+    // A key that is gone, and a stream with a consumer group.
+    let (gone, stream) = (fixture.key("gone").into_bytes(), fixture.key("stream").into_bytes());
+    fixture.cmd::<()>(&[b"XGROUP", b"CREATE", &stream, b"readers", b"$"]);
+    let page = fixture.query("redis.dump", None, serde_json::json!({ "keys_raw": [raw(&gone), raw(&stream)], "form": "values" }), 0, 0).unwrap();
+    let batch = fixture.batch(&page);
+    assert_eq!((text(&batch, "type", 0).as_deref(), blob(&batch, "value", 0), text(&batch, "error", 0)), (Some("none"), None, None));
+    assert_eq!(text(&batch, "note", 1).as_deref(), Some("stream_groups"));
+    // A value that is not a dump fails on its own; the key next to it is written.
+    let ok = fixture.query("redis.dump", None, serde_json::json!({ "keys_raw": [raw(&keys[0])] }), 0, 0).unwrap();
+    let ok = blob(&fixture.batch(&ok), "value", 0).unwrap();
+    let entries = serde_json::json!([{ "key_raw": raw(&keys[1]), "value_raw": raw(b"nonsense") }, { "key_raw": raw(&keys[0]), "value_raw": raw(&ok) }]);
+    let page = target.query_in(COPY_DB, "redis.restore", serde_json::json!({ "keys": entries, "overwrite": true })).unwrap();
+    let batch = target.batch(&page);
+    assert_eq!((text(&batch, "outcome", 0).as_deref(), text(&batch, "outcome", 1).as_deref()), (Some("failed"), Some("restored")));
+    assert!(text(&batch, "error", 0).unwrap().contains("DUMP payload"), "{:?}", text(&batch, "error", 0));
+    target.clear(COPY_DB, &keys);
+}
+
+/// `TABLEX_TEST_REDIS_OLD_URI`: a server of an older major version, which refuses the dump of the newer one.
+#[test]
+#[ignore = "needs TABLEX_TEST_REDIS_URI and TABLEX_TEST_REDIS_OLD_URI"]
+fn an_older_server_refuses_the_dump_and_takes_the_values() {
+    let mut fixture = Fixture::new("copyold");
+    let mut old = Fixture::new_on("copyold", &std::env::var("TABLEX_TEST_REDIS_OLD_URI").expect("set TABLEX_TEST_REDIS_OLD_URI"));
+    let keys = copy_seed(&mut fixture);
+    let refused = copy_keys(&mut fixture, &mut old, &keys, "dump", false);
+    assert!(refused.iter().all(|(outcome, error)| outcome == "failed" && error.as_ref().is_some_and(|error| error.contains("DUMP payload"))), "{refused:?}");
+    assert_eq!(copy_keys(&mut fixture, &mut old, &keys, "values", false), vec![("restored".to_owned(), None); keys.len()]);
+    assert_copied(&mut fixture, &mut old, &keys, "values");
+    old.clear(COPY_DB, &keys);
 }

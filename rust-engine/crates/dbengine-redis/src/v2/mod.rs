@@ -7,7 +7,7 @@
 //! # Capabilities
 //!
 //! `navigator`, `query.arrow_c_data`, `query.redis_key`, `query.redis_command`,
-//! `query.redis_slowlog`, `query.redis_pubsub`, `connect.redis_topology` and one `mutation.<kind>` token per
+//! `query.redis_slowlog`, `query.redis_pubsub`, `query.redis_copy`, `connect.redis_topology` and one `mutation.<kind>` token per
 //! mutation kind (see [`mutation`]; `slowlog_reset` is one of them). Editors
 //! `["redis_command"]`, navigator kinds `["database", "key"]`, no `sql_dialect`.
 //! `operation.cancel` is deliberately **not** advertised: Redis has no statement
@@ -91,6 +91,7 @@
 //!
 //! * `redis.slowlog` — the server's slowlog and its settings, see [`slowlog`].
 //! * `redis.pubsub` — Pub/Sub as a long poll on a dedicated session, see [`pubsub`].
+//! * `redis.dump`, `redis.restore` — whole keys, to copy them to another database or server, see [`copy`].
 //!
 //! # Binary safety
 //!
@@ -114,6 +115,7 @@
 
 mod cells;
 mod command;
+mod copy;
 mod key_page;
 mod mutation;
 mod navigator;
@@ -169,6 +171,7 @@ impl DriverBackend for RedisBackend {
             Capability::QueryRedisCommand,
             Capability::QueryRedisSlowlog,
             Capability::QueryRedisPubsub,
+            Capability::QueryRedisCopy,
             Capability::MutationSlowlogReset,
             Capability::ConnectRedisTopology,
         ];
@@ -242,10 +245,25 @@ impl DriverBackend for RedisBackend {
                 let plan = pubsub::Plan::from_request(request)?;
                 timed(pubsub::poll(connection, &plan, operation))
             }
+            "redis.dump" => {
+                let plan = copy::DumpPlan::from_request(request)?;
+                timed(async {
+                    let mut active = lock(connection, operation).await?;
+                    copy::dump(&mut active, &plan).await
+                })
+            }
+            "redis.restore" => {
+                let plan = copy::RestorePlan::from_request(request)?;
+                // It writes: a lost answer is not asked for again.
+                timed_mutation(async {
+                    let mut active = lock(connection, operation).await?;
+                    copy::restore(&mut active, &plan).await
+                })
+            }
             other => Err(BackendError::with_code(
                 "query.unsupported",
                 format!(
-                    "Redis accepts kind=redis.key, redis.key_info, redis.command, redis.slowlog or redis.pubsub, got `{other}`"
+                    "Redis accepts kind=redis.key, redis.key_info, redis.command, redis.slowlog, redis.pubsub, redis.dump or redis.restore, got `{other}`"
                 ),
             )),
         }
@@ -410,6 +428,7 @@ mod tests {
         assert!(capabilities.has(Capability::QueryRedisCommand));
         assert!(capabilities.has(Capability::QueryRedisSlowlog));
         assert!(capabilities.has(Capability::QueryRedisPubsub));
+        assert!(capabilities.has(Capability::QueryRedisCopy));
         assert!(capabilities.has(Capability::ConnectRedisTopology));
         assert!(capabilities.supports_mutation_kind("slowlog_reset"));
         assert!(!capabilities.has(Capability::OperationCancel));
