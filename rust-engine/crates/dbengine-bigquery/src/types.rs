@@ -8,6 +8,7 @@
 //! | `BYTES`                                    | Binary   | written back as `0x` + hex                  |
 //! | `NUMERIC`, `BIGNUMERIC`                    | Utf8     | the server's digits, exact                  |
 //! | `TIMESTAMP`                                | Utf8     | UTC, RFC 3339, from the server's microseconds |
+//! | `TIMESTAMP(12)`                            | Utf8     | read-only: how the server sends picoseconds is not documented |
 //! | `STRING`, `DATE`, `DATETIME`, `TIME`, `INTERVAL`, `GEOGRAPHY`, `JSON`, `RANGE` | Utf8 | the server's text |
 //! | `ARRAY`, `STRUCT`                          | Utf8     | JSON; a `STRUCT` cannot be written          |
 //!
@@ -37,6 +38,8 @@ pub(crate) enum Ty {
     DateTime,
     Time,
     Timestamp,
+    /// `TIMESTAMP(12)`.
+    TimestampPicos,
     Interval,
     Geography,
     Json,
@@ -66,7 +69,10 @@ impl Ty {
     }
 
     fn element(field: &Value) -> Ty {
+        let picos = field["timestampPrecision"].as_str() == Some("12") || field["timestampPrecision"] == 12;
         match field["type"].as_str().unwrap_or_default() {
+            "TIMESTAMP" if picos => Ty::TimestampPicos,
+            "TIMESTAMP_PICOS" => Ty::TimestampPicos,
             "BOOLEAN" | "BOOL" => Ty::Bool,
             "INTEGER" | "INT64" => Ty::Int64,
             "FLOAT" | "FLOAT64" => Ty::Float64,
@@ -108,6 +114,7 @@ impl Ty {
             Ty::DateTime => "DATETIME".into(),
             Ty::Time => "TIME".into(),
             Ty::Timestamp => "TIMESTAMP".into(),
+            Ty::TimestampPicos => "TIMESTAMP(12)".into(),
             Ty::Interval => "INTERVAL".into(),
             Ty::Geography => "GEOGRAPHY".into(),
             Ty::Json => "JSON".into(),
@@ -126,6 +133,8 @@ impl Ty {
     pub(crate) fn label(&self) -> String {
         match self.param() {
             Some(_) => self.name(),
+            // Said where the value is read: nothing tells whether the server cuts the last six digits.
+            None if *self == Ty::TimestampPicos => format!("{}, may be cut to microseconds (read-only)", self.name()),
             None => format!("{} (read-only)", self.name()),
         }
     }
@@ -146,7 +155,7 @@ impl Ty {
         // Text the statement turns into the value: the types a parameter cannot be told apart by.
         let converted = |before: &'static str, after: String| Some(Param { kind: json!({ "type": "STRING" }), before, after });
         match self {
-            Ty::Struct(_) | Ty::Other(_) => None,
+            Ty::Struct(_) | Ty::Other(_) | Ty::TimestampPicos => None,
             Ty::Range(element) if element.is_empty() => None,
             Ty::Json => converted("PARSE_JSON(", ")".into()),
             Ty::Geography => converted("ST_GEOGFROMTEXT(", ")".into()),
@@ -215,7 +224,7 @@ impl Ty {
                 Some(bytes) => Ok(STANDARD.encode(bytes)),
                 None => refused("`0x` followed by an even number of hex digits"),
             },
-            Ty::Array(_) | Ty::Struct(_) | Ty::Other(_) => Err("a value of this type cannot be written".into()),
+            Ty::Array(_) | Ty::Struct(_) | Ty::Other(_) | Ty::TimestampPicos => Err("a value of this type cannot be written".into()),
         }
     }
 
@@ -274,6 +283,8 @@ impl Ty {
                 out.push('"');
             }
             (Ty::Timestamp, Value::String(text)) => quoted(out, &timestamp(text).ok_or_else(|| mismatch(self))?),
+            (Ty::TimestampPicos, Value::String(text)) => quoted(out, &timestamp(text).unwrap_or_else(|| text.clone())),
+            (Ty::Range(element), Value::String(text)) => quoted(out, &range(element, text)),
             (Ty::Array(_) | Ty::Struct(_) | Ty::Bool | Ty::Int64 | Ty::Numeric | Ty::BigNumeric, _) => return Err(mismatch(self)),
             (Ty::Other(_), Value::String(text)) => quoted(out, text),
             (Ty::Other(_), other) => {
@@ -294,6 +305,18 @@ fn mismatch(ty: &Ty) -> String {
 fn timestamp(micros: &str) -> Option<String> {
     let instant = DateTime::from_timestamp_micros(micros.parse().ok()?)?;
     Some(instant.to_rfc3339_opts(SecondsFormat::AutoSi, true))
+}
+
+/// `[start, end)` of a `RANGE<element>`: a `TIMESTAMP` bound may come as microseconds (`useInt64Timestamp`) or as text.
+fn range(element: &str, text: &str) -> String {
+    let bounds = text.strip_prefix('[').and_then(|text| text.strip_suffix(')')).and_then(|text| text.split_once(", "));
+    match bounds {
+        Some((start, end)) if element == "TIMESTAMP" => {
+            let bound = |text: &str| timestamp(text).unwrap_or_else(|| text.to_owned());
+            format!("[{}, {})", bound(start), bound(end))
+        }
+        _ => text.to_owned(),
+    }
 }
 
 /// A float as text: a number, `NaN`, or an infinity in any of its usual spellings.
@@ -392,6 +415,16 @@ impl Column {
                     }
                     (Ty::Timestamp, Some(micros)) => {
                         let out = timestamp(micros).ok_or_else(|| mismatch(ty))?;
+                        b.append_value(&out);
+                        return Ok(out.len());
+                    }
+                    (Ty::TimestampPicos, Some(text)) => {
+                        let out = timestamp(text).unwrap_or_else(|| text.to_owned());
+                        b.append_value(&out);
+                        return Ok(out.len());
+                    }
+                    (Ty::Range(element), Some(text)) => {
+                        let out = range(element, text);
                         b.append_value(&out);
                         return Ok(out.len());
                     }
@@ -507,6 +540,24 @@ mod tests {
         assert_eq!(Ty::of(&json!({"type": "INTEGER", "mode": "REPEATED"})).label(), "ARRAY<INT64>");
         assert_eq!(Ty::of(&json!({"type": "JSON", "mode": "REPEATED"})).label(), "ARRAY<JSON> (read-only)");
         assert_eq!(Ty::of(&kind("FOREIGN")).label(), "FOREIGN (read-only)");
+    }
+
+    #[test]
+    fn timestamps_in_ranges_and_of_twelve_digits_lose_nothing() {
+        let range = json!({"type": "RANGE", "rangeElementType": {"type": "TIMESTAMP"}});
+        assert_eq!(cell(&range, json!("[1704164645123456, UNBOUNDED)")).0, "[2024-01-02T03:04:05.123456Z, UNBOUNDED)");
+        assert_eq!(cell(&range, json!("[2024-01-02 03:04:05+00, 2024-02-02 00:00:00+00)")).0, "[2024-01-02 03:04:05+00, 2024-02-02 00:00:00+00)");
+        let mut nested = range.clone();
+        nested["mode"] = "REPEATED".into();
+        assert_eq!(cell(&nested, json!([{"v": "[UNBOUNDED, 0)"}])).0, r#"["[UNBOUNDED, 1970-01-01T00:00:00Z)"]"#);
+        let picos = json!({"type": "TIMESTAMP", "timestampPrecision": "12"});
+        assert_eq!(cell(&picos, json!("2024-01-02T03:04:05.123456789012Z")).0, "2024-01-02T03:04:05.123456789012Z");
+        assert_eq!(cell(&picos, json!("1704164645123456")).0, "2024-01-02T03:04:05.123456Z");
+        let ty = Ty::of(&picos);
+        assert_eq!(ty.name(), "TIMESTAMP(12)");
+        // The app leaves a column whose label ends so alone.
+        assert_eq!(ty.label(), "TIMESTAMP(12), may be cut to microseconds (read-only)");
+        assert!(ty.encode(&json!("2024-01-02T03:04:05Z")).is_err());
     }
 
     #[test]
