@@ -553,9 +553,11 @@ fn consume_messages(cluster: &mut Cluster, consume: &Consume, options: &Options,
     };
     let total = ranges.iter().fold(0u64, |total, range| total.saturating_add(range.to.saturating_sub(range.from).max(0) as u64));
     let filter = consume.filter.as_deref().map(str::to_lowercase);
+    let registry = cluster.registry.clone();
     let query = Query {
         newest: consume.start == Start::Newest,
         filter: filter.as_deref(),
+        registry: registry.as_deref(),
         skip: options.offset,
         take: options.limit,
         budget: SCAN_BUDGET,
@@ -578,9 +580,10 @@ fn consume_messages(cluster: &mut Cluster, consume: &Consume, options: &Options,
     ]);
     let mut shapes = Vec::new();
     for message in page.messages {
-        let key = message.key.as_deref().map(records::show);
-        let value = message.value.as_deref().map(records::show);
-        shapes.push([key.as_ref().map_or(Shape::Text, |(_, shape)| *shape), value.as_ref().map_or(Shape::Text, |(_, shape)| *shape)]);
+        let show = |bytes: &[u8]| registry.as_ref().and_then(|registry| registry.show(bytes)).unwrap_or_else(|| records::show(bytes));
+        let key = message.key.as_deref().map(show);
+        let value = message.value.as_deref().map(show);
+        shapes.push([key.as_ref().map_or(Shape::Text, |(_, shape)| shape.clone()), value.as_ref().map_or(Shape::Text, |(_, shape)| shape.clone())]);
         table.rows.push(vec![
             Cell::Int(i64::from(message.partition)),
             Cell::Int(message.offset),

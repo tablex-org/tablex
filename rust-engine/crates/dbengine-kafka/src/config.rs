@@ -13,6 +13,8 @@
 //! | `tls_verify`     | `full` (default: chain and host name), `ca` (chain only), `none`                  |
 //! | `ca_cert`        | PEM file with the CA certificates to trust (default: the system's); needs `tls`   |
 //! | `client_cert`, `client_key` | PEM files of the client certificate chain and its key (mutual TLS)     |
+//! | `schema_registry` | `http://` or `https://` address of a schema registry (a path is kept); HTTPS is checked as the brokers' TLS is (`tls_verify`, `ca_cert`, `client_cert`, which then need no `tls=true`), the name also with `ca` |
+//! | `schema_registry_user`, `schema_registry_password` | its login (HTTP Basic; an API key and its secret on Confluent Cloud) |
 //! | `client_id`      | the client id the brokers log (default `tablex`)                                  |
 //! | `show_internal`  | `true`: list `__consumer_offsets` and the other internal topics                   |
 //! | `request_timeout`| seconds a request may take (default 30, 1 to 3600)                                |
@@ -80,6 +82,14 @@ pub(crate) struct Sasl {
     pub password: String,
 }
 
+/// A schema registry. No `Debug`: it holds a password.
+pub(crate) struct RegistryConfig {
+    /// `http(s)://host[:port][/path]`, without a `/` at its end.
+    pub url: String,
+    pub login: Option<(String, String)>,
+    pub tls: Tls,
+}
+
 /// `real` is what a broker advertises, `local` where to dial instead.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Route {
@@ -97,6 +107,7 @@ pub(crate) struct Config {
     pub request_timeout: Duration,
     pub connect_timeout: Duration,
     pub routes: Vec<Route>,
+    pub registry: Option<RegistryConfig>,
 }
 
 fn bad(message: impl Into<String>) -> BackendError {
@@ -162,6 +173,25 @@ pub(crate) fn parse_endpoint(text: &str) -> Result<(String, u16), BackendError> 
     Ok((host.to_owned(), port))
 }
 
+/// The address of a schema registry, checked. A login in it is refused, not repeated: it has parameters of its own.
+fn registry_url(text: &str) -> Result<String, BackendError> {
+    let text = text.trim();
+    let lower = text.to_ascii_lowercase();
+    let scheme = ["https://", "http://"].into_iter().find(|scheme| lower.starts_with(scheme));
+    let Some((scheme, rest)) = scheme.map(|scheme| (scheme, &text[scheme.len()..])) else {
+        return Err(bad("`schema_registry` starts with http:// or https://"));
+    };
+    let rest = rest.trim_end_matches('/');
+    if rest.contains('@') {
+        return Err(bad("`schema_registry` holds no login: give `schema_registry_user` and `schema_registry_password`"));
+    }
+    if rest.chars().any(|c| c.is_whitespace() || c.is_control() || matches!(c, '?' | '#')) {
+        return Err(bad("`schema_registry` is an address: http://host:8081"));
+    }
+    parse_endpoint(rest.split('/').next().unwrap_or_default()).map_err(|_| bad("`schema_registry` is an address: http://host:8081"))?;
+    Ok(format!("{scheme}{rest}"))
+}
+
 impl Config {
     pub(crate) fn parse(uri: &str) -> Result<Self, BackendError> {
         let rest = uri
@@ -208,7 +238,9 @@ impl Config {
             request_timeout: DEFAULT_REQUEST_TIMEOUT,
             connect_timeout: DEFAULT_CONNECT_TIMEOUT,
             routes: Vec::new(),
+            registry: None,
         };
+        let (mut registry, mut registry_user, mut registry_password) = (None, None, None);
         let mut mechanism = None;
         let (mut tls, mut verify) = (false, None);
         let (mut ca, mut cert, mut key) = (None, None, None);
@@ -234,6 +266,9 @@ impl Config {
                 "ca_cert" => ca = Some(PathBuf::from(value)),
                 "client_cert" => cert = Some(PathBuf::from(value)),
                 "client_key" => key = Some(PathBuf::from(value)),
+                "schema_registry" => registry = Some(registry_url(&value)?),
+                "schema_registry_user" => registry_user = Some(value).filter(|value| !value.is_empty()),
+                "schema_registry_password" => registry_password = Some(value).filter(|value| !value.is_empty()),
                 "client_id" => {
                     if value.is_empty() || value.len() > 200 {
                         return Err(bad("`client_id` is 1 to 200 characters"));
@@ -257,14 +292,24 @@ impl Config {
             }
         }
         // Asking how to check a certificate and getting plain text would be a surprise.
-        if !tls && (ca.is_some() || cert.is_some() || key.is_some() || verify.is_some()) {
+        let registry_tls = registry.as_deref().is_some_and(|url| url.starts_with("https://"));
+        if !tls && !registry_tls && (ca.is_some() || cert.is_some() || key.is_some() || verify.is_some()) {
             return Err(bad("`tls_verify`, `ca_cert`, `client_cert` and `client_key` need `tls=true`"));
         }
         if cert.is_some() != key.is_some() {
             return Err(bad("`client_cert` and `client_key` go together"));
         }
+        let checked = Tls { ca_cert: ca, client_cert: cert, client_key: key, verify: verify.unwrap_or(Verify::Full) };
+        config.registry = match (registry, registry_user, registry_password) {
+            (None, None, None) => None,
+            (None, ..) => return Err(bad("`schema_registry_user` and `schema_registry_password` need `schema_registry`")),
+            (Some(_), None, Some(_)) => return Err(bad("`schema_registry_password` needs `schema_registry_user`")),
+            (Some(url), user, password) => {
+                Some(RegistryConfig { url, login: user.map(|user| (user, password.unwrap_or_default())), tls: checked.clone() })
+            }
+        };
         if tls {
-            config.tls = Some(Tls { ca_cert: ca, client_cert: cert, client_key: key, verify: verify.unwrap_or(Verify::Full) });
+            config.tls = Some(checked);
         }
         match (mechanism, user, password) {
             (Some(mechanism), Some(user), Some(password)) if !user.is_empty() => {
@@ -387,6 +432,30 @@ mod tests {
         }
         // An `@` in an option value is still the value's.
         assert_eq!(parse("kafka://h?client_id=a@b").client_id, "a@b");
+    }
+
+    #[test]
+    fn a_schema_registry_has_an_address_a_login_of_its_own_and_the_tls_of_the_brokers() {
+        let config = parse("kafka://b?schema_registry=HTTPS%3A%2F%2Freg.example.com%3A8081%2Fapis%2F&schema_registry_user=k&schema_registry_password=p%26w&ca_cert=/ca.pem");
+        let registry = config.registry.unwrap();
+        assert_eq!(registry.url, "https://reg.example.com:8081/apis");
+        assert_eq!(registry.login, Some(("k".to_owned(), "p&w".to_owned())));
+        assert_eq!(registry.tls.ca_cert, Some(PathBuf::from("/ca.pem")));
+        assert!(config.tls.is_none(), "the brokers stay on plain TCP");
+        assert!(parse("kafka://b?schema_registry=http://[::1]:8081").registry.unwrap().login.is_none());
+        for (uri, said) in [
+            ("kafka://b?schema_registry=reg:8081", "http://"),
+            ("kafka://b?schema_registry=http://", "is an address"),
+            ("kafka://b?schema_registry=http://r:99999", "is an address"),
+            ("kafka://b?schema_registry=http://r&ca_cert=/ca.pem", "need `tls=true`"),
+            ("kafka://b?schema_registry_user=k", "need `schema_registry`"),
+            ("kafka://b?schema_registry=http://r&schema_registry_password=hunter2", "needs `schema_registry_user`"),
+        ] {
+            let error = refused(uri);
+            assert!(error.contains(said) && !error.contains("hunter2"), "{uri}: {error}");
+        }
+        let error = refused("kafka://b?schema_registry=http://u:hunter2@r");
+        assert!(error.contains("schema_registry_user") && !error.contains("hunter2"), "{error}");
     }
 
     #[test]

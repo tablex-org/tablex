@@ -1,6 +1,6 @@
 [package]
 name = "dbengine-kafka"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2021"
 license = "Apache-2.0"
 
@@ -30,6 +30,10 @@ hmac = "0.12"
 kafka-protocol = { version = "0.18", default-features = false, features = ["client", "broker"] }
 lz4_flex = { version = "0.14", default-features = false, features = ["frame", "safe-decode", "checked-decode"] }
 percent-encoding = "2"
+# Protobuf messages of a schema registry: `protox` compiles the `.proto` text the registry keeps (no
+# protoc), `prost-reflect` reads a message by it.
+prost-reflect = { version = "0.16", features = ["serde"] }
+protox = { version = "0.10", default-features = false }
 ruzstd = "0.9.1"
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 rustls-native-certs = "0.8"
@@ -37,6 +41,8 @@ serde = { version = "1.0", features = ["derive"] }
 serde_json = { version = "1.0", features = ["preserve_order"] }
 sha2 = "0.10"
 snap = "1"
+# The schema registry's REST API, over the same rustls.
+ureq = { version = "3", default-features = false, features = ["rustls"] }
 
 [dev-dependencies]
 crc32c = "0.6"

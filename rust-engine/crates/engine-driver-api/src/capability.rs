@@ -107,6 +107,8 @@ capabilities! {
     MutationSlowlogReset => "mutation.slowlog_reset",
     // Redis 0.1.5: the address may name a Sentinel-managed master or a cluster (`mode=sentinel` / `mode=cluster`).
     ConnectRedisTopology => "connect.redis_topology",
+    // Kafka 0.1.1: messages are read by the schemas of a registry (`schema_registry=` in the URI).
+    ConnectSchemaRegistry => "connect.schema_registry",
     // Redis 0.1.6: `redis.dump` and `redis.restore`, whole keys read and written to copy them elsewhere.
     QueryRedisCopy => "query.redis_copy",
     // SQL drivers: one `MutationRequest` of kind `batch` applies a list of
@@ -252,7 +254,7 @@ mod tests {
             assert_eq!(token.parse::<Capability>(), Ok(capability));
             assert_eq!(capability.to_string(), token);
         }
-        assert_eq!(Capability::ALL.len(), 58);
+        assert_eq!(Capability::ALL.len(), 59);
     }
 
     #[test]

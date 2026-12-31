@@ -14,9 +14,12 @@
 //!   `DESCRIBE` and `LAG` read the cluster, `PRODUCE`, `CREATE`, `ALTER`, `RESET` and `DELETE`
 //!   change it (`query`, `exec`). `payload.read_only` refuses what changes something;
 //!   `payload.confirmed` is needed for what cannot be taken back.
+//! * Schema registry (`registry`): with one in the URI, messages written with an Avro, Protobuf or JSON
+//!   schema of it are browsed and filtered as JSON.
 //! * Cancel: every wait of a request polls the kit's cancel flag.
 //! * No mutations: nothing is edited in place; messages are append-only.
 
+mod avro;
 mod cluster;
 mod config;
 mod describe;
@@ -27,6 +30,7 @@ mod merge;
 mod navigator;
 mod query;
 mod records;
+mod registry;
 mod sasl;
 mod table;
 mod tls;
@@ -42,6 +46,7 @@ use engine_driver_kit::{
     default_inspect_row, BackendError, ConnectRequest, DriverBackend, OperationGuard, Page, QueryOutput,
 };
 use records::Shape;
+use registry::Registry;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, TryLockError};
 use std::time::{Duration, Instant};
@@ -124,6 +129,7 @@ fn capabilities() -> DriverCapabilities {
             Capability::MetadataTableProperties,
             Capability::QueryReadOnly,
             Capability::QueryRunToEnd,
+            Capability::ConnectSchemaRegistry,
         ]
         .map(|capability| capability.as_str().to_owned())
         .into(),
@@ -160,11 +166,16 @@ impl DriverBackend for Kafka {
         let config = Config::parse(&request.uri)?;
         let tls = config.tls.as_ref().map(tls::client_config).transpose()?;
         let (show_internal, request_timeout) = (config.show_internal, config.request_timeout);
+        let registry = config.registry.as_ref().map(|registry| Registry::new(registry, &config.routes)).transpose()?;
         let mut cluster = Cluster::new(Arc::new(config), tls);
         // Reach the cluster now, so a wrong address or password fails the connect.
         let never = || false;
         let control = wire::Control { cancelled: &never, timeout: request_timeout };
         cluster.describe_cluster(&control)?;
+        if let Some(registry) = registry {
+            registry.check()?;
+            cluster.registry = Some(Arc::new(registry));
+        }
         Ok(KafkaConnection {
             gate: Mutex::new(Gate),
             cluster: Mutex::new(cluster),
@@ -207,8 +218,8 @@ impl DriverBackend for Kafka {
             if let Some([key, value]) = shapes.get(row) {
                 for (name, shape) in [("key", key), ("value", value)] {
                     if let Some(field) = fields.fields.iter_mut().find(|field| field.name == name) {
-                        field.native_type = shape.label().to_owned();
-                        if *shape == Shape::Json {
+                        field.native_type = shape.label().into_owned();
+                        if shape.is_json() {
                             if let Some(text) = field.value.as_str().and_then(|text| records::pretty(text.as_bytes())) {
                                 field.display_text = text;
                             }
@@ -275,6 +286,7 @@ mod tests {
             Capability::MetadataTableProperties,
             Capability::QueryReadOnly,
             Capability::QueryRunToEnd,
+            Capability::ConnectSchemaRegistry,
         ] {
             assert!(capabilities.has(capability), "{capability}");
         }

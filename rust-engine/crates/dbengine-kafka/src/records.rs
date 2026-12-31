@@ -12,6 +12,7 @@ use kafka_protocol::records::{
 use std::borrow::Cow;
 use std::collections::HashSet;
 use std::io::Read;
+use std::sync::Arc;
 
 /// A cell shows at most this many bytes of a key or a value.
 pub(crate) const CELL_LIMIT: usize = 256 * 1024;
@@ -303,20 +304,35 @@ fn murmur2(data: &[u8]) -> u32 {
 }
 
 /// What a key or value is, for its cell and the detail panel.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Shape {
     Json,
     Text,
     Base64,
+    /// Written with this schema of the registry (`registry`), shown as JSON.
+    Avro(u32),
+    Protobuf(u32),
+    JsonSchema(u32),
+    /// The same, but the schema could not be read, or not the message with it: base64, and why.
+    Unread(u32, Arc<str>),
 }
 
 impl Shape {
-    pub(crate) fn label(self) -> &'static str {
+    pub(crate) fn label(&self) -> Cow<'static, str> {
         match self {
-            Self::Json => "json",
-            Self::Text => "text",
-            Self::Base64 => "base64",
+            Self::Json => "json".into(),
+            Self::Text => "text".into(),
+            Self::Base64 => "base64".into(),
+            Self::Avro(id) => format!("avro (schema {id})").into(),
+            Self::Protobuf(id) => format!("protobuf (schema {id})").into(),
+            Self::JsonSchema(id) => format!("json (schema {id})").into(),
+            Self::Unread(id, why) => format!("base64 (schema {id} not used: {why})").into(),
         }
+    }
+
+    /// Whether the detail panel lays the text out as JSON.
+    pub(crate) fn is_json(&self) -> bool {
+        matches!(self, Self::Json | Self::Avro(_) | Self::Protobuf(_) | Self::JsonSchema(_))
     }
 }
 

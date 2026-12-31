@@ -16,6 +16,9 @@
 //! * `TABLEX_KAFKA_CERTS`: the directory of the certificates of the second broker (`ca.pem`, `client.pem`, `client.key`), which has
 //!   SASL_SSL on 64011 (user `alice` / `alice-secret`: PLAIN, SCRAM-SHA-256, SCRAM-SHA-512) and SSL with a required client certificate
 //!   on 64012. Its server certificate names `localhost` only, which is also what it advertises. Without it those tests are skipped.
+//! * `TABLEX_KAFKA_REGISTRY_CONTAINER`: a Redpanda container (`redpandadata/redpanda`, `--mode dev-container`) with its broker on
+//!   127.0.0.1:29092 and its schema registry on 127.0.0.1:28081; its `rpk` writes the messages of the schema registry test. Without it
+//!   that test is skipped.
 
 use engine_driver_api::QueryPage;
 use engine_driver_conformance::build_release_dylib;
@@ -882,4 +885,71 @@ fn a_client_certificate_is_needed_where_the_broker_asks_for_one_and_a_route_dial
     assert!(message.contains("localhost:64012") && message.contains("tunnel"), "{message}");
     let mut direct = ok(ctx.connect_to(&format!("{base}&{client}")));
     run(&mut direct, &format!("DELETE TOPIC {name}"));
+}
+
+/// Messages written by another client with schemas of a real registry: an Avro one that refers to another schema, Protobuf ones of a
+/// message nested in the second one of its file, and a key.
+#[test]
+#[ignore = "needs a Redpanda container: see the top of this file"]
+fn messages_written_with_a_schema_of_the_registry_are_shown_and_filtered_as_json() {
+    let Some(container) = std::env::var("TABLEX_KAFKA_REGISTRY_CONTAINER").ok().filter(|name| !name.is_empty()) else { return };
+    let ctx = load("kafka://127.0.0.1:29092?schema_registry=http://127.0.0.1:28081");
+    let mut conn = ok(ctx.connect());
+    let topic = Topic::new(&ctx, &mut conn, 1, "");
+    let shell = |script: &str| {
+        let output = docker(&container, &["bash", "-c", script]);
+        assert!(output.status.success(), "{script}: {}", String::from_utf8_lossy(&output.stderr));
+        String::from_utf8_lossy(&output.stdout).into_owned()
+    };
+    let name = &topic.name;
+    let create = |subject: &str, file: &str, text: &str, more: &str| {
+        shell(&format!("cat > /tmp/{name}-{file} <<'EOF'\n{text}\nEOF\nrpk registry schema create {subject} --schema /tmp/{name}-{file} {more} --format json"))
+    };
+    create(&format!("{name}-money"), "money.avsc", r#"{"type":"record","name":"Money","namespace":"shop","fields":[{"name":"currency","type":"string"},{"name":"units","type":"long"}]}"#, "");
+    let order = r#"{"type":"record","name":"Order","namespace":"shop","fields":[{"name":"id","type":"long"},{"name":"total","type":"shop.Money"},
+        {"name":"note","type":["null","string"]},{"name":"at","type":{"type":"long","logicalType":"timestamp-millis"}},{"name":"tags","type":{"type":"array","items":"string"}},
+        {"name":"state","type":{"type":"enum","name":"State","symbols":["NEW","PAID"]}}]}"#;
+    create(&format!("{name}-order"), "order.avsc", order, &format!("--references shop.Money:{name}-money:1"));
+    let proto = "syntax = \"proto3\"; package shop; import \"google/protobuf/timestamp.proto\";
+        message First { string a = 1; }
+        message Ship { message Leg { string from = 1; int64 km = 2; google.protobuf.Timestamp at = 3; } repeated Leg legs = 1; }";
+    create(&format!("{name}-ship"), "ship.proto", proto, "");
+    create(&format!("{name}-key"), "key.avsc", r#""string""#, "");
+    let id = |subject: &str| -> u64 {
+        let described: Value = serde_json::from_str(&shell(&format!("curl -s http://127.0.0.1:8081/subjects/{name}-{subject}/versions/1"))).expect("a schema");
+        described["id"].as_u64().expect("an id")
+    };
+    let (avro, ship, key) = (id("order"), id("ship"), id("key"));
+    let avro_json = r#"{"id":7,"total":{"currency":"USD","units":12},"note":{"string":"hi"},"at":1700000000123,"tags":["x","y"],"state":"PAID"}"#;
+    shell(&format!("echo '\"k1\"|{avro_json}' | rpk topic produce {name} -f '%k|%v\\n' --schema-id {avro} --schema-key-id {key}"));
+    shell(&format!("echo '{{\"from\":\"Hue\",\"km\":120}}' | rpk topic produce {name} --schema-id {ship} --schema-type shop.Ship.Leg"));
+    shell(&format!("echo plain | rpk topic produce {name}"));
+    // The id of a schema the registry does not have.
+    shell(&format!("printf '\\x00\\x7f\\xff\\xff\\xff\\x02' | rpk topic produce {name} -f '%V{{6}}%v'"));
+
+    let rows = run(&mut conn, &format!("CONSUME {name} FROM OLDEST"));
+    let shown: Vec<(&str, &str)> = rows.iter().map(|row| (row[3].as_str(), row[4].as_str())).collect();
+    assert_eq!(
+        shown,
+        [
+            ("\"k1\"", r#"{"id":7,"total":{"currency":"USD","units":12},"note":"hi","at":"2023-11-14T22:13:20.123Z","tags":["x","y"],"state":"PAID"}"#),
+            ("NULL", r#"{"from":"Hue","km":120}"#),
+            ("NULL", "plain"),
+            ("NULL", "AH////8C"),
+        ]
+        .map(|(key, value)| (if key == "NULL" { rows[2][3].as_str() } else { key }, value))
+    );
+    let found = run(&mut conn, &format!("CONSUME {name} FROM OLDEST FILTER 'paid'"));
+    assert_eq!(found.len(), 1);
+
+    // Without the registry the same messages are bytes, and a registry that is not there fails the connect.
+    let plain = load("kafka://127.0.0.1:29092");
+    let mut conn = ok(plain.connect());
+    assert!(run(&mut conn, &format!("CONSUME {name} FROM OLDEST"))[0][4].starts_with("AAAA"));
+    let gone = load("kafka://127.0.0.1:29092?schema_registry=http://127.0.0.1:1");
+    let refused = gone.connect();
+    match refused {
+        Err(Failure::Fail(message) | Failure::Skip(message)) => assert!(message.contains("schema registry http://127.0.0.1:1"), "{message}"),
+        Ok(_) => panic!("connected without its registry"),
+    }
 }

@@ -14,6 +14,7 @@
 
 use crate::cluster::{Fetched, FETCH_BYTES};
 use crate::records::{self, Message};
+use crate::registry::Registry;
 use crate::wire::Control;
 use bytes::Bytes;
 use engine_driver_kit::BackendError;
@@ -42,6 +43,8 @@ pub(crate) struct Query<'a> {
     pub newest: bool,
     /// Lowercase.
     pub filter: Option<&'a str>,
+    /// Reads the messages written with a schema, for the filter.
+    pub registry: Option<&'a Registry>,
     /// Messages of the list before the page.
     pub skip: usize,
     /// Messages of the page.
@@ -106,10 +109,13 @@ pub(crate) fn weigh(message: &Message) -> usize {
 }
 
 /// Whether a message passes the filter: its key or value text holds it (case-insensitive).
-fn matches(filter: Option<&str>, message: &Message) -> bool {
+fn matches(filter: Option<&str>, registry: Option<&Registry>, message: &Message) -> bool {
     let Some(filter) = filter else { return true };
     // What the cell shows, without the note a cut one ends in: that is not the message's text.
-    [&message.key, &message.value].into_iter().flatten().any(|bytes| records::text(bytes).0.to_lowercase().contains(filter))
+    [&message.key, &message.value].into_iter().flatten().any(|bytes| match registry.and_then(|registry| registry.show(bytes)) {
+        Some((text, _)) => text.to_lowercase().contains(filter),
+        None => records::text(bytes).0.to_lowercase().contains(filter),
+    })
 }
 
 /// A message of the page owns its bytes: a slice of a fetch would keep the whole decompressed frame alive.
@@ -183,6 +189,7 @@ struct Reader<'a, L> {
     newest: bool,
     fixed: bool,
     filter: Option<&'a str>,
+    registry: Option<&'a Registry>,
     budget: usize,
     control: &'a Control<'a>,
     /// What a step backwards aims to weigh, so a topic of many partitions and large messages gets to all of them.
@@ -276,7 +283,7 @@ impl<L: Log> Reader<'_, L> {
         if message.timestamp >= 0 {
             cursor.time = if self.newest { cursor.time.min(message.timestamp) } else { cursor.time.max(message.timestamp) };
         }
-        if matches(self.filter, &message) {
+        if matches(self.filter, self.registry, &message) {
             if cursor.queue.len() < self.room {
                 cursor.queue.push_back((cursor.time, Queued::Held(message)));
             } else if cursor.cut.is_none() {
@@ -509,6 +516,7 @@ pub(crate) fn read(log: &mut impl Log, ranges: &[Range], query: &Query<'_>, cont
         newest,
         fixed: query.fixed,
         filter: query.filter,
+        registry: query.registry,
         budget: query.budget,
         control,
         step_bytes: ((query.budget / 4 / partitions) as u64).clamp(1, CHUNK_BYTES),
@@ -719,7 +727,7 @@ mod tests {
     }
 
     fn query(newest: bool, filter: Option<&str>, skip: usize, take: usize) -> Query<'_> {
-        Query { newest, filter, skip, take, budget: 256 * MIB, page_bytes: 256 * MIB, hold_bytes: 256 * MIB, places: PLACES, fixed: false }
+        Query { newest, filter, registry: None, skip, take, budget: 256 * MIB, page_bytes: 256 * MIB, hold_bytes: 256 * MIB, places: PLACES, fixed: false }
     }
 
     fn run(logs: &mut Logs, ranges: &[Range], query: &Query<'_>) -> Page {
@@ -1123,13 +1131,27 @@ mod tests {
     }
 
     #[test]
+    fn a_filter_reads_what_a_schema_makes_of_a_message() {
+        use crate::registry::tests::{frame, reply, FakeRegistry};
+        let schema = r#"{"type":"record","name":"R","fields":[{"name":"state","type":{"type":"enum","name":"S","symbols":["NEW","PAID"]}}]}"#;
+        let server = FakeRegistry::start(vec![("/schemas/ids/7", 200, reply(schema, None, &[]))]);
+        let config = crate::config::Config::parse(&format!("kafka://b?schema_registry=http://127.0.0.1:{}", server.port)).unwrap();
+        let registry = Registry::new(config.registry.as_ref().unwrap(), &[]).unwrap();
+        let message = |value: Vec<u8>| Message { partition: 0, offset: 0, timestamp: 0, key: None, value: Some(Bytes::from(value)), headers: Vec::new() };
+        let (new, paid) = (message(frame(7, &[0])), message(frame(7, &[2])));
+        assert!(matches(Some("paid"), Some(&registry), &paid) && !matches(Some("paid"), Some(&registry), &new));
+        assert!(!matches(Some("paid"), None, &paid));
+        assert!(matches(Some("plain"), Some(&registry), &message(b"Plain text".to_vec())));
+    }
+
+    #[test]
     fn a_filter_reads_the_message_not_the_note_of_a_cut_cell() {
         let message = |value: Vec<u8>| Message { partition: 0, offset: 0, timestamp: 0, key: None, value: Some(Bytes::from(value)), headers: Vec::new() };
         let long = message(vec![b'x'; records::CELL_LIMIT + 1]);
-        assert!(matches(Some("xxx"), &long));
-        assert!(!matches(Some("bytes"), &long) && !matches(Some("cut at"), &long));
+        assert!(matches(Some("xxx"), None, &long));
+        assert!(!matches(Some("bytes"), None, &long) && !matches(Some("cut at"), None, &long));
         // Binary is found by the base64 the cell shows.
-        assert!(matches(Some("//4a"), &message(vec![0xff, 0xfe, 0])));
+        assert!(matches(Some("//4a"), None, &message(vec![0xff, 0xfe, 0])));
     }
 
     #[test]

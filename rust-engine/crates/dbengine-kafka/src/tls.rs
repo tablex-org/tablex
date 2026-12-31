@@ -82,7 +82,7 @@ impl ServerCertVerifier for Verifier {
     }
 }
 
-fn certificates(path: &Path) -> Result<Vec<CertificateDer<'static>>, BackendError> {
+pub(crate) fn certificates(path: &Path) -> Result<Vec<CertificateDer<'static>>, BackendError> {
     let certificates = CertificateDer::pem_file_iter(path)
         .map_err(|error| bad(format!("cannot read `{}`: {error}", path.display())))?
         .collect::<Result<Vec<_>, _>>()
