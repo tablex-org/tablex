@@ -515,6 +515,8 @@ const SWEEP_SCRIPTS: &[(&str, &str, &str, SweepScript)] = &[
     ("spanner-grid", "result-grid", "populated", sweep_spanner_grid),
     ("spanner-structure", "connection-tree", "sample", sweep_spanner_structure),
     ("spanner-plan", "result-grid", "sample", sweep_spanner_plan),
+    ("connection-bigquery", "new-connection", "sample", sweep_connection_bigquery),
+    ("bigquery-grid", "result-grid", "populated", sweep_bigquery_grid),
     ("v024-elasticsearch-picker", "new-connection", "sample", |c| sweep_v024_search_dialog(c, "elasticsearch", false)),
     ("v024-opensearch-picker", "new-connection", "sample", |c| sweep_v024_search_dialog(c, "opensearch", false)),
     ("v024-elasticsearch-form", "new-connection", "sample", |c| sweep_v024_search_dialog(c, "elasticsearch", true)),
@@ -7547,4 +7549,91 @@ fn sweep_spanner_plan(c: &mut SweepCapture) -> Result<(), String> {
     let rows = PlanRows { columns: vec!["QUERY PLAN".into()], rows: vec![vec![Some(document.to_string())]] };
     let plan = Plan::parse(ExplainDialect::Spanner, ExplainMode::Analyze, &rows).map_err(|error| error.to_string())?;
     sweep_show_plan(c, crate::connections::ConnectionKind::Spanner, ExplainDialect::Spanner, ExplainMode::Analyze, plan, 2)
+}
+
+// ---- Google BigQuery ----
+
+/// The New Connection picker with BigQuery chosen, its empty form, and the form filled from a pasted address: with the gcloud
+/// login, with a service account key file (only its path is kept), a location and a limit of billed bytes against an emulator.
+fn sweep_connection_bigquery(c: &mut SweepCapture) -> Result<(), String> {
+    let inputs = c.with_app(|this, _, _| this.connection_ui.last_inputs.clone()).ok_or("the connection dialog is not open")?;
+    c.with_app(|_, window, cx| inputs.pick_tile("bigquery", window, cx));
+    c.settle();
+    let name = c.name.clone();
+    c.shot_all(&format!("{name}-picker"))?;
+    c.with_app(|_, window, cx| inputs.set_step(crate::connection_dialog::ConnectionDialogStep::Config, window, cx));
+    c.settle();
+    c.shot_all(&format!("{name}-empty"))?;
+    c.with_app(|_, window, cx| inputs.uri.update(cx, |state, cx| state.focus(window, cx)));
+    c.settle();
+    c.type_text("bigquery://shop-example/sales");
+    c.shot_all(&name)?;
+    c.with_app(|_, window, cx| inputs.uri.update(cx, |state, cx| state.set_value("", window, cx)));
+    c.with_app(|_, window, cx| inputs.uri.update(cx, |state, cx| state.focus(window, cx)));
+    c.settle();
+    c.type_text("bigquery://shop-example/sales?credentials=%2Fhome%2Fdev%2Fkeys%2Fbigquery-example.json&endpoint=http%3A%2F%2Flocalhost%3A9050&location=EU&max_bytes_billed=1000000000");
+    c.shot_all(&format!("{name}-key-file"))
+}
+
+/// A BigQuery table's page: exact numbers, a timestamp and a datetime, bytes, an array, a struct (read-only), a geography, and
+/// NULL beside the text "NULL".
+fn sweep_bigquery_grid(c: &mut SweepCapture) -> Result<(), String> {
+    use arrow_array::{ArrayRef, BooleanArray, RecordBatch, StringArray};
+    use arrow_schema::{DataType, Field, Schema};
+    c.settle();
+    c.with_app(|this, _, cx| {
+        let saved = this.saved_connections.iter_mut().find(|saved| saved.matches_id(crate::ui_fixture::POSTGRES_ID)).expect("the fixture connection");
+        saved.kind = crate::connections::ConnectionKind::Bigquery;
+        saved.name = "BigQuery shop".into();
+        saved.uri = "bigquery://shop-example/sales".into();
+        this.navigator.set_connections(this.saved_connections.clone());
+        this.sync_sidebar_connections(cx);
+        let names = ["order_id", "customer", "total", "paid", "receipt", "tags", "address", "location", "placed_at", "local_time"];
+        let types = ["INT64", "STRING", "BIGNUMERIC", "BOOL", "BYTES", "ARRAY<STRING>", "STRUCT<city STRING, zip STRING>", "GEOGRAPHY", "TIMESTAMP", "DATETIME"];
+        let schema = Schema::new(
+            names.iter().map(|name| Field::new(*name, if *name == "paid" { DataType::Boolean } else { DataType::Utf8 }, true)).collect::<Vec<_>>(),
+        );
+        let text = |values: [Option<&str>; 3]| Arc::new(StringArray::from(values.to_vec())) as ArrayRef;
+        let batch = RecordBatch::try_new(
+            Arc::new(schema),
+            vec![
+                text([Some("9223372036854775807"), Some("1002"), Some("1001")]),
+                text([Some("Ann O'Brien"), Some("NULL"), None]),
+                text([Some("12345678901234567890123456789012345678.12345678901234567890123456789012345678"), Some("99.99"), None]),
+                Arc::new(BooleanArray::from(vec![Some(true), None, Some(false)])),
+                text([Some("0x89504e470d0a"), Some("0x"), None]),
+                text([Some("[\"gift\",\"new\"]"), Some("[]"), Some("[]")]),
+                text([Some("{\"city\":\"Da Nang\",\"zip\":\"550000\"}"), None, None]),
+                text([Some("POINT(108.2 16.06)"), None, None]),
+                text([Some("2026-12-25T03:34:42.282938Z"), Some("2026-12-24T23:59:59Z"), None]),
+                text([Some("2026-12-25T10:34:42"), None, None]),
+            ],
+        )
+        .expect("a valid batch");
+        let columns = names
+            .into_iter()
+            .zip(types)
+            .enumerate()
+            .map(|(at, (name, data_type))| engine_driver_api::sql::TableColumn { name: name.into(), data_type: data_type.into(), nullable: at > 0, primary_key: at == 0, ..Default::default() })
+            .collect();
+        let tab = this.active_id();
+        if let Some(target) = this.workspace.tab_mut(tab) {
+            target.database = "shop-example".into();
+            target.schema = Some("sales".into());
+            target.collection = "orders".into();
+            target.title = "orders".into();
+            target.query_mode = Some(crate::query_mode::QueryMode::SqlTable);
+            target.sql = "SELECT * FROM `sales`.`orders`".into();
+        }
+        if let Some(runtime) = this.workspace.runtime_mut(tab) {
+            runtime.structure_columns = columns;
+        }
+        let source = ArrowGridSource::new(vec![Arc::new(batch)]).with_driver_types(types.map(str::to_owned));
+        this.set_active_grid(GridState::new(GridContentSource::Arrow(source)));
+        this.reset_active_view();
+        cx.notify();
+    });
+    c.settle();
+    let name = c.name.clone();
+    c.shot(&name, c.handle)
 }
