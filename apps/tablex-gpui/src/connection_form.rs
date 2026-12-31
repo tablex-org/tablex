@@ -394,12 +394,12 @@ pub struct ConnectionFormState {
     pub aws_temporary: bool,
     pub aws_session_token: String,
     /// Spanner: the host is the project id and the database the database id; the instance id is here. It signs in with
-    /// gcloud's application default credentials, or (`spanner_key_file`) with the service account key file at
-    /// `spanner_key_path` (only the path is kept). `spanner_endpoint` is an emulator or another address than Google's.
+    /// gcloud's application default credentials, or (`google_key_file`) with the service account key file at
+    /// `google_key_path` (only the path is kept). `google_endpoint` is an emulator or another address than Google's.
     pub spanner_instance: String,
-    pub spanner_key_file: bool,
-    pub spanner_key_path: String,
-    pub spanner_endpoint: String,
+    pub google_key_file: bool,
+    pub google_key_path: String,
+    pub google_endpoint: String,
 }
 
 impl Default for ConnectionFormState {
@@ -464,9 +464,9 @@ impl Default for ConnectionFormState {
             aws_temporary: false,
             aws_session_token: String::new(),
             spanner_instance: String::new(),
-            spanner_key_file: false,
-            spanner_key_path: String::new(),
-            spanner_endpoint: String::new(),
+            google_key_file: false,
+            google_key_path: String::new(),
+            google_endpoint: String::new(),
         }
     }
 }
@@ -1923,8 +1923,8 @@ impl ConnectionFormState {
     }
 
     /// The endpoint as the address takes it: `localhost:9020` is `http://` (the emulator), another host with no scheme `https://`.
-    fn spanner_endpoint_url(&self) -> Option<url::Url> {
-        let text = self.spanner_endpoint.trim().trim_end_matches('/');
+    fn google_endpoint_url(&self) -> Option<url::Url> {
+        let text = self.google_endpoint.trim().trim_end_matches('/');
         if text.contains("://") {
             return url::Url::parse(text).ok();
         }
@@ -1944,11 +1944,11 @@ impl ConnectionFormState {
         }
         let mut uri = format!("spanner://{}/{}/{}", cassandra_escape(&project), cassandra_escape(&instance), cassandra_escape(&database));
         let mut options = Vec::new();
-        if self.spanner_key_file && !self.spanner_key_path.trim().is_empty() {
-            options.push(format!("credentials={}", cassandra_escape(self.spanner_key_path.trim())));
+        if self.google_key_file && !self.google_key_path.trim().is_empty() {
+            options.push(format!("credentials={}", cassandra_escape(self.google_key_path.trim())));
         }
-        if !self.spanner_endpoint.trim().is_empty() {
-            let endpoint = self.spanner_endpoint_url().map_or_else(|| self.spanner_endpoint.trim().to_owned(), |url| url.as_str().trim_end_matches('/').to_owned());
+        if !self.google_endpoint.trim().is_empty() {
+            let endpoint = self.google_endpoint_url().map_or_else(|| self.google_endpoint.trim().to_owned(), |url| url.as_str().trim_end_matches('/').to_owned());
             options.push(format!("endpoint={}", cassandra_escape(&endpoint)));
         }
         if !self.uri_options.trim().is_empty() {
@@ -1979,9 +1979,9 @@ impl ConnectionFormState {
         self.port.clear();
         self.username.clear();
         self.password.clear();
-        self.spanner_key_file = false;
-        self.spanner_key_path.clear();
-        self.spanner_endpoint.clear();
+        self.google_key_file = false;
+        self.google_key_path.clear();
+        self.google_endpoint.clear();
         let mut kept = Vec::new();
         for part in url.query().unwrap_or_default().split('&').filter(|part| !part.is_empty()) {
             let (key, value) = url::form_urlencoded::parse(part.as_bytes())
@@ -1989,10 +1989,10 @@ impl ConnectionFormState {
                 .map_or((String::new(), String::new()), |(key, value)| (key.into_owned(), value.into_owned()));
             match key.as_str() {
                 "credentials" => {
-                    self.spanner_key_file = !value.is_empty();
-                    self.spanner_key_path = value;
+                    self.google_key_file = !value.is_empty();
+                    self.google_key_path = value;
                 }
-                "endpoint" => self.spanner_endpoint = value,
+                "endpoint" => self.google_endpoint = value,
                 _ => kept.push(part),
             }
         }
@@ -2013,8 +2013,8 @@ impl ConnectionFormState {
         let (project, instance, database) = self.spanner_ids();
         // What Google's ids have: they go into the request's path.
         let id = |text: &str| !text.is_empty() && text.len() <= 128 && text.chars().all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '-' | '_' | '.' | ':'));
-        let endpoint = self.spanner_endpoint_url();
-        let typed = !self.spanner_endpoint.trim().is_empty();
+        let endpoint = self.google_endpoint_url();
+        let typed = !self.google_endpoint.trim().is_empty();
         let shaped = |url: &url::Url| {
             matches!(url.scheme(), "http" | "https")
                 && url.host_str().is_some()
@@ -2027,18 +2027,18 @@ impl ConnectionFormState {
             Some("connection_form.spanner_ids_needed")
         } else if !(id(&project) && id(&instance) && id(&database)) {
             Some("connection_form.spanner_id_invalid")
-        } else if self.spanner_key_file && self.spanner_key_path.trim().is_empty() {
-            Some("connection_form.spanner_key_needed")
+        } else if self.google_key_file && self.google_key_path.trim().is_empty() {
+            Some("connection_form.google_key_needed")
         } else if typed && !endpoint.as_ref().is_some_and(shaped) {
-            Some("connection_form.spanner_endpoint_invalid")
+            Some("connection_form.google_endpoint_invalid")
         } else if typed && endpoint.as_ref().is_some_and(|url| url.scheme() == "http" && !url.host_str().is_some_and(is_this_computer)) {
-            Some("connection_form.spanner_endpoint_plain")
+            Some("connection_form.google_endpoint_plain")
         } else if typed
-            && !self.spanner_key_file
+            && !self.google_key_file
             && endpoint.as_ref().is_some_and(|url| url.scheme() == "https" && !url.host_str().is_some_and(|host| host == "googleapis.com" || host.ends_with(".googleapis.com")))
         {
             // The sign-in of this computer goes to Google's own hosts only.
-            Some("connection_form.spanner_endpoint_needs_key")
+            Some("connection_form.google_endpoint_needs_key")
         } else {
             None
         };
@@ -3902,23 +3902,23 @@ mod tests {
         assert_eq!(form.generated_uri().unwrap(), "spanner://example.com%3Aapp/main/orders");
         assert_eq!(form.runtime_uri().unwrap(), "spanner://example.com%3Aapp/main/orders", "no password goes into the address");
         // A key file path keeps its spaces and `+`; an emulator host without a scheme is plain http.
-        form.spanner_key_file = true;
-        form.spanner_key_path = "/keys/a b+c.json".into();
-        form.spanner_endpoint = "localhost:9020".into();
+        form.google_key_file = true;
+        form.google_key_path = "/keys/a b+c.json".into();
+        form.google_endpoint = "localhost:9020".into();
         let uri = form.generated_uri().unwrap();
         assert_eq!(uri, "spanner://example.com%3Aapp/main/orders?credentials=%2Fkeys%2Fa%20b%2Bc.json&endpoint=http%3A%2F%2Flocalhost%3A9020");
         let mut read = ConnectionFormState::new(ConnectionKind::Spanner);
         read.uri = uri.clone();
         read.parse_uri_fields();
         assert_eq!(
-            (read.host.as_str(), read.spanner_instance.as_str(), read.database.as_str(), read.spanner_key_file, read.spanner_key_path.as_str(), read.spanner_endpoint.as_str(), read.use_uri),
+            (read.host.as_str(), read.spanner_instance.as_str(), read.database.as_str(), read.google_key_file, read.google_key_path.as_str(), read.google_endpoint.as_str(), read.use_uri),
             ("example.com:app", "main", "orders", true, "/keys/a b+c.json", "http://localhost:9020", false)
         );
         let record = read.to_record_saving(1.0, None, true).unwrap();
         assert_eq!((record.db_type.as_str(), record.uri.as_str(), record.save_password), ("spanner", uri.as_str(), false));
         assert!(read.validate_recovery().is_ok(), "nothing to type to connect");
         // The key file's path goes with the choice of it only.
-        form.spanner_key_file = false;
+        form.google_key_file = false;
         assert!(!form.generated_uri().unwrap().contains("credentials"));
         // A resource name in the Project ID field is all three ids.
         let resource = ConnectionFormState { host: "projects/p1/instances/i1/databases/d1".into(), ..ConnectionFormState::new(ConnectionKind::Spanner) };
@@ -3934,17 +3934,17 @@ mod tests {
         };
         refused(|bad| bad.spanner_instance.clear(), "connection_form.spanner_ids_needed");
         refused(|bad| bad.database = "a/b".into(), "connection_form.spanner_id_invalid");
-        refused(|bad| bad.spanner_key_file = true, "connection_form.spanner_key_needed");
-        refused(|bad| bad.spanner_endpoint = "http://u:p@localhost:9020".into(), "connection_form.spanner_endpoint_invalid");
-        refused(|bad| bad.spanner_endpoint = "https://localhost/v1".into(), "connection_form.spanner_endpoint_invalid");
-        refused(|bad| bad.spanner_endpoint = "http://spanner.googleapis.com".into(), "connection_form.spanner_endpoint_plain");
-        refused(|bad| bad.spanner_endpoint = "https://proxy.example.com".into(), "connection_form.spanner_endpoint_needs_key");
-        refused(|bad| bad.spanner_endpoint = "googleapis.com.example.com".into(), "connection_form.spanner_endpoint_needs_key");
+        refused(|bad| bad.google_key_file = true, "connection_form.google_key_needed");
+        refused(|bad| bad.google_endpoint = "http://u:p@localhost:9020".into(), "connection_form.google_endpoint_invalid");
+        refused(|bad| bad.google_endpoint = "https://localhost/v1".into(), "connection_form.google_endpoint_invalid");
+        refused(|bad| bad.google_endpoint = "http://spanner.googleapis.com".into(), "connection_form.google_endpoint_plain");
+        refused(|bad| bad.google_endpoint = "https://proxy.example.com".into(), "connection_form.google_endpoint_needs_key");
+        refused(|bad| bad.google_endpoint = "googleapis.com.example.com".into(), "connection_form.google_endpoint_needs_key");
         for endpoint in ["https://spanner.us-central1.rep.googleapis.com", "http://127.0.0.1:9020", "[::1]:9020"] {
-            let good = ConnectionFormState { kind: ConnectionKind::Spanner, host: "p".into(), spanner_instance: "i".into(), database: "d".into(), spanner_endpoint: endpoint.into(), ..ConnectionFormState::new(ConnectionKind::Spanner) };
+            let good = ConnectionFormState { kind: ConnectionKind::Spanner, host: "p".into(), spanner_instance: "i".into(), database: "d".into(), google_endpoint: endpoint.into(), ..ConnectionFormState::new(ConnectionKind::Spanner) };
             assert!(good.validate().is_ok(), "{endpoint}: {:?}", good.validate());
         }
-        let keyed = ConnectionFormState { kind: ConnectionKind::Spanner, host: "p".into(), spanner_instance: "i".into(), database: "d".into(), spanner_endpoint: "https://proxy.example.com".into(), spanner_key_file: true, spanner_key_path: "/k.json".into(), ..ConnectionFormState::new(ConnectionKind::Spanner) };
+        let keyed = ConnectionFormState { kind: ConnectionKind::Spanner, host: "p".into(), spanner_instance: "i".into(), database: "d".into(), google_endpoint: "https://proxy.example.com".into(), google_key_file: true, google_key_path: "/k.json".into(), ..ConnectionFormState::new(ConnectionKind::Spanner) };
         assert!(keyed.validate().is_ok());
         // An option the address does not take (a misspelt one above all) is refused by its name, not carried along unseen.
         let mut pasted = ConnectionFormState { use_uri: true, uri: "spanner://p/i/d?credentails=%2Fk.json&timeout=3".into(), ..ConnectionFormState::new(ConnectionKind::Spanner) };

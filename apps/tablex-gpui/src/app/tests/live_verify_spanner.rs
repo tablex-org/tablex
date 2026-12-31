@@ -93,7 +93,7 @@ fn spanner_verify(cx: &mut TestAppContext, postgres: bool) {
     // 0. What Test Connection dials: the form's address connects; an emulator that is not there fails it.
     for (endpoint, connects) in [(endpoint.as_str(), true), ("http://127.0.0.1:9", false)] {
         let mut form = ConnectionFormState::new(ConnectionKind::Spanner);
-        (form.host, form.spanner_instance, form.database, form.spanner_endpoint) = ("tablex-test".into(), "dev".into(), db.clone(), endpoint.to_owned());
+        (form.host, form.spanner_instance, form.database, form.google_endpoint) = ("tablex-test".into(), "dev".into(), db.clone(), endpoint.to_owned());
         let dialled = runtime_uri_for_form(&form, None, &Default::default()).expect("the form spells an address");
         let reply = rig.handle.connect(&serde_json::json!({ "uri": dialled.expose_for_test() }).to_string());
         assert_eq!(reply.is_ok(), connects, "{endpoint}: {:?}", reply.err());

@@ -216,19 +216,19 @@ connection_form:
     en: "An ID has letters, digits, '-', '_' and '.' only"
     vi: "ID chỉ gồm chữ, số, '-', '_' và '.'"
     zh-CN: "ID 只能包含字母、数字、'-'、'_' 和 '.'"
-  spanner_key_needed:
+  google_key_needed:
     en: "Choose the service account key file"
     vi: "Chọn tệp khoá của service account"
     zh-CN: "请选择服务账号密钥文件"
-  spanner_endpoint_invalid:
+  google_endpoint_invalid:
     en: "The endpoint is host:port or http(s)://host[:port], with no user or path"
     vi: "Endpoint có dạng host:port hoặc http(s)://host[:port], không kèm tên người dùng hay đường dẫn"
     zh-CN: "终端节点格式为 host:port 或 http(s)://host[:port]，不能包含用户名或路径"
-  spanner_endpoint_plain:
+  google_endpoint_plain:
     en: "Plain http reaches this computer only (the emulator): use https"
     vi: "http không mã hoá chỉ dùng cho máy này (emulator): hãy dùng https"
     zh-CN: "明文 http 只能连接本机（模拟器）：请使用 https"
-  spanner_endpoint_needs_key:
+  google_endpoint_needs_key:
     en: "An endpoint outside googleapis.com needs a service account key file: the Google Cloud login of this computer is sent to Google only"
     vi: "Endpoint ngoài googleapis.com cần tệp khoá service account: đăng nhập Google Cloud của máy này chỉ được gửi tới Google"
     zh-CN: "googleapis.com 以外的终端节点需要服务账号密钥文件：本机的 Google Cloud 登录只发送给 Google"

@@ -221,10 +221,10 @@ pub struct ConnectionDialogInputs {
     /// Spanner: the instance id, the key file's path, the endpoint, and whether it signs in with a key file (and the `Select`
     /// that picks it). The project id is the host field, the database id the database field.
     spanner_instance: Entity<InputState>,
-    spanner_key_path: Entity<InputState>,
-    spanner_endpoint: Entity<InputState>,
-    pub spanner_key_file: Rc<Cell<bool>>,
-    spanner_sign_in_select: Entity<SelectState<Vec<gpui::SharedString>>>,
+    google_key_path: Entity<InputState>,
+    google_endpoint: Entity<InputState>,
+    pub google_key_file: Rc<Cell<bool>>,
+    google_sign_in_select: Entity<SelectState<Vec<gpui::SharedString>>>,
     /// DuckDB: open the file read-only (`?mode=ro`).
     pub read_only: Rc<Cell<bool>>,
     /// The TLS/SSL tab (PostgreSQL, MySQL / MariaDB, MongoDB).
@@ -623,12 +623,12 @@ impl ConnectionDialogInputs {
         let aws_endpoint = redis_input(window, cx, &form.aws_endpoint, t!("connection_dialog.dynamodb_endpoint_placeholder").into_owned(), false);
         let aws_session_token = redis_input(window, cx, &form.aws_session_token, String::new(), true);
         let spanner_instance = redis_input(window, cx, &form.spanner_instance, String::new(), false);
-        let spanner_key_path = redis_input(window, cx, &form.spanner_key_path, t!("connection_dialog.spanner_key_placeholder").into_owned(), false);
-        let spanner_endpoint = redis_input(window, cx, &form.spanner_endpoint, t!("connection_dialog.spanner_endpoint_placeholder").into_owned(), false);
-        let spanner_sign_in_select = cx.new(|cx| {
+        let google_key_path = redis_input(window, cx, &form.google_key_path, t!("connection_dialog.google_key_placeholder").into_owned(), false);
+        let google_endpoint = redis_input(window, cx, &form.google_endpoint, t!("connection_dialog.spanner_endpoint_placeholder").into_owned(), false);
+        let google_sign_in_select = cx.new(|cx| {
             SelectState::new(
-                vec![gpui::SharedString::from(t!("connection_dialog.spanner_gcloud").into_owned()), gpui::SharedString::from(t!("connection_dialog.spanner_key_file").into_owned())],
-                Some(gpui_component::IndexPath::default().row(usize::from(form.spanner_key_file))),
+                vec![gpui::SharedString::from(t!("connection_dialog.google_gcloud").into_owned()), gpui::SharedString::from(t!("connection_dialog.google_key_file").into_owned())],
+                Some(gpui_component::IndexPath::default().row(usize::from(form.google_key_file))),
                 window,
                 cx,
             )
@@ -646,10 +646,10 @@ impl ConnectionDialogInputs {
             aws_session_token,
             aws_temporary: Rc::new(Cell::new(form.aws_temporary)),
             spanner_instance,
-            spanner_key_path,
-            spanner_endpoint,
-            spanner_key_file: Rc::new(Cell::new(form.spanner_key_file)),
-            spanner_sign_in_select,
+            google_key_path,
+            google_endpoint,
+            google_key_file: Rc::new(Cell::new(form.google_key_file)),
+            google_sign_in_select,
             cassandra_datacenter,
             cassandra_request_timeout,
             cassandra_consistency: Rc::new(Cell::new(form.cassandra_consistency)),
@@ -1035,9 +1035,9 @@ impl ConnectionDialogInputs {
         form.aws_session_token = self.aws_session_token.read(cx).value().trim().to_string();
         form.aws_temporary = self.aws_temporary.get();
         form.spanner_instance = self.spanner_instance.read(cx).value().trim().to_string();
-        form.spanner_key_file = self.spanner_key_file.get();
-        form.spanner_key_path = self.spanner_key_path.read(cx).value().trim().to_string();
-        form.spanner_endpoint = self.spanner_endpoint.read(cx).value().trim().to_string();
+        form.google_key_file = self.google_key_file.get();
+        form.google_key_path = self.google_key_path.read(cx).value().trim().to_string();
+        form.google_endpoint = self.google_endpoint.read(cx).value().trim().to_string();
         form.read_only = self.read_only.get();
         form.tls = self.tls.read(cx);
         form.color_hex = self.color.borrow().clone();
@@ -2831,8 +2831,8 @@ impl ConnectionDialogInputs {
             &self.aws_endpoint,
             &self.aws_session_token,
             &self.spanner_instance,
-            &self.spanner_key_path,
-            &self.spanner_endpoint,
+            &self.google_key_path,
+            &self.google_endpoint,
         ] {
             let field_handler = handler.clone();
             subscriptions.push(cx.subscribe(input, move |_, event: &InputEvent, cx| {
@@ -2886,9 +2886,9 @@ impl ConnectionDialogInputs {
             }
         }));
         // How Spanner signs in: the URL box says the key file, and its row shows.
-        let key_file = self.spanner_key_file.clone();
+        let key_file = self.google_key_file.clone();
         let sign_in_handler = handler.clone();
-        subscriptions.push(cx.subscribe(&self.spanner_sign_in_select, move |select, event: &SelectEvent<Vec<gpui::SharedString>>, cx| {
+        subscriptions.push(cx.subscribe(&self.google_sign_in_select, move |select, event: &SelectEvent<Vec<gpui::SharedString>>, cx| {
             if matches!(event, SelectEvent::Confirm(Some(_))) {
                 key_file.set(select.read(cx).selected_index(cx).is_some_and(|index| index.row == 1));
                 cx.refresh_windows();
@@ -3108,11 +3108,11 @@ impl ConnectionDialogInputs {
         if crate::connection_form::spanner_resource(&form.uri).is_some() {
             return;
         }
-        self.spanner_key_file.set(form.spanner_key_file);
-        self.spanner_sign_in_select
-            .update(cx, |select, cx| select.set_selected_index(Some(gpui_component::IndexPath::default().row(usize::from(form.spanner_key_file))), window, cx));
-        replace_input(&self.spanner_key_path, &form.spanner_key_path, window, cx);
-        replace_input(&self.spanner_endpoint, &form.spanner_endpoint, window, cx);
+        self.google_key_file.set(form.google_key_file);
+        self.google_sign_in_select
+            .update(cx, |select, cx| select.set_selected_index(Some(gpui_component::IndexPath::default().row(usize::from(form.google_key_file))), window, cx));
+        replace_input(&self.google_key_path, &form.google_key_path, window, cx);
+        replace_input(&self.google_endpoint, &form.google_endpoint, window, cx);
     }
 
     /// `projects/P/instances/I/databases/D` in the Project ID field: each id goes to its own field.
@@ -3147,29 +3147,29 @@ impl ConnectionDialogInputs {
             .child(config_row(t!("connection_dialog.spanner_instance"), "connection-config-spanner-instance", Input::new(&self.spanner_instance).appearance(true)))
             .child(config_row(t!("connection_dialog.spanner_database"), "connection-config-database", Input::new(&self.database).appearance(true)))
             .child(config_row(
-                t!("connection_dialog.spanner_sign_in"),
-                "connection-config-spanner-sign-in",
+                t!("connection_dialog.google_sign_in"),
+                "connection-config-google-sign-in",
                 // As wide as the fields under it.
-                div().debug_selector(|| "connection-config-spanner-sign-in-select".into()).w_full().child(Select::new(&self.spanner_sign_in_select)),
+                div().debug_selector(|| "connection-config-google-sign-in-select".into()).w_full().child(Select::new(&self.google_sign_in_select)),
             ));
-        if self.spanner_key_file.get() {
-            let key = self.spanner_key_path.clone();
+        if self.google_key_file.get() {
+            let key = self.google_key_path.clone();
             rows = rows.child(config_row(
-                t!("connection_dialog.spanner_key"),
-                "connection-config-spanner-key",
+                t!("connection_dialog.google_key"),
+                "connection-config-google-key",
                 div()
                     .flex()
                     .items_center()
                     .gap(px(6.0))
-                    .child(div().flex_1().min_w(px(0.0)).child(Input::new(&self.spanner_key_path).appearance(true)))
+                    .child(div().flex_1().min_w(px(0.0)).child(Input::new(&self.google_key_path).appearance(true)))
                     .child(
-                        Button::new("connection-browse-spanner-key")
-                            .debug_selector(|| "connection-browse-spanner-key".into())
+                        Button::new("connection-browse-google-key")
+                            .debug_selector(|| "connection-browse-google-key".into())
                             .icon(Icon::empty().path("icons/folder-open.svg").size(px(14.0)))
                             .outline()
                             .w(px(32.0))
                             .h(px(32.0))
-                            .tooltip(t!("connection_dialog.spanner_choose_key"))
+                            .tooltip(t!("connection_dialog.google_choose_key"))
                             .on_click({
                                 let inputs = self.clone();
                                 move |_, window, cx| {
@@ -3193,9 +3193,9 @@ impl ConnectionDialogInputs {
                     ),
             ));
         } else {
-            rows = rows.child(note("connection-config-spanner-gcloud-hint", t!("connection_dialog.spanner_gcloud_hint")));
+            rows = rows.child(note("connection-config-google-gcloud-hint", t!("connection_dialog.google_gcloud_hint")));
         }
-        rows.child(config_row(t!("connection_dialog.spanner_endpoint"), "connection-config-spanner-endpoint", Input::new(&self.spanner_endpoint).appearance(true)))
+        rows.child(config_row(t!("connection_dialog.spanner_endpoint"), "connection-config-google-endpoint", Input::new(&self.google_endpoint).appearance(true)))
             .into_any_element()
     }
 
@@ -3316,9 +3316,9 @@ impl ConnectionDialogInputs {
             // Not the session token: the URL box is read by anyone looking at the screen.
             aws_temporary: self.aws_temporary.get(),
             spanner_instance: self.spanner_instance.read(cx).value().trim().to_string(),
-            spanner_key_file: self.spanner_key_file.get(),
-            spanner_key_path: self.spanner_key_path.read(cx).value().trim().to_string(),
-            spanner_endpoint: self.spanner_endpoint.read(cx).value().trim().to_string(),
+            google_key_file: self.google_key_file.get(),
+            google_key_path: self.google_key_path.read(cx).value().trim().to_string(),
+            google_endpoint: self.google_endpoint.read(cx).value().trim().to_string(),
             tls: self.tls.read(cx),
             tls_secure_default: self.tls_secure_default,
             ssh: Some(crate::ssh_tunnel::SshSettings { enabled: self.ssh.enabled.get(), ..Default::default() }),
@@ -6771,10 +6771,10 @@ mod tests {
         assert_eq!(ConfigTab::for_kind(ConnectionKind::Spanner), [ConfigTab::Connection, ConfigTab::Advanced, ConfigTab::Overrides]);
         let (cx, inputs) = open_form(cx, ConnectionFormState::new(ConnectionKind::Spanner));
         settle_dialog(cx);
-        for shown in ["connection-config-host", "connection-config-spanner-instance", "connection-config-database", "connection-config-spanner-sign-in", "connection-config-spanner-gcloud-hint", "connection-config-spanner-endpoint"] {
+        for shown in ["connection-config-host", "connection-config-spanner-instance", "connection-config-database", "connection-config-google-sign-in", "connection-config-google-gcloud-hint", "connection-config-google-endpoint"] {
             assert!(cx.debug_bounds(shown).is_some(), "{shown}");
         }
-        for hidden in ["connection-config-port", "connection-config-username", "connection-config-password", "connection-config-save-password", "connection-config-uri-options", "connection-config-tab-tunnel", "connection-config-tab-tls", "connection-config-spanner-key"] {
+        for hidden in ["connection-config-port", "connection-config-username", "connection-config-password", "connection-config-save-password", "connection-config-uri-options", "connection-config-tab-tunnel", "connection-config-tab-tls", "connection-config-google-key"] {
             assert!(cx.debug_bounds(hidden).is_none(), "{hidden}");
         }
         type_in(cx, &inputs.host, "my-project");
@@ -6784,20 +6784,20 @@ mod tests {
 
         // A pasted URL with a key file shows its row.
         paste_in(cx, &inputs.uri, "spanner://p2/i2/d2?credentials=%2Fk.json&endpoint=http%3A%2F%2Flocalhost%3A9020");
-        assert!(cx.debug_bounds("connection-config-spanner-key").is_some() && cx.debug_bounds("connection-config-spanner-gcloud-hint").is_none());
+        assert!(cx.debug_bounds("connection-config-google-key").is_some() && cx.debug_bounds("connection-config-google-gcloud-hint").is_none());
         let form = cx.read(|app| inputs.read_form(app, ConnectionFormState::new(ConnectionKind::Spanner)));
-        assert_eq!((form.host.as_str(), form.spanner_instance.as_str(), form.database.as_str(), form.spanner_key_file, form.spanner_key_path.as_str(), form.spanner_endpoint.as_str()), ("p2", "i2", "d2", true, "/k.json", "http://localhost:9020"));
+        assert_eq!((form.host.as_str(), form.spanner_instance.as_str(), form.database.as_str(), form.google_key_file, form.google_key_path.as_str(), form.google_endpoint.as_str()), ("p2", "i2", "d2", true, "/k.json", "http://localhost:9020"));
         assert_eq!(form.ssh.as_ref().map(|ssh| ssh.enabled), Some(false));
 
         // The sign-in select is as wide as the fields under it (the key file's row ends with its browse button).
-        let (select, key_row) = (cx.debug_bounds("connection-config-spanner-sign-in-select").expect("the select"), cx.debug_bounds("connection-config-spanner-key").expect("the key row"));
-        let browse = cx.debug_bounds("connection-browse-spanner-key").expect("the browse button");
+        let (select, key_row) = (cx.debug_bounds("connection-config-google-sign-in-select").expect("the select"), cx.debug_bounds("connection-config-google-key").expect("the key row"));
+        let browse = cx.debug_bounds("connection-browse-google-key").expect("the browse button");
         assert_eq!((select.right(), select.right()), (key_row.right(), browse.right()));
 
         // A pasted resource name fills the ids and keeps the sign-in.
         paste_in(cx, &inputs.uri, "projects/p3/instances/i3/databases/d3");
         let form = cx.read(|app| inputs.read_form(app, ConnectionFormState::new(ConnectionKind::Spanner)));
-        assert_eq!((form.host.as_str(), form.spanner_instance.as_str(), form.database.as_str(), form.spanner_key_file, form.spanner_key_path.as_str()), ("p3", "i3", "d3", true, "/k.json"));
+        assert_eq!((form.host.as_str(), form.spanner_instance.as_str(), form.database.as_str(), form.google_key_file, form.google_key_path.as_str()), ("p3", "i3", "d3", true, "/k.json"));
         // And in the Project ID field, once it is left.
         paste_in(cx, &inputs.host, "projects/p4/instances/i4/databases/d4");
         cx.update(|window, app| inputs.database.update(app, |state, cx| state.focus(window, cx)));

@@ -2558,7 +2558,7 @@ fn the_spanner_connections_of_v0_1_27_open_in_the_edit_form_and_save_as_they_wer
             let mut form = ConnectionFormState::from_saved(&SavedConnection::from_record(&record));
             assert!(!form.use_uri, "{version}: {} is read into the fields", record.name);
             assert_eq!((form.host.as_str(), form.spanner_instance.as_str(), form.database.as_str()), (project, instance, database), "{version}: {}", record.name);
-            assert_eq!((form.spanner_key_file, form.spanner_key_path.as_str(), form.spanner_endpoint.as_str()), (!key.is_empty(), key, endpoint), "{version}: {}", record.name);
+            assert_eq!((form.google_key_file, form.google_key_path.as_str(), form.google_endpoint.as_str()), (!key.is_empty(), key, endpoint), "{version}: {}", record.name);
             assert_eq!(form.to_record_saving(record.updated_at, Some(&record), true).unwrap(), record, "{version}: saved as it was");
         }
     }
