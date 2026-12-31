@@ -216,6 +216,10 @@ shortcut:
     en: "Show Completions"
     vi: "Hiện gợi ý"
     zh-CN: 显示补全
+  title_editor_rename_alias:
+    en: "Rename Alias or CTE"
+    vi: "Đổi tên alias hoặc CTE"
+    zh-CN: 重命名别名或 CTE
   title_sidebar_copy_connection_name:
     en: "Copy Connection Name"
     vi: "Sao chép tên kết nối"

@@ -656,6 +656,42 @@ editor:
     en: "Text"
     vi: "Văn bản"
     zh-CN: 文本
+  rename_alias:
+    en: "Rename Alias or CTE…"
+    vi: "Đổi tên alias hoặc CTE…"
+    zh-CN: 重命名别名或 CTE…
+  rename_alias_detail:
+    en: "Give the table alias or the CTE under the caret another name, everywhere the statement uses it"
+    vi: "Đặt tên khác cho alias hoặc CTE dưới con trỏ, ở mọi chỗ câu lệnh dùng nó"
+    zh-CN: 为光标处的表别名或 CTE 换一个名称，语句中所有使用处一并更改
+  rename_alias_title:
+    en: "Rename Alias %{name}"
+    vi: "Đổi tên alias %{name}"
+    zh-CN: 重命名别名 %{name}
+  rename_cte_title:
+    en: "Rename CTE %{name}"
+    vi: "Đổi tên CTE %{name}"
+    zh-CN: 重命名 CTE %{name}
+  rename_places:
+    en: "Places in the statement: %{count}"
+    vi: "Số chỗ trong câu lệnh: %{count}"
+    zh-CN: 语句中的位置：%{count} 处
+  rename_nothing_here:
+    en: "Put the caret on a table alias or a CTE to rename it"
+    vi: "Đặt con trỏ lên alias của bảng hoặc CTE để đổi tên"
+    zh-CN: 请将光标放在表别名或 CTE 上再重命名
+  rename_empty:
+    en: "Type a name"
+    vi: "Hãy nhập tên"
+    zh-CN: 请输入名称
+  rename_taken:
+    en: "The query already has a table known as %{name}"
+    vi: "Truy vấn đã có bảng mang tên %{name}"
+    zh-CN: 查询中已有名为 %{name} 的表
+  rename_text_changed:
+    en: "The text changed while the name was typed: nothing was renamed"
+    vi: "Nội dung đã đổi trong lúc nhập tên: chưa đổi tên chỗ nào"
+    zh-CN: 输入名称时文本已更改：未重命名
   locate_in_sidebar:
     en: "Locate in Sidebar"
     vi: "Định vị trên thanh bên"

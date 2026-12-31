@@ -549,6 +549,7 @@ pub(super) fn actions_segment(
             StaticAction::FormatSql
             | StaticAction::Text(_)
             | StaticAction::LocateInSidebar
+            | StaticAction::RenameAlias
             | StaticAction::AddSnippetFromSelection
             | StaticAction::CompareSelectionWithClipboard
             | StaticAction::SaveSqlFileAs

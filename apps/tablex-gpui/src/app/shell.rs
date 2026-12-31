@@ -868,6 +868,9 @@ impl Render for AppRoot {
             .on_action(cx.listener(|this, action: &super::text_tools::RunTextTool, window, cx| {
                 this.run_text_tool(action.0, window, cx);
             }))
+            .on_action(cx.listener(|this, _: &RenameAlias, window, cx| {
+                this.open_rename_alias_dialog(window, cx);
+            }))
             .on_action(cx.listener(|this, _: &LocateInSidebar, window, cx| {
                 this.locate_identifier_in_sidebar(window, cx);
             }))

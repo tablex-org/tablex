@@ -619,6 +619,14 @@ static DEFS: &[ShortcutDef] = &[
     )
     .per_platform(&["ctrl-space", "secondary-i"], &["secondary-space"]),
     ShortcutDef::new(
+        "editor.rename_alias",
+        "Editor",
+        "Rename Alias or CTE",
+        &[Some("Input && mode == editor")],
+        &["f2"],
+        bind!(RenameAlias),
+    ),
+    ShortcutDef::new(
         "sidebar.copy_connection_name",
         "Sidebar",
         "Copy Connection Name",

@@ -28,6 +28,7 @@ mod sql_data_spanner;
 mod sql_data_elasticsearch;
 pub(crate) mod sql_lex;
 pub mod diagnose;
+pub mod rename;
 #[cfg(test)]
 mod tests;
 

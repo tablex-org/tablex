@@ -22,7 +22,7 @@ use super::*;
 use crate::app::text_tools::RunTextTool;
 use crate::app::{
     AddSnippetFromSelection, AssistantExplain, AssistantFix, AssistantOptimise, CompareEditorWithClipboard, CopyEditorSelectionAsImage, FormatSql,
-    LocateInSidebar, OpenInAggregationBuilder, SaveEditorSelectionAsImage, SaveScriptAsPipeline,
+    LocateInSidebar, OpenInAggregationBuilder, RenameAlias, SaveEditorSelectionAsImage, SaveScriptAsPipeline,
 };
 use crate::sql_text::TextTool;
 use crate::navigator::NavigatorNodeId;
@@ -370,6 +370,7 @@ pub fn editor_menu_rows(editing: Editing, asks: EditorAsks) -> Vec<MenuRow> {
             disabled: !editing.paste,
             submenu: text_tools,
         },
+        item(tstatic!("editor.rename_alias"), Box::new(RenameAlias), !editing.paste),
         item(tstatic!("editor.locate_in_sidebar"), Box::new(LocateInSidebar), false),
         item(tstatic!("editor.add_snippet_from_selection"), Box::new(AddSnippetFromSelection), !editing.copy),
         item("Compare Selection with Clipboard", Box::new(CompareEditorWithClipboard), false),
@@ -1049,6 +1050,7 @@ mod tests {
                 ("Paste", false),
                 ("Select All", false),
                 ("Format SQL", false),
+                ("Rename Alias or CTE\u{2026}", false),
                 ("Locate in Sidebar", false),
                 // Needs a selection.
                 ("Add Snippet from Selection", true),
@@ -1064,9 +1066,9 @@ mod tests {
         };
         let rows = labels(SELECTED, asks);
         assert_eq!(&rows[..2], [("Cut", false), ("Copy", false)]);
-        assert_eq!(&rows[8..10], [("Copy as Image", false), ("Save as Image\u{2026}", false)], "a selection can be pictured");
+        assert_eq!(&rows[9..11], [("Copy as Image", false), ("Save as Image\u{2026}", false)], "a selection can be pictured");
         assert_eq!(
-            &rows[10..],
+            &rows[11..],
             [
                 ("Assistant: Explain", false),
                 ("Assistant: Optimise", false)
@@ -1082,7 +1084,7 @@ mod tests {
             .map(|(label, _)| *label)
             .collect();
         assert_eq!(
-            &names[10..],
+            &names[11..],
             [
                 "Assistant: Explain",
                 "Assistant: Fix",
@@ -1106,7 +1108,7 @@ mod tests {
                 }
             )
             .len(),
-            10
+            11
         );
     }
 
