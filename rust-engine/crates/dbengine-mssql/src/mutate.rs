@@ -122,7 +122,14 @@ pub(crate) struct Statement {
     pub sql: String,
     pub params: Vec<Param>,
     pub op: SqlRowOp,
+    /// The identity column of the primary key an insert leaves to the server: read back with `SCOPE_IDENTITY()`.
+    pub key: Option<String>,
+    /// What holds the number of rows the statement wrote once it ran.
+    pub rows: &'static str,
 }
+
+/// The variable an insert with `IDENTITY_INSERT` keeps its row count in (the `SET` after it would clear `@@ROWCOUNT`).
+const ROWS_WRITTEN: &str = "@tablex_rows";
 
 fn find<'a>(columns: &'a [ColumnInfo], name: &str) -> Result<Option<&'a ColumnInfo>, BackendError> {
     if columns.is_empty() {
@@ -166,6 +173,8 @@ pub(crate) fn statement(
 ) -> Result<Statement, BackendError> {
     let mut sql = String::new();
     let mut params = Vec::new();
+    let mut key = None;
+    let mut rows = "@@ROWCOUNT";
     match change.op {
         SqlRowOp::Insert => {
             sql.push_str("INSERT INTO ");
@@ -191,6 +200,18 @@ pub(crate) fn statement(
                 }
                 let _ = write!(sql, ") VALUES ({values})");
             }
+            let identity = columns.iter().find(|column| column.identity);
+            let gives = identity.is_some_and(|column| change.values.keys().any(|name| name.eq_ignore_ascii_case(&column.name)));
+            if gives && change.keep_identity {
+                // On for this insert only: one table of a session can have it on. A batch that fails leaves through the CATCH,
+                // so it is never left on.
+                sql = format!(
+                    "DECLARE {ROWS_WRITTEN} bigint = 0; BEGIN TRY SET IDENTITY_INSERT {table} ON; {sql}; SELECT {ROWS_WRITTEN} = @@ROWCOUNT; SET IDENTITY_INSERT {table} OFF; \
+                     END TRY BEGIN CATCH SET IDENTITY_INSERT {table} OFF; THROW; END CATCH"
+                );
+                rows = ROWS_WRITTEN;
+            }
+            key = identity.filter(|column| column.primary_key && !gives).map(|column| column.name.clone());
         }
         SqlRowOp::Update => {
             if change.key.is_empty() {
@@ -226,7 +247,7 @@ pub(crate) fn statement(
             push_where(&mut sql, &mut params, &change.key, columns)?;
         }
     }
-    Ok(Statement { sql, params, op: change.op })
+    Ok(Statement { sql, params, op: change.op, key, rows })
 }
 
 /// How one change's row count is judged: `None` when it is as the contract wants.
@@ -317,6 +338,7 @@ pub(crate) fn mutate(
     let configured = connection.configured_database().map(str::to_owned);
     let mut tx = Tx::None;
     let mut commit_sent = false;
+    let mut inserted_keys = Vec::new();
     let result = block_on(cancellable(
         &mut client,
         connection.shared(),
@@ -332,6 +354,7 @@ pub(crate) fn mutate(
                 &changes,
                 &mut tx,
                 &mut commit_sent,
+                &mut inserted_keys,
             )
             .await
         },
@@ -358,7 +381,8 @@ pub(crate) fn mutate(
         Ok(affected) => {
             active.client = Some(client);
             active.current_db = current_db;
-            Ok(MutationOutcome::new(affected))
+            let outcome = MutationOutcome::new(affected);
+            Ok(if request.wants_inserted_keys() { outcome.with_inserted_keys(inserted_keys) } else { outcome })
         }
         Err(error) if error.code.as_deref() == Some(Area::Mutation.not_connected()) => {
             // The connection is gone; whether a COMMIT got through is unknown.
@@ -433,6 +457,7 @@ async fn run(
     changes: &[SqlRowChange],
     tx: &mut Tx,
     commit_sent: &mut bool,
+    inserted_keys: &mut Vec<serde_json::Map<String, Json>>,
 ) -> Result<u64, BackendError> {
     let area = Area::Mutation;
     use_database(client, current_db, area, requested_db).await?;
@@ -477,8 +502,8 @@ async fn run(
         // `SET NOCOUNT ON` keeps the per-statement counts off the wire; `@@ROWCOUNT` is
         // the one count read, whatever the session's own NOCOUNT setting is.
         let text = format!(
-            "SET NOCOUNT ON; {}; SELECT CAST(@@ROWCOUNT AS bigint)",
-            statement.sql
+            "SET NOCOUNT ON; {}; SELECT CAST({} AS bigint), CAST(SCOPE_IDENTITY() AS varchar(40))",
+            statement.sql, statement.rows
         );
         let mut query = Query::new(text);
         bind(&mut query, statement.params);
@@ -494,6 +519,12 @@ async fn run(
             .map_or(0, |row| u64::try_from(catalog::int(row, 0)).unwrap_or(0));
         if let Some((code, message)) = refusal(statement.op, affected) {
             return Err(BackendError::with_code(code, message));
+        }
+        if statement.op == SqlRowOp::Insert {
+            // NULL when the insert made no identity value itself (an INSTEAD OF trigger did the work).
+            let id = rows.first().and_then(|row| row.try_get::<&str, _>(1).ok().flatten());
+            let key = statement.key.zip(id).map(|(name, id)| (name, Json::String(id.to_owned())));
+            inserted_keys.push(key.into_iter().collect());
         }
         affected_total += affected;
     }
@@ -607,6 +638,25 @@ mod tests {
         assert_eq!(built.params, [Param::Int(1)]);
         let empty = statement(&change(json!({"op": "insert"})), "[dbo].[t]", &columns).unwrap();
         assert_eq!(empty.sql, "INSERT INTO [dbo].[t] DEFAULT VALUES");
+    }
+
+    #[test]
+    fn an_insert_keeps_an_identity_value_only_when_asked_and_names_the_one_the_server_makes() {
+        let id = ColumnInfo { primary_key: true, identity: true, ..column("id", "int") };
+        let columns = [id, column("a", "int")];
+        let left = statement(&change(json!({"op": "insert", "values": {"a": 1}})), "[dbo].[t]", &columns).unwrap();
+        assert_eq!((left.key.as_deref(), left.rows), (Some("id"), "@@ROWCOUNT"));
+        let given = change(json!({"op": "insert", "values": {"id": 7}}));
+        let plain = statement(&given, "[dbo].[t]", &columns).unwrap();
+        assert_eq!((plain.sql.as_str(), plain.key), ("INSERT INTO [dbo].[t] ([id]) VALUES (@P1)", None), "the server refuses it");
+        let kept = statement(&SqlRowChange { keep_identity: true, ..given }, "[dbo].[t]", &columns).unwrap();
+        assert_eq!(kept.rows, ROWS_WRITTEN);
+        assert_eq!(
+            kept.sql,
+            "DECLARE @tablex_rows bigint = 0; BEGIN TRY SET IDENTITY_INSERT [dbo].[t] ON; INSERT INTO [dbo].[t] ([id]) VALUES (@P1); \
+             SELECT @tablex_rows = @@ROWCOUNT; SET IDENTITY_INSERT [dbo].[t] OFF; END TRY BEGIN CATCH SET IDENTITY_INSERT [dbo].[t] OFF; \
+             THROW; END CATCH"
+        );
     }
 
     #[test]

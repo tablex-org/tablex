@@ -1521,6 +1521,14 @@ fn inserts_report_the_key_columns_the_server_filled_in() {
     assert_eq!(keys, [json!({"id": "41"}), json!({"id": "42"}), json!({}), json!({"id": "43"})]);
     assert_eq!(h.scalar("SELECT string_agg(id::text || name, ',' ORDER BY id) FROM {s}.serial_items WHERE id > 40"), "41a,42c,100given");
 
+    // A deleted row comes back with the number it had, `GENERATED ALWAYS` or not.
+    for (table, values) in [("pair_items", json!({"tenant": 1, "id": 500, "name": "back"})), ("serial_items", json!({"id": 500, "name": "back"}))] {
+        let mut back = insert(values);
+        back["keep_identity"] = json!(true);
+        h.mutate("batch", Some(table), identity.clone(), batch(vec![back])).expect("the row comes back");
+        assert_eq!(h.scalar(&format!("DELETE FROM {{s}}.{table} WHERE id = 500 RETURNING name")), "back");
+    }
+
     // Joined inserts (same columns) come back one entry per row, in order; a composite key reports its missing part.
     let done = h
         .mutate(

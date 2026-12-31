@@ -397,6 +397,15 @@ pub struct SqlRowChange {
     /// type nothing else tells: a new attribute, or one that is NULL or missing now.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub types: BTreeMap<String, String>,
+    /// `insert`: `values` holds the identity column's value and it is stored as given (a deleted row comes back with the
+    /// number it had), where the server takes one only when asked (`IDENTITY_INSERT`, `OVERRIDING SYSTEM VALUE`). Additive:
+    /// a driver that predates it lets the server refuse the row.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub keep_identity: bool,
+    /// `update`: the columns the row has no value for afterwards, which is not NULL (DynamoDB: the attributes to take off
+    /// the item). Each is in `original`, never in `values`. Only a driver whose rows can lack a column reads it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub remove: Vec<String>,
 }
 
 /// Payload of a `batch` mutation: applied in order inside one transaction.

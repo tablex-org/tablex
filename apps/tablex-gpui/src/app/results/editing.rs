@@ -1666,6 +1666,8 @@ impl AppRoot {
                         original: Default::default(),
                         original_missing: Default::default(),
                         types: Default::default(),
+                        keep_identity: false,
+                        remove: Vec::new(),
                     });
                     *slot.insert(changes.len() - 1)
                 }
@@ -1726,6 +1728,8 @@ impl AppRoot {
                     original: Default::default(),
                     original_missing: Default::default(),
                     types: Default::default(),
+                    keep_identity: false,
+                    remove: Vec::new(),
                 },
                 crate::workspace::PendingSqlRow::Delete { row, key, .. } => {
                     if key.is_empty() {
@@ -1738,6 +1742,8 @@ impl AppRoot {
                         original: Default::default(),
                         original_missing: Default::default(),
                         types: Default::default(),
+                        keep_identity: false,
+                        remove: Vec::new(),
                     }
                 }
             });

@@ -232,6 +232,39 @@ fn the_session_keeps_its_transaction_and_database_between_requests() {
     assert_eq!(ok(conn.scalar("SELECT DB_NAME()")), "tempdb");
 }
 
+/// A new row's identity value comes back with the batch (a trigger that inserts elsewhere does not change it), and a deleted
+/// row comes back with the number it had; `IDENTITY_INSERT` is off again afterwards, also after a refused row.
+#[test]
+#[ignore = "needs TABLEX_TEST_MSSQL_URI"]
+fn an_identity_value_is_reported_and_can_be_given_back() {
+    let ctx = load(&uri());
+    let mut conn = ok(ctx.connect());
+    let t = format!("tablex_t_{}", ctx.unique());
+    ok(conn.exec(&format!("CREATE TABLE {t} (id INT IDENTITY(5, 1) PRIMARY KEY, name NVARCHAR(20))")));
+    ok(conn.exec(&format!("CREATE TABLE {t}_log (id INT IDENTITY(900, 1), name NVARCHAR(20))")));
+    ok(conn.exec(&format!("CREATE TRIGGER {t}_tr ON {t} AFTER INSERT AS INSERT INTO {t}_log (name) SELECT name FROM inserted")));
+    let place = engine_driver_conformance::Scratch { name: "dbo".into(), database: ok(conn.scalar("SELECT DB_NAME()")) };
+    let batch = |changes: serde_json::Value| serde_json::json!({"changes": changes, "report_inserted_keys": true});
+    let result = (|| {
+        let done = conn.mutate(&place, &t, "batch", batch(serde_json::json!([{"op": "insert", "values": {"name": "a"}}, {"op": "insert", "values": {"name": "b"}}])))?;
+        assert_eq!(serde_json::to_value(&done.inserted_keys).unwrap(), serde_json::json!([{"id": "5"}, {"id": "6"}]));
+        conn.mutate(&place, &t, "delete", serde_json::json!({"op": "delete", "key": {"id": "5"}}))?;
+        let back = serde_json::json!([{"op": "insert", "values": {"id": 5, "name": "a"}, "keep_identity": true}]);
+        let done = conn.mutate(&place, &t, "batch", batch(back.clone()))?;
+        assert_eq!((done.affected_rows, done.inserted_keys.len()), (1, 0), "the row gave its key");
+        assert_eq!(ok(conn.scalar(&format!("SELECT name FROM {t} WHERE id = 5"))), "a");
+        // The key is taken now: refused, nothing changed, and the session is as it was.
+        let refused = conn.mutate(&place, &t, "batch", batch(back)).unwrap_err().to_string();
+        assert!(refused.contains("PRIMARY KEY"), "{refused}");
+        let plain = conn.mutate(&place, &t, "insert", serde_json::json!({"op": "insert", "values": {"id": 50, "name": "x"}}));
+        assert!(plain.unwrap_err().to_string().contains("IDENTITY_INSERT"), "off again");
+        assert_eq!(ok(conn.scalar("SELECT @@TRANCOUNT")), "0");
+        Ok::<_, engine_driver_host::LoaderError>(())
+    })();
+    ok(conn.exec(&format!("DROP TABLE {t}; DROP TABLE {t}_log")));
+    result.unwrap();
+}
+
 /// The TDS client gives up on a reply after 30 s unless it is told not to.
 #[test]
 #[ignore = "needs TABLEX_TEST_MSSQL_URI"]

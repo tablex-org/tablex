@@ -290,6 +290,7 @@ pub(crate) fn mutate(
     let key_table = (request.wants_inserted_keys() && statements.iter().any(is_insert))
         .then(|| target_of(request))
         .transpose()?;
+    let identity_table = keeps_identity(request).then(|| target_of(request)).transpose()?;
     let database = connection
         .database_or_default(request.database.as_deref())
         .to_owned();
@@ -302,6 +303,7 @@ pub(crate) fn mutate(
         &database,
         &statements,
         key_table.as_ref().map(|(schema, table)| (schema.as_str(), table.as_str())),
+        identity_table.as_ref().map(|(schema, table)| (schema.as_str(), table.as_str())),
         &cancel_requested,
     ))
     .map_err(BackendError::new)?
@@ -339,6 +341,8 @@ async fn run_transaction(
     statements: &[Statement],
     // The schema and table the inserts write to, to read the key the server fills in (`None`: nothing to report).
     key_table: Option<(&str, &str)>,
+    // The table whose identity values an insert gives itself (`SqlRowChange::keep_identity`).
+    identity_table: Option<(&str, &str)>,
     cancel_requested: &dyn Fn() -> bool,
 ) -> Result<(u64, Vec<Map<String, Value>>), BackendError> {
     let client = connection
@@ -394,7 +398,15 @@ async fn run_transaction(
                 .map_err(|error| statement_error(&error, cancel_requested))?,
             None => Vec::new(),
         };
-        apply(&client, &armed, statements, &key_columns, cancel_requested).await
+        let overriding = match identity_table {
+            Some((schema, table)) => client
+                .query_opt(ALWAYS_IDENTITY_SQL, &[&schema, &table])
+                .await
+                .map_err(|error| statement_error(&error, cancel_requested))?
+                .is_some(),
+            None => false,
+        };
+        apply(&client, &armed, statements, &key_columns, overriding, cancel_requested).await
     };
     let Ok(applied) = armed.watch(work).await else {
         // The server is not answering: no undo or commit can reach it.
@@ -519,11 +531,28 @@ const OPEN_GAUSS_KEY_COLUMNS_SQL: &str = "SELECT a.attname::text FROM pg_index i
        AND NOT EXISTS (SELECT 1 FROM pg_rlspolicy p WHERE p.polrelid = i.indrelid) \
      ORDER BY (SELECT k FROM generate_series(0, i.indnatts - 1) AS k WHERE i.indkey[k] = a.attnum)";
 
+/// Whether a table has a `GENERATED ALWAYS AS IDENTITY` column. From the standard's view, which servers older than identity
+/// columns (and the ones that never got them) have too, with NULL here.
+const ALWAYS_IDENTITY_SQL: &str = "SELECT 1 FROM information_schema.columns \
+     WHERE table_schema = $1::text AND table_name = $2::text AND identity_generation = 'ALWAYS' LIMIT 1";
+
+/// Whether an insert of `request` gives an identity column its value.
+fn keeps_identity(request: &MutationRequest) -> bool {
+    let keeps = |change: &Value| change.get("keep_identity").and_then(Value::as_bool) == Some(true);
+    keeps(&request.payload) || request.payload.get("changes").and_then(Value::as_array).is_some_and(|changes| changes.iter().any(keeps))
+}
+
+/// `INSERT ... OVERRIDING SYSTEM VALUE VALUES ...`: the identity value given is the one stored.
+fn overriding_system_value(sql: &str) -> String {
+    sql.replacen(") VALUES (", ") OVERRIDING SYSTEM VALUE VALUES (", 1)
+}
+
 async fn apply(
     client: &Client,
     armed: &ArmedCancel,
     statements: &[Statement],
     key_columns: &[String],
+    overriding: bool,
     cancel_requested: &dyn Fn() -> bool,
 ) -> Result<(u64, Vec<Map<String, Value>>), BackendError> {
     let mut total = 0u64;
@@ -542,11 +571,15 @@ async fn apply(
         } else {
             Vec::new()
         };
+        let text = match overriding && is_insert(statement) {
+            true => overriding_system_value(&statement.sql),
+            false => statement.sql.clone(),
+        };
         let sql = match returning.is_empty() {
-            true => statement.sql.clone(),
+            true => text,
             false => {
                 let list: Vec<String> = returning.iter().map(|column| format!("{}::text", quote_ident(column))).collect();
-                format!("{} RETURNING {}", statement.sql, list.join(", "))
+                format!("{text} RETURNING {}", list.join(", "))
             }
         };
         let prepared = match &last {
@@ -970,6 +1003,16 @@ mod tests {
     }
 
     #[test]
+    fn an_identity_value_is_kept_only_when_a_change_asks() {
+        let batch = |change: Value| request("batch", Value::Null, json!({ "changes": [change] }));
+        assert!(!keeps_identity(&batch(json!({"op": "insert", "values": {"id": 1}}))));
+        let asks = batch(json!({"op": "insert", "values": {"id": 1}, "keep_identity": true}));
+        assert!(keeps_identity(&asks));
+        let sql = overriding_system_value(&build_statements(&asks).unwrap()[0].sql);
+        assert_eq!(sql, r#"INSERT INTO "public"."orders" ("id") OVERRIDING SYSTEM VALUE VALUES ($1)"#);
+    }
+
+    #[test]
     fn schema_defaults_to_public_and_empty_insert_uses_default_values() {
         for payload in [
             json!({"op": "insert"}),
@@ -1213,6 +1256,7 @@ mod tests {
                 OperationId(operation),
                 "",
                 &statements,
+                None,
                 None,
                 &cancel_requested,
             ))

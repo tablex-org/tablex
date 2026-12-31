@@ -428,7 +428,13 @@ pub(crate) fn statement(
                         values.push('?');
                     }
                 }
-                let _ = write!(sql, ") VALUES ({values})");
+                // A `GENERATED ALWAYS` identity takes a value only when told to.
+                let always = change.keep_identity
+                    && columns.iter().any(|column| {
+                        column.identity_always && change.values.keys().any(|name| name.eq_ignore_ascii_case(&column.name))
+                    });
+                let overriding = if always { " OVERRIDING SYSTEM VALUE" } else { "" };
+                let _ = write!(sql, "){overriding} VALUES ({values})");
             }
             if wants_keys {
                 returning = columns
@@ -815,6 +821,15 @@ mod tests {
 
     fn change(value: serde_json::Value) -> SqlRowChange {
         serde_json::from_value(value).unwrap()
+    }
+
+    #[test]
+    fn a_generated_always_identity_takes_its_old_value_only_when_asked() {
+        let id = ColumnInfo { identity: true, identity_always: true, ..column("ID", "INTEGER") };
+        let given = change(json!({"op": "insert", "values": {"id": 7}}));
+        let built = |change: &SqlRowChange| statement(change, "T", &[id.clone()], false).unwrap().sql;
+        assert_eq!(built(&given), "INSERT INTO T (\"ID\") VALUES (?)");
+        assert_eq!(built(&SqlRowChange { keep_identity: true, ..given.clone() }), "INSERT INTO T (\"ID\") OVERRIDING SYSTEM VALUE VALUES (?)");
     }
 
     #[test]

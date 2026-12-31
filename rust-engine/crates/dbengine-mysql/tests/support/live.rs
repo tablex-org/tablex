@@ -438,6 +438,8 @@ fn change(op: SqlRowOp, key: Value, values: Value) -> SqlRowChange {
         original: Default::default(),
         original_missing: Default::default(),
         types: Default::default(),
+        keep_identity: false,
+        remove: Vec::new(),
     }
 }
 
