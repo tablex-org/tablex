@@ -173,6 +173,13 @@ fn sum(statements: &[String], mut ask: impl FnMut(&str) -> Option<Estimate>) -> 
 }
 
 impl AppRoot {
+    /// Whether the tab's driver says what a text would read: on such a database every read that nobody asked for is billed.
+    pub(super) fn sql_estimates_for(&self, tab_id: u64) -> bool {
+        self.workspace.tab(tab_id).zip(self.tab_connection_kind(tab_id)).is_some_and(|(tab, kind)| {
+            self.driver_capabilities(&tab.connection_id, kind.driver_id()).is_some_and(|capabilities| capabilities.has(Capability::QuerySqlEstimate))
+        })
+    }
+
     /// The tab's editor has something new to draw. That is also a blink of its caret, twice a second: only another selection or
     /// another database begins the pause again.
     pub(super) fn sql_estimate_editor_notified(&mut self, tab_id: u64, editor: &gpui::Entity<EditorState>, cx: &mut Context<Self>) {
@@ -192,9 +199,7 @@ impl AppRoot {
         #[cfg(not(test))]
         let open = self.driver_runtime.sessions.contains_key(&tab.connection_id);
         // Lookups only: every other database stops here.
-        let estimates = open && self.tab_connection_kind(tab_id).is_some_and(|kind| {
-            self.driver_capabilities(&tab.connection_id, kind.driver_id()).is_some_and(|capabilities| capabilities.has(Capability::QuerySqlEstimate))
-        });
+        let estimates = open && self.sql_estimates_for(tab_id);
         if !estimates || !super::assistant::is_sql_editor(tab) {
             self.sql_estimates.remove_tab(tab_id);
             return;

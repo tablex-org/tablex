@@ -83,3 +83,22 @@ fn a_database_that_does_not_bill_by_the_read_is_asked_nothing(cx: &mut TestAppCo
     se_rest(visual);
     assert!(asked.lock().unwrap().is_empty());
 }
+
+#[gpui::test]
+fn the_rows_an_update_would_change_are_not_read_where_reading_is_billed(cx: &mut TestAppContext) {
+    use engine_driver_api::Capability;
+    let (app, visual, _editor, tab, _asked) = se_rig(cx);
+    let mut shown = |features: &[Capability]| {
+        visual.update(|window, cx| {
+            app.update(cx, |this, cx| {
+                let connection = this.workspace.tab(tab).unwrap().connection_id.clone();
+                let features = features.iter().map(|feature| feature.as_str().to_owned()).collect();
+                this.driver_runtime.capabilities.insert(connection, std::sync::Arc::new(engine_driver_api::DriverCapabilities::new("x", "X", features)));
+                this.affected_preview_for(tab, "update orders set total = 1 where id = 1", crate::app::affected_preview::Chain::First, window, cx).is_some()
+            })
+        })
+    };
+    let reads = [Capability::QuerySql, Capability::QueryArrowCData, Capability::QueryReadOnly];
+    assert!(shown(&reads));
+    assert!(!shown(&[reads[0], reads[1], reads[2], Capability::QuerySqlEstimate]));
+}

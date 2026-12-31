@@ -346,6 +346,10 @@ impl AppRoot {
         if self.tab_connection_kind(tab_id) == Some(ConnectionKind::Spanner) {
             return None;
         }
+        // N/A for the same reason where a driver estimates (BigQuery): the status line has said what the statement reads.
+        if self.sql_estimates_for(tab_id) {
+            return None;
+        }
         let dialect = self.explain_dialect_of(tab_id)?;
         let scan = scan(&self.sql_lex(tab_id), dialect);
         if scan.found.is_empty() {
