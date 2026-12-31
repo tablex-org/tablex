@@ -372,6 +372,8 @@ pub(crate) fn bulk_body(index: &str, actions: &[Action]) -> String {
 pub(crate) struct Items {
     /// The `_id` of every item that succeeded, `None` for one that failed.
     pub ids: Vec<Option<String>>,
+    /// Whether each item added a document (`create`).
+    pub created: Vec<bool>,
     /// The error of every item that failed, by position.
     pub errors: Vec<(usize, BackendError)>,
 }
@@ -382,8 +384,10 @@ pub(crate) fn read_items(reply: &Value) -> Result<Items, HttpError> {
         .and_then(Value::as_array)
         .ok_or_else(|| HttpError::Protocol("the bulk reply has no items".into()))?;
     let mut ids = Vec::new();
+    let mut created = Vec::new();
     let mut errors = Vec::new();
     for (position, item) in items.iter().enumerate() {
+        created.push(item.get("create").is_some());
         let result = item
             .as_object()
             .and_then(|map| map.values().next())
@@ -396,7 +400,7 @@ pub(crate) fn read_items(reply: &Value) -> Result<Items, HttpError> {
             ids.push(result.get("_id").and_then(Value::as_str).map(str::to_owned));
         }
     }
-    Ok(Items { ids, errors })
+    Ok(Items { ids, created, errors })
 }
 
 fn item_error(result: &Value, status: u64) -> BackendError {
@@ -432,7 +436,10 @@ fn outcome(items: Items, batch: bool, wants_keys: bool) -> Result<MutationOutcom
         let keys = items
             .ids
             .iter()
-            .map(|id| {
+            .zip(&items.created)
+            // One entry per added document: the host matches them to its inserts by position.
+            .filter(|(_, created)| **created)
+            .map(|(id, _)| {
                 let mut key = Map::new();
                 if let Some(id) = id {
                     key.insert("_id".into(), json!(id));
@@ -574,6 +581,17 @@ mod tests {
     use super::*;
     use crate::http;
     use engine_driver_kit::api::OperationId;
+
+    #[test]
+    fn a_batch_reports_the_keys_of_its_added_documents_only() {
+        let reply = json!({"errors": false, "items": [
+            {"update": {"_id": "d1", "status": 200}},
+            {"create": {"_id": "made", "status": 201}},
+            {"delete": {"_id": "d2", "status": 200}},
+        ]});
+        let done = outcome(read_items(&reply).unwrap(), true, true).unwrap();
+        assert_eq!((done.affected_rows, serde_json::to_value(&done.inserted_keys).unwrap()), (3, json!([{"_id": "made"}])));
+    }
 
     #[test]
     fn a_date_offset_with_a_multi_byte_character_is_no_date_and_no_panic() {
