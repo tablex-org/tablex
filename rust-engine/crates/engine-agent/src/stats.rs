@@ -60,6 +60,7 @@ pub(crate) fn not_available(kind: ConnectionKind) -> Option<&'static str> {
         ),
         ConnectionKind::Dynamodb => Some(crate::dynamodb::NO_STATS),
         ConnectionKind::Spanner => Some(crate::spanner::NO_STATS),
+        ConnectionKind::Bigquery => Some(crate::bigquery::NO_STATS),
         _ => None,
     }
 }

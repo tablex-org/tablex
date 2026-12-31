@@ -259,7 +259,9 @@ fn catalog_sql(kind: ConnectionKind, database: &str, schema: Option<&str>, table
         | ConnectionKind::Elasticsearch
         | ConnectionKind::Kafka
         | ConnectionKind::Nats
-        | ConnectionKind::Dynamodb => return None,
+        | ConnectionKind::Dynamodb
+        // BigQuery bills a read of its catalog views, and asking for the tables one by one costs nothing.
+        | ConnectionKind::Bigquery => return None,
         // Both dialects have `spanner_type`; the system's own schemas are left out.
         ConnectionKind::Spanner => {
             let place = in_schema.map_or_else(

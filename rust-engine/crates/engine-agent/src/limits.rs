@@ -39,6 +39,8 @@ pub struct Limits {
     pub page_token: Option<String>,
     /// Rows of the result to pass over (`row_offset` of a statement tool); set for one call, like the window.
     pub row_offset: u64,
+    /// BigQuery: ask what the statement would read, and run nothing (`explain_query`); set for one call, like the window.
+    pub estimate: bool,
 }
 
 /// Which characters of a cell a call asks for, to read one long value in pieces.
@@ -103,6 +105,7 @@ impl Default for Limits {
             cell_window: None,
             page_token: None,
             row_offset: 0,
+            estimate: false,
         }
     }
 }

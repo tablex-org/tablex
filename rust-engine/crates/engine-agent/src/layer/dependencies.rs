@@ -38,6 +38,9 @@ impl ToolLayer {
         if kind == ConnectionKind::Spanner {
             return Err(AgentError::Unsupported(crate::spanner::NO_DEPENDENCIES.into()));
         }
+        if kind == ConnectionKind::Bigquery {
+            return Err(AgentError::Unsupported(crate::bigquery::NO_DEPENDENCIES.into()));
+        }
         if request.name.trim().is_empty() {
             return Err(AgentError::invalid("`name` is the table, view or collection; list_tables names them"));
         }

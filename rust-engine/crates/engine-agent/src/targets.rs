@@ -66,7 +66,10 @@ pub(crate) fn is_production_write(
     }
     let mut targets = Targets::default();
     // The endpoint of an Elasticsearch connection ends in a path prefix, not a database: the cluster is the database.
-    let own = if matches!(info.kind, ConnectionKind::Elasticsearch | ConnectionKind::Kafka | ConnectionKind::Dynamodb) { None } else { endpoint_database(info.endpoint.as_deref()) };
+    let own = if info.kind == ConnectionKind::Bigquery {
+        // The endpoint of a BigQuery connection is its project, the one database.
+        info.endpoint.clone()
+    } else if matches!(info.kind, ConnectionKind::Elasticsearch | ConnectionKind::Kafka | ConnectionKind::Dynamodb) { None } else { endpoint_database(info.endpoint.as_deref()) };
     targets.add(current.or(own).or(listed));
     if language == Language::Sql {
         for statement in statements {
@@ -167,6 +170,13 @@ pub(crate) fn named_databases(sql: &str, kind: ConnectionKind, lex: Option<&SqlL
         targets.unknown = true;
         return;
     };
+    if kind == ConnectionKind::Bigquery {
+        match crate::bigquery::projects(sql, &lex) {
+            Some(names) => targets.names.extend(names),
+            None => targets.unknown = true,
+        }
+        return;
+    }
     let scan = tokens(sql, &lex);
     if scan.unterminated || scan.executable_comment {
         targets.unknown = true;

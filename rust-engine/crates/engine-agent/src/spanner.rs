@@ -159,6 +159,15 @@ fn name_of<'a>(sql: &'a str, token: &SqlToken, options: &SqlLexOptions) -> Optio
 /// `AI.*`, and the PostgreSQL dialect's `spanner.ml_predict_row`, whose first argument names any endpoint. A name written
 /// with escapes is taken for one, as nothing says what it spells.
 pub(crate) fn model_call(sql: &str, options: &SqlLexOptions) -> Option<String> {
+    first_call(sql, options, |parts| {
+        parts.windows(2).any(|pair| pair[0] == "ml" && pair[1] == "predict")
+            || parts.iter().rev().skip(1).any(|part| part == "ai")
+            || parts.last().is_some_and(|part| part == "ml_predict_row")
+    })
+}
+
+/// The first call in `sql` whose name, as its lowercase parts, is one of `wanted`, or is written with escapes.
+pub(crate) fn first_call(sql: &str, options: &SqlLexOptions, wanted: impl Fn(&[String]) -> bool) -> Option<String> {
     let tokens = tokens(sql, options).tokens;
     let symbol = |at: usize, symbol: &str| tokens.get(at).is_some_and(|token| token.kind == SqlTokenKind::Other && &sql[token.range.clone()] == symbol);
     let upper = |token: &SqlToken| sql[token.range.clone()].to_ascii_uppercase();
@@ -196,10 +205,7 @@ pub(crate) fn model_call(sql: &str, options: &SqlLexOptions) -> Option<String> {
             continue;
         }
         let parts: Vec<String> = path.iter().flat_map(|name| name.split('.')).map(|part| part.trim().to_ascii_lowercase()).collect();
-        let calls_a_model = parts.windows(2).any(|pair| pair[0] == "ml" && pair[1] == "predict")
-            || parts.iter().rev().skip(1).any(|part| part == "ai")
-            || parts.last().is_some_and(|part| part == "ml_predict_row");
-        if calls_a_model {
+        if wanted(&parts) {
             return Some(shown);
         }
     }
@@ -216,7 +222,7 @@ pub(crate) fn lex_options(dialect: &SqlDialectInfo) -> Option<SqlLexOptions> {
 }
 
 /// The first `count` words of `statement`, in capitals (hints and comments are no words).
-fn words(statement: &str, options: &SqlLexOptions, count: usize) -> Vec<String> {
+pub(crate) fn words(statement: &str, options: &SqlLexOptions, count: usize) -> Vec<String> {
     token_iter(statement, options)
         .filter(|token| token.kind == SqlTokenKind::Word)
         .take(count)

@@ -65,6 +65,11 @@ impl ToolLayer {
         if slot.info.kind == ConnectionKind::Spanner && !matches!(kind, DdlKind::Table | DdlKind::View | DdlKind::Index | DdlKind::Sequence) {
             return Err(AgentError::Unsupported("get_ddl on Spanner takes kind `table`, `view`, `index` or `sequence`".into()));
         }
+        if slot.info.kind == ConnectionKind::Bigquery
+            && !matches!(kind, DdlKind::Table | DdlKind::View | DdlKind::MaterializedView | DdlKind::Function | DdlKind::Procedure)
+        {
+            return Err(AgentError::Unsupported("get_ddl on BigQuery takes kind `table`, `view`, `materialized_view`, `function` or `procedure`".into()));
+        }
         if kind == DdlKind::Collection {
             return Err(AgentError::invalid("`collection` is for MongoDB connections; use table, view, index, function, ..."));
         }

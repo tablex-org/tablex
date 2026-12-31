@@ -91,7 +91,7 @@ const DDL_KINDS: [&str; 12] = [
     "index",
     "collection",
 ];
-const KINDS: [&str; 19] = [
+const KINDS: [&str; 20] = [
     "postgresql",
     "mysql",
     "mariadb",
@@ -111,6 +111,7 @@ const KINDS: [&str; 19] = [
     "nats",
     "dynamodb",
     "spanner",
+    "bigquery",
 ];
 
 fn name_item() -> Value {
@@ -458,6 +459,15 @@ macro_rules! execute_query_spanner_text {
     };
 }
 
+macro_rules! execute_query_bigquery_text {
+    () => {
+        " On a BigQuery connection the statement is GoogleSQL, a schema is a dataset (write dataset.table) and every query is \
+        billed by the bytes of the columns it reads, whatever its LIMIT: call explain_query first on a table whose size you do \
+        not know, name the columns and filter on the partition column. Scripts (DECLARE, IF, LOOP, BEGIN), CREATE PROCEDURE, \
+        EXTERNAL_QUERY and calls that send rows to a model are refused; CALL, EXPORT and CREATE OR REPLACE TABLE are dangerous."
+    };
+}
+
 macro_rules! execute_batch_text {
     () => {
         concat!("Run several SQL statements in order on one connection, in one call. Needs access `read` or \
@@ -775,11 +785,12 @@ fn spec_for(tool: ToolName, transactions: bool) -> ToolSpec {
                         execute_query_mongo_text!(),
                         execute_query_dynamodb_text!(),
                         execute_query_spanner_text!(),
+                        execute_query_bigquery_text!(),
                         " With `transaction_id` the statement runs inside that transaction: a change is \
                         approved one statement at a time and is NOT committed until commit_transaction."
                     )
                 } else {
-                    concat!(execute_query_text!(), execute_query_mongo_text!(), execute_query_dynamodb_text!(), execute_query_spanner_text!())
+                    concat!(execute_query_text!(), execute_query_mongo_text!(), execute_query_dynamodb_text!(), execute_query_spanner_text!(), execute_query_bigquery_text!())
                 },
                 input_schema: object(properties, &["connection_id", "statement"]),
                 output_schema: statement_output(),
@@ -872,7 +883,8 @@ fn spec_for(tool: ToolName, transactions: bool) -> ToolSpec {
             description: "Show the execution plan of one SQL statement (EXPLAIN, never ANALYZE; the statement \
                 is not executed). Needs access `read` or more. Pass the statement without EXPLAIN. On Oracle the server \
                 writes the plan into PLAN_TABLE, so there it needs access `read_write` and the user's approval; \
-                SQL Server, Db2, Firebird, Elasticsearch, Kafka and DynamoDB have no plan statement an agent may run (the call is refused). Spanner plans queries only, not changes.",
+                SQL Server, Db2, Firebird, Elasticsearch, Kafka and DynamoDB have no plan statement an agent may run (the call is refused). Spanner plans queries only, not changes. \
+                BigQuery has no plan before a run: there the answer is a dry run, the bytes the statement would read (and be billed for), for a change too.",
             input_schema: object(
                 vec![
                     connection.clone(),
@@ -1240,6 +1252,7 @@ fn spec_for(tool: ToolName, transactions: bool) -> ToolSpec {
                 DynamoDB takes a `uri` only, dynamodb://ACCESS_KEY_ID@region, with the secret access key as \
                 `password`; an AWS profile, another endpoint and temporary keys are set up in the app. \
                 Spanner: only the emulator, as `uri` spanner://PROJECT/INSTANCE/DATABASE?endpoint=http://localhost:9020; \
+                BigQuery likewise, as `uri` bigquery://PROJECT?endpoint=http://localhost:9050; \
                 a connection that signs in to Google is set up in the app. \
                 `connection_type` is the id or name of one of the user's connection types (default \
                 development). The new connection has no access setting of its own: what you may do on \

@@ -217,7 +217,8 @@ pub fn classify_sql(sql: &str, kind: ConnectionKind, options: &SqlLexOptions) ->
         .or_else(|| routines::danger(sql, kind, options))
         .or_else(|| routines::verb_danger(sql, kind, options))
         .or_else(|| crate::server_sql::danger(sql, kind, options))
-        .or_else(|| (kind == ConnectionKind::Spanner).then(|| crate::spanner::danger(sql, options)).flatten());
+        .or_else(|| (kind == ConnectionKind::Spanner).then(|| crate::spanner::danger(sql, options)).flatten())
+        .or_else(|| (kind == ConnectionKind::Bigquery).then(|| crate::bigquery::danger(sql, options)).flatten());
     let first_word = functions::first_word(sql, options);
     // T-SQL's `EXECUTE` calls a stored procedure (the same as `EXEC`), not a prepared statement, and Firebird's `EXECUTE BLOCK` is
     // an anonymous block of statements that runs now: it is judged by what it holds ([`routines::danger`]), like any other write.
@@ -235,6 +236,7 @@ pub fn classify_sql(sql: &str, kind: ConnectionKind, options: &SqlLexOptions) ->
     } else if classification.pageable
         || wraps_a_read(sql, &classification, options)
         || (classification.statements.len() == 1 && cql_list(sql, kind, options))
+        || (kind == ConnectionKind::Bigquery && crate::bigquery::reads(sql, options))
     {
         StatementClass::Read
     } else {
@@ -257,6 +259,7 @@ pub fn classify_sql(sql: &str, kind: ConnectionKind, options: &SqlLexOptions) ->
             .map(|c| format!("U+{:04X}", u32::from(c)))
             .or_else(|| functions::unsupported_clause(sql, kind, options))
             .or_else(|| (kind == ConnectionKind::Spanner && crate::spanner::unread_hint(sql, options)).then(|| crate::spanner::UNREAD_HINT.to_owned()))
+            .or_else(|| (kind == ConnectionKind::Bigquery).then(|| crate::bigquery::unread_clause(sql, options)).flatten())
             .or(split.refused),
         blocked_function: functions::blocked_function(sql, kind, options),
         verb,

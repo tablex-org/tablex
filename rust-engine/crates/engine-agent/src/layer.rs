@@ -568,6 +568,8 @@ struct Trace {
     window: Option<crate::limits::CellWindow>,
     /// The `next_token` of the call (DynamoDB).
     page_token: Option<String>,
+    /// The statement is a dry run (BigQuery).
+    estimate: bool,
     /// The `row_offset` of the call.
     row_offset: u64,
     /// The caller (see [`ToolLayer::call_as`]).
@@ -1905,6 +1907,9 @@ impl ToolLayer {
         if info.kind == ConnectionKind::Spanner {
             return Err(AgentError::Unsupported(crate::spanner::NO_PINNED_SESSION.into()));
         }
+        if info.kind == ConnectionKind::Bigquery {
+            return Err(AgentError::Unsupported(crate::bigquery::NO_PINNED_SESSION.into()));
+        }
         let Some(_gate) = self.enter(&info.id, Some(cancel)) else {
             return Err(AgentError::Cancelled);
         };
@@ -2185,7 +2190,7 @@ impl ToolLayer {
         }
     }
 
-    /// DynamoDB and Spanner: a connection has one database (its region; the database its address names), and another
+    /// DynamoDB, Spanner and BigQuery: a connection has one database (its region; the database or project its address names), and another
     /// `database` would pass the allowed-databases and production checks under a name the call never runs in.
     fn check_region(&self, slot: &OpenSession, database: Option<&str>) -> Result<(), AgentError> {
         let kind = slot.info.kind;
@@ -2209,7 +2214,7 @@ impl ToolLayer {
         if let Some(slot) = open {
             return self.check_region(&slot, Some(database));
         }
-        // A DynamoDB address shows its region where a host would be; a Spanner one ends in its database.
+        // A DynamoDB address shows its region where a host would be, a BigQuery one its project; a Spanner one ends in its database.
         let own = match info.kind {
             ConnectionKind::Spanner => info.endpoint.as_deref().and_then(|endpoint| endpoint.rsplit_once('/')).map(|(_, name)| name),
             _ => info.endpoint.as_deref(),
@@ -2224,11 +2229,15 @@ impl ToolLayer {
     }
 
     fn has_one_database(kind: ConnectionKind) -> bool {
-        matches!(kind, ConnectionKind::Dynamodb | ConnectionKind::Spanner)
+        matches!(kind, ConnectionKind::Dynamodb | ConnectionKind::Spanner | ConnectionKind::Bigquery)
     }
 
     fn not_the_database(kind: ConnectionKind, own: &str, then: &str) -> AgentError {
-        let what = if kind == ConnectionKind::Dynamodb { "its region " } else { "" };
+        let what = match kind {
+            ConnectionKind::Dynamodb => "its region ",
+            ConnectionKind::Bigquery => "its project ",
+            _ => "",
+        };
         AgentError::invalid(format!(
             "a {} connection has one database, {what}`{}`: {then}",
             kind.display_name(),
@@ -2567,6 +2576,8 @@ impl ToolLayer {
         let dynamodb = slot.info.kind == ConnectionKind::Dynamodb;
         // Spanner's digest says which of its tables are stored inside another: the columns and keys alone do not.
         let spanner = slot.info.kind == ConnectionKind::Spanner;
+        // BigQuery's says which are partitioned or clustered: a query that filters on that reads, and costs, less.
+        let bigquery = slot.info.kind == ConnectionKind::Bigquery;
         let mut interleaved = Vec::new();
         let (started, time) = (Instant::now(), info.statement_timeout(&self.limits));
         let mut late = 0;
@@ -2586,11 +2597,17 @@ impl ToolLayer {
                 name: name.clone(),
             };
             let sample = !dynamodb || (access >= AgentAccess::Read && selected.is_some() && index < crate::dynamodb::MAX_SAMPLED_TABLES);
-            let found = if spanner {
+            let found = if spanner || bigquery {
                 slot.session.table_properties(&table).map(|properties| {
-                    let parent = properties.keys.iter().flatten().find(|key| key.name == "INTERLEAVE").and_then(|key| key.definition.as_deref());
-                    if let Some(parent) = parent {
-                        interleaved.push(slot.masks.redact(&format!("{} {}", clean_name(&table.name, MAX_NAME_CHARS), clean(parent, 2 * MAX_NAME_CHARS))));
+                    let layout: Vec<&str> = properties
+                        .keys
+                        .iter()
+                        .flatten()
+                        .filter(|key| matches!(key.name.as_str(), "INTERLEAVE" | "PARTITION BY" | "CLUSTER BY"))
+                        .filter_map(|key| key.definition.as_deref())
+                        .collect();
+                    if !layout.is_empty() {
+                        interleaved.push(slot.masks.redact(&format!("{} {}", clean_name(&table.name, MAX_NAME_CHARS), clean(&layout.join(" "), 2 * MAX_NAME_CHARS))));
                     }
                     crate::table::TableDescription::from_properties(table.name.clone(), table.database.clone(), table.schema.clone(), properties, usize::MAX)
                 })
@@ -2617,6 +2634,8 @@ impl ToolLayer {
             crate::dynamodb::schema_note(access, selected.as_ref().map(Vec::len), late)
         } else if spanner {
             crate::spanner::schema_note(slot.info.lex.as_ref(), &interleaved)
+        } else if bigquery {
+            crate::bigquery::schema_note(&interleaved)
         } else {
             String::new()
         };
@@ -2624,7 +2643,10 @@ impl ToolLayer {
         let mut context = build_schema_context(
             &ContextInput {
                 label: &label,
-                dialect: slot.info.lex.as_ref().filter(|_| spanner).map_or(slot.info.kind.driver_id(), crate::spanner::dialect_name),
+                dialect: match slot.info.kind {
+                    ConnectionKind::Bigquery => crate::bigquery::DIALECT,
+                    kind => slot.info.lex.as_ref().filter(|_| spanner).map_or(kind.driver_id(), crate::spanner::dialect_name),
+                },
                 tables: &described,
                 undescribed: &undescribed,
                 budget: budget.saturating_sub(cost),
@@ -2713,6 +2735,9 @@ impl ToolLayer {
         }
         if slot.info.kind == ConnectionKind::Spanner {
             crate::spanner::check(&request.statement, &lex)?;
+        }
+        if slot.info.kind == ConnectionKind::Bigquery {
+            crate::bigquery::check(&request.statement, &lex)?;
         }
         if let Some(token) = &request.next_token {
             if slot.info.kind != ConnectionKind::Dynamodb {
@@ -2821,8 +2846,7 @@ impl ToolLayer {
         }
         Self::require_locked_file_access(&slot, ToolName::ExecuteBatch)?;
         if in_transaction && Self::has_one_database(slot.info.kind) {
-            let reason = if slot.info.kind == ConnectionKind::Dynamodb { crate::dynamodb::NO_TRANSACTION } else { crate::spanner::NO_TRANSACTION };
-            return Err(AgentError::Unsupported(reason.into()));
+            return Err(AgentError::Unsupported(Self::transactions_unsupported(&info).unwrap_or(crate::spanner::NO_TRANSACTION).into()));
         }
         self.check_region(&slot, request.database.as_deref())?;
         if in_transaction {
@@ -2886,6 +2910,9 @@ impl ToolLayer {
             }
             if slot.info.kind == ConnectionKind::Spanner {
                 crate::spanner::check(text, &lex).map_err(|error| Self::in_script(error, number))?;
+            }
+            if slot.info.kind == ConnectionKind::Bigquery {
+                crate::bigquery::check(text, &lex).map_err(|error| Self::in_script(error, number))?;
             }
             if in_transaction {
                 Self::check_in_transaction(slot.info.kind, &classified)
@@ -3059,8 +3086,8 @@ impl ToolLayer {
         let mut affected = 0u64;
         // DynamoDB does not say how many items a DELETE removed: the script's total is then unknown, not zero.
         let mut uncounted = false;
-        // DynamoDB and Spanner, where a script is no transaction: the statements that may have been applied although they failed.
-        let spanner = slot.info.kind == ConnectionKind::Spanner;
+        // DynamoDB, Spanner and BigQuery, where a script is no transaction: the statements that may have been applied although they failed.
+        let google = matches!(slot.info.kind, ConnectionKind::Spanner | ConnectionKind::Bigquery);
         let dynamodb = slot.info.kind == ConnectionKind::Dynamodb;
         let mut unknown = Vec::new();
         let mut stop: Option<AgentError> = None;
@@ -3108,19 +3135,19 @@ impl ToolLayer {
                 }
                 Err(AgentError::Cancelled) => {
                     self.end_script_transaction(own.as_ref(), trace);
-                    if (dynamodb || spanner) && (changes > 0 || !unknown.is_empty()) {
+                    if (dynamodb || google) && (changes > 0 || !unknown.is_empty()) {
                         return Err(crate::dynamodb::cancelled_script(at + 1, changes, &unknown, None));
                     }
                     return Err(AgentError::Cancelled);
                 }
                 // The whole call was cancelled while a DynamoDB write was on its way (there is no transaction to roll
                 // back): the answer says so, and what had already been applied.
-                Err(AgentError::Driver { message, .. }) if cancel.is_cancelled() && *is_write && (dynamodb || spanner) => {
+                Err(AgentError::Driver { message, .. }) if cancel.is_cancelled() && *is_write && (dynamodb || google) => {
                     return Err(crate::dynamodb::cancelled_script(at + 1, changes, &unknown, Some(&message)));
                 }
                 Err(error) => {
                     failed += 1;
-                    if *is_write && ((dynamodb && crate::dynamodb::may_have_been_applied(&error)) || (spanner && crate::spanner::may_have_been_applied(&error))) {
+                    if *is_write && ((dynamodb && crate::dynamodb::may_have_been_applied(&error)) || (google && crate::spanner::may_have_been_applied(&error))) {
                         unknown.push(at + 1);
                     }
                     statements.push(BatchStatement {
@@ -3304,6 +3331,9 @@ impl ToolLayer {
         if slot.info.kind == ConnectionKind::Spanner {
             crate::spanner::check(inner, &lex)?;
         }
+        if slot.info.kind == ConnectionKind::Bigquery {
+            crate::bigquery::check(inner, &lex)?;
+        }
         // Clauses that start a statement (`LOAD DATA`, `HANDLER`) are only
         // recognised there, so look at the statement before `EXPLAIN` is put in front.
         if let Some(function) = inner_class.blocked_function {
@@ -3321,6 +3351,9 @@ impl ToolLayer {
         }
         if slot.info.kind == ConnectionKind::Oracle {
             return self.explain_oracle(&request, inner, &lex, &info, access, &slot, cancel, trace);
+        }
+        if slot.info.kind == ConnectionKind::Bigquery {
+            return self.estimate_bigquery(&request, inner, inner_class, &info, access, &slot, cancel, trace);
         }
         let prefix = if slot.info.kind == crate::ports::ConnectionKind::Sqlite {
             "EXPLAIN QUERY PLAN "
@@ -3418,6 +3451,44 @@ impl ToolLayer {
             cancel,
             trace,
         )
+    }
+
+    /// BigQuery's dry run: what the statement would read. It runs nothing, so a change is estimated with the access of a read.
+    #[allow(clippy::too_many_arguments)]
+    fn estimate_bigquery(
+        &self,
+        request: &ExplainQueryRequest,
+        inner: &str,
+        classified: Classified,
+        info: &ConnectionInfo,
+        access: AgentAccess,
+        slot: &OpenSession,
+        cancel: &CancelToken,
+        trace: &mut Trace,
+    ) -> Result<StatementResult, AgentError> {
+        self.check_region(slot, request.database.as_deref())?;
+        trace.statement = Some(format!("DRY RUN {inner}"));
+        trace.estimate = true;
+        let classified = Classified { class: StatementClass::Read, schema: false, danger: None, ..classified };
+        let mut result = self.run_policy_checked(
+            ToolName::ExplainQuery,
+            info,
+            access,
+            slot,
+            inner,
+            &classified,
+            "SQL statement",
+            Language::Sql,
+            request.database.as_deref(),
+            None,
+            false,
+            None,
+            None,
+            cancel,
+            trace,
+        )?;
+        crate::bigquery::explain_estimate(&mut result);
+        Ok(result)
     }
 
     /// `row_offset` sends the statement again: only a read may run twice.
@@ -4320,13 +4391,14 @@ impl ToolLayer {
             && !mysql_transaction
             && !cql_list;
         let windowed;
-        let limits = match (trace.window, &trace.page_token, trace.row_offset) {
-            (None, None, 0) => limits,
-            (window, token, row_offset) => {
+        let limits = match (trace.window, &trace.page_token, trace.row_offset, trace.estimate) {
+            (None, None, 0, false) => limits,
+            (window, token, row_offset, estimate) => {
                 windowed = Limits {
                     cell_window: window,
                     page_token: token.clone(),
                     row_offset,
+                    estimate,
                     ..limits.clone()
                 };
                 &windowed
@@ -4838,6 +4910,9 @@ impl ToolLayer {
         if info.kind == ConnectionKind::Spanner {
             return Some(crate::spanner::NO_TRANSACTION);
         }
+        if info.kind == ConnectionKind::Bigquery {
+            return Some(crate::bigquery::NO_TRANSACTION);
+        }
         if !info.kind.supports_transactions() {
             return Some(ONLY);
         }
@@ -4949,6 +5024,9 @@ impl ToolLayer {
             }
             Language::Sql => {
                 let lex = kind.lex_options();
+                if let Some(lex) = lex.as_ref().filter(|_| kind == ConnectionKind::Bigquery) {
+                    crate::bigquery::check(query, lex)?;
+                }
                 // MySQL and MariaDB: a function that is not a known built-in may be a stored one
                 // that writes. (The read-only execution stops that too; this is the first layer.)
                 if matches!(kind, ConnectionKind::MySql | ConnectionKind::MariaDb) {

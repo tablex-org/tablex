@@ -240,6 +240,8 @@ fn table(kind: ConnectionKind) -> &'static [Pattern] {
         ConnectionKind::Dynamodb => &[],
         // Judged by `crate::spanner::model_call`, which reads with the lexer that knows the dialect.
         ConnectionKind::Spanner => &[],
+        // Judged by `crate::bigquery::blocked_call`, with the same lexer.
+        ConnectionKind::Bigquery => &[],
         ConnectionKind::ClickHouse => CLICKHOUSE,
         ConnectionKind::PostgreSql => POSTGRESQL,
         ConnectionKind::MySql | ConnectionKind::MariaDb => MYSQL,
@@ -562,6 +564,9 @@ pub fn blocked_function(
     // This file's own tokens know neither GoogleSQL's strings, hints nor blanks.
     if kind == ConnectionKind::Spanner {
         return crate::spanner::model_call(sql, options);
+    }
+    if kind == ConnectionKind::Bigquery {
+        return crate::bigquery::blocked_call(sql, options);
     }
     if let Some(statement) = file_statement(sql, kind, options) {
         return Some(statement);

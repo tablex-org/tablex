@@ -647,6 +647,12 @@ impl Session for DriverSessionAdapter {
             && request.language == Language::Sql
             && capabilities.has(Capability::QueryReadOnly);
         let (kind, mut payload) = match request.language {
+            Language::Sql if request.limits.estimate => {
+                if !capabilities.has(Capability::QuerySqlEstimate) {
+                    return Err(AgentError::Unsupported("the driver cannot say what a statement would read: update it in Driver Manager".into()));
+                }
+                ("sql_estimate", json!({"sql": request.text}))
+            }
             Language::Sql if capabilities.has(Capability::QuerySql) => {
                 ("sql", json!({"sql": request.text}))
             }

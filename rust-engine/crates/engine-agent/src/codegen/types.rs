@@ -71,7 +71,7 @@ pub(super) fn classify(raw: &str, server: ConnectionKind) -> Kind {
     if server == ConnectionKind::Dynamodb {
         return classify_dynamodb(&lower);
     }
-    if server == ConnectionKind::Spanner {
+    if matches!(server, ConnectionKind::Spanner | ConnectionKind::Bigquery) {
         // GoogleSQL writes `ARRAY<..>` (and `STRUCT<..>`); its `TIMESTAMP` is an instant, as the PostgreSQL dialect's commit
         // timestamp is. The other names are read as every server's.
         // A vector column says its length after the type: `ARRAY<FLOAT32>(vector_length=>3)`.
@@ -79,8 +79,11 @@ pub(super) fn classify(raw: &str, server: ConnectionKind) -> Kind {
         if let Some(inner) = array.strip_prefix("array<").and_then(|rest| rest.strip_suffix('>')) {
             return Kind::Array(Box::new(classify(&text[6..6 + inner.len()], server)));
         }
-        if lower.starts_with("struct<") {
+        if lower.starts_with("struct<") || lower == "json" {
             return Kind::Json;
+        }
+        if lower.starts_with("range<") {
+            return Kind::Text;
         }
         if matches!(lower.as_str(), "timestamp" | "spanner.commit_timestamp") {
             return Kind::DateTimeTz;
@@ -665,6 +668,13 @@ mod tests {
         assert_eq!(kind("ARRAY<FLOAT32>(vector_length=>3)", Spanner), Kind::Array(Box::new(Kind::Float32)));
         assert_eq!(kind("TIMESTAMP", Spanner), Kind::DateTimeTz);
         assert_eq!(kind("STRUCT<a INT64>", Spanner), Kind::Json);
+        assert_eq!(kind("ARRAY<STRUCT<a INT64>>", Bigquery), Kind::Array(Box::new(Kind::Json)));
+        assert_eq!(kind("TIMESTAMP", Bigquery), Kind::DateTimeTz);
+        assert_eq!(kind("DATETIME", Bigquery), Kind::DateTime);
+        assert_eq!(kind("BIGNUMERIC(50, 10)", Bigquery), kind("NUMERIC(50, 10)", Bigquery));
+        assert_eq!(kind("STRING(20)", Bigquery), Kind::Text);
+        assert_eq!(kind("RANGE<DATE>", Bigquery), Kind::Text);
+        assert_eq!(kind("GEOGRAPHY", Bigquery), Kind::Other);
         assert_eq!(kind("INT64", Spanner), Kind::Int { bits: 64, unsigned: false });
         assert_eq!(kind("BYTES(MAX)", Spanner), Kind::Bytes);
         assert_eq!(kind("character varying(256)", Spanner), Kind::Text);
