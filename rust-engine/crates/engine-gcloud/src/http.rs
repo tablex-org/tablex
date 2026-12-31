@@ -8,7 +8,7 @@
 
 use std::cell::RefCell;
 use std::io::{self, Read};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{sync_channel, Receiver, RecvTimeoutError, SyncSender};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::JoinHandle;
@@ -81,8 +81,18 @@ pub fn track(worker: JoinHandle<()>) {
     workers.push(worker);
 }
 
+/// Counts the shutdowns, so that a thread can tell there was one since it started.
+static SHUTDOWNS: AtomicU64 = AtomicU64::new(0);
+
+/// Whether [`join_workers`] has been called since now: a thread nobody waits for stops then.
+pub fn shutdown_flag() -> impl Fn() -> bool + Send + 'static {
+    let started = SHUTDOWNS.load(Ordering::Acquire);
+    move || SHUTDOWNS.load(Ordering::Acquire) != started
+}
+
 /// Waits (bounded) for the requests still running: the host may unload the library afterwards.
 pub fn join_workers() {
+    SHUTDOWNS.fetch_add(1, Ordering::AcqRel);
     let workers = std::mem::take(&mut *WORKERS.lock().unwrap_or_else(PoisonError::into_inner));
     let deadline = Instant::now() + SHUTDOWN_GRACE;
     for worker in workers {
@@ -338,5 +348,18 @@ impl Http {
             Message::Head { status, date } => Ok(Reply { status, date, receiver, flags, idle: call.idle, done: false }),
             _ => Err(Failure::NoReply("the request failed".into())),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_thread_sees_a_shutdown_that_came_after_it_started() {
+        let before = shutdown_flag();
+        assert!(!before());
+        join_workers();
+        assert!(before() && !shutdown_flag()());
     }
 }

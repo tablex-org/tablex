@@ -13,7 +13,7 @@ pub mod testing;
 pub use auth::{load, Credentials, TokenSource, GOOGLE_TOKEN_URI};
 pub use client::{Client, SendError, MAX_REPLY};
 pub use config::{endpoint_of, is_google, is_loopback, secure_url, sign_in, Env, SignIn};
-pub use http::{join_workers, track, Failure, Reply, POLL};
+pub use http::{join_workers, shutdown_flag, track, Failure, Reply, POLL};
 
 /// 32 hex digits nobody else has, for a request id or a job id.
 pub fn unique_id() -> String {
