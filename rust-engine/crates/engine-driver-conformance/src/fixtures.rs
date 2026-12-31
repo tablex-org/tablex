@@ -1,5 +1,5 @@
 //! Ready-made fixtures for PostgreSQL, MySQL/MariaDB, SQLite, DuckDB, ClickHouse, SQL Server, Oracle, IBM Db2, Firebird, Trino,
-//! Cassandra, Elasticsearch and OpenSearch, DynamoDB and Spanner.
+//! Cassandra, Elasticsearch and OpenSearch, DynamoDB, Spanner and BigQuery.
 
 use crate::fixture::{MutationTarget, Scratch, SqlFixture};
 use engine_driver_api::sql::SqlObjectRef;
@@ -2306,6 +2306,131 @@ impl SqlFixture for SpannerFixture {
     }
     fn grant_statement(&self, scratch: &Scratch) -> String {
         format!("GRANT SELECT ON TABLE {}.items TO ROLE nobody", scratch.name)
+    }
+    fn navigator_tables_request(&self, scratch: &Scratch) -> Value {
+        json!({
+            "parent": null,
+            "database": scratch.database,
+            "payload": {"database": scratch.database, "schema": scratch.name},
+            "cursor": null,
+            "limit": 0
+        })
+    }
+    fn object_ref(&self, scratch: &Scratch, table: &str) -> SqlObjectRef {
+        SqlObjectRef { database: Some(scratch.database.clone()), schema: Some(scratch.name.clone()), object: table.to_owned() }
+    }
+    fn mutation_target(&self, scratch: &Scratch, table: &str) -> MutationTarget {
+        MutationTarget { database: Some(scratch.database.clone()), object: table.to_owned(), identity: json!({"schema": scratch.name}) }
+    }
+    fn drop_database(&self, _name: &str) -> Vec<String> {
+        Vec::new()
+    }
+}
+
+/// What of the suite BigQuery cannot run; the tests of `dbengine-bigquery` cover what it has instead.
+pub(crate) const BIGQUERY_SKIPPED: [(&str, &str); 2] = [
+    ("navigator_default_and_cap", "more than 5000 tables is thousands of jobs"),
+    ("mutation_cancelled", "no statement can be made to run for a set time inside a write"),
+];
+
+/// Google BigQuery, one project (the fixture is told which: no statement returns it); the scratch is a dataset. A primary
+/// key is declared, not enforced, and the driver edits no table without one, so there is no keyless table. There is no
+/// `RETURNING`: a write that returns rows is a script that ends in a `SELECT`.
+#[derive(Debug, Clone)]
+pub struct BigQueryFixture {
+    /// The project of the connection URI.
+    pub project: String,
+    /// `false` for an emulator that refuses `FOREIGN KEY`.
+    pub foreign_keys: bool,
+}
+
+impl SqlFixture for BigQueryFixture {
+    fn label(&self) -> &str {
+        "bigquery"
+    }
+    fn driver_id(&self) -> &str {
+        "bigquery"
+    }
+    fn identifier_quote(&self) -> &str {
+        "`"
+    }
+    fn supports_schemas(&self) -> bool {
+        true
+    }
+    fn supports_create_database(&self) -> bool {
+        false
+    }
+    fn supports_transactions(&self) -> bool {
+        false
+    }
+    fn supports_external_interrupt(&self) -> bool {
+        false
+    }
+    fn supports_keyless_tables(&self) -> bool {
+        false
+    }
+    fn supports_foreign_keys(&self) -> bool {
+        self.foreign_keys
+    }
+    fn skip_scenario(&self, scenario: &str) -> Option<&'static str> {
+        BIGQUERY_SKIPPED.iter().find(|(name, _)| *name == scenario).map(|(_, why)| *why)
+    }
+    fn delete_all(&self, table: &str) -> String {
+        format!("DELETE FROM {table} WHERE true")
+    }
+    fn current_database_query(&self) -> String {
+        format!("SELECT '{}'", self.project)
+    }
+    fn create_scratch(&self, scratch: &Scratch) -> Vec<String> {
+        vec![format!("CREATE SCHEMA {}", scratch.name)]
+    }
+    fn drop_scratch(&self, scratch: &Scratch) -> Vec<String> {
+        vec![format!("DROP SCHEMA IF EXISTS {} CASCADE", scratch.name)]
+    }
+    fn create_tables(&self, scratch: &Scratch) -> Vec<String> {
+        let s = &scratch.name;
+        let foreign_key = match self.foreign_keys {
+            true => format!(", FOREIGN KEY (tenant, item_id) REFERENCES {s}.items (tenant, id) NOT ENFORCED"),
+            false => String::new(),
+        };
+        vec![
+            format!("CREATE TABLE {s}.items (tenant INT64 NOT NULL, id INT64 NOT NULL, name STRING(100), qty INT64, PRIMARY KEY (tenant, id) NOT ENFORCED)"),
+            format!("CREATE TABLE {s}.refs (id INT64 NOT NULL, tenant INT64 NOT NULL, item_id INT64 NOT NULL, PRIMARY KEY (id) NOT ENFORCED{foreign_key})"),
+            format!("CREATE TABLE {s}.notes (owner STRING, body STRING, PRIMARY KEY (owner) NOT ENFORCED)"),
+            format!("CREATE TABLE {s}.dups (k INT64, v INT64, PRIMARY KEY (k) NOT ENFORCED)"),
+        ]
+    }
+    fn table(&self, scratch: &Scratch, table: &str) -> String {
+        format!("{}.{table}", scratch.name)
+    }
+    fn numbers(&self, n: u64) -> String {
+        format!("SELECT n FROM UNNEST(GENERATE_ARRAY(1, {n})) AS n ORDER BY n")
+    }
+    fn slow_query(&self, _seconds: u32) -> String {
+        "SELECT COUNT(*) FROM UNNEST(GENERATE_ARRAY(1, 100000)) AS a, UNNEST(GENERATE_ARRAY(1, 100000)) AS b".into()
+    }
+    fn backend_id_query(&self) -> String {
+        "SELECT 1".into()
+    }
+    fn interrupt_backend_statement(&self, _id: &str) -> String {
+        "SELECT 1".into()
+    }
+    fn write_statements(&self, scratch: &Scratch) -> Vec<String> {
+        (1..=3)
+            .map(|id| format!("INSERT INTO {}.items (tenant, id, name, qty) VALUES (9, {id}, 'w', 1)", scratch.name))
+            .collect()
+    }
+    fn write_returning_statements(&self, _scratch: &Scratch) -> Vec<String> {
+        Vec::new()
+    }
+    fn returning_write(&self, scratch: &Scratch, tenant: u32) -> Option<String> {
+        let s = &scratch.name;
+        Some(format!(
+            "INSERT INTO {s}.items (tenant, id) VALUES ({tenant}, 1), ({tenant}, 2), ({tenant}, 3); SELECT tenant, id FROM {s}.items WHERE tenant = {tenant}"
+        ))
+    }
+    fn grant_statement(&self, scratch: &Scratch) -> String {
+        format!("GRANT `roles/bigquery.dataViewer` ON TABLE {}.items TO 'user:nobody@example.com'", scratch.name)
     }
     fn navigator_tables_request(&self, scratch: &Scratch) -> Value {
         json!({

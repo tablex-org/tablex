@@ -46,6 +46,7 @@ const ENGINES: &[(&str, &str, &[&str], &str, &str)] = &[
     ("KAFKA", "kafka", &[], "sql", r#"{"sql":"SHOW TOPICS"}"#),
     ("DYNAMODB", "dynamodb", &[], "sql", r#"{"sql":"SHOW TABLES"}"#),
     ("SPANNER", "spanner", &[], "sql", r#"{"sql":"SELECT 1"}"#),
+    ("BIGQUERY", "bigquery", &[], "sql", r#"{"sql":"SELECT 1"}"#),
     ("REDIS", "redis", &["abi-v2"], "redis.command", r#"{"command":"PING"}"#),
     ("NATS", "nats", &[], "nats.streams", r#"{}"#),
     ("MONGO", "mongo", &["abi-v2"], "mongo_aggregate", r#"{"pipeline":[{"$limit":1}]}"#),
