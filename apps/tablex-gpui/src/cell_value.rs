@@ -108,6 +108,8 @@ pub fn value_text(
 /// Display-only conversions offered by the "View as" menu (see `value_view`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ConvertKind {
+    /// The bytes the text stands for, unpacked: gzip, MessagePack, Protobuf (see `value_codec`).
+    Decoded,
     /// A Unix timestamp (s, ms, µs or ns by its magnitude) as a date-time in the display zone and in UTC.
     UnixTimestamp,
     IsoToUnixSeconds,
@@ -132,7 +134,8 @@ pub enum ConvertKind {
 }
 
 impl ConvertKind {
-    pub const ALL: [ConvertKind; 18] = [
+    pub const ALL: [ConvertKind; 19] = [
+        Self::Decoded,
         Self::UnixTimestamp,
         Self::IsoToUnixSeconds,
         Self::IsoToUnixMillis,
@@ -155,6 +158,7 @@ impl ConvertKind {
 
     pub fn label(self) -> String {
         match self {
+            Self::Decoded => t!("grid.view_as_decoded"),
             Self::UnixTimestamp => t!("grid.view_as_unix_timestamp"),
             Self::IsoToUnixSeconds => t!("grid.view_as_iso_to_seconds"),
             Self::IsoToUnixMillis => t!("grid.view_as_iso_to_millis"),
@@ -198,6 +202,7 @@ pub fn convert_options(value: &str) -> Vec<ConvertKind> {
     ConvertKind::ALL
         .into_iter()
         .filter(|kind| match kind {
+            ConvertKind::Decoded => crate::value_codec::decode_text(value).is_some(),
             ConvertKind::Base64ToImage => crate::value_view::base64_image(value).is_some(),
             ConvertKind::TimeZone => short && crate::time_zone::offered(value),
             ConvertKind::JsonPretty | ConvertKind::JsonCompact | ConvertKind::XmlPretty | ConvertKind::XmlCompact => {
@@ -223,6 +228,11 @@ pub fn convert_preview(kind: ConvertKind, value: &str, display: Option<&crate::t
         return None;
     }
     match kind {
+        // The panel paints the whole preview: a long one shows its start, "Copy as converted" copies all of it.
+        ConvertKind::Decoded => crate::value_codec::decode_text(value).map(|made| {
+            let (text, cut) = crate::binary_value::decode_text(made.text.as_bytes(), crate::binary_value::TextEncoding::Utf8);
+            format!("{}\n{text}{}", made.label(), if cut || made.truncated { "\n\u{2026}" } else { "" })
+        }),
         ConvertKind::UnixTimestamp => view::unix_timestamp(value, display).map(|lines| lines.join("\n")),
         ConvertKind::IsoToUnixSeconds => parse_instant(value).map(|millis| (millis.div_euclid(1000)).to_string()),
         ConvertKind::IsoToUnixMillis => parse_instant(value).map(|millis| millis.to_string()),
@@ -277,6 +287,9 @@ pub fn convert_preview(kind: ConvertKind, value: &str, display: Option<&crate::t
 pub fn convert_copy(kind: ConvertKind, value: &str, display: Option<&crate::time_zone::Resolved>) -> Option<String> {
     if kind.is_image() {
         return None;
+    }
+    if kind == ConvertKind::Decoded {
+        return crate::value_codec::decode_text(value.trim()).map(|made| made.text);
     }
     let text = convert_preview(kind, value, display)?;
     Some(match kind {

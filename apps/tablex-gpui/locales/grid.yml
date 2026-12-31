@@ -1472,3 +1472,11 @@ grid:
     en: "stopped after reading %{count} items, Next reads on"
     vi: "dừng sau khi đọc %{count} item, bấm Tiếp để đọc tiếp"
     zh-CN: "读取 %{count} 个项目后停止，点“下一页”继续"
+  decoded:
+    en: "Decoded"
+    vi: "Đã giải mã"
+    zh-CN: "已解码"
+  view_as_decoded:
+    en: "Decoded (gzip, MessagePack, Protobuf)"
+    vi: "Giải mã (gzip, MessagePack, Protobuf)"
+    zh-CN: "解码（gzip、MessagePack、Protobuf）"

@@ -1728,3 +1728,35 @@ fn the_confirmation_dialog_names_a_command_once() {
     assert_eq!(reason("FLUSHDB", "FLUSHDB"), "FLUSHDB");
     assert_eq!(reason("anything", ""), "anything");
 }
+
+#[gpui::test]
+fn a_packed_string_key_opens_decoded_and_read_only(cx: &mut TestAppContext) {
+    let (app, visual) = redis_scenario_app(cx);
+    app.update(visual, |this, cx| {
+        this.open_redis_key_tab(crate::ui_fixture::REDIS_ID, "0", &crate::redis::encode_key(b"config:app"), "config:app", cx);
+    });
+    settle(visual);
+    let tab = app.read_with(visual, |this, _| this.workspace.active_tab().unwrap().id);
+    let show = |visual: &mut gpui::VisualTestContext, bytes: &[u8]| {
+        app.update(visual, |this, cx| {
+            let value = crate::redis::StringValue::new(bytes.into(), false);
+            let redis = &mut this.workspace.runtime_mut(tab).unwrap().redis;
+            (redis.view, redis.string) = (value.default_view(), Some(value));
+            redis.revision += 1;
+            this.notify_tab(tab, cx);
+        });
+        settle(visual);
+        app.read_with(visual, |this, cx| (this.workspace.runtime(tab).unwrap().redis.view, this.redis_ui.string_editors[&tab].read(cx).value().to_string()))
+    };
+    assert!(visual.debug_bounds("redis-view-decoded").is_none(), "text has nothing to unpack");
+    let (view, text) = show(visual, &crate::value_codec::tests::gzip(crate::value_codec::tests::PACKED));
+    assert_eq!(view, crate::redis::StringView::Decoded);
+    assert!(text.contains("\"name\": \"Ada\""), "{text}");
+    assert!(visual.debug_bounds("redis-view-decoded").is_some());
+    // A guess opens on the hex and is offered.
+    let (view, _) = show(visual, crate::value_codec::tests::MESSAGE);
+    assert_eq!(view, crate::redis::StringView::Hex);
+    click_button(visual, "redis-view-decoded");
+    let text = app.read_with(visual, |this, cx| this.redis_ui.string_editors[&tab].read(cx).value().to_string());
+    assert!(text.starts_with("1: 150"), "{text}");
+}

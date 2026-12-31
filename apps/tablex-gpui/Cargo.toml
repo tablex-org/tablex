@@ -103,6 +103,9 @@ roxmltree = "0.21"
 aes = "0.8"
 cbc = "0.1"
 base64 = "0.22"
+# Compressed and MessagePack values shown unpacked (see `value_codec`).
+flate2 = "1"
+rmpv = "1.3"
 hex = "0.4"
 pbkdf2 = "0.12"
 aes-gcm = { version = "0.10", default-features = false, features = ["aes", "alloc"] }

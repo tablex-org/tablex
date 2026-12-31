@@ -127,7 +127,7 @@ struct Selected {
 
 impl Selected {
     fn of(row: &Row) -> Self {
-        let body = crate::value_view::json_pretty(&row.data).filter(|_| row.format == "json").unwrap_or_else(|| row.data.clone());
+        let body = crate::value_view::json_pretty(&row.data).filter(|_| row.format == "json").or_else(|| super::model::unpacked(&row.format, &row.data).map(|(label, text)| format!("{label}\n\n{text}"))).unwrap_or_else(|| row.data.clone());
         Self {
             seq: row.seq,
             subject: row.subject.clone().into(),

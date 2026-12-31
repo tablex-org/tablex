@@ -1320,7 +1320,10 @@ impl NatsView {
                     .gap(px(8.0))
                     .child(div().debug_selector(|| "nats-detail-title".into()).text_size(px(13.0)).truncate().child(detail.title.clone()))
                     .child(div().flex().flex_col().gap(px(3.0)).text_size(px(11.5)).children(facts))
-                    .children(detail.binary.then(|| div().debug_selector(|| "nats-value-binary".into()).text_size(px(11.5)).text_color(theme::warning()).child(t!("nats.value_base64"))))
+                    .children(detail.binary.then(|| div().debug_selector(|| "nats-value-binary".into()).text_size(px(11.5)).text_color(theme::warning()).child(match &detail.decoded {
+                        Some(format) => t!("nats.value_decoded", format = format),
+                        None => t!("nats.value_base64"),
+                    })))
                     .child(div().debug_selector(|| "nats-detail-value".into()).flex_1().min_h_0().child(Textarea::new(&self.detail_input).size_full()))
                     .child(
                         div()

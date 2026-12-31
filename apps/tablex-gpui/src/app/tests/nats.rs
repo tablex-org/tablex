@@ -1519,3 +1519,18 @@ fn an_upload_that_left_old_chunks_behind_is_said_as_a_notice_and_the_objects_are
     assert_eq!(rig.server.lock().unwrap().changes.len(), 1);
     std::fs::remove_dir_all(&directory).unwrap();
 }
+
+#[gpui::test]
+fn a_packed_value_shows_what_is_in_it_and_is_not_offered_for_editing(cx: &mut TestAppContext) {
+    use base64::Engine as _;
+    let mut rig = nats_rig(cx);
+    let packed = base64::engine::general_purpose::STANDARD.encode(crate::value_codec::tests::PACKED);
+    rig.server.lock().unwrap().pages.insert("nats.kv_keys".into(), vec![binary_key(&packed, false)]);
+    rig.open(crate::app::nats::Target::Bucket("cfg".into()));
+    rig.wait_rows(1);
+    rig.click("nats-cell-0-0");
+    let detail = rig.snapshot().detail.unwrap();
+    assert_eq!(detail.decoded.as_deref(), Some("MessagePack"));
+    assert!(detail.value.contains("\"name\": \"Ada\""), "{}", detail.value);
+    assert!(rig.visual.debug_bounds("nats-value-binary").is_some() && rig.visual.debug_bounds("nats-save-value").is_none());
+}

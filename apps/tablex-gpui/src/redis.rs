@@ -120,6 +120,8 @@ pub enum StringView {
     Json,
     /// Hex dump of the exact bytes.
     Hex,
+    /// Unpacked: gzip, MessagePack, Protobuf (see `value_codec`).
+    Decoded,
 }
 
 /// The string value a string key tab holds (the first page of the key).
@@ -128,12 +130,20 @@ pub struct StringValue {
     pub bytes: std::sync::Arc<[u8]>,
     /// The key is longer than the page the driver returned.
     pub truncated: bool,
+    /// What bytes that are not text unpack to.
+    pub decoded: Option<std::sync::Arc<crate::value_codec::Decoded>>,
 }
 
 impl StringValue {
-    /// The view a value opens in: JSON when it parses, hex when it is not text.
+    pub fn new(bytes: std::sync::Arc<[u8]>, truncated: bool) -> Self {
+        let decoded = std::str::from_utf8(&bytes).is_err().then(|| crate::value_codec::decode(&bytes)).flatten().map(std::sync::Arc::new);
+        Self { bytes, truncated, decoded }
+    }
+
+    /// The view a value opens in: JSON when it parses, unpacked when the bytes say what they are, hex when they are not text.
     pub fn default_view(&self) -> StringView {
         match std::str::from_utf8(&self.bytes) {
+            Err(_) if self.decoded.as_ref().is_some_and(|made| !made.guess) => StringView::Decoded,
             Err(_) => StringView::Hex,
             Ok(text) if json_pretty(text).is_some() => StringView::Json,
             Ok(_) => StringView::Text,
@@ -936,7 +946,7 @@ mod tests {
 
     #[test]
     fn string_values_pick_a_view_and_dump_hex() {
-        let value = |bytes: &[u8]| StringValue { bytes: bytes.into(), truncated: false };
+        let value = |bytes: &[u8]| StringValue::new(bytes.into(), false);
         assert_eq!(value(br#"{"a":[1,2]}"#).default_view(), StringView::Json);
         assert_eq!(value(b"plain text").default_view(), StringView::Text);
         assert_eq!(value(b"42").default_view(), StringView::Text);

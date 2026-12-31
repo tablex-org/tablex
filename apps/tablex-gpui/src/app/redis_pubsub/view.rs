@@ -32,12 +32,15 @@ fn local_time(ms: i64) -> String {
     chrono::DateTime::from_timestamp_millis(ms).map(|time| time.with_timezone(&chrono::Local).format("%H:%M:%S%.3f").to_string()).unwrap_or_default()
 }
 
-/// A payload as the detail pane shows it: a JSON object or array pretty-printed, other text as it is, bytes that are not text escaped
-/// like a grid cell.
+/// A payload as the detail pane shows it: a JSON object or array pretty-printed, other text as it is, bytes that are not text unpacked when they
+/// say what they are (gzip, MessagePack), else escaped like a grid cell.
 fn detail_text(payload: &[u8]) -> String {
     match std::str::from_utf8(payload) {
         Ok(text) => crate::value_view::json_pretty(text).unwrap_or_else(|| text.to_owned()),
-        Err(_) => crate::redis::display_key(payload),
+        Err(_) => match crate::value_codec::decode(payload).filter(|made| !made.guess) {
+            Some(made) => format!("{}\n\n{}", made.label(), made.text),
+            None => crate::redis::display_key(payload),
+        },
     }
 }
 

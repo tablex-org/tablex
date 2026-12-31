@@ -186,6 +186,22 @@ fn mongo_detail_values_round_trip_through_the_typed_editor() {
 }
 
 #[test]
+fn a_mongo_binary_is_offered_decoded() {
+    use base64::Engine as _;
+    let packed = base64::engine::general_purpose::STANDARD.encode(crate::value_codec::tests::PACKED);
+    let field = engine_driver_api::RowField {
+        name: "value".into(),
+        native_type: "binary".into(),
+        display_text: String::new(),
+        value: serde_json::json!({"$binary": {"base64": packed, "subType": "00"}}),
+        editable: true,
+    };
+    let shown = mongo_detail_value(&field);
+    assert!(crate::cell_value::convert_options(&shown).contains(&crate::cell_value::ConvertKind::Decoded), "{shown}");
+    assert!(crate::cell_value::convert_copy(crate::cell_value::ConvertKind::Decoded, &shown, None).unwrap().contains("Ada"));
+}
+
+#[test]
 fn mongo_typed_editor_requests_commit_without_losing_values() {
     let mut fixture = crate::ui_fixture::UiFixture::new(FixtureKind::Sample);
     let connection = crate::ui_fixture::MONGO_ID;

@@ -19,6 +19,8 @@ const HEX_ROW_HEIGHT: f32 = 16.0;
 pub(in crate::app) enum BinaryMode {
     Hex,
     Text,
+    /// Unpacked: gzip, MessagePack, Protobuf (see `value_codec`).
+    Decoded,
     Image,
     /// The value is geometry, drawn on a map (see `map::value`).
     Map,
@@ -45,6 +47,18 @@ pub(in crate::app) struct BinaryViewState {
     /// The Text view's decoded text, kept while the cell, encoding and bytes
     /// stay the same (the panel redraws on every selection and scroll).
     text: std::cell::RefCell<Option<DecodedText>>,
+    /// What the bytes of the cell unpack to, kept the same way.
+    unpacked: std::cell::RefCell<Option<Unpacked>>,
+}
+
+/// What the bytes of one cell unpack to.
+struct Unpacked {
+    position: CellPosition,
+    len: usize,
+    address: usize,
+    made: Option<Arc<crate::value_codec::Decoded>>,
+    /// The start of its text the panel paints, and whether more follows.
+    shown: (gpui::SharedString, bool),
 }
 
 /// One decode of the Text view, and what it was made from.
@@ -66,11 +80,30 @@ impl Default for BinaryViewState {
             zoom: ImageZoom::default(),
             hex_scroll: UniformListScrollHandle::new(),
             text: std::cell::RefCell::new(None),
+            unpacked: std::cell::RefCell::new(None),
         }
     }
 }
 
 impl BinaryViewState {
+    /// What `bytes` unpack to, worked out again only when the cell or its bytes changed.
+    fn unpacked(&self, position: CellPosition, bytes: &[u8]) -> Option<Arc<crate::value_codec::Decoded>> {
+        let (len, address) = (bytes.len(), bytes.as_ptr() as usize);
+        let mut cache = self.unpacked.borrow_mut();
+        if let Some(kept) = cache.as_ref().filter(|kept| (kept.position, kept.len, kept.address) == (position, len, address)) {
+            return kept.made.clone();
+        }
+        let made = crate::value_codec::decode(bytes).map(Arc::new);
+        let shown = made.as_ref().map(|made| binary_value::decode_text(made.text.as_bytes(), TextEncoding::Utf8)).map(|(text, cut)| (text.into(), cut)).unwrap_or_default();
+        *cache = Some(Unpacked { position, len, address, made: made.clone(), shown });
+        made
+    }
+
+    /// The start of what [`Self::unpacked`] last made.
+    fn shown_unpacked(&self) -> (gpui::SharedString, bool) {
+        self.unpacked.borrow().as_ref().map(|kept| kept.shown.clone()).unwrap_or_default()
+    }
+
     /// The first characters of `bytes` as text in the chosen encoding, decoded
     /// again only when the cell, encoding or bytes changed.
     fn decoded(&self, position: CellPosition, bytes: &[u8]) -> (gpui::SharedString, bool) {
@@ -219,6 +252,26 @@ fn suggested_file_name(column: &str, image: Option<ImageKind>) -> String {
     format!("{stem}.{extension}")
 }
 
+/// The Text and Decoded views: wrapped text that scrolls, with a note when it is only the start.
+fn text_pane(selector: &'static str, text: gpui::SharedString, truncated: bool) -> AnyElement {
+    div()
+        .debug_selector(move || selector.into())
+        .size_full()
+        .overflow_y_scrollbar()
+        .child(div().p(px(4.0)).whitespace_normal().text_color(theme::text()).child(text))
+        .when(truncated, |this| {
+            this.child(
+                div()
+                    .p(px(4.0))
+                    .font_family("Inter")
+                    .text_size(px(10.0))
+                    .text_color(theme::text_muted())
+                    .child("Only the start of the value is shown as text."),
+            )
+        })
+        .into_any_element()
+}
+
 impl AppRoot {
     /// The bytes of the selected cell's binary value: a staged edit's, else the page's.
     pub(in crate::app) fn cell_detail_bytes<'a>(
@@ -234,6 +287,15 @@ impl AppRoot {
                 column: detail.source_column,
             }),
         }
+    }
+
+    /// What the selected binary cell unpacks to, `None` for bytes nothing is known of (and a value too large to preview).
+    fn cell_detail_unpacked(&self, tab_id: u64, detail: &CellDetail, binary: &BinaryDetail) -> Option<Arc<crate::value_codec::Decoded>> {
+        if binary.image.is_some() || detail.geo.is_some() || !binary.previewable() {
+            return None;
+        }
+        let bytes = self.cell_detail_bytes(tab_id, detail)?;
+        self.view(tab_id).detail_ui.binary.unpacked(detail.position, bytes)
     }
 
     /// The view the panel is on for the selected binary cell.
@@ -253,8 +315,11 @@ impl AppRoot {
         match chosen {
             Some(BinaryMode::Image) if binary.picture.is_none() => BinaryMode::Hex,
             Some(BinaryMode::Map) if detail.geo.is_none() => BinaryMode::Hex,
+            Some(BinaryMode::Decoded) if self.cell_detail_unpacked(tab_id, detail, binary).is_none() => BinaryMode::Hex,
             Some(mode) => mode,
             None if binary.picture.is_some() => BinaryMode::Image,
+            // Bytes that say what they are open unpacked; a guess is only offered.
+            None if self.cell_detail_unpacked(tab_id, detail, binary).is_some_and(|made| !made.guess) => BinaryMode::Decoded,
             None => BinaryMode::Hex,
         }
     }
@@ -280,6 +345,9 @@ impl AppRoot {
     ) -> AnyElement {
         let mode = self.binary_mode(tab_id, detail, binary);
         let mut options = vec![(BinaryMode::Hex, "Hex"), (BinaryMode::Text, "Text")];
+        if self.cell_detail_unpacked(tab_id, detail, binary).is_some() {
+            options.push((BinaryMode::Decoded, tstatic!("grid.decoded")));
+        }
         if binary.picture.is_some() {
             options.push((BinaryMode::Image, "Image"));
         }
@@ -294,7 +362,7 @@ impl AppRoot {
             .with_size(Size::XSmall)
             .children(options.iter().enumerate().map(|(index, (option, label))| {
                 Button::new(("cell-detail-binary-mode-option", index))
-                    .debug_selector(move || format!("cell-detail-binary-mode-{}", label.to_lowercase()))
+                    .debug_selector(move || format!("cell-detail-binary-mode-{}", format!("{option:?}").to_lowercase()))
                     .label(*label)
                     .selected(mode == *option)
             }))
@@ -325,6 +393,9 @@ impl AppRoot {
         }
         if let Some((width, height)) = binary.dimensions {
             facts.push(format!("{width} × {height}"));
+        }
+        if let Some(made) = self.cell_detail_unpacked(tab_id, detail, binary).filter(|_| mode == BinaryMode::Decoded) {
+            facts.push(made.label());
         }
         facts.push(binary_value::format_size(binary.len));
         let state = &self.view(tab_id).detail_ui.binary;
@@ -384,7 +455,7 @@ impl AppRoot {
                         .into_any_element(),
                 )
             }
-            BinaryMode::Hex | BinaryMode::Map => None,
+            BinaryMode::Hex | BinaryMode::Decoded | BinaryMode::Map => None,
         };
         div()
             .debug_selector(|| "cell-detail-binary-subbar".into())
@@ -447,28 +518,15 @@ impl AppRoot {
                     .detail_ui
                     .binary
                     .decoded(detail.position, bytes);
-                div()
-                    .debug_selector(|| "cell-detail-binary-text".into())
-                    .size_full()
-                    .overflow_y_scrollbar()
-                    .child(
-                        div()
-                            .p(px(4.0))
-                            .whitespace_normal()
-                            .text_color(theme::text())
-                            .child(text),
-                    )
-                    .when(truncated, |this| {
-                        this.child(
-                            div()
-                                .p(px(4.0))
-                                .font_family("Inter")
-                                .text_size(px(10.0))
-                                .text_color(theme::text_muted())
-                                .child("Only the start of the value is shown as text."),
-                        )
-                    })
-                    .into_any_element()
+                text_pane("cell-detail-binary-text", text, truncated)
+            }
+            BinaryMode::Decoded => {
+                let Some(made) = self.cell_detail_unpacked(tab_id, detail, binary) else {
+                    return div().into_any_element();
+                };
+                let state = &self.view(tab_id).detail_ui.binary;
+                let (text, cut) = state.shown_unpacked();
+                text_pane("cell-detail-binary-decoded", text, cut || made.truncated)
             }
             BinaryMode::Image => {
                 let Some(picture) = binary.picture.clone() else {
@@ -580,6 +638,13 @@ impl AppRoot {
         let Some(detail) = self.selected_cell_detail(tab_id) else {
             return;
         };
+        // What is on show is what is copied: the whole unpacked text, not only the part painted.
+        if let Some(binary) = detail.binary.as_ref().filter(|binary| self.binary_mode(tab_id, detail, binary) == BinaryMode::Decoded) {
+            if let Some(made) = self.cell_detail_unpacked(tab_id, detail, binary) {
+                cx.write_to_clipboard(gpui::ClipboardItem::new_string(made.text.clone()));
+            }
+            return;
+        }
         let form = detail.binary.as_ref().map(|binary| binary.form).unwrap_or_default();
         let text = self
             .detail_byte_source(tab_id, detail)

@@ -304,8 +304,16 @@ pub(in crate::app) struct Detail {
     pub(in crate::app) value: String,
     /// The value is JSON (the panel can say so).
     pub(in crate::app) json: bool,
-    /// The bytes are not text: the value shown is their base64, which is never written back as if it were the value.
+    /// The bytes are not text: the value shown is their base64 (or what they unpack to), which is never written back as if it were the value.
     pub(in crate::app) binary: bool,
+    /// What the bytes unpacked to (`gzip \u{00B7} JSON`), when the value shows that.
+    pub(in crate::app) decoded: Option<String>,
+}
+
+/// What a payload that is not text (`format` is `base64`) says it is and unpacks to; a guess stays base64.
+pub(in crate::app) fn unpacked(format: &str, value: &str) -> Option<(String, String)> {
+    let made = (format == "base64").then(|| crate::value_codec::decode_text(value)).flatten().filter(|made| !made.guess)?;
+    Some((made.label(), made.text))
 }
 
 /// The detail of `row` of a page of `pane`.
@@ -321,6 +329,10 @@ pub(in crate::app) fn detail_of(pane: Pane, grid: &Grid, row: usize) -> Option<D
     // Only the whitespace changes: a value is saved back as this text, so no number is rounded and no key dropped.
     let pretty = if format == "json" || pane == Pane::Info { crate::value_view::json_pretty(value) } else { None };
     let json = pretty.is_some();
+    let (pretty, decoded) = match unpacked(format, value) {
+        Some((label, text)) => (Some(text), Some(label)),
+        None => (pretty, None),
+    };
     let shown = pretty.unwrap_or_else(|| value.to_owned());
     let title = match pane {
         Pane::Messages => format!("#{} \u{00B7} {}", grid.text(row, "seq").unwrap_or_default(), grid.text(row, "subject").unwrap_or_default()),
@@ -338,7 +350,7 @@ pub(in crate::app) fn detail_of(pane: Pane, grid: &Grid, row: usize) -> Option<D
         .filter(|(index, column)| column.name != "truncated" || grid.rows[row][*index] == "true")
         .map(|(index, column)| (column.name.clone().into(), grid.rows[row][index].clone()))
         .collect();
-    Some(Detail { title: title.into(), facts, value: shown, json, binary: format == "base64" })
+    Some(Detail { title: title.into(), facts, value: shown, json, binary: format == "base64", decoded })
 }
 
 /// The configuration of a stream as the JSON the server takes back, from the rows of `nats.stream_info`.

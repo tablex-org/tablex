@@ -7157,6 +7157,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "rmp"
+version = "0.8.15"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4ba8be72d372b2c9b35542551678538b562e7cf86c3315773cae48dfbfe7790c"
+dependencies = [
+ "num-traits",
+]
+
+[[package]]
+name = "rmpv"
+version = "1.3.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7a4e1d4b9b938a26d2996af33229f0ca0956c652c1375067f0b45291c1df8417"
+dependencies = [
+ "rmp",
+]
+
+[[package]]
 name = "ropey"
 version = "2.0.0-beta.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -8456,6 +8474,7 @@ dependencies = [
  "engine-net",
  "engine-plan",
  "engine-storage",
+ "flate2",
  "gpui",
  "gpui-base",
  "gpui-component",
@@ -8474,6 +8493,7 @@ dependencies = [
  "quick-xml",
  "regex",
  "resvg",
+ "rmpv",
  "roxmltree 0.21.1",
  "rusqlite",
  "rust-i18n",

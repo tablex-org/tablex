@@ -7,7 +7,8 @@ const GRADIENT_JPEG: &[u8] = include_bytes!("fixtures/gradient.jpg");
 const HELLO_BYTES: &[u8] = b"Hello, tablex!\x00\x01\xfe\xff";
 
 /// A query tab whose `data` column holds: 0 a PNG, 1 a JPEG, 2 `HELLO_BYTES`, 3 NULL, 4 a value one
-/// byte over the preview cap, 5 UTF-8 text with accents, 6 a megabyte of a counting pattern.
+/// byte over the preview cap, 5 UTF-8 text with accents, 6 a megabyte of a counting pattern,
+/// 7 gzip JSON, 8 MessagePack, 9 a Protobuf message.
 fn binary_fixture_app(
     cx: &mut TestAppContext,
 ) -> (gpui::Entity<AppRoot>, &mut gpui::VisualTestContext) {
@@ -26,6 +27,7 @@ fn binary_fixture_app(
     visual.simulate_resize(gpui::size(gpui::px(1200.0), gpui::px(900.0)));
     let big = vec![0xab_u8; crate::binary_value::PREVIEW_CAP_BYTES + 1];
     let megabyte: Vec<u8> = (0..1_048_576u32).map(|n| (n % 251) as u8).collect();
+    let packed = crate::value_codec::tests::gzip(br#"{"order":7,"paid":true}"#);
     let values: Vec<Option<&[u8]>> = vec![
         Some(GRADIENT_PNG),
         Some(GRADIENT_JPEG),
@@ -34,6 +36,9 @@ fn binary_fixture_app(
         Some(&big),
         Some("héllo wörld".as_bytes()),
         Some(&megabyte),
+        Some(&packed),
+        Some(crate::value_codec::tests::PACKED),
+        Some(crate::value_codec::tests::MESSAGE),
     ];
     let schema = std::sync::Arc::new(arrow_schema::Schema::new(vec![
         arrow_schema::Field::new("id", arrow_schema::DataType::Int64, false),
@@ -786,4 +791,42 @@ fn tab_inside_a_cell_editor_does_not_switch_the_view(cx: &mut TestAppContext) {
     rig.visual.simulate_keystrokes("tab");
     settle(rig.visual);
     assert!(!app.read_with(rig.visual, |this, _| this.view(tab).grid_ui.record));
+}
+
+#[gpui::test]
+fn compressed_and_packed_values_open_decoded_and_protobuf_is_offered(cx: &mut TestAppContext) {
+    let (app, visual) = binary_fixture_app(cx);
+    let shown = |visual: &mut gpui::VisualTestContext, selector: &'static str| visual.debug_bounds(selector).is_some();
+    show_binary_detail(&app, visual, 7);
+    settle(visual);
+    assert!(shown(visual, "cell-detail-binary-decoded"), "gzip opens unpacked");
+    app.update(visual, |this, cx| {
+        let tab = this.active_id();
+        this.copy_cell_detail_binary(tab, cx);
+    });
+    let copied = visual.read_from_clipboard().and_then(|item| item.text()).unwrap();
+    assert!(copied.contains("\"order\": 7"), "{copied}");
+    // The hex is one click away, and copies as before.
+    click_selector(visual, "cell-detail-binary-mode-hex");
+    assert!(shown(visual, "cell-detail-binary-hex"));
+    app.update(visual, |this, cx| {
+        let tab = this.active_id();
+        this.copy_cell_detail_binary(tab, cx);
+    });
+    assert!(visual.read_from_clipboard().and_then(|item| item.text()).unwrap().starts_with("0x1f8b"));
+    show_binary_detail(&app, visual, 8);
+    settle(visual);
+    assert!(shown(visual, "cell-detail-binary-decoded"), "MessagePack opens unpacked");
+    // Protobuf has no mark: the hex stays the first view.
+    show_binary_detail(&app, visual, 9);
+    settle(visual);
+    assert!(shown(visual, "cell-detail-binary-hex"));
+    click_selector(visual, "cell-detail-binary-mode-decoded");
+    assert!(shown(visual, "cell-detail-binary-decoded"));
+    // Bytes nothing is known of are not offered it, nor is a picture.
+    for row in [2, 0] {
+        show_binary_detail(&app, visual, row);
+        settle(visual);
+        assert!(!shown(visual, "cell-detail-binary-mode-decoded"), "row {row}");
+    }
 }

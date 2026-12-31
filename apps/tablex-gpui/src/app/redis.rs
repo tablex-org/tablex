@@ -507,7 +507,7 @@ impl AppRoot {
             .is_some_and(|runtime| runtime.pagination.has_next());
         if let Some(runtime) = self.workspace.runtime_mut(tab_id) {
             let previous = runtime.redis.string.as_ref().map(|value| value.bytes.clone());
-            runtime.redis.string = string.map(|bytes| redis::StringValue { bytes, truncated });
+            runtime.redis.string = string.map(|bytes| redis::StringValue::new(bytes, truncated));
             let changed = runtime.redis.string.as_ref().map(|value| value.bytes.clone()) != previous;
             if changed {
                 runtime.redis.revision += 1;
@@ -540,6 +540,7 @@ impl AppRoot {
                 crate::value_view::json_pretty(&text).unwrap_or_else(|| text.into_owned())
             }
             StringView::Hex => redis::hex_dump(&value.bytes),
+            StringView::Decoded => value.decoded.as_ref().map(|made| made.text.clone()).unwrap_or_default(),
         };
         self.redis_ui.string_baseline.insert(tab_id, text.clone());
         editor.update(cx, |state, cx| state.set_value(text, window, cx));
@@ -813,7 +814,8 @@ impl AppRoot {
             .string
             .as_ref()
             .is_some_and(|value| std::str::from_utf8(&value.bytes).is_err());
-        let editable = view != StringView::Hex && !truncated && !binary;
+        let editable = !matches!(view, StringView::Hex | StringView::Decoded) && !truncated && !binary;
+        let decoded = runtime.redis.string.as_ref().and_then(|value| value.decoded.clone());
         // Nothing to save or revert until the text differs from what the editor was filled with.
         let edited = editable && self.redis_string_edited(tab_id, cx);
         let mode_button = |mode: StringView, label: &'static str, selector: &'static str| {
@@ -844,6 +846,8 @@ impl AppRoot {
             }));
         let note = if truncated {
             Some(t!("redis.showing_the_first_part_of_a_long"))
+        } else if let Some(made) = decoded.as_ref().filter(|_| view == StringView::Decoded) {
+            Some(t!("redis.decoded_note", format = made.label()))
         } else if binary {
             Some(t!("redis.not_valid_utf_8_shown_as_hex_editing"))
         } else {
@@ -868,6 +872,7 @@ impl AppRoot {
                     .child(mode_button(StringView::Text, tstatic!("redis.text"), "redis-view-text"))
                     .child(mode_button(StringView::Json, "JSON", "redis-view-json"))
                     .child(mode_button(StringView::Hex, tstatic!("redis.hex"), "redis-view-hex"))
+                    .children(decoded.map(|_| mode_button(StringView::Decoded, tstatic!("grid.decoded"), "redis-view-decoded")))
                     .children(note.map(|note| {
                         div().ml(px(8.0)).text_size(px(11.0)).text_color(theme::text_muted()).child(note)
                     }))

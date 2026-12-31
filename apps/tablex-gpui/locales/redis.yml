@@ -944,3 +944,7 @@ redis:
     en: "Close"
     vi: "Đóng"
     zh-CN: "关闭"
+  decoded_note:
+    en: "%{format}: read only."
+    vi: "%{format}: chỉ đọc."
+    zh-CN: "%{format}：只读。"

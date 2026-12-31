@@ -197,6 +197,7 @@ mod time_zone;
 #[cfg(feature = "ui")]
 mod value_delta;
 #[cfg(feature = "ui")]
+mod value_codec;
 mod value_view;
 mod ui_scenario;
 #[cfg(feature = "ui")]

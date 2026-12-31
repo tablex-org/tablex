@@ -772,3 +772,7 @@ nats:
     en: "That message or key is not there any more (it was removed or written again): the value cannot be shown whole"
     vi: "Tin hoặc khoá đó không còn nữa (đã bị xoá hoặc ghi lại): không thể hiện toàn bộ giá trị"
     zh-CN: "该消息或键已不存在（已被删除或重新写入）：无法完整显示该值"
+  value_decoded:
+    en: "Decoded from %{format}: read only."
+    vi: "Giải mã từ %{format}: chỉ đọc."
+    zh-CN: "从 %{format} 解码：只读。"
