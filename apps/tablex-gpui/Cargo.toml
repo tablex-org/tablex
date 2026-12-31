@@ -72,6 +72,8 @@ smol = "2"
 url = "2"
 percent-encoding = "2"
 uuid = { version = "0.8", features = ["v4"] }
+# UUID v7 (Generate Value); 0.8 has none and is the version of the saved connections' ids.
+uuid1 = { package = "uuid", version = "1", features = ["v7"] }
 
 dirs = "5"
 gpui = { version = "=0.3.0", optional = true }

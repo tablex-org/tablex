@@ -140,5 +140,7 @@ fn a_mongodb_grid_has_no_copy_as_sql(cx: &mut TestAppContext) {
     copy_menu_keys(visual, "down", COPY_MENU_COPY_AS + 1);
     visual.simulate_keystrokes("enter");
     visual.run_until_parked();
-    assert!(visual.debug_bounds("copy-dsv-column").is_some(), "Configure DSV… follows Copy As, nothing SQL between");
+    assert!(visual.debug_bounds("copy-dsv-column").is_none(), "Copy As insertMany follows Copy As, nothing SQL between");
+    let copied = copy_menu_clipboard(visual);
+    assert!(copied.starts_with("db.getCollection(") && copied.contains(".insertMany(["), "{copied}");
 }

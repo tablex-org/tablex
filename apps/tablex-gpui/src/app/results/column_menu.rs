@@ -102,7 +102,7 @@ pub(in crate::app) struct ColumnMenu {
     freeze: FreezeState,
     /// Why Bulk Edit and Generate Value cannot work on this result.
     edit_blocker: Option<String>,
-    sql_export: bool,
+    exports: super::export::OfferedExports,
     time: Option<TimeMenu>,
     profile: bool,
     /// The highlight the clicked column has.
@@ -153,7 +153,7 @@ impl AppRoot {
                 first_frozen: self.first_column_frozen(tab_id),
             },
             edit_blocker: self.column_edit_blocker(tab_id),
-            sql_export: self.sql_table_connected(tab_id),
+            exports: self.offered_exports(tab_id),
             time: self.time_menu_of(tab_id, clicked),
             profile: self.profile_target_of_tab(tab_id).is_some(),
             tint,
@@ -616,7 +616,7 @@ impl ColumnMenu {
     }
 
     fn output_group(&self, menu: PopupMenu, window: &mut Window, cx: &mut Context<PopupMenu>) -> PopupMenu {
-        let (tab_id, root, sql_available) = (self.tab_id, self.root.clone(), self.sql_export);
+        let (tab_id, root, offered) = (self.tab_id, self.root.clone(), self.exports.clone());
         let columns = self.columns.clone();
         let menu = menu.separator().item(entry(
             self,
@@ -627,20 +627,19 @@ impl ColumnMenu {
             move |this, _, cx| this.copy_columns_snapshot_image(tab_id, &columns, cx),
         ));
         menu.submenu_with_icon(Some(cell_menu_icon("icons/download.svg")), t!("grid.export"), window, cx, move |submenu, window, _| {
-            use super::export::ContextExportFormat;
             let submenu = crate::ui::fit_menu_to_window(submenu, window).label(t!("grid.selected_columns"));
-            ContextExportFormat::ALL.iter().fold(submenu, |submenu, (format, label)| {
+            offered.formats.iter().fold(submenu, |submenu, (format, label)| {
                 let (root, format) = (root.clone(), *format);
                 submenu.item(
-                    PopupMenuItem::new(format.menu_name(label))
-                        .icon(format.icon())
-                        .disabled(format == ContextExportFormat::Sql && !sql_available)
+                    format
+                        .menu_item(format!("header-export-{}", format.slug()), format.menu_name(label))
+                        .disabled(offered.disabled(format))
                         .on_click(move |_, window, app| {
                             let _ = root.update(app, |this, cx| this.export_context_selection(tab_id, format, false, window, cx));
                         }),
                 )
             })
-            .when(!sql_available, |submenu| {
+            .when(offered.sql_needs_table, |submenu| {
                 submenu.separator().label(t!("grid.sql_export_needs")).label(t!("grid.a_connected_table"))
             })
         })

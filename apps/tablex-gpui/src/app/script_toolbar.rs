@@ -830,7 +830,7 @@ impl AppRoot {
                 let menu = crate::ui::fit_menu_to_window(menu, window);
                 results::export::ContextExportFormat::ALL
                     .iter()
-                    .filter(|(format, _)| *format != results::export::ContextExportFormat::Sql)
+                    .filter(|(format, _)| !matches!(format, results::export::ContextExportFormat::Sql | results::export::ContextExportFormat::InsertMany))
                     .fold(menu, |menu, (format, label)| {
                         let root = export_root.clone();
                         let format = *format;

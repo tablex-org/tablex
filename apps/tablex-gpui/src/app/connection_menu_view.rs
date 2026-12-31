@@ -1,4 +1,5 @@
 use super::connection_menu::CopyInfo;
+use super::menu_custom::{MenuOwner, MenuParts};
 use super::*;
 use crate::connections::ConnectionKind;
 use crate::navigator::NavigatorNodeId;
@@ -1187,14 +1188,10 @@ pub(super) fn build_connection_menu(
     let can_dashboard = menu_root.update(cx, |this, _| this.dashboard_supported(&connection_id)).unwrap_or_default();
 
     // Pin / Unpin leads the menu.
-    let menu = super::sidebar_pins::pin_menu_head(
-        menu,
-        &menu_root,
-        &NavigatorNodeId::Connection {
-            connection: connection_id.clone(),
-        },
-        cx,
-    );
+    let mut parts = MenuParts::new(MenuOwner::Connection(connection_id.clone()));
+    let (pin_root, pin_id) = (menu_root.clone(), NavigatorNodeId::Connection { connection: connection_id.clone() });
+    parts.add("pin", move |menu, _, cx| super::sidebar_pins::pin_menu_head(menu, &pin_root, &pin_id, cx));
+    parts.separator();
     // First action reflects live state: Cancel while connecting, Close when
     // connected, Connect otherwise. Plain on_click with the captured id: menu
     // clicks never dispatch through row listeners, so exactly one connection
@@ -1205,8 +1202,9 @@ pub(super) fn build_connection_menu(
     let close_id = connection_id.clone();
     let connect_root = menu_root.clone();
     let connect_id = connection_id.clone();
-    let menu = if connecting {
-        menu.item(
+    if connecting {
+        parts.item(
+            "connect",
             PopupMenuItem::new(t!("common.cancel"))
                 .icon(menu_icon(navigator_ui::SidebarGlyph::Collapse))
                 .action(Box::new(CancelConnectionConnect))
@@ -1215,9 +1213,10 @@ pub(super) fn build_connection_menu(
                         this.cancel_pending_connect(&cancel_id, cx);
                     });
                 }),
-        )
+        );
     } else if connected {
-        menu.item(
+        parts.item(
+            "connect",
             PopupMenuItem::new(t!("menu.close_connection"))
                 .icon(menu_icon(navigator_ui::SidebarGlyph::Connected))
                 .action(Box::new(DisconnectConnection))
@@ -1226,9 +1225,10 @@ pub(super) fn build_connection_menu(
                         this.request_disconnect(&close_id, window, cx);
                     });
                 }),
-        )
+        );
     } else {
-        menu.item(
+        parts.item(
+            "connect",
             PopupMenuItem::new(t!("menu.connect"))
                 .icon(menu_icon(navigator_ui::SidebarGlyph::Connected))
                 .action(Box::new(ConnectConnection))
@@ -1246,14 +1246,15 @@ pub(super) fn build_connection_menu(
                         }
                     });
                 }),
-        )
-    };
+        );
+    }
     // Reconnect: drop the session and connect again. Not offered when the connection is not
     // connected (Connect is shown then); disabled while a connect is running.
-    let menu = if connected || connecting {
+    if connected || connecting {
         let reconnect_root = menu_root.clone();
         let reconnect_id = connection_id.clone();
-        menu.item(
+        parts.item(
+            "reconnect",
             PopupMenuItem::new(t!("menu.reconnect"))
                 .icon(menu_icon(navigator_ui::SidebarGlyph::Refresh))
                 .disabled(connecting)
@@ -1262,16 +1263,16 @@ pub(super) fn build_connection_menu(
                         this.request_reconnect(&reconnect_id, window, cx);
                     });
                 }),
-        )
-    } else {
-        menu
-    };
+        );
+    }
     // Copy Name carries the real Cmd-C action for its hint; the click handler
     // above it wins on click, while keypresses land on the sidebar-level
     // selection-aware listener (never inside text inputs).
     let name_root = menu_root.clone();
     let name_id = connection_id.clone();
-    let menu = menu.separator().item(
+    parts.separator();
+    parts.item(
+        "copy-name",
         PopupMenuItem::new(t!("menu.copy_name"))
             .icon(menu_icon(navigator_ui::SidebarGlyph::Copy))
             .action(Box::new(CopyConnectionName))
@@ -1283,7 +1284,7 @@ pub(super) fn build_connection_menu(
     );
     let info_root = menu_root.clone();
     let info_id = connection_id.clone();
-    let menu = menu.submenu_with_icon(Some(menu_icon(navigator_ui::SidebarGlyph::Copy)), t!("menu.copy_connection_info"), window, cx, move |submenu, _, _| {
+    parts.add("copy-info", move |menu, window, cx| menu.submenu_with_icon(Some(menu_icon(navigator_ui::SidebarGlyph::Copy)), t!("menu.copy_connection_info"), window, cx, move |submenu, _, _| {
         let mut built = submenu;
         for (label, item, action) in [
             (
@@ -1316,12 +1317,14 @@ pub(super) fn build_connection_menu(
             );
         }
         built
-    });
+    }));
 
     // New Query then Query History submenu (real saved SQL files only).
     let query_root = menu_root.clone();
     let query_id = connection_id.clone();
-    let menu = menu.separator().item(
+    parts.separator();
+    parts.item(
+        "new-query",
         PopupMenuItem::new(t!("titlebar.new_query"))
             .icon(Icon::new(IconName::SquareTerminal).size(px(12.0)))
             .action(Box::new(NewConnectionQuery))
@@ -1351,7 +1354,7 @@ pub(super) fn build_connection_menu(
     let _ = history_root.update(cx, |this, cx| {
         let _ = this.request_saved_query_history(&history_id, cx);
     });
-    let menu = menu.submenu_with_icon(Some(menu_icon(navigator_ui::SidebarGlyph::History)), t!("menu.query_history"), window, cx, move |submenu, _, cx| {
+    parts.add("history", move |menu, window, cx| menu.submenu_with_icon(Some(menu_icon(navigator_ui::SidebarGlyph::History)), t!("menu.query_history"), window, cx, move |submenu, _, cx| {
         let weak_submenu = cx.entity().downgrade();
         let _ = history_root.update(cx, |this, _| {
             this.history_popup = Some((
@@ -1369,12 +1372,12 @@ pub(super) fn build_connection_menu(
             history_entries.clone().unwrap_or_default(),
             history_error.clone(),
         )
-    });
+    }));
 
     // Create Database: offered for every kind that has databases to create. Disconnected, it connects
     // first; only a connected driver that cannot (or a disabled connection) greys it out, and says why.
-    let menu = match can_create {
-        super::connection_menu::CreateDatabaseEntry::Hidden => menu,
+    match can_create {
+        super::connection_menu::CreateDatabaseEntry::Hidden => {}
         entry => {
             let create_root = menu_root.clone();
             let create_id = connection_id.clone();
@@ -1382,7 +1385,8 @@ pub(super) fn build_connection_menu(
                 super::connection_menu::CreateDatabaseEntry::Unavailable(reason) => Some(reason.into()),
                 _ => None,
             };
-            menu.item(
+            parts.item(
+                "create-database",
                 super::mongo_admin_view::entry_item(
                     super::mongo_admin_view::Entry {
                         selector: "connection-menu-create-database",
@@ -1398,14 +1402,15 @@ pub(super) fn build_connection_menu(
                     },
                 )
                 .action(Box::new(CreateDatabase)),
-            )
+            );
         }
-    };
+    }
 
     // Run SQL File: a script of any size, streamed from disk on a session of its own.
     let run_file_root = menu_root.clone();
     let run_file_id = connection_id.clone();
-    let menu = menu.item(
+    parts.item(
+        "run-file",
         PopupMenuItem::new(t!("menu.run_sql_file"))
             .icon(Icon::empty().path("icons/play.svg").size(px(12.0)))
             .on_click(move |_, window, app| {
@@ -1420,8 +1425,9 @@ pub(super) fn build_connection_menu(
     let dictionary_root = menu_root.clone();
     let dictionary_id = connection_id.clone();
     let has_dictionary = menu_root.update(cx, |this, _| this.data_dictionary_scope_of(&NavigatorNodeId::Connection { connection: dictionary_id.clone() }).is_some()).unwrap_or(false);
-    let menu = if has_dictionary {
-        menu.item(
+    if has_dictionary {
+        parts.item(
+            "dictionary",
             PopupMenuItem::element(|_, _| div().id("connection-menu-data-dictionary").debug_selector(|| "connection-menu-data-dictionary".into()).child(t!("menu.export_data_dictionary")))
                 .icon(Icon::empty().path("icons/download.svg").size(px(12.0)))
                 .on_click(move |_, window, app| {
@@ -1431,10 +1437,8 @@ pub(super) fn build_connection_menu(
                         }
                     });
                 }),
-        )
-    } else {
-        menu
-    };
+        );
+    }
 
     // Paste the tables copied in the tree: opens the Data Transfer into this connection (SQL connections only).
     let paste = menu_root
@@ -1444,10 +1448,9 @@ pub(super) fn build_connection_menu(
         })
         .ok()
         .flatten();
-    let menu = match paste {
-        Some(filled) => {
+    if let Some(filled) = paste {
             let (root, id) = (menu_root.clone(), connection_id.clone());
-            menu.item(super::mongo_admin_view::entry_item(
+            parts.item("paste", super::mongo_admin_view::entry_item(
                 super::mongo_admin_view::Entry {
                     selector: "connection-menu-paste",
                     label: t!("menu.paste"),
@@ -1458,27 +1461,23 @@ pub(super) fn build_connection_menu(
                 move |window, app| {
                     let _ = root.update(app, |this, cx| this.paste_tree_objects(&NavigatorNodeId::Connection { connection: id.clone() }, window, cx));
                 },
-            ))
-        }
-        None => menu,
-    };
+            ));
+    }
 
     // Backup and Restore with the server's native tools (PostgreSQL, MySQL, MariaDB).
-    let menu = if can_backup {
-        [(super::backup::Mode::Backup, t!("menu.backup"), "icons/download.svg"), (super::backup::Mode::Restore, t!("menu.restore"), "icons/upload.svg")].into_iter().fold(menu, |menu, (mode, label, icon)| {
+    if can_backup {
+        for (entry, mode, label, icon) in [("backup", super::backup::Mode::Backup, t!("menu.backup"), "icons/download.svg"), ("restore", super::backup::Mode::Restore, t!("menu.restore"), "icons/upload.svg")] {
             let (root, id) = (menu_root.clone(), connection_id.clone());
-            menu.item(PopupMenuItem::new(label).icon(Icon::empty().path(icon).size(px(12.0))).on_click(move |_, window, app| {
+            parts.item(entry, PopupMenuItem::new(label).icon(Icon::empty().path(icon).size(px(12.0))).on_click(move |_, window, app| {
                 let _ = root.update(app, |this, cx| this.open_backup_for_connection(mode, &id, window, cx));
-            }))
-        })
-    } else {
-        menu
-    };
+            }));
+        }
+    }
 
     // Users & Privileges of the server (PostgreSQL, MySQL, MariaDB): hidden for the others, like Backup.
-    let menu = if can_accounts {
+    if can_accounts {
         let (root, id) = (menu_root.clone(), connection_id.clone());
-        menu.item(super::mongo_admin_view::entry_item(
+        parts.item("accounts", super::mongo_admin_view::entry_item(
             super::mongo_admin_view::Entry {
                 selector: "connection-menu-accounts",
                 label: t!("menu.users_privileges"),
@@ -1489,15 +1488,13 @@ pub(super) fn build_connection_menu(
             move |window, app| {
                 let _ = root.update(app, |this, cx| this.open_accounts(&id, window, cx));
             },
-        ))
-    } else {
-        menu
-    };
+        ));
+    }
 
     // Process List of the server (PostgreSQL, MySQL, MariaDB, ClickHouse): hidden for the others.
-    let menu = if can_process_list {
+    if can_process_list {
         let (root, id) = (menu_root.clone(), connection_id.clone());
-        menu.item(super::mongo_admin_view::entry_item(
+        parts.item("process-list", super::mongo_admin_view::entry_item(
             super::mongo_admin_view::Entry {
                 selector: "connection-menu-process-list",
                 label: t!("menu.process_list"),
@@ -1508,15 +1505,13 @@ pub(super) fn build_connection_menu(
             move |window, app| {
                 let _ = root.update(app, |this, cx| this.open_process_list(&id, window, cx));
             },
-        ))
-    } else {
-        menu
-    };
+        ));
+    }
 
     // Server Dashboard (PostgreSQL, MySQL, MariaDB, ClickHouse, Redis, MongoDB): hidden for the others.
-    let menu = if can_dashboard {
+    if can_dashboard {
         let (root, id) = (menu_root.clone(), connection_id.clone());
-        menu.item(super::mongo_admin_view::entry_item(
+        parts.item("dashboard", super::mongo_admin_view::entry_item(
             super::mongo_admin_view::Entry {
                 selector: "connection-menu-dashboard",
                 label: t!("menu.dashboard"),
@@ -1527,15 +1522,13 @@ pub(super) fn build_connection_menu(
             move |window, app| {
                 let _ = root.update(app, |this, cx| this.open_dashboard(&id, window, cx));
             },
-        ))
-    } else {
-        menu
-    };
+        ));
+    }
 
     // Named diagrams of the connection: open, create, rename, copy, delete.
-    let menu = if menu_root.update(cx, |this, _| this.diagram_connection_supported(&connection_id)).unwrap_or_default() {
+    if menu_root.update(cx, |this, _| this.diagram_connection_supported(&connection_id)).unwrap_or_default() {
         let (root, id) = (menu_root.clone(), connection_id.clone());
-        menu.item(super::mongo_admin_view::entry_item(
+        parts.item("diagrams", super::mongo_admin_view::entry_item(
             super::mongo_admin_view::Entry {
                 selector: "connection-menu-diagrams",
                 label: t!("diagram.menu_diagrams"),
@@ -1546,8 +1539,8 @@ pub(super) fn build_connection_menu(
             move |window, app| {
                 let _ = root.update(app, |this, cx| this.open_diagrams_dialog(&id, window, cx));
             },
-        ))
-        .item(super::mongo_admin_view::entry_item(
+        ));
+        parts.item("new-diagram", super::mongo_admin_view::entry_item(
             super::mongo_admin_view::Entry {
                 selector: "connection-menu-new-diagram",
                 label: t!("diagram.menu_new"),
@@ -1562,33 +1555,27 @@ pub(super) fn build_connection_menu(
                     let _ = root.update(app, |this, cx| this.open_diagram_name_dialog(target, window, cx));
                 }
             },
-        ))
-    } else {
-        menu
-    };
+        ));
+    }
 
     // Slowlog and Pub/Sub of a Redis server: hidden for the others.
-    let menu = if can_redis_panels {
-        [
+    if can_redis_panels {
+        for (selector, label, icon, slowlog) in [
             ("connection-menu-redis-slowlog", t!("menu.redis_slowlog"), "icons/calendar-clock.svg", true),
             ("connection-menu-redis-pubsub", t!("menu.redis_pubsub"), "icons/arrow-left-right.svg", false),
-        ]
-        .into_iter()
-        .fold(menu, |menu, (selector, label, icon, slowlog)| {
+        ] {
             let (root, id) = (menu_root.clone(), connection_id.clone());
-            menu.item(super::mongo_admin_view::entry_item(
+            parts.item(if slowlog { "redis-slowlog" } else { "redis-pubsub" }, super::mongo_admin_view::entry_item(
                 super::mongo_admin_view::Entry { selector, label, icon: Icon::empty().path(icon).size(px(12.0)), disabled: None, destructive: false },
                 move |window, app| {
                     let _ = root.update(app, |this, cx| if slowlog { this.open_redis_slowlog(&id, window, cx) } else { this.open_redis_pubsub(&id, window, cx) });
                 },
-            ))
-        })
-    } else {
-        menu
-    };
+            ));
+        }
+    }
 
     // The server's information and the live subscriptions of a NATS server: hidden for the others.
-    let menu = if can_nats {
+    if can_nats {
         let (root, id) = (menu_root.clone(), connection_id.clone());
         let server = super::mongo_admin_view::entry_item(
             super::mongo_admin_view::Entry { selector: "connection-menu-nats-server", label: t!("menu.nats_server"), icon: Icon::empty().path("icons/nats.svg").size(px(12.0)), disabled: None, destructive: false },
@@ -1603,16 +1590,17 @@ pub(super) fn build_connection_menu(
                 let _ = root.update(app, |this, cx| this.open_nats_subscribe(&id, window, cx));
             },
         );
-        menu.item(server).item(subscribe)
-    } else {
-        menu
-    };
+        parts.item("nats-server", server);
+        parts.item("nats-subscribe", subscribe);
+    }
 
     // Move to New Group, Refresh (F5), Visible Object Filter, Edit (Cmd-E),
     // Duplicate Connection.
     let move_root = menu_root.clone();
     let move_id = connection_id.clone();
-    let menu = menu.separator().item(
+    parts.separator();
+    parts.item(
+        "move-group",
         PopupMenuItem::new(t!("menu.move_to_new_group"))
             .icon(menu_icon(navigator_ui::SidebarGlyph::MoveToGroup))
             .action(Box::new(MoveConnectionToNewGroup))
@@ -1626,7 +1614,8 @@ pub(super) fn build_connection_menu(
     // clicks run the captured-id handler, keypresses the sidebar-level one.
     let refresh_root = menu_root.clone();
     let refresh_id = connection_id.clone();
-    let menu = menu.item(
+    parts.item(
+        "refresh",
         PopupMenuItem::new(t!("menu.refresh"))
             .icon(menu_icon(navigator_ui::SidebarGlyph::Refresh))
             .action(Box::new(RefreshConnection))
@@ -1647,7 +1636,8 @@ pub(super) fn build_connection_menu(
     );
     let filter_root = menu_root.clone();
     let filter_id = connection_id.clone();
-    let menu = menu.item(
+    parts.item(
+        "visible-objects",
         PopupMenuItem::new(t!("menu.visible_object_filter"))
             .icon(menu_icon(navigator_ui::SidebarGlyph::Filter))
             .action(Box::new(OpenVisibleFilter))
@@ -1657,16 +1647,14 @@ pub(super) fn build_connection_menu(
                 });
             }),
     );
-    let menu = super::folder_filter::append_filter_items(
-        menu,
-        menu_root.clone(),
-        &NavigatorNodeId::Connection { connection: connection_id.clone() },
-        false,
-        cx,
-    );
+    let (databases_root, databases_id) = (menu_root.clone(), NavigatorNodeId::Connection { connection: connection_id.clone() });
+    if menu_root.read_with(&*cx, |this, _| this.folder_filter_offered(&databases_id)).unwrap_or_default() {
+        parts.add("filter", move |menu, _, cx| super::folder_filter::append_filter_items(menu, databases_root, &databases_id, false, cx));
+    }
     let edit_root = menu_root.clone();
     let edit_id = connection_id.clone();
-    let menu = menu.item(
+    parts.item(
+        "edit",
         PopupMenuItem::new(t!("menu.edit_connection"))
             .icon(menu_icon(navigator_ui::SidebarGlyph::Edit))
             .action(Box::new(EditConnection))
@@ -1690,12 +1678,11 @@ pub(super) fn build_connection_menu(
             )
         })
         .unwrap_or_default();
-    let menu = if is_project {
-        menu
-    } else {
+    if !is_project {
         let duplicate_root = menu_root.clone();
         let duplicate_id = connection_id.clone();
-        let menu = menu.item(
+        parts.item(
+            "duplicate",
             PopupMenuItem::new(t!("menu.duplicate_connection"))
                 .icon(menu_icon(navigator_ui::SidebarGlyph::Copy))
                 .action(Box::new(DuplicateConnection))
@@ -1706,13 +1693,11 @@ pub(super) fn build_connection_menu(
                     });
                 }),
         );
-        if projects.is_empty() {
-            menu
-        } else {
+        if !projects.is_empty() {
             // Its address and route, no secret, as a file of the project the user picks.
             let add_root = menu_root.clone();
             let add_id = connection_id.clone();
-            menu.submenu_with_icon(Some(menu_icon(Lucide::FolderOpen)), t!("project.add_to_project"), window, cx, move |submenu, _, _| {
+            parts.add("add-to-project", move |menu, window, cx| menu.submenu_with_icon(Some(menu_icon(Lucide::FolderOpen)), t!("project.add_to_project"), window, cx, move |submenu, _, _| {
                 let mut built = submenu;
                 for (key, name) in &projects {
                     let (root, id, key) = (add_root.clone(), add_id.clone(), key.clone());
@@ -1721,15 +1706,18 @@ pub(super) fn build_connection_menu(
                     }));
                 }
                 built
-            })
+            }));
         }
-    };
+    }
     let delete_label = if is_project { t!("project.remove_connection") } else { t!("menu.delete_connection") };
 
     // Delete Connection: the pinned PopupMenu renders ElementItem inside the
     // standard item chrome (hover, keyboard, dismissal intact); only the
     // label carries the danger color. Confirmation stays the destructive gate.
-    menu.separator().item(
+    let root = menu_root.clone();
+    parts.separator();
+    parts.item(
+        "delete",
         PopupMenuItem::element(move |_, _| div().text_color(theme::danger()).child(delete_label.clone()))
             .icon(menu_icon(navigator_ui::SidebarGlyph::Trash))
             .action(Box::new(DeleteConnection))
@@ -1752,7 +1740,8 @@ pub(super) fn build_connection_menu(
                     }
                 });
             }),
-    )
+    );
+    parts.show(menu, &root, None, |menu, _| menu, window, cx)
 }
 
 /// Why `name` cannot name a database created through the driver; the driver refuses what else is

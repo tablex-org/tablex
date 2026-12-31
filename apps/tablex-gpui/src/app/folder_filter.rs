@@ -89,6 +89,11 @@ impl AppRoot {
         Some(FilterMenu { key, label, active })
     }
 
+    /// Whether the menu of the row `id` has the filter entries.
+    pub(super) fn folder_filter_offered(&self, id: &NavigatorNodeId) -> bool {
+        self.folder_filter_menu(id).is_some()
+    }
+
     /// Whether the menu of the row `id` has entries of its own before the filter ones.
     pub(super) fn has_object_entries(&self, id: &NavigatorNodeId) -> bool {
         !self.object_menu_items(id).is_empty() || !self.create_menu_kinds(id).is_empty()

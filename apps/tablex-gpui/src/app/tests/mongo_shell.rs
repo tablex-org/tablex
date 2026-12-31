@@ -1322,12 +1322,12 @@ fn cmd_r_the_refresh_action_auto_refresh_and_the_limit_never_re_run_a_shell_resu
     let mut rig = ShellRig::new(cx, Some("0.3.0"));
     shown_shell_result(&mut rig);
     let (tab, runs) = (rig.tab_id, rig.engine.clone());
-    // The grid's context menu: Refresh is its last item, reached with Up from the top.
+    // The grid's context menu: Refresh is its last item but one (Customize Menu… ends it), reached with Up from the top.
     let cell = rig.visual.debug_bounds("grid-body-cell-0-0").expect("the cell");
     rig.visual.simulate_mouse_down(cell.center(), gpui::MouseButton::Right, Default::default());
     rig.visual.simulate_mouse_up(cell.center(), gpui::MouseButton::Right, Default::default());
     settle(rig.visual);
-    rig.visual.simulate_keystrokes("up enter");
+    rig.visual.simulate_keystrokes("up up enter");
     settle(rig.visual);
     assert_eq!(runs.requests().len(), 1, "the context menu's Refresh did not run the script again");
     // Cmd+R with the grid focused.

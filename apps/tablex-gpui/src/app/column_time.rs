@@ -251,6 +251,13 @@ impl AppRoot {
         })
     }
 
+    /// The kind of date-time the column shown at `display_column` holds.
+    pub(in crate::app) fn time_kind_shown(&self, tab_id: u64, display_column: usize) -> Option<time_zone::TimeKind> {
+        let source = self.source_column_for_display(tab_id, display_column)?;
+        let native = self.time_native_type(tab_id, source);
+        time_zone::time_kind(self.grid(tab_id).column_type(source), native.as_deref(), self.utc_instants(tab_id))
+    }
+
     /// What the header menu offers for the column shown at `display_column`.
     pub(in crate::app) fn time_menu_of(&self, tab_id: u64, display_column: usize) -> Option<TimeMenu> {
         self.column_key_base(tab_id)?;

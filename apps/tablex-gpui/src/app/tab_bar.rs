@@ -2735,7 +2735,7 @@ fn group_by_entries(current: TabGroupBy) -> Vec<TabMenuEntry> {
 
 /// A text of the tab and tab-group menus. Their entries carry the English label (the declarative menu
 /// is what the tests read); the label is drawn in the interface language when `menu.tab.<label>` has one.
-fn tab_menu_text(label: &str) -> std::borrow::Cow<'static, str> {
+pub(super) fn tab_menu_text(label: &str) -> std::borrow::Cow<'static, str> {
     let key = format!("menu.tab.{}", crate::settings::registry::group_slug(label));
     crate::i18n::lookup_or(&key, label)
 }
@@ -2932,6 +2932,44 @@ fn tab_menu(
     else {
         return menu;
     };
-    let entries = tab_menu_entries(&state);
-    append_entries(menu, &root, tab_id, state.group_by, &entries, window, cx)
+    let mut parts = menu_custom::MenuParts::new(menu_custom::MenuOwner::Tab);
+    for entry in tab_menu_entries(&state) {
+        match entry_id(&entry) {
+            None => parts.separator(),
+            Some(id) => {
+                let (root, group_by) = (root.clone(), state.group_by);
+                parts.add(id, move |menu, window, cx| append_entries(menu, &root, tab_id, group_by, &[entry], window, cx));
+            }
+        }
+    }
+    parts.show(menu, &root, None, |menu, _| menu, window, cx)
+}
+
+/// The id of an entry in the arranged tab menu (see `menu_custom`); `None` for a separator.
+fn entry_id(entry: &TabMenuEntry) -> Option<&'static str> {
+    let command = match entry {
+        TabMenuEntry::Separator => return None,
+        TabMenuEntry::GroupBySubmenu => return Some("group-by"),
+        TabMenuEntry::Item { command, .. } => command,
+    };
+    Some(match command {
+        TabCommand::ToggleCompact => "titles",
+        TabCommand::Rename => "rename",
+        TabCommand::Duplicate => "duplicate",
+        TabCommand::CopyName => "copy-name",
+        TabCommand::Locate => "locate",
+        TabCommand::TogglePin => "pin",
+        TabCommand::GroupBy(_) => "group-by",
+        TabCommand::SplitRight => "split-right",
+        TabCommand::SplitDown => "split-down",
+        TabCommand::MoveToOtherPane => "move-pane",
+        TabCommand::ClosePane => "close-pane",
+        TabCommand::Close(TabCloseScope::Others) => "close-others",
+        TabCommand::Close(TabCloseScope::Left) => "close-left",
+        TabCommand::Close(TabCloseScope::Right) => "close-right",
+        TabCommand::Close(TabCloseScope::All) => "close-all",
+        TabCommand::Close(TabCloseScope::Group) => "close-group",
+        TabCommand::CloseTab => "close",
+        TabCommand::ReopenClosedTab => "reopen",
+    })
 }

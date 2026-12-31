@@ -1223,6 +1223,40 @@ impl SecuritySettings {
     }
 }
 
+/// One right-click menu as the user arranged it, by entry id (see `app::menu_custom`). Ids the app does not know are kept.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct MenuLayout {
+    /// The entries in the user's order; empty keeps the menu's own.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub order: Vec<String>,
+    /// Entries shown under "More".
+    #[serde(skip_serializing_if = "BTreeSet::is_empty")]
+    pub more: BTreeSet<String>,
+    #[serde(skip_serializing_if = "BTreeSet::is_empty")]
+    pub hidden: BTreeSet<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct MenuSettings {
+    #[serde(skip_serializing_if = "is_default")]
+    pub cell: MenuLayout,
+    #[serde(skip_serializing_if = "is_default")]
+    pub tab: MenuLayout,
+    #[serde(skip_serializing_if = "is_default")]
+    pub connection: MenuLayout,
+}
+
+fn is_default<T: Default + PartialEq>(value: &T) -> bool {
+    *value == T::default()
+}
+
+/// A part this build cannot read is its default: it never costs the rest of the file.
+fn or_default<'de, D: serde::Deserializer<'de>, T: Default + serde::de::DeserializeOwned>(deserializer: D) -> Result<T, D::Error> {
+    Ok(serde_json::from_value(serde_json::Value::deserialize(deserializer)?).unwrap_or_default())
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
@@ -1242,6 +1276,9 @@ pub struct Settings {
     /// keeps the default chords; an empty list unbinds the action. Ids the app
     /// does not know (a newer or older build wrote them) are kept and ignored.
     pub shortcuts: BTreeMap<String, Vec<String>>,
+    /// How the user arranged the right-click menus.
+    #[serde(deserialize_with = "or_default", skip_serializing_if = "is_default")]
+    pub menus: MenuSettings,
 }
 
 impl Default for Settings {
@@ -1258,6 +1295,7 @@ impl Default for Settings {
             security: SecuritySettings::default(),
             connection_types: connection::ConnectionType::builtins(),
             shortcuts: BTreeMap::new(),
+            menus: MenuSettings::default(),
         }
     }
 }
@@ -1282,6 +1320,18 @@ mod tests {
         let back: Settings = serde_json::from_str(&json).unwrap();
         assert_eq!(back, settings);
         assert_eq!(back.schema_version, SCHEMA_VERSION);
+    }
+
+    #[test]
+    fn arranged_menus_are_kept_and_unreadable_ones_cost_nothing_else() {
+        assert!(!serde_json::to_string(&Settings::default()).unwrap().contains("menus"));
+        let mut settings = Settings::default();
+        settings.menus.cell.order = vec!["copy".into(), "export".into()];
+        settings.menus.tab.hidden = ["rename".to_owned()].into();
+        let back: Settings = serde_json::from_str(&serde_json::to_string(&settings).unwrap()).unwrap();
+        assert_eq!(back, settings);
+        let broken: Settings = serde_json::from_str(r#"{"menus": {"cell": 5}, "results": {"null_text": "x"}}"#).unwrap();
+        assert_eq!((broken.menus, broken.results.null_text.as_str()), (MenuSettings::default(), "x"));
     }
 
     #[test]

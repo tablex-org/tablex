@@ -9,24 +9,43 @@ pub(in crate::app) enum GenerateKind {
     EmptyString,
     Null,
     CurrentDateTime,
+    CurrentDateTimeMillis,
     CurrentDate,
+    UnixSeconds,
+    UnixMillis,
     Uuid,
+    UuidV7,
+    UuidPlain,
+    UuidV7Plain,
     Increment(i64),
 }
 
+/// The value of `kind` for each cell of `columns` (what kind of date-time its column holds). The current time is UTC,
+/// written as the column takes it: a wall clock without an offset, an instant and any other column with one.
 pub(in crate::app) fn generated_values(
     kind: GenerateKind,
-    count: usize,
+    columns: &[Option<crate::time_zone::TimeKind>],
 ) -> Result<Vec<Option<String>>, String> {
     let now = chrono::Utc::now();
-    let mut values = Vec::with_capacity(count);
-    for index in 0..count {
+    let date_time = |column: Option<crate::time_zone::TimeKind>, precision| match column {
+        Some(crate::time_zone::TimeKind::Naive) if precision == chrono::SecondsFormat::Secs => now.format("%Y-%m-%d %H:%M:%S").to_string(),
+        Some(crate::time_zone::TimeKind::Naive) => now.format("%Y-%m-%d %H:%M:%S%.3f").to_string(),
+        _ => now.to_rfc3339_opts(precision, true),
+    };
+    let mut values = Vec::with_capacity(columns.len());
+    for (index, column) in columns.iter().enumerate() {
         let value = match kind {
             GenerateKind::EmptyString => Some(String::new()),
             GenerateKind::Null => None,
-            GenerateKind::CurrentDateTime => Some(now.to_rfc3339()),
+            GenerateKind::CurrentDateTime => Some(date_time(*column, chrono::SecondsFormat::Secs)),
+            GenerateKind::CurrentDateTimeMillis => Some(date_time(*column, chrono::SecondsFormat::Millis)),
             GenerateKind::CurrentDate => Some(now.date_naive().to_string()),
+            GenerateKind::UnixSeconds => Some(now.timestamp().to_string()),
+            GenerateKind::UnixMillis => Some(now.timestamp_millis().to_string()),
             GenerateKind::Uuid => Some(uuid::Uuid::new_v4().to_string()),
+            GenerateKind::UuidPlain => Some(uuid::Uuid::new_v4().to_simple().to_string()),
+            GenerateKind::UuidV7 => Some(uuid1::Uuid::now_v7().to_string()),
+            GenerateKind::UuidV7Plain => Some(uuid1::Uuid::now_v7().simple().to_string()),
             GenerateKind::Increment(start) => Some(
                 start
                     .checked_add(i64::try_from(index).map_err(|_| "Increment overflow")?)
@@ -37,6 +56,17 @@ pub(in crate::app) fn generated_values(
         values.push(value);
     }
     Ok(values)
+}
+
+/// A generated value as a MongoDB field without a type (NULL or missing) takes it: in shell syntax, so that the field gets the
+/// type of the value.
+fn mongo_shell_form(kind: GenerateKind, text: String) -> String {
+    match kind {
+        GenerateKind::CurrentDateTime | GenerateKind::CurrentDateTimeMillis | GenerateKind::CurrentDate => format!("ISODate('{text}')"),
+        GenerateKind::UnixSeconds | GenerateKind::UnixMillis | GenerateKind::Increment(_) if text.parse::<i32>().is_ok() => text,
+        GenerateKind::UnixSeconds | GenerateKind::UnixMillis | GenerateKind::Increment(_) => format!("Long('{text}')"),
+        GenerateKind::EmptyString | GenerateKind::Null | GenerateKind::Uuid | GenerateKind::UuidV7 | GenerateKind::UuidPlain | GenerateKind::UuidV7Plain => format!("\"{text}\""),
+    }
 }
 
 /// Why a statement cannot be re-ordered by [`sorted_sql_query`].
@@ -1366,7 +1396,18 @@ impl AppRoot {
         cx: &mut Context<Self>,
     ) -> Result<(usize, usize), String> {
         let (tab, _, eligible, skipped) = self.eligible_generation_positions(tab_id)?;
-        let values = generated_values(kind, eligible.len())?;
+        // Spanner's TIMESTAMP is an instant, which it takes with its offset only.
+        let instants = self.tab_connection_kind(tab_id) == Some(crate::connections::ConnectionKind::Spanner);
+        let columns: Vec<_> = eligible.iter().map(|cell| self.time_kind_shown(tab_id, cell.column).filter(|_| !instants)).collect();
+        let mut values = generated_values(kind, &columns)?;
+        if tab.query_mode.is_mongo_find() {
+            for (cell, value) in eligible.iter().zip(&mut values) {
+                let untyped = self.build_cell_detail(&tab, *cell).is_some_and(|detail| matches!(detail.type_name.as_str(), "null" | "missing"));
+                if untyped {
+                    *value = value.take().map(|text| mongo_shell_form(kind, text));
+                }
+            }
+        }
         self.stage_generated_values(tab, eligible, skipped, values, cx)
     }
 
@@ -2977,17 +3018,47 @@ mod generator_tests {
 
     #[test]
     fn generators_preflight_increment() {
-        assert!(generated_values(GenerateKind::Increment(i64::MAX), 2).is_err());
+        assert!(generated_values(GenerateKind::Increment(i64::MAX), &[None; 2]).is_err());
         assert_eq!(
-            generated_values(GenerateKind::Increment(1), 3).unwrap(),
+            generated_values(GenerateKind::Increment(1), &[None; 3]).unwrap(),
             vec![Some("1".into()), Some("2".into()), Some("3".into())]
         );
-        let uuid = generated_values(GenerateKind::Uuid, 2).unwrap();
+        let uuid = generated_values(GenerateKind::Uuid, &[None; 2]).unwrap();
         assert_ne!(uuid[0], uuid[1]);
         assert_eq!(
-            generated_values(GenerateKind::EmptyString, 1).unwrap(),
+            generated_values(GenerateKind::EmptyString, &[None; 1]).unwrap(),
             vec![Some(String::new())]
         );
-        assert_eq!(generated_values(GenerateKind::Null, 1).unwrap(), vec![None]);
+        assert_eq!(generated_values(GenerateKind::Null, &[None; 1]).unwrap(), vec![None]);
+    }
+
+    #[test]
+    fn the_current_time_is_written_as_the_column_takes_it() {
+        use crate::time_zone::TimeKind::{Instant, Naive};
+        let columns = [Some(Naive), Some(Instant), None];
+        let one = |kind| generated_values(kind, &columns).unwrap().into_iter().map(Option::unwrap).collect::<Vec<_>>();
+        let shape = |text: &str| text.chars().map(|c| if c.is_ascii_digit() { '0' } else { c }).collect::<String>();
+        let shapes = |kind| one(kind).iter().map(|text| shape(text)).collect::<Vec<_>>();
+        assert_eq!(shapes(GenerateKind::CurrentDateTime), ["0000-00-00 00:00:00", "0000-00-00T00:00:00Z", "0000-00-00T00:00:00Z"]);
+        assert_eq!(shapes(GenerateKind::CurrentDateTimeMillis), ["0000-00-00 00:00:00.000", "0000-00-00T00:00:00.000Z", "0000-00-00T00:00:00.000Z"]);
+        let (seconds, millis) = (one(GenerateKind::UnixSeconds), one(GenerateKind::UnixMillis));
+        assert_eq!((seconds[0].len(), millis[0].len()), (10, 13));
+        assert!(millis[0].starts_with(&seconds[0][..7]));
+    }
+
+    #[test]
+    fn uuids_have_their_version_and_version_seven_sorts_in_the_order_made() {
+        let made = |kind, count| generated_values(kind, &vec![None; count]).unwrap().into_iter().map(Option::unwrap).collect::<Vec<_>>();
+        for (kind, version, length) in [(GenerateKind::Uuid, '4', 36), (GenerateKind::UuidV7, '7', 36), (GenerateKind::UuidPlain, '4', 32), (GenerateKind::UuidV7Plain, '7', 32)] {
+            let made = made(kind, 500);
+            assert!(made.iter().all(|text| text.len() == length && text.chars().nth(if length == 36 { 14 } else { 12 }) == Some(version)), "{:?}", made[0]);
+            let mut sorted = made.clone();
+            sorted.sort();
+            if version == '7' {
+                assert_eq!(sorted, made, "the rows get ids in their order");
+            }
+            sorted.dedup();
+            assert_eq!(sorted.len(), 500);
+        }
     }
 }

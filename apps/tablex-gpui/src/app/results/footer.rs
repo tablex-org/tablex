@@ -699,7 +699,10 @@ impl AppRoot {
             .filter(|stages| !stages.is_empty())
             .map(|stages| timing_text(&stages, last_query_ms));
         let root = cx.entity().downgrade();
-        let can_sql_export = self.sql_table_connected(tab_id);
+        let mut exports = self.offered_exports(tab_id);
+        if exports.sql_needs_table {
+            exports.formats.retain(|(format, _)| *format != super::export::ContextExportFormat::Sql);
+        }
         let refresh_button = DropdownButton::new(("result-refresh", tab_id))
             .small()
             .button(
@@ -769,17 +772,15 @@ impl AppRoot {
                     let menu = crate::ui::fit_menu_to_window(menu, window);
                     let transfer_root = root.clone();
                     let sets_root = root.clone();
-                    super::export::ContextExportFormat::ALL
+                    exports
+                        .formats
                         .iter()
-                        .filter(|(format, _)| {
-                            can_sql_export || *format != super::export::ContextExportFormat::Sql
-                        })
                         .fold(menu, |menu, (format, label)| {
                             let page_root = root.clone();
                             let selected_root = root.clone();
                             let format = *format;
                             menu.item(
-                                PopupMenuItem::new(t!("app_text.current_page", label = format.menu_name(label))).icon(format.icon()).on_click(
+                                format.menu_item(format!("result-export-page-{}", format.slug()), t!("app_text.current_page", label = format.menu_name(label))).on_click(
                                     move |_, window, app| {
                                         let _ = page_root.update(app, |this, cx| {
                                             this.export_context_selection(tab_id, format, true, window, cx)
@@ -788,7 +789,7 @@ impl AppRoot {
                                 ),
                             )
                             .item(
-                                PopupMenuItem::new(t!("grid.export_selected_cells", label = format.menu_name(label))).icon(format.icon()).on_click(
+                                format.menu_item(format!("result-export-{}", format.slug()), t!("grid.export_selected_cells", label = format.menu_name(label))).on_click(
                                     move |_, window, app| {
                                         let _ = selected_root.update(app, |this, cx| {
                                             this.export_context_selection(tab_id, format, false, window, cx)

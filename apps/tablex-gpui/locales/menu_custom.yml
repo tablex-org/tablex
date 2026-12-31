@@ -1,0 +1,86 @@
+_version: 2
+menu_custom:
+  customize:
+    en: Customize Menu…
+    vi: Tùy chỉnh menu…
+    zh-CN: 自定义菜单…
+  more:
+    en: More
+    vi: Thêm
+    zh-CN: 更多
+  title_cell:
+    en: Customize Cell Menu
+    vi: Tùy chỉnh menu của ô
+    zh-CN: 自定义单元格菜单
+  title_tab:
+    en: Customize Tab Menu
+    vi: Tùy chỉnh menu của tab
+    zh-CN: 自定义标签页菜单
+  title_connection:
+    en: Customize Connection Menu
+    vi: Tùy chỉnh menu của kết nối
+    zh-CN: 自定义连接菜单
+  explain:
+    en: Drag a row or use the arrows to change the order. Choose what stays in the menu, what moves under More and what is hidden.
+    vi: Kéo dòng hoặc bấm mũi tên để đổi thứ tự. Chọn mục nào nằm trong menu, mục nào vào phần Thêm và mục nào ẩn đi.
+    zh-CN: 拖动行或使用箭头更改顺序。选择哪些留在菜单中、哪些移到“更多”、哪些隐藏。
+  shared:
+    en: These choices are used for every connection.
+    vi: Thiết lập này dùng chung cho mọi kết nối.
+    zh-CN: 这些选择用于所有连接。
+  shared_some_missing:
+    en: "These choices are used for every connection. Entries that %{database} does not have are not listed."
+    vi: "Thiết lập này dùng chung cho mọi kết nối. Các mục mà %{database} không có sẽ không hiện ở đây."
+    zh-CN: "这些选择用于所有连接。%{database} 没有的条目不会列出。"
+  place_menu:
+    en: In the menu
+    vi: Trong menu
+    zh-CN: 在菜单中
+  place_more:
+    en: Under More
+    vi: Trong phần Thêm
+    zh-CN: 在“更多”中
+  place_hidden:
+    en: Hidden
+    vi: Ẩn
+    zh-CN: 隐藏
+  move_up:
+    en: Move Up
+    vi: Chuyển lên
+    zh-CN: 上移
+  move_down:
+    en: Move Down
+    vi: Chuyển xuống
+    zh-CN: 下移
+  save:
+    en: Save
+    vi: Lưu
+    zh-CN: 保存
+  sort_database:
+    en: Sort Database
+    vi: Sắp xếp toàn bộ dữ liệu
+    zh-CN: 对数据库排序
+  sort_page:
+    en: Sort Current Page
+    vi: Sắp xếp trang hiện tại
+    zh-CN: 对当前页排序
+  related_rows:
+    en: Related Rows
+    vi: Dòng liên quan
+    zh-CN: 关联行
+  compare:
+    en: Compare
+    vi: So sánh
+    zh-CN: 比较
+  delete_rows:
+    en: Delete Rows
+    vi: Xóa dòng
+    zh-CN: 删除行
+  connect_or_close:
+    en: Connect or Close Connection
+    vi: Kết nối hoặc đóng kết nối
+    zh-CN: 连接或关闭连接
+  filter:
+    en: Filter
+    vi: Bộ lọc
+    zh-CN: 筛选

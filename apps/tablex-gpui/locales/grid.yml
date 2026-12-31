@@ -312,6 +312,38 @@ grid:
     en: a connected table.
     vi: một bảng đã kết nối.
     zh-CN: 一个已连接的表。
+  generate_empty_string:
+    en: Empty String
+    vi: Chuỗi rỗng
+    zh-CN: 空字符串
+  generate_current_date_time:
+    en: Current Date and Time
+    vi: Ngày giờ hiện tại
+    zh-CN: 当前日期时间
+  generate_current_date_time_millis:
+    en: Current Date and Time (Milliseconds)
+    vi: Ngày giờ hiện tại (mili giây)
+    zh-CN: 当前日期时间（毫秒）
+  generate_current_date:
+    en: Current Date
+    vi: Ngày hiện tại
+    zh-CN: 当前日期
+  generate_unix_seconds:
+    en: Current Unix Timestamp (Seconds)
+    vi: Unix timestamp hiện tại (giây)
+    zh-CN: 当前 Unix 时间戳（秒）
+  generate_unix_millis:
+    en: Current Unix Timestamp (Milliseconds)
+    vi: Unix timestamp hiện tại (mili giây)
+    zh-CN: 当前 Unix 时间戳（毫秒）
+  generate_uuid_v4_plain:
+    en: UUID v4 (No Hyphens)
+    vi: UUID v4 (không gạch nối)
+    zh-CN: UUID v4（无连字符）
+  generate_uuid_v7_plain:
+    en: UUID v7 (No Hyphens)
+    vi: UUID v7 (không gạch nối)
+    zh-CN: UUID v7（无连字符）
   increment:
     en: Increment…
     vi: Tăng dần…
@@ -1060,6 +1092,10 @@ grid:
     en: Copy As
     vi: Sao chép dạng
     zh-CN: 复制为
+  copy_as_insert_many:
+    en: Copy As insertMany
+    vi: Sao chép dạng insertMany
+    zh-CN: 复制为 insertMany
   copy_as_sql:
     en: Copy As SQL
     vi: Sao chép dạng SQL

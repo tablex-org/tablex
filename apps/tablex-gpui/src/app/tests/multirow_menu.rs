@@ -530,7 +530,10 @@ fn mr_column(app: &gpui::Entity<AppRoot>, visual: &mut gpui::VisualTestContext, 
                 let source = this.source_column_for_display(this.active_id(), *column).unwrap();
                 this.active_grid().column_name(source) == Some(name)
             })
-            .unwrap_or_else(|| panic!("a column {name}"))
+            .unwrap_or_else(|| {
+                let shown: Vec<_> = (0..this.display_column_count(this.active_id())).filter_map(|column| this.active_grid().column_name(this.source_column_for_display(this.active_id(), column)?).map(str::to_owned)).collect();
+                panic!("a column {name}: {shown:?}")
+            })
     })
 }
 
@@ -741,6 +744,71 @@ fn a_change_under_the_open_menu_generates_nothing(cx: &mut TestAppContext) {
     mr_reload(&mut rig);
     mr_click(rig.visual, "grid-generate-empty");
     mr_nothing_staged(&app, rig.visual, "Generate Value");
+}
+
+/// Every entry of Generate Value, clicked in the menu of one cell, of several rows and of the column's header.
+#[gpui::test]
+fn every_generated_value_comes_from_the_menu_of_a_cell_of_rows_and_of_a_header(cx: &mut TestAppContext) {
+    let db = SqliteDb::new("CREATE TABLE notes(id INTEGER PRIMARY KEY, name TEXT, note TEXT); INSERT INTO notes(name, note) VALUES ('a', 'x'), ('b', 'y'), ('c', 'z');");
+    let rig = mr_rig(cx, &db, "notes");
+    let app = rig.app.clone();
+    let uuid = "xxxxxxxx-xxxx-Vxxx-xxxx-xxxxxxxxxxxx";
+    let entries: [(&'static str, String); 10] = [
+        ("grid-generate-empty", String::new()),
+        ("grid-generate-datetime", "0000-00-00T00:00:00Z".into()),
+        ("grid-generate-datetime-ms", "0000-00-00T00:00:00.000Z".into()),
+        ("grid-generate-date", "0000-00-00".into()),
+        ("grid-generate-unix", "0".repeat(10)),
+        ("grid-generate-unix-ms", "0".repeat(13)),
+        ("grid-generate-uuid", uuid.replace('V', "4")),
+        ("grid-generate-uuid-v7", uuid.replace('V', "7")),
+        ("grid-generate-uuid-plain", uuid.replace('V', "4").replace('-', "")),
+        ("grid-generate-uuid-v7-plain", uuid.replace('V', "7").replace('-', "")),
+    ];
+    let fits = |text: &str, shape: &str| {
+        text.len() == shape.len()
+            && text.chars().zip(shape.chars()).all(|(c, want)| match want {
+                '0' => c.is_ascii_digit(),
+                'x' => c.is_ascii_hexdigit() && !c.is_ascii_uppercase(),
+                want => c == want,
+            })
+    };
+    for (place, rows) in [("cell", 1), ("rows", 3), ("header", 3)] {
+        let open = |visual: &mut gpui::VisualTestContext| match place {
+            "cell" => {
+                mr_select(&app, visual, (1, MR_NOTE), (1, MR_NOTE));
+                mr_right_click(visual, 1, MR_NOTE);
+            }
+            "rows" => {
+                mr_select_rows(&app, visual, 0, 2);
+                mr_right_click(visual, 1, MR_NOTE);
+            }
+            _ => open_header_menu(visual, MR_NOTE),
+        };
+        // How far down Generate Value is.
+        let downs = (1..30)
+            .find(|downs| {
+                open(rig.visual);
+                mr_into_submenu(rig.visual, *downs);
+                let there = mr_shows(rig.visual, "grid-generate-empty");
+                rig.visual.simulate_keystrokes("escape escape escape");
+                settle(rig.visual);
+                there
+            })
+            .unwrap_or_else(|| panic!("Generate Value is in the menu of the {place}"));
+        for (entry, shape) in &entries {
+            open(rig.visual);
+            mr_into_submenu(rig.visual, downs);
+            mr_click(rig.visual, entry);
+            let staged: Vec<String> = app.read_with(rig.visual, |this, _| {
+                let tab = this.active_id();
+                this.workspace.runtime(tab).unwrap().pending_edits.iter().map(|edit| this.pending_cell_text(tab, CellPosition { row: edit.row, column: MR_NOTE }).unwrap().to_string()).collect()
+            });
+            assert_eq!(staged.len(), rows, "{place} {entry}");
+            assert!(staged.iter().all(|text| fits(text, shape)), "{place} {entry}: {staged:?}");
+            app.update(rig.visual, |this, _| this.workspace.runtime_mut(this.active_id()).unwrap().pending_edits.clear());
+        }
+    }
 }
 
 #[gpui::test]

@@ -76,7 +76,7 @@ fn header_sort_menu_lists_both_scopes_and_checks_the_active_sort() {
             })
             .collect::<Vec<_>>()
     };
-    let unsorted = ColumnSort { database: None, page: None, can_database_sort: true };
+    let unsorted = ColumnSort { database: None, page: None, can_database_sort: true, no_database_sort: false };
     assert_eq!(
         entries(unsorted),
         [
@@ -115,6 +115,8 @@ fn header_sort_menu_lists_both_scopes_and_checks_the_active_sort() {
             "Clear Sort (disabled)",
         ]
     );
+    let never = ColumnSort { no_database_sort: true, ..offline };
+    assert_eq!(entries(never), ["Sort Current Page Ascending", "Sort Current Page Descending", "---", "Clear Sort (disabled)"]);
 }
 
 #[gpui::test]

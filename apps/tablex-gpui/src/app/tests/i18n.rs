@@ -33,7 +33,7 @@ fn language_select_text(app: &gpui::Entity<AppRoot>, visual: &mut gpui::VisualTe
 /// The labels of the grid header's sort menu (a menu the app builds when it opens).
 fn sort_menu_labels() -> Vec<String> {
     use gpui_component::menu::PopupMenuItem;
-    let sort = super::results::grid::ColumnSort { database: None, page: None, can_database_sort: true };
+    let sort = super::results::grid::ColumnSort { database: None, page: None, can_database_sort: true, no_database_sort: false };
     super::results::grid::sort_menu_items(0, 0, sort, &gpui::WeakEntity::new_invalid())
         .iter()
         .filter_map(|item| match item {

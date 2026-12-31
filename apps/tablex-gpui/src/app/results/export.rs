@@ -8,6 +8,8 @@ pub(in crate::app) enum ContextExportFormat {
     Markdown,
     Html,
     Sql,
+    /// Documents of a MongoDB collection, for mongosh.
+    InsertMany,
     Text,
     Xlsx,
     Xml,
@@ -25,6 +27,7 @@ impl ContextExportFormat {
         (Self::Markdown, "Markdown"),
         (Self::Html, "HTML"),
         (Self::Sql, "SQL INSERT"),
+        (Self::InsertMany, "insertMany (mongosh)"),
         (Self::Text, "Text with Headers"),
     ];
 
@@ -33,7 +36,7 @@ impl ContextExportFormat {
         menu_icon(match self {
             Self::Csv | Self::CsvWithHeaders | Self::Xlsx | Self::Parquet => Lucide::FileSpreadsheet,
             Self::Json => Lucide::FileBraces,
-            Self::Xml | Self::Html | Self::Sql => Lucide::FileCode,
+            Self::Xml | Self::Html | Self::Sql | Self::InsertMany => Lucide::FileCode,
             Self::Markdown | Self::Text => Lucide::FileText,
         })
     }
@@ -45,6 +48,47 @@ impl ContextExportFormat {
             Self::Text => t!("grid.export_text_headers"),
             _ => name.into(),
         }
+    }
+
+    /// The entry of a menu for this format, under the debug selector `selector`.
+    pub(in crate::app) fn menu_item(self, selector: String, label: std::borrow::Cow<'static, str>) -> PopupMenuItem {
+        let label = gpui::SharedString::from(label);
+        PopupMenuItem::element(move |_, _| {
+            let selector = selector.clone();
+            div().debug_selector(move || selector).child(label.clone())
+        })
+        .icon(self.icon())
+    }
+
+    /// The end of the format's debug selectors.
+    pub(in crate::app) fn slug(self) -> &'static str {
+        match self {
+            Self::Csv => "csv",
+            Self::CsvWithHeaders => "csv-headers",
+            Self::Json => "json",
+            Self::Markdown => "markdown",
+            Self::Html => "html",
+            Self::Sql => "sql",
+            Self::InsertMany => "insert-many",
+            Self::Text => "text",
+            Self::Xlsx => "xlsx",
+            Self::Xml => "xml",
+            Self::Parquet => "parquet",
+        }
+    }
+}
+
+/// The formats the Export menus of a tab list.
+#[derive(Clone, Default)]
+pub(in crate::app) struct OfferedExports {
+    pub formats: Vec<(ContextExportFormat, &'static str)>,
+    /// SQL INSERT is a format of the database, but not of this result: it shows disabled, with a note.
+    pub sql_needs_table: bool,
+}
+
+impl OfferedExports {
+    pub(in crate::app) fn disabled(&self, format: ContextExportFormat) -> bool {
+        self.sql_needs_table && format == ContextExportFormat::Sql
     }
 }
 
@@ -212,6 +256,7 @@ pub(in crate::app) fn export_context_data(
         ContextExportFormat::Markdown => super::copy::CopyFormat::Markdown,
         ContextExportFormat::Sql => super::copy::CopyFormat::SqlInsert,
         ContextExportFormat::Html
+        | ContextExportFormat::InsertMany
         | ContextExportFormat::Csv
         | ContextExportFormat::CsvWithHeaders
         | ContextExportFormat::Text
@@ -227,10 +272,15 @@ pub(in crate::app) fn export_context_data(
     Ok((data.rows.len(), notice))
 }
 
+enum ExportContent {
+    Cells(super::copy::CopyData),
+    Documents(super::mongo::insert_many::InsertMany),
+}
+
 /// What the background job needs: everything is owned, nothing reaches back into the app.
 struct ExportJob {
     path: std::path::PathBuf,
-    data: super::copy::CopyData,
+    content: ExportContent,
     format: ContextExportFormat,
     defaults: crate::settings::ExportDefaults,
     data_types: Vec<String>,
@@ -238,6 +288,23 @@ struct ExportJob {
 }
 
 impl AppRoot {
+    /// The formats the tab's result can leave in: one its database never takes is not listed.
+    pub(in crate::app) fn offered_exports(&self, tab_id: u64) -> OfferedExports {
+        let (sql, documents) = (self.sql_insert_offered(tab_id), self.insert_many_offered(tab_id));
+        OfferedExports {
+            formats: ContextExportFormat::ALL
+                .iter()
+                .copied()
+                .filter(|(format, _)| match format {
+                    ContextExportFormat::Sql => sql,
+                    ContextExportFormat::InsertMany => documents,
+                    _ => true,
+                })
+                .collect(),
+            sql_needs_table: sql && !self.sql_table_connected(tab_id),
+        }
+    }
+
     /// Collects the cells on the UI thread (one pass over what is on the page, no formatting) and
     /// hands them to the background executor, which creates the folder, formats and writes the file
     /// (`export_context_data`): a large page never blocks the window. A notification says the export
@@ -284,11 +351,19 @@ impl AppRoot {
                 return Err(t!("grid.cql_insert_needs_key").into_owned());
             }
             // What is stored: a row staged for insert is not saved data yet.
-            let data = self.collect_copy_context_blocks(tab_id, &blocks, usize::MAX, true)?;
+            let content = if format == ContextExportFormat::InsertMany {
+                ExportContent::Documents(self.insert_many_of(tab_id, &blocks)?)
+            } else {
+                ExportContent::Cells(self.collect_copy_context_blocks(tab_id, &blocks, usize::MAX, true)?)
+            };
+            let columns = match &content {
+                ExportContent::Cells(data) => data.columns.as_slice(),
+                ExportContent::Documents(_) => &[],
+            };
             if format == ContextExportFormat::Sql {
                 self.validate_sql_copy_context(
                     tab_id,
-                    data.columns.first().ok_or("No SQL column selected")?,
+                    columns.first().ok_or("No SQL column selected")?,
                 )?;
             }
             let ext = match format {
@@ -297,6 +372,7 @@ impl AppRoot {
                 ContextExportFormat::Markdown => "md",
                 ContextExportFormat::Html => "html",
                 ContextExportFormat::Sql => "sql",
+                ContextExportFormat::InsertMany => "js",
                 ContextExportFormat::Text => "txt",
                 ContextExportFormat::Xlsx => "xlsx",
                 ContextExportFormat::Xml => "xml",
@@ -330,7 +406,7 @@ impl AppRoot {
                 }
                 if self.settings.results.export.xlsx_comment_headers {
                     let comments = self.column_comments(tab_id);
-                    extras.headers = Some(data.columns.iter().map(|name| comments.get(name.as_str()).map_or_else(|| name.clone(), |comment| (*comment).to_owned())).collect());
+                    extras.headers = Some(columns.iter().map(|name| comments.get(name.as_str()).map_or_else(|| name.clone(), |comment| (*comment).to_owned())).collect());
                 }
             }
             let safe_table = tab
@@ -360,7 +436,7 @@ impl AppRoot {
                     uuid::Uuid::new_v4(),
                     ext
                 ));
-            Ok::<_, String>(ExportJob { path, data, format, defaults: self.settings.results.export.clone(), data_types, extras })
+            Ok::<_, String>(ExportJob { path, content, format, defaults: self.settings.results.export.clone(), data_types, extras })
         })();
         let job = match job {
             Ok(job) => job,
@@ -369,14 +445,25 @@ impl AppRoot {
                 return;
             }
         };
-        window.push_notification(format!("Exporting {} row{}\u{2026}", job.data.rows.len(), if job.data.rows.len() == 1 { "" } else { "s" }), cx);
+        let count = match &job.content {
+            ExportContent::Cells(data) => data.rows.len(),
+            ExportContent::Documents(documents) => documents.len(),
+        };
+        window.push_notification(format!("Exporting {count} row{}\u{2026}", if count == 1 { "" } else { "s" }), cx);
         let task = cx.background_executor().spawn(async move {
-            let ExportJob { path, data, format, defaults, data_types, extras } = job;
+            let ExportJob { path, content, format, defaults, data_types, extras } = job;
             let written = path
                 .parent()
                 .ok_or_else(|| "Export directory unavailable".to_string())
                 .and_then(|folder| std::fs::create_dir_all(folder).map_err(|error| error.to_string()))
-                .and_then(|()| export_context_data(&path, &data, format, &defaults, &data_types, &extras));
+                .and_then(|()| match content {
+                    ExportContent::Cells(data) => export_context_data(&path, &data, format, &defaults, &data_types, &extras),
+                    ExportContent::Documents(documents) => {
+                        let count = documents.len();
+                        std::fs::write(&path, documents.script()?).map_err(|error| error.to_string())?;
+                        Ok((count, None))
+                    }
+                });
             written.map(|(rows, notice)| (rows, notice, path))
         });
         cx.spawn_in(window, async move |this, cx| {

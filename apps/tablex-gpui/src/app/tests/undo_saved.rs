@@ -318,6 +318,50 @@ fn undo_round_trip(rig: &mut SqlRig<'_>, key: &str, rows: [&str; 2], edits: &[(&
     assert_eq!(undo_rows(rig, volatile), before);
 }
 
+/// Generate Value on the row whose `key` reads `row`, saved and read back: a server takes the current time, the date and the ids as they
+/// are written, and gives the same moment back.
+fn generate_round_trip(rig: &mut SqlRig<'_>, key: &str, row: &str, times: &[&str], date: Option<&str>, text: &str) {
+    use crate::app::results::context_menu::GenerateKind::{self, *};
+    let mut wanted: Vec<(&str, GenerateKind)> = Vec::new();
+    for time in times {
+        // `name:s`: a column of whole seconds, which refuses the milliseconds.
+        match time.strip_suffix(":s") {
+            Some(seconds) => wanted.push((seconds, CurrentDateTime)),
+            None => wanted.extend([(*time, CurrentDateTime), (*time, CurrentDateTimeMillis)]),
+        }
+    }
+    wanted.extend(date.map(|date| (date, CurrentDate)));
+    wanted.extend([UnixSeconds, UnixMillis, Uuid, UuidV7, UuidPlain, UuidV7Plain].map(|kind| (text, kind)));
+    for (column, kind) in wanted {
+        let at = ca_column(rig, column);
+        let on = search_cells(rig, key).iter().position(|cell| cell == row).expect("the row");
+        let staged = rig.app.update(rig.visual, |this, cx| {
+            let tab = this.active_id();
+            this.view_mut(tab).grid_ui.selection.borrow_mut().select(CellPosition { row: on, column: at });
+            this.generate_context_selection(tab, kind, cx)
+        });
+        assert_eq!(staged, Ok((1, 0)), "{column} {kind:?}");
+        let sent = rig.app.read_with(rig.visual, |this, _| this.pending_cell_text(this.active_id(), CellPosition { row: on, column: at }).unwrap().to_string());
+        rig.apply();
+        rig.wait_apply_finished_or_error();
+        rig.wait_not_running("the reload after Apply");
+        assert!(rig.log().is_empty(), "{column} {kind:?} {sent}: {:?} {:?}", rig.detail_error(), rig.log_text());
+        let on = search_cells(rig, key).iter().position(|cell| cell == row).expect("the row");
+        let held = search_cells(rig, column)[on].clone();
+        eprintln!("generated {column} {kind:?}: sent {sent}, holds {held}");
+        match kind {
+            CurrentDateTime | CurrentDateTimeMillis => {
+                let digits: String = held.chars().take(19).map(|c| if c == 'T' { ' ' } else { c }).collect();
+                let held_at = chrono::NaiveDateTime::parse_from_str(&digits, "%Y-%m-%d %H:%M:%S").unwrap_or_else(|_| panic!("a time: {held}"));
+                let off = (chrono::Utc::now().naive_utc() - held_at).num_seconds().abs();
+                assert!(off < 300, "{column} {kind:?}: sent {sent}, holds {held}");
+            }
+            CurrentDate => assert!(held.starts_with(&sent), "{held}"),
+            _ => assert_eq!(held, sent),
+        }
+    }
+}
+
 /// A scratch table of `types` (`(column, type, value of row 1, of row 2)`) after its key, and the round trip on it.
 struct UndoTable {
     kind: ConnectionKind,
@@ -331,6 +375,8 @@ struct UndoTable {
     edits: &'static [(&'static str, &'static str)],
     insert: &'static str,
     volatile: &'static [&'static str],
+    /// The columns Generate Value is tried on: date-time, date, text.
+    generate: (&'static [&'static str], &'static str, &'static str),
 }
 
 fn live_undo(cx: &mut TestAppContext, table: &UndoTable) {
@@ -343,6 +389,7 @@ fn live_undo(cx: &mut TestAppContext, table: &UndoTable) {
     }
     rig.open_table_in(&vc_database(&uri), table.schema, if table.key == "ID" { "UNDO_SAVE_T" } else { "undo_save_t" });
     undo_round_trip(&mut rig, table.key, ["1", "2"], table.edits, table.insert, table.volatile);
+    generate_round_trip(&mut rig, table.key, "1", table.generate.0, Some(table.generate.1), table.generate.2);
     try_exec(&rig.session, "DROP TABLE undo_save_t");
 }
 
@@ -367,6 +414,7 @@ const UNDO_MYSQL: UndoTable = UndoTable {
     edits: &[("name", "new"), ("price", "7.25"), ("day", "2025-02-03"), ("ok", "0"), ("raw", "0x0102"), ("doc", "{\"b\": 2}")],
     insert: r#"{"name":"added","price":3}"#,
     volatile: &[],
+    generate: (&["seen"], "day", "name"),
 };
 
 live_undo_tests! {
@@ -384,10 +432,11 @@ live_undo_tests! {
     live_undo_save_clickhouse("TABLEX_TEST_CLICKHOUSE_URI") UndoTable {
         kind: ConnectionKind::Clickhouse,
         driver: CLICKHOUSE_DRIVER,
-        create: "CREATE TABLE undo_save_t (id Int32, name String, price Nullable(Decimal(10,2)), day Nullable(Date), ok Bool, twice Int64 MATERIALIZED id * 2) ENGINE = MergeTree ORDER BY id",
+        create: "CREATE TABLE undo_save_t (id Int32, name String, price Nullable(Decimal(10,2)), day Nullable(Date), ok Bool, seen DateTime64(3, 'Asia/Bangkok') DEFAULT '2024-01-31 10:20:30.125', plain DateTime DEFAULT '2024-01-31 10:20:30', twice Int64 MATERIALIZED id * 2) ENGINE = MergeTree ORDER BY id",
         rows: "INSERT INTO undo_save_t (id, name, price, day, ok) VALUES (1, 'a\\'b\\\\c', 1.50, '2024-01-31', true), (2, 'two', NULL, NULL, false)",
         edits: &[("name", "new"), ("price", "7.25"), ("day", "2025-02-03"), ("ok", "false")],
         insert: r#"{"id":3,"name":"added","ok":true}"#,
+        generate: (&["seen", "plain:s"], "day", "name"),
         ..UNDO_MYSQL
     };
     live_undo_save_mssql("TABLEX_TEST_MSSQL_URI") UndoTable {
@@ -408,6 +457,7 @@ live_undo_tests! {
         rows: "INSERT INTO undo_save_t (name, price, day, seen, raw_) VALUES ('a''b\\c', 1.50, DATE '2024-01-31', TIMESTAMP '2024-01-31 10:20:30.125', HEXTORAW('00ff'));;INSERT INTO undo_save_t (name, seen, raw_) VALUES ('two', TIMESTAMP '2024-02-01 00:00:00', HEXTORAW('deadbeef'))",
         edits: &[("NAME", "new"), ("PRICE", "7.25"), ("DAY", "2025-02-03"), ("RAW_", "0x0102")],
         insert: r#"{"NAME":"added","PRICE":3}"#,
+        generate: (&["SEEN"], "DAY", "NAME"),
         ..UNDO_MYSQL
     };
     live_undo_save_db2("TABLEX_TEST_DB2_URI") UndoTable {
@@ -418,6 +468,7 @@ live_undo_tests! {
         rows: "INSERT INTO undo_save_t (name, price, day, seen, raw_) VALUES ('a''b\\c', 1.50, '2024-01-31', '2024-01-31 10:20:30.125', x'00ff'), ('two', NULL, NULL, '2024-02-01 00:00:00', x'deadbeef')",
         edits: &[("NAME", "new"), ("PRICE", "7.25"), ("DAY", "2025-02-03"), ("RAW_", "0x0102")],
         insert: r#"{"NAME":"added","PRICE":3}"#,
+        generate: (&["SEEN"], "DAY", "NAME"),
         ..UNDO_MYSQL
     };
     live_undo_save_firebird("TABLEX_TEST_FIREBIRD_URI") UndoTable {
@@ -428,6 +479,7 @@ live_undo_tests! {
         rows: "INSERT INTO undo_save_t (name, price, born, seen, ok) VALUES ('a''b\\c', 1.50, '2024-01-31', '2024-01-31 10:20:30.125', true);;INSERT INTO undo_save_t (name, seen, ok) VALUES ('two', '2024-02-01 00:00:00', false)",
         edits: &[("NAME", "new"), ("PRICE", "7.25"), ("BORN", "2025-02-03"), ("OK", "false")],
         insert: r#"{"NAME":"added","PRICE":3}"#,
+        generate: (&["SEEN"], "BORN", "NAME"),
         ..UNDO_MYSQL
     };
 }
@@ -453,6 +505,7 @@ fn undo_save_on_a_duckdb_table(cx: &mut TestAppContext) {
     exec_confirmed(&rig.session, "INSERT INTO undo_save_t (name, price, day, seen, ok) VALUES ('a''b\\c', 1.50, '2024-01-31', '2024-01-31 10:20:30.125', true), ('two', NULL, NULL, '2024-02-01', false)");
     rig.open_table_in("undo", Some("main"), "undo_save_t");
     undo_round_trip(&mut rig, "id", ["1", "2"], &[("name", "new"), ("price", "7.25"), ("day", "2025-02-03"), ("ok", "false")], r#"{"name":"added","price":3}"#, &[]);
+    generate_round_trip(&mut rig, "id", "1", &["seen"], Some("day"), "name");
 }
 
 #[gpui::test]
@@ -473,6 +526,7 @@ fn live_undo_save_cassandra(cx: &mut TestAppContext) {
     }
     ca_open(&mut rig, &ks, "t");
     undo_round_trip(&mut rig, "id", ["1", "2"], &[("name", "new"), ("price", "7.25"), ("born", "2025-02-03"), ("ok", "false"), ("raw", "0x0102")], r#"{"id":3,"name":"added"}"#, &[]);
+    generate_round_trip(&mut rig, "id", "1", &["seen"], Some("born"), "name");
 }
 
 #[gpui::test]
@@ -499,6 +553,12 @@ fn live_undo_save_trino(cx: &mut TestAppContext) {
         }
     });
     undo_round_trip(&mut rig, "id", ["1", "2"], &[("name", "new"), ("price", "7.25"), ("born", "2025-02-03"), ("ok", "false")], r#"{"id":3,"name":"added"}"#, &[]);
+    rig.app.update(rig.visual, |this, _| {
+        for column in &mut this.workspace.runtime_mut(tab).unwrap().structure_columns {
+            column.primary_key = column.name == "id";
+        }
+    });
+    generate_round_trip(&mut rig, "id", "1", &["seen"], Some("born"), "name");
 }
 
 #[gpui::test]
@@ -508,13 +568,14 @@ fn live_undo_save_elasticsearch(cx: &mut TestAppContext) {
     let index = vc_name("cf_vcs");
     let mut rig = nav_rig(cx, ConnectionKind::Elasticsearch, SEARCH_DRIVER, &uri);
     let _cleanup = SearchCleanup(rig.session.clone(), vec![index.clone()]);
-    assert!(try_exec(&rig.session, &format!("PUT {index}\n{{\"mappings\":{{\"properties\":{{\"name\":{{\"type\":\"keyword\"}},\"qty\":{{\"type\":\"integer\"}},\"price\":{{\"type\":\"double\"}},\"ok\":{{\"type\":\"boolean\"}}}}}}}}")));
-    assert!(try_exec(&rig.session, &format!("POST {index}/_bulk?refresh=true\n{{\"index\":{{\"_id\":\"d1\"}}}}\n{{\"name\":\"one\",\"qty\":1,\"price\":1.5,\"ok\":true}}\n{{\"index\":{{\"_id\":\"d2\"}}}}\n{{\"name\":\"two\",\"qty\":2}}\n")));
+    assert!(try_exec(&rig.session, &format!("PUT {index}\n{{\"mappings\":{{\"properties\":{{\"name\":{{\"type\":\"keyword\"}},\"qty\":{{\"type\":\"integer\"}},\"price\":{{\"type\":\"double\"}},\"ok\":{{\"type\":\"boolean\"}},\"at\":{{\"type\":\"date\"}}}}}}}}")));
+    assert!(try_exec(&rig.session, &format!("POST {index}/_bulk?refresh=true\n{{\"index\":{{\"_id\":\"d1\"}}}}\n{{\"name\":\"one\",\"qty\":1,\"price\":1.5,\"ok\":true,\"at\":\"2024-01-31T10:20:30Z\"}}\n{{\"index\":{{\"_id\":\"d2\"}}}}\n{{\"name\":\"two\",\"qty\":2}}\n")));
     let key = rig.key.clone();
     rig.expand(&connection_node(&key));
     let cluster = rig.tree_children(&connection_node(&key))[0].clone();
     search_open(&mut rig, &cluster, &index);
     undo_round_trip(&mut rig, "_id", ["d1", "d2"], &[("name", "new"), ("qty", "7"), ("ok", "false")], r#"{"name":"added","qty":3}"#, &[]);
+    generate_round_trip(&mut rig, "_id", "d1", &["at"], None, "name");
 }
 
 #[gpui::test]
@@ -537,6 +598,7 @@ fn live_undo_save_dynamodb(cx: &mut TestAppContext) {
     undo_round_trip(&mut rig, "pk", ["a", "b"], &[("name", "new"), ("n", "7"), ("ok", "false"), ("extra", "given")], r#"{"pk":"c","name":"added"}"#, &[]);
     let item = ddb_call(&uri, "GetItem", &json!({"TableName": table, "Key": {"pk": {"S": "a"}}, "ConsistentRead": true}));
     assert!(item["Item"].get("extra").is_none(), "{item}");
+    generate_round_trip(&mut rig, "pk", "a", &[], None, "name");
 }
 
 fn live_undo_spanner(cx: &mut TestAppContext, postgres: bool) {
@@ -559,6 +621,7 @@ fn live_undo_spanner(cx: &mut TestAppContext, postgres: bool) {
     }
     rig.open_table_in(&database.name, Some(if postgres { "public" } else { "" }), "undo_save_t");
     undo_round_trip(&mut rig, "id", ["1", "2"], &[("name", "new"), ("price", "7.25"), ("ok", "false")], r#"{"id":3,"name":"added"}"#, &[]);
+    generate_round_trip(&mut rig, "id", "1", &["made"], None, "name");
 }
 
 #[gpui::test]
@@ -658,4 +721,53 @@ fn live_undo_save_mongo(cx: &mut TestAppContext) {
     assert_eq!(fields(&undone), fields(&before));
     assert_eq!(undone[1], before[1], "a document that comes back keeps the order of its fields");
     assert!(app.read_with(visual, |this, _| this.last_save(tab_id).is_none()));
+
+    // Generate Value: a field keeps its type; one that is NULL or missing gets the type of the value.
+    use crate::app::results::context_menu::GenerateKind::*;
+    for (row, field, kind) in [(0, "when", CurrentDateTimeMillis), (0, "z", UnixMillis), (0, "name", UuidPlain), (1, "when", CurrentDateTime), (1, "z", UnixMillis), (1, "gone", UuidV7), (1, "a", EmptyString)] {
+        let column = mr_column(&app, visual, field);
+        app.update(visual, |this, cx| {
+            this.view_mut(tab_id).grid_ui.selection.borrow_mut().select(CellPosition { row, column });
+            cx.notify();
+        });
+        settle(visual);
+        wait_until(visual, "the document", |visual| app.read_with(visual, |this, _| !this.mongo_row_loading(tab_id, row)));
+        let staged = app.update(visual, |this, cx| {
+            this.generate_context_selection(tab_id, kind, cx)
+        });
+        assert_eq!(staged, Ok((1, 0)), "{row} {field} {kind:?}");
+    }
+    app.update(visual, |this, cx| this.commit_mongo_mutations(tab_id, cx));
+    wait_until(visual, "the generated values", |visual| app.read_with(visual, |this, _| !this.mongo_commit_running(tab_id)));
+    idle(visual, "the reload", 2);
+    let made = fields(&stored());
+    eprintln!("{made:#?}");
+    let now = chrono::Utc::now().timestamp_millis();
+    for value in [&made[0]["when"]["$date"]["$numberLong"], &made[0]["z"]["$numberLong"], &made[1]["when"]["$date"]["$numberLong"], &made[1]["z"]["$numberLong"]] {
+        let millis: i64 = value.as_str().unwrap().parse().unwrap();
+        assert!((now - millis).abs() < 300_000, "{value}");
+    }
+    assert_eq!((made[0]["name"].as_str().unwrap().len(), made[1]["gone"].as_str().unwrap().len()), (32, 36));
+    assert_eq!(made[1]["a"], json!(""));
+
+    // Copy As insertMany of the page, read back as documents: every field with its type.
+    app.update(visual, |this, cx| {
+        let last = CellPosition { row: 1, column: this.display_column_count(tab_id) - 1 };
+        let mut selection = this.view_mut(tab_id).grid_ui.selection.borrow_mut();
+        selection.select(CellPosition { row: 0, column: 0 });
+        selection.extend_to(last);
+        drop(selection);
+        visual_clear(cx);
+        this.copy_insert_many(tab_id, cx);
+    });
+    wait_until(visual, "the copy", |visual| visual.cx.read_from_clipboard().and_then(|item| item.text()).is_some_and(|text| text.contains("insertMany")));
+    let script = visual.cx.read_from_clipboard().and_then(|item| item.text()).unwrap();
+    eprintln!("{script}");
+    let array = script.trim().strip_prefix("db.getCollection(\"docs\").insertMany(").and_then(|text| text.strip_suffix(");")).expect("an insertMany of docs");
+    let read = engine_mongo_script::shell_value::parse_value(array, engine_mongo_script::shell_value::NumberTyping::Mongosh).unwrap().into_canonical_extjson();
+    assert_eq!(read.as_array().unwrap(), &made);
+}
+
+fn visual_clear(cx: &mut gpui::App) {
+    cx.write_to_clipboard(gpui::ClipboardItem::new_string(String::new()));
 }

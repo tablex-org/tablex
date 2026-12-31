@@ -50,6 +50,30 @@ pub(in crate::app) const fn kind_rows(kind: ConnectionKind) -> KindRows {
     }
 }
 
+/// Whether rows of the kind are written with SQL (or PartiQL, CQL) `INSERT` and `UPDATE` statements: else Copy and Export do not
+/// offer them.
+pub(in crate::app) const fn kind_inserts_with_sql(kind: ConnectionKind) -> bool {
+    match kind {
+        ConnectionKind::Postgres
+        | ConnectionKind::Sqlite
+        | ConnectionKind::Mysql
+        | ConnectionKind::Mariadb
+        | ConnectionKind::Clickhouse
+        | ConnectionKind::Duckdb
+        | ConnectionKind::Mssql
+        | ConnectionKind::Oracle
+        | ConnectionKind::Db2
+        | ConnectionKind::Firebird
+        | ConnectionKind::Trino
+        | ConnectionKind::Cassandra
+        | ConnectionKind::Dynamodb
+        | ConnectionKind::Spanner
+        | ConnectionKind::Bigquery => true,
+        // Their SQL only reads; MongoDB has `insertMany` (`mongo/insert_many.rs`).
+        ConnectionKind::Elasticsearch | ConnectionKind::Kafka | ConnectionKind::Mongodb | ConnectionKind::Redis | ConnectionKind::Nats => false,
+    }
+}
+
 /// What a column is when the driver does not say whether the server fills it (`is_generated` / `auto_increment`
 /// absent from its metadata).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -154,6 +178,16 @@ fn clip_column(name: &str) -> Cow<'_, str> {
 }
 
 impl AppRoot {
+    /// The tab's database sorts a read by any column (the result may still not be one it can sort).
+    pub(in crate::app) fn database_sort_offered(&self, tab_id: u64) -> bool {
+        self.tab_connection_kind(tab_id).is_none_or(|kind| kind_rows(kind).database_sort)
+    }
+
+    /// SQL INSERT is a format of the tab's connection (it may still need a connected table).
+    pub(in crate::app) fn sql_insert_offered(&self, tab_id: u64) -> bool {
+        self.sql_copy_offered(tab_id) && self.tab_connection_kind(tab_id).is_none_or(kind_inserts_with_sql)
+    }
+
     /// The kind's answer; a tab of no saved connection (a scenario's) is not held back.
     pub(in crate::app) fn kind_changes_rows(&self, tab_id: u64) -> bool {
         self.tab_connection_kind(tab_id).is_none_or(|kind| kind_rows(kind).change)

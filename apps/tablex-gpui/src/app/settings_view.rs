@@ -285,6 +285,8 @@ impl SettingsPage {
     /// The saved settings moved from `old` to `new` behind the page's back
     /// (a sidebar toggle): untouched draft values follow, edited ones stay.
     pub(super) fn rebase(&mut self, old: &Settings, new: &Settings) {
+        // The menus are arranged in their own dialog, never on this page.
+        self.draft.menus = new.menus.clone();
         for id in registry::changed_ids(old, new) {
             let Some(descriptor) = registry::find(id) else {
                 continue;

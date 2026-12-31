@@ -8510,6 +8510,7 @@ dependencies = [
  "tree-sitter-sequel",
  "url",
  "uuid 0.8.2",
+ "uuid 1.26.0",
  "windows-sys 0.61.2",
  "zed-reqwest",
  "zip",

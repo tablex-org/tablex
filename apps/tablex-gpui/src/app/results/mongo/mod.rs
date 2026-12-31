@@ -4,6 +4,7 @@ pub(in crate::app) mod builder;
 pub(in crate::app) mod controls;
 pub(in crate::app) mod document_edit;
 pub(in crate::app) mod editors;
+pub(in crate::app) mod insert_many;
 pub(in crate::app) mod mutations;
 pub(in crate::app) mod popovers;
 pub(in crate::app) mod query;

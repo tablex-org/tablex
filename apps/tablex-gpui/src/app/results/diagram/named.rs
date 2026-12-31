@@ -99,7 +99,7 @@ pub(in crate::app) fn check_name<'a>(name: &str, taken: impl Iterator<Item = (&'
 
 /// The SQL engines whose driver reports foreign keys, and ClickHouse. The others report none, so a diagram of them would be boxes
 /// with no line between them.
-pub(super) fn kind_has_diagrams(kind: crate::connections::ConnectionKind) -> bool {
+pub(in crate::app) fn kind_has_diagrams(kind: crate::connections::ConnectionKind) -> bool {
     use crate::connections::ConnectionKind::*;
     match kind {
         Postgres | Sqlite | Mysql | Mariadb | Clickhouse | Duckdb | Mssql | Oracle | Db2 | Firebird | Spanner | Bigquery => true,

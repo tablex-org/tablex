@@ -264,7 +264,8 @@ fn tb_pick_tab_menu(
     // Selecting the "Group Tabs By" trigger opens its submenu and takes the
     // keyboard, so entries after it are reached from the bottom with Up.
     if submenu_at.is_some_and(|at| position > at) {
-        for _ in 0..(total - position) {
+        // "Customize Menu…" is the last one.
+        for _ in 0..=(total - position) {
             visual.simulate_keystrokes("up");
         }
     } else {

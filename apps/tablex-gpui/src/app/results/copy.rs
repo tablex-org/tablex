@@ -1329,9 +1329,12 @@ impl AppRoot {
         keys.peek().is_none() || keys.any(|key| !selected.contains(key.name.as_str()))
     }
 
-    /// The SQL forms CQL cannot run for the selection: the cell menu does not offer them.
+    /// The SQL forms the database cannot run for the selection: the cell menu does not offer them.
     pub(in crate::app) fn hidden_copy_formats(&self, tab_id: u64) -> Vec<CopyFormat> {
         use CopyFormat::{SqlInsert, SqlInsertNoPk, SqlSelect, SqlUpdate, SqlWhere};
+        if !self.sql_insert_offered(tab_id) {
+            return vec![SqlInsert, SqlInsertNoPk, SqlUpdate];
+        }
         if !self.workspace.tab(tab_id).is_some_and(|tab| self.sql_table_dialect(tab).cql) {
             return Vec::new();
         }
@@ -1714,7 +1717,7 @@ impl AppRoot {
 
     /// Writes a copy to the clipboard; the status row says what went wrong, or
     /// that column names were renamed in a JSON text.
-    fn finish_copy(
+    pub(in crate::app) fn finish_copy(
         &mut self,
         tab_id: u64,
         result: Result<CopyOutput, String>,
