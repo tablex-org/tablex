@@ -2572,21 +2572,24 @@ impl AppRoot {
                 .into_any_element()
         });
         let (commit_tip, rollback_tip) = self.end_tooltips();
-        let button = |id: &'static str, label: &'static str, tip: gpui::SharedString| {
+        let button = |id: &'static str, label: gpui::SharedString, tip: gpui::SharedString| {
             Button::new((id, tab_id)).small().debug_selector(move || id.into()).label(label).compact().flex_shrink_0().tooltip(tip)
         };
-        let commit = button("tx-commit", tstatic!("app_dialogs.commit"), commit_tip)
+        // With the statements it would end, in the label: a badge on the button's corner is cut by the edge of the header.
+        let commit = tstatic!("app_dialogs.commit");
+        let commit = match tx.filter(|_| open).map_or(0, |tx| tx.statements) {
+            0 => commit.into(),
+            pending => format!("{commit} ({pending})").into(),
+        };
+        let commit = button("tx-commit", commit, commit_tip)
         .primary()
         .disabled(!open || !idle)
         .on_click(cx.listener(move |this, _, window, cx| this.end_tab_transaction(tab_id, TxEnd::Commit, window, cx)));
-        let rollback = button("tx-rollback", tstatic!("app_dialogs.roll_back"), rollback_tip)
+        let rollback = button("tx-rollback", tstatic!("app_dialogs.roll_back").into(), rollback_tip)
         .ghost()
         .disabled(!open || !idle)
         .on_click(cx.listener(move |this, _, window, cx| this.end_tab_transaction(tab_id, TxEnd::Rollback, window, cx)));
         // The hint comes last: in a narrow toolbar it is the one that gives way, not the buttons.
-        // The statements the Commit would end, as a small badge on it (none when there is nothing open).
-        let pending = tx.filter(|_| open).map_or(0, |tx| tx.statements as usize);
-        let commit = div().flex_shrink_0().child(gpui_component::badge::Badge::new().count(pending).with_size(Size::Small).child(commit));
         [Some(status), Some(commit.into_any_element()), Some(rollback.into_any_element()), hint].into_iter().flatten().collect()
     }
 }
