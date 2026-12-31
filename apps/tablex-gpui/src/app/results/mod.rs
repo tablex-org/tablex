@@ -37,6 +37,7 @@ pub(super) mod properties_edit;
 pub(super) mod query_error;
 pub(super) mod query_result;
 pub(super) mod record_view;
+pub(super) mod more_rows;
 pub(super) mod related_rows;
 pub(super) mod row_gate;
 pub(super) mod running;
@@ -259,6 +260,8 @@ pub(super) struct TabView {
     /// Where the grid was and what was selected when Apply reloaded the page: the reloaded page lands there instead of
     /// at its first row (taken by the next page that lands, dropped by a failed run).
     pub(super) kept_grid_view: Option<KeptGridView>,
+    /// How far down the rows were scrolled when their end was last looked at (see `more_rows`).
+    pub(super) scrolled_to: gpui::Pixels,
     /// The record view's field list.
     pub(super) record_scroll: UniformListScrollHandle,
     pub(super) grid_horizontal_scroll: ScrollHandle,
@@ -315,6 +318,7 @@ impl Default for TabView {
             sql_enter_held: false,
             grid_scroll: UniformListScrollHandle::new(),
             kept_grid_view: None,
+            scrolled_to: px(0.0),
             record_scroll: UniformListScrollHandle::new(),
             grid_horizontal_scroll: ScrollHandle::new(),
             footer_fit: Default::default(),
@@ -830,6 +834,7 @@ impl AppRoot {
             (grid.row_count(), grid.column_count())
         };
         let view = self.view_mut(tab_id);
+        view.scrolled_to = kept.as_ref().map_or(px(0.0), |kept| kept.offset.y);
         let Some(kept) = kept else {
             view.grid_scroll.scroll_to_item_strict(0, gpui::ScrollStrategy::Top);
             return;

@@ -2028,6 +2028,7 @@ impl AppRoot {
             // The loaded rows and the staged inserts among them.
             grid.row_count(),
             cx.processor(move |this, range: Range<usize>, _window, cx| {
+                this.watch_end_of_rows(tab_id, range.end, cx);
                 let view = this.view(tab_id);
                 let selection = view.grid_ui.selection.borrow().clone();
                 range
@@ -2098,6 +2099,9 @@ impl AppRoot {
                     .key_context("grid")
                     .track_focus(&grid_focus)
                     .debug_selector(|| "grid-scroll-area".into())
+                    .on_scroll(cx.listener(move |this, event: &gpui::ScrollEvent, window, cx| {
+                        this.wheel_over_grid(tab_id, event.position, event.delta.pixel_delta(window.line_height()).y, cx);
+                    }))
                     .on_key_down(cx.listener(move |this, event: &gpui::KeyDownEvent, _, cx| {
                         let view = this.view(tab_id);
                         if view.grid_ui.inline_edit.is_some() {

@@ -366,6 +366,7 @@ impl AppRoot {
             "mongo-document-list",
             grid.row_count(),
             cx.processor(move |this, range: Range<usize>, _window, cx| {
+                this.watch_end_of_rows(tab_id, range.end, cx);
                 range
                     .map(|row| {
                         let label = id_column

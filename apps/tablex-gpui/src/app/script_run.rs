@@ -287,6 +287,7 @@ impl AppRoot {
                             .with_binary_display(crate::grid_arrow::BinaryDisplay::Hex),
                         page: ResultPage {
                             page: 0,
+                            more_pages: 0,
                             total: page.total_count,
                             total_is_exact: page.total_is_exact,
                             truncated: page.flags.truncated,
@@ -499,6 +500,7 @@ impl AppRoot {
         runtime.pagination.begin_page(page.page);
         let rows = runtime.grid.loaded_row_count();
         runtime.pagination.set_driver_page_for(kind, rows, page.total, page.total_is_exact, page.truncated);
+        runtime.pagination.show_pages((page.page, page.more_pages));
         if runtime.columns_panel.presentation == crate::columns_panel::Presentation::Plan {
             runtime.columns_panel.presentation = crate::columns_panel::Presentation::Grid;
         }

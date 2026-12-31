@@ -2124,7 +2124,7 @@ impl AppRoot {
         let tab_collection = tab.collection.clone();
         let database = tab.database.clone();
         let schema = tab.schema.clone();
-        let limit = if explain.is_some() {
+        let mut limit = if explain.is_some() {
             drivers::EXPLAIN_ROW_LIMIT
         } else {
             tab.output_limit
@@ -2152,6 +2152,7 @@ impl AppRoot {
             return;
         }
         self.supersede_live_run(tab_id, cx);
+        let single = explain.is_none() && script.is_none();
         let (run, offset) = {
             let Some(runtime) = self.workspace.runtime_mut(tab_id) else {
                 self.driver_runtime.preview_handoff = None;
@@ -2170,8 +2171,16 @@ impl AppRoot {
                     0
                 }
             });
-            if explain.is_none() && script.is_none() {
-                runtime.pagination.begin_page(page);
+            let mut offset = 0;
+            if single {
+                let same = runtime.last_executed_query.as_deref() == Some(sql.as_str());
+                if same && (runtime.pagination.more_is_asked() || runtime.pagination.page() == page) {
+                    // The rows on screen again, all their pages, or the page below them.
+                    (offset, limit) = runtime.pagination.begin_shown();
+                } else {
+                    runtime.pagination.begin_page(page);
+                    offset = runtime.pagination.offset_of(page);
+                }
                 runtime.pending_sql = Some(sql.clone());
             }
             // The run's state says what it ran and where ("Fix" sends this with the failure).
@@ -2184,7 +2193,7 @@ impl AppRoot {
                     schema,
                 },
             );
-            (run, if explain.is_some() || script.is_some() { 0 } else { runtime.pagination.offset_of(page) })
+            (run, offset)
         };
         let reason = if tab_connection.is_empty() {
             Some(t!("app_dialogs.this_tab_has_no_connection_open_a").into_owned())

@@ -54,6 +54,10 @@ impl AppRoot {
         let crate::query::QueryStatus::Running { run } = runtime.query.status() else {
             return None;
         };
+        // Rows loading below the ones on screen cover nothing: the pager's button spins.
+        if runtime.pagination.is_loading_more() {
+            return None;
+        }
         Some(
             self.query_tasks
                 .started_at

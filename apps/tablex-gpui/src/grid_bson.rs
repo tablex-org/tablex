@@ -35,7 +35,8 @@ const MAX_INLINE_BINARY_BYTES: usize = 64;
 
 #[derive(Clone)]
 pub struct BsonGridSource {
-    page: PageLease,
+    /// The pages the rows are in, in order: one, and one more per load of rows below them.
+    pages: Vec<BsonPage>,
     columns: Vec<PageColumn>,
     row_count: usize,
     previews: Arc<Mutex<PreviewCache>>,
@@ -43,11 +44,18 @@ pub struct BsonGridSource {
     time: Arc<RwLock<Option<Arc<TimeColumns>>>>,
 }
 
+/// One page of the driver and the row of the grid it starts at.
+#[derive(Clone)]
+struct BsonPage {
+    lease: Arc<PageLease>,
+    start: usize,
+}
+
 impl fmt::Debug for BsonGridSource {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter
             .debug_struct("BsonGridSource")
-            .field("generation", &self.page.generation())
+            .field("pages", &self.pages.len())
             .field("row_count", &self.row_count)
             .field("column_count", &self.columns.len())
             .finish()
@@ -57,7 +65,7 @@ impl fmt::Debug for BsonGridSource {
 impl BsonGridSource {
     pub fn new(page: PageLease, columns: Vec<PageColumn>, row_count: u64) -> Self {
         Self {
-            page,
+            pages: vec![BsonPage { lease: Arc::new(page), start: 0 }],
             columns,
             row_count: row_count as usize,
             previews: Arc::new(Mutex::new(PreviewCache::default())),
@@ -67,11 +75,45 @@ impl BsonGridSource {
 
     #[cfg(test)]
     pub fn page(&self) -> &PageLease {
-        &self.page
+        &self.pages[0].lease
+    }
+
+    /// These documents with those of `next` below them. A field only the new documents have is a new column at the end; one
+    /// whose values are of another type there is of mixed types.
+    pub fn with_more_rows(&self, next: &Self) -> Self {
+        let mut columns = self.columns.clone();
+        let mut places: HashMap<String, usize> = HashMap::with_capacity(columns.len());
+        for (index, column) in columns.iter().enumerate() {
+            places.entry(column.name.clone()).or_insert(index);
+        }
+        for column in &next.columns {
+            match places.get(&column.name) {
+                None => {
+                    places.insert(column.name.clone(), columns.len());
+                    columns.push(column.clone());
+                }
+                Some(index) => {
+                    let shown = &mut columns[*index].data_type;
+                    if *shown != column.data_type {
+                        *shown = merged_type(shown, &column.data_type).to_owned();
+                    }
+                }
+            }
+        }
+        let mut pages = self.pages.clone();
+        pages.extend(next.pages.iter().map(|page| BsonPage { lease: Arc::clone(&page.lease), start: self.row_count + page.start }));
+        Self {
+            pages,
+            columns,
+            row_count: self.row_count + next.row_count,
+            previews: Arc::default(),
+            time: Arc::clone(&self.time),
+        }
     }
 
     fn raw_slice(&self, row: usize) -> Option<engine_driver_host::PageSlice> {
-        self.page.indexed_slice(row as u64).ok()
+        let page = self.pages.get(self.pages.partition_point(|page| page.start <= row).checked_sub(1)?)?;
+        page.lease.indexed_slice((row - page.start) as u64).ok()
     }
 
     /// `None`: the document has no such field.
@@ -96,6 +138,16 @@ impl BsonGridSource {
             value,
             matches!(column.data_type.as_str(), "mixed" | "number"),
         ))
+    }
+}
+
+/// The type of a column whose pages say `a` and `b`, as the driver names them: numbers stay numbers.
+fn merged_type<'a>(a: &'a str, b: &'a str) -> &'a str {
+    let number = |name: &str| matches!(name, "int32" | "int64" | "double" | "decimal128" | "number");
+    match (a, b) {
+        ("null", other) | (other, "null") => other,
+        (a, b) if number(a) && number(b) => "number",
+        _ => "mixed",
     }
 }
 
@@ -987,5 +1039,18 @@ mod tests {
         assert!(text.len() < 150 && text.contains("…\""), "{text}");
         let text = preview(bson::doc! { "f": (0..5000).collect::<Vec<i32>>() });
         assert!(text.ends_with(", … ]") && text.len() <= DOCUMENT_PREVIEW_BYTES + 20, "{text}");
+    }
+
+    #[test]
+    fn documents_loaded_below_are_read_from_their_own_page() {
+        let first = test_source(vec![bson::doc! { "_id": 1, "a": 1 }, bson::doc! { "_id": 2 }], &[("_id", "int32"), ("a", "int32")]);
+        let next = test_source(vec![bson::doc! { "_id": 3, "a": 2.5, "b": "x" }], &[("_id", "int32"), ("a", "double"), ("b", "string")]);
+        let last = test_source(vec![bson::doc! { "_id": "4", "a": bson::Bson::Null }], &[("_id", "string"), ("a", "null")]);
+        let all = first.with_more_rows(&next).with_more_rows(&last);
+        assert_eq!((all.row_count(), all.column_count()), (4, 3));
+        assert_eq!((0..3).map(|column| all.column_type(column).unwrap()).collect::<Vec<_>>(), ["mixed", "number", "string"]);
+        let text = |row, column| all.full_cell_text(CellPosition { row, column });
+        assert_eq!([text(1, 0), text(2, 0), text(2, 2), text(3, 0), text(0, 2)], [Some("2".into()), Some("3".into()), Some("x".into()), Some("4".into()), None]);
+        assert_eq!(all.null_counts(), [0, 1, 0]);
     }
 }

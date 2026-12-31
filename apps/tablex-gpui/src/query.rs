@@ -13,12 +13,33 @@ pub struct QueryResultBatch {
 /// The page size nothing else decides (shared with the connection profile that `tablex-mcp` reads).
 pub const DEFAULT_OUTPUT_LIMIT: i64 = engine_connect::profile::DEFAULT_PAGE_SIZE as i64;
 
+/// The most rows a Refresh reads again of a grid that holds several pages.
+const RELOAD_ROWS_MAX: i64 = 10_000;
+
+/// What a run does to the rows on screen when it lands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+enum PageAsk {
+    /// One page takes their place.
+    #[default]
+    Page,
+    /// This many pages, read again at once, take their place.
+    Reload(u64),
+    /// The next page goes below them.
+    More,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PaginationState {
     page: u64,
     page_size: i64,
     has_next: bool,
     exact_total: Option<u64>,
+    /// Pages loaded after `page` into the same grid (scrolling to the end of the rows loads the next ones below them).
+    more_pages: u64,
+    /// What the run in flight does to the rows on screen.
+    asked: PageAsk,
+    /// The next run loads the rows after the ones on screen (see [`Self::ask_more`]).
+    more_asked: bool,
     /// The page a SQL run in flight is fetching. `page` keeps naming the page
     /// on screen until that run's result arrives (a refused, failed or
     /// cancelled run leaves it alone).
@@ -47,6 +68,9 @@ impl PaginationState {
             page_size: page_size.max(1),
             has_next: false,
             exact_total: None,
+            more_pages: 0,
+            asked: PageAsk::Page,
+            more_asked: false,
             pending_page: None,
             removed_in_place: Vec::new(),
             cut_by_server: false,
@@ -104,7 +128,7 @@ impl PaginationState {
 
     /// The page a Next click would fetch, without moving to it.
     pub fn next_page(&self) -> Option<u64> {
-        self.has_next.then(|| self.page.saturating_add(1))
+        self.has_next.then(|| self.page_after())
     }
 
     /// The page a Previous click would fetch, without moving to it.
@@ -117,15 +141,93 @@ impl PaginationState {
     /// [`Self::abandon_page`] / [`Self::stop_paging`] / [`Self::reset`].
     pub fn begin_page(&mut self, page: u64) {
         self.pending_page = Some(page);
+        self.asked = PageAsk::Page;
+        self.more_asked = false;
+    }
+
+    /// The page after the last loaded one.
+    fn page_after(&self) -> u64 {
+        self.page.saturating_add(self.more_pages).saturating_add(1)
+    }
+
+    /// The next run ([`Self::begin_shown`]) loads the page after the loaded rows, below them. `false`: there is none.
+    pub fn ask_more(&mut self) -> bool {
+        self.more_asked = self.has_next;
+        self.more_asked
+    }
+
+    /// The run asked for did not start.
+    pub fn forget_more(&mut self) {
+        self.more_asked = false;
+    }
+
+    pub fn more_is_asked(&self) -> bool {
+        self.more_asked
+    }
+
+    /// A run of the statement on screen begins: the page below the loaded rows when [`Self::ask_more`] said so, else the
+    /// loaded rows again, all of their pages. Where it starts and how many rows it asks for.
+    pub fn begin_shown(&mut self) -> (i64, i64) {
+        self.pending_page = None;
+        if std::mem::take(&mut self.more_asked) {
+            self.asked = PageAsk::More;
+            return (self.offset_of(self.page_after()), self.page_size);
+        }
+        let pages = self.more_pages.saturating_add(1).min((RELOAD_ROWS_MAX / self.page_size).max(1) as u64);
+        self.asked = if pages > 1 { PageAsk::Reload(pages) } else { PageAsk::Page };
+        (self.offset(), self.page_size.saturating_mul(pages as i64))
+    }
+
+    /// The run in flight loads rows below the ones on screen.
+    pub fn is_loading_more(&self) -> bool {
+        self.asked == PageAsk::More
+    }
+
+    /// Where the page after the loaded rows starts.
+    pub fn next_offset(&self) -> i64 {
+        self.offset_of(self.page_after())
+    }
+
+    /// Where the page that landed last starts.
+    pub fn last_offset(&self) -> i64 {
+        self.offset_of(self.page.saturating_add(self.more_pages))
+    }
+
+    /// The pages in the grid, for a result put aside and shown again (see [`Self::show_pages`]).
+    pub fn shown_pages(&self) -> (u64, u64) {
+        (self.page, self.more_pages)
+    }
+
+    /// The grid shows a kept result of these pages.
+    pub fn show_pages(&mut self, (page, more): (u64, u64)) {
+        self.page = page;
+        self.more_pages = more;
     }
 
     /// The run in flight ended without a result (failed or cancelled): the
     /// page on screen is still the shown one.
     pub fn abandon_page(&mut self) {
         self.pending_page = None;
+        self.asked = PageAsk::Page;
+        self.more_asked = false;
     }
 
-    fn commit_page(&mut self) {
+    /// The run in flight landed with `rows` (`None`: not said). Where the rows it brought start.
+    fn commit_page(&mut self, rows: Option<usize>) -> i64 {
+        match std::mem::take(&mut self.asked) {
+            PageAsk::More => {
+                self.more_pages = self.more_pages.saturating_add(1);
+                return self.last_offset();
+            }
+            // A driver that gives fewer rows than asked for ends the grid at a whole page: the next one starts there.
+            PageAsk::Reload(pages) => {
+                let whole = rows.map_or(pages, |rows| (rows as u64).div_ceil(self.page_size as u64).clamp(1, pages));
+                self.more_pages = whole - 1;
+                let page = self.page;
+                self.removed_in_place.retain(|(at, _)| *at < page);
+            }
+            PageAsk::Page => self.more_pages = 0,
+        }
         if let Some(page) = self.pending_page.take() {
             self.page = page;
             // The first page read again starts from row 0: what was removed from a page before is behind it.
@@ -133,6 +235,7 @@ impl PaginationState {
                 self.removed_in_place.clear();
             }
         }
+        self.offset()
     }
 
     pub fn has_previous(&self) -> bool {
@@ -149,7 +252,7 @@ impl PaginationState {
     }
 
     pub fn set_result_count(&mut self, count: usize) {
-        self.commit_page();
+        self.commit_page(Some(count));
         self.cut_by_server = false;
         self.cut_is_a_guess = false;
         self.exact_total = None;
@@ -162,13 +265,13 @@ impl PaginationState {
         total_count: Option<u64>,
         total_is_exact: bool,
     ) {
-        self.commit_page();
+        let start = self.commit_page(Some(row_count));
         self.cut_by_server = false;
         self.cut_is_a_guess = false;
         self.exact_total = total_count.filter(|_| total_is_exact);
         self.has_next = match total_count {
             Some(total) if total_is_exact => {
-                (self.offset().max(0) as u64).saturating_add(row_count as u64) < total
+                (start.max(0) as u64).saturating_add(row_count as u64) < total
             }
             _ => row_count >= self.page_size as usize,
         };
@@ -183,7 +286,11 @@ impl PaginationState {
         total_is_exact: bool,
         truncated: bool,
     ) {
-        self.commit_page();
+        self.land_driver_page(None, total_count, total_is_exact, truncated);
+    }
+
+    fn land_driver_page(&mut self, rows: Option<usize>, total_count: Option<u64>, total_is_exact: bool, truncated: bool) {
+        self.commit_page(rows);
         self.exact_total = total_count.filter(|_| total_is_exact);
         self.has_next = truncated;
         self.cut_by_server = false;
@@ -195,10 +302,14 @@ impl PaginationState {
     /// read the same rows again. A page of exactly that limit looks full: its next page is empty, which says it the same way. The page says so
     /// (see [`Self::cut_by_server`]) and offers no next page.
     pub fn set_driver_page_of(&mut self, row_count: usize, total_count: Option<u64>, total_is_exact: bool, truncated: bool) {
-        self.set_driver_page(total_count, total_is_exact, truncated);
+        let asked = match self.asked {
+            PageAsk::Reload(pages) => self.page_size.saturating_mul(pages as i64),
+            PageAsk::Page | PageAsk::More => self.page_size,
+        };
+        self.land_driver_page(Some(row_count), total_count, total_is_exact, truncated);
         // An empty page after one that promised more: the server's reply ended where its limit did (the page before was the whole of it).
-        let short = truncated && (row_count as i64) < self.page_size;
-        if short || (row_count == 0 && self.page > 0) {
+        let short = truncated && (row_count as i64) < asked;
+        if short || (row_count == 0 && self.page + self.more_pages > 0) {
             self.has_next = false;
             self.cut_by_server = true;
             self.cut_is_a_guess = !short;
@@ -213,7 +324,7 @@ impl PaginationState {
         if kind == Some(ConnectionKind::Elasticsearch) || (kind == Some(ConnectionKind::Kafka) && truncated) {
             self.set_driver_page_of(row_count, total_count, total_is_exact, truncated);
         } else {
-            self.set_driver_page(total_count, total_is_exact, truncated);
+            self.land_driver_page(Some(row_count), total_count, total_is_exact, truncated);
         }
     }
 
@@ -229,7 +340,7 @@ impl PaginationState {
     /// The driver refused to page this result (`query.not_pageable`): the page
     /// that is still shown stays, with no next page.
     pub fn stop_paging(&mut self) {
-        self.pending_page = None;
+        self.abandon_page();
         self.has_next = false;
     }
 
@@ -237,7 +348,8 @@ impl PaginationState {
         if !self.has_next {
             return false;
         }
-        self.page = self.page.saturating_add(1);
+        self.page = self.page_after();
+        self.more_pages = 0;
         true
     }
 
@@ -246,6 +358,7 @@ impl PaginationState {
             return false;
         }
         self.page -= 1;
+        self.more_pages = 0;
         true
     }
 
@@ -253,7 +366,8 @@ impl PaginationState {
         self.cut_by_server = false;
         self.cut_is_a_guess = false;
         self.page = 0;
-        self.pending_page = None;
+        self.more_pages = 0;
+        self.abandon_page();
         self.removed_in_place.clear();
     }
 }
@@ -901,5 +1015,49 @@ mod tests {
         assert!(tasks.owns(1, second));
         assert!(tasks.clear(1, second));
         assert!(!tasks.owns(1, second));
+    }
+
+    #[test]
+    fn pages_loaded_below_move_the_next_page_on_and_a_refresh_reads_them_all() {
+        let mut pagination = PaginationState::new(50);
+        pagination.begin_page(1);
+        pagination.set_driver_page(None, false, true);
+        assert!(pagination.ask_more());
+        assert_eq!(pagination.begin_shown(), (100, 50));
+        assert!(pagination.is_loading_more());
+        pagination.set_page_result_count(50, Some(170), true);
+        assert_eq!((pagination.shown_pages(), pagination.has_next(), pagination.next_page()), ((1, 1), true, Some(3)));
+        assert_eq!((pagination.offset(), pagination.last_offset(), pagination.next_offset()), (50, 100, 150));
+        // A run that ends without rows leaves the pages as they are.
+        assert!(pagination.ask_more());
+        pagination.begin_shown();
+        pagination.abandon_page();
+        assert_eq!((pagination.shown_pages(), pagination.is_loading_more()), ((1, 1), false));
+        // Refresh asks for both pages at once.
+        assert_eq!(pagination.begin_shown(), (50, 100));
+        pagination.set_page_result_count(100, Some(170), true);
+        assert_eq!((pagination.shown_pages(), pagination.has_next()), ((1, 1), true));
+        // A driver that gives no more than one page at once: the next page starts after what came.
+        pagination.begin_shown();
+        pagination.set_page_result_count(50, None, false);
+        assert_eq!((pagination.shown_pages(), pagination.next_offset()), ((1, 0), 100));
+        // The pager replaces the grid by one page.
+        pagination.begin_page(2);
+        pagination.set_driver_page(None, false, false);
+        assert_eq!(pagination.shown_pages(), (2, 0));
+        assert!(!pagination.ask_more(), "there is no next page");
+    }
+
+    #[test]
+    fn a_refresh_of_very_many_loaded_rows_reads_the_first_ten_thousand() {
+        let mut pagination = PaginationState::new(300);
+        pagination.set_driver_page(None, false, true);
+        for _ in 0..50 {
+            pagination.ask_more();
+            pagination.begin_shown();
+            pagination.set_driver_page(None, false, true);
+        }
+        assert_eq!(pagination.shown_pages(), (0, 50));
+        assert_eq!(pagination.begin_shown(), (0, 9_900));
     }
 }

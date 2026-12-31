@@ -647,6 +647,21 @@ fn explain_plan(
 pub(super) use super::driver_manager::DriverManagerUi;
 
 impl AppRoot {
+    /// Gives back the pages below the first one of the grid (documents loaded by scrolling): the grid is replaced or closed.
+    pub(super) fn release_more_driver_pages(&mut self, tab_id: u64) {
+        let pages = self.workspace.runtime_mut(tab_id).map(|runtime| std::mem::take(&mut runtime.more_driver_pages)).unwrap_or_default();
+        let Some(connection) = self.workspace.tab(tab_id).map(|tab| tab.connection_id.clone()).filter(|_| !pages.is_empty()) else {
+            return;
+        };
+        for (page_id, _) in pages {
+            #[cfg(test)]
+            self.driver_runtime.released_pages.push((connection.clone(), page_id));
+            if let Some(session) = self.tab_session_for(tab_id, &connection) {
+                release_driver_page_async(session, page_id);
+            }
+        }
+    }
+
     pub(super) fn release_driver_page(&mut self, tab_id: u64) {
         let Some((connection, page_id)) = self
             .workspace
@@ -662,6 +677,7 @@ impl AppRoot {
         else {
             return;
         };
+        self.release_more_driver_pages(tab_id);
         if let Some(runtime) = self.workspace.runtime_mut(tab_id) {
             runtime.driver_page_id = None;
         }
@@ -927,6 +943,7 @@ impl AppRoot {
         // Landing the result ends the flag: read it first. Only a statement typed in a SQL editor can
         // change what a schema lists; a page, a refresh, a table browse or a Mongo run cannot.
         let from_editor = self.workspace.runtime(request.tab_id).is_some_and(|runtime| runtime.editor_run_pending);
+        let more = self.is_loading_more(request.tab_id);
         let preparing = Instant::now();
         let applied =
             self.apply_driver_arrow_query_result(request.tab_id, run, request.connection.clone(), result);
@@ -945,7 +962,8 @@ impl AppRoot {
             let end = if failure.is_some() { super::run_notice::RunEnd::Failed } else { super::run_notice::RunEnd::Done { rows: rows.map(|rows| rows.max(0) as u64) } };
             self.note_run_ended(request.tab_id, Duration::from_millis(ms.max(0) as u64), end, cx);
         }
-        if request.kind != RunKind::RedisKey {
+        // Rows loaded by scrolling are the statement the history has already.
+        if request.kind != RunKind::RedisKey && !more {
             match (applied, rows, failure) {
                 (true, Some(rows), _) => self.record_query_history(&request, rows, elapsed, cx),
                 (_, None, Some(error)) => self.record_query_failure(&request, &error, elapsed, cx),

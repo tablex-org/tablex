@@ -137,6 +137,8 @@ pub fn one_line(text: &str, limit: usize) -> String {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct ResultPage {
     pub page: u64,
+    /// Pages loaded below it by scrolling.
+    pub more_pages: u64,
     pub total: Option<u64>,
     pub total_is_exact: bool,
     pub truncated: bool,

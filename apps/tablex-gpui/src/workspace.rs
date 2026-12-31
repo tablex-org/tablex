@@ -281,6 +281,8 @@ pub struct TabRuntime {
     pub pagination: PaginationState,
     pub grid: GridState<GridContentSource>,
     pub driver_page_id: Option<u64>,
+    /// The driver's pages below the first one in the grid, each with the row it starts at (documents loaded by scrolling).
+    pub more_driver_pages: Vec<(u64, usize)>,
     /// Replaced through [`Self::set_structure_columns`] only, which tells the caches keyed on `structure_generation`; tests that
     /// write it directly opt out of that.
     pub structure_columns: Vec<crate::catalog::CatalogColumn>,
@@ -411,6 +413,7 @@ impl Default for TabRuntime {
             pagination: PaginationState::default(),
             grid: GridState::new(GridContentSource::Arrow(ArrowGridSource::new(Vec::new()))),
             driver_page_id: None,
+            more_driver_pages: Vec::new(),
             structure_columns: Vec::new(),
             structure_virtual_key: false,
             structure_generation: 0,
@@ -464,6 +467,15 @@ impl TabRuntime {
     /// The token the page at `offset` of `sql` starts from, when an earlier page gave one.
     pub fn page_token(&self, sql: &str, offset: i64) -> Option<&str> {
         self.page_tokens.get(&(sql.to_owned(), offset)).map(String::as_str)
+    }
+
+    /// The driver page that holds loaded row `row`, and the row in it.
+    pub fn driver_page_of_row(&self, row: u64) -> Option<(u64, u64)> {
+        let first = self.driver_page_id?;
+        Some(match self.more_driver_pages.iter().rev().find(|(_, start)| *start as u64 <= row) {
+            Some((page, start)) => (*page, row - *start as u64),
+            None => (first, row),
+        })
     }
 
     /// A page of `sql` at `offset` landed with `next`, the token of the page asked at `next_offset`. The first page of a

@@ -93,7 +93,8 @@ pub struct ArrowGridSource {
     /// How the date-time columns are shown (see [`GridSource::set_time_columns`]); shared by the
     /// clones of the page like the preview cache.
     time: Arc<RwLock<Option<Arc<TimeColumns>>>>,
-    _imported_page: Option<Arc<ImportedArrowBatch>>,
+    /// The pages the arrays belong to, one per load.
+    _imported_pages: Vec<Arc<ImportedArrowBatch>>,
 }
 
 impl ArrowGridSource {
@@ -149,7 +150,7 @@ impl ArrowGridSource {
             binary: BinaryDisplay::default(),
             previews: Arc::new(Mutex::new(PreviewCache::default())),
             time: Arc::default(),
-            _imported_page: None,
+            _imported_pages: Vec::new(),
         }
     }
 
@@ -217,7 +218,7 @@ impl ArrowGridSource {
     pub fn from_imported_page(page: ImportedArrowBatch) -> Self {
         let page = Arc::new(page);
         let mut source = Self::new(vec![Arc::new(page.batch.clone())]);
-        source._imported_page = Some(page);
+        source._imported_pages.push(page);
         source
     }
 
@@ -227,6 +228,62 @@ impl ArrowGridSource {
     ) -> Self {
         let mut source = Self::new(batches);
         source.column_types = column_types.into_iter().collect();
+        source
+    }
+
+    /// This page with the rows of `next` below its own. The columns of a page can differ from those of the one before where
+    /// the database samples them (DynamoDB): a new one goes last, and a page without a column has no value there, which is
+    /// not NULL. Nothing is copied: each page keeps its arrays.
+    pub fn with_more_rows(&self, next: &Self) -> Self {
+        let mut source = self.clone();
+        source.previews = Arc::default();
+        source.batches.retain(|batch| batch.num_rows() > 0 || self.rows.total_rows() == 0);
+        if next.column_names == self.column_names {
+            source.batches.extend(next.batches.iter().cloned());
+            // A column of only NULLs says nothing of its type; the page with values does.
+            for (column, types) in source.column_types.iter_mut().zip(&next.column_types).enumerate() {
+                let (shown, read) = types;
+                if shown != read && self.batches.iter().all(|batch| array_null_count(batch.column(column).as_ref()) == batch.num_rows()) {
+                    shown.clone_from(read);
+                }
+            }
+        } else {
+            // The place of each column of `next`: the same name, counting repeats, else a new one at the end.
+            let mut taken = vec![false; source.column_names.len()];
+            let mut places = Vec::with_capacity(next.column_names.len());
+            for (at, name) in next.column_names.iter().enumerate() {
+                let place = (0..self.column_names.len()).find(|place| !taken[*place] && self.column_names[*place] == *name);
+                places.push(place.unwrap_or_else(|| {
+                    source.column_names.push(name.clone());
+                    source.column_types.push(next.column_types[at].clone());
+                    source.native_types.push(next.native_types[at].clone());
+                    if !source.driver_types.is_empty() {
+                        source.driver_types.push(next.driver_types.get(at).cloned().unwrap_or_default());
+                    }
+                    taken.push(true);
+                    source.column_names.len() - 1
+                }));
+                if let Some(place) = place {
+                    taken[place] = true;
+                }
+            }
+            let width = source.column_names.len();
+            let own: Vec<Option<usize>> = (0..width).map(|column| (column < self.column_names.len()).then_some(column)).collect();
+            let mut theirs = vec![None; width];
+            for (at, place) in places.into_iter().enumerate() {
+                theirs[place] = Some(at);
+            }
+            let fields: Vec<Field> = (0..width)
+                .map(|column| Field::new(source.column_names[column].as_str(), DataType::Null, true))
+                .collect();
+            let widened = |batches: &[Arc<RecordBatch>], from: &[Option<usize>]| -> Vec<Arc<RecordBatch>> {
+                batches.iter().filter_map(|batch| widened_batch(batch, from, &fields)).map(Arc::new).collect()
+            };
+            source.batches = widened(&source.batches, &own);
+            source.batches.extend(widened(&next.batches, &theirs));
+        }
+        source._imported_pages.extend(next._imported_pages.iter().cloned());
+        source.rows = RowMap::from_batches(&source.batches);
         source
     }
 
@@ -281,6 +338,27 @@ impl ArrowGridSource {
         source.time = Arc::clone(&self.time);
         Some(source)
     }
+}
+
+/// `batch` with the columns `from` names (its own by index); one it lacks has no value in any row.
+fn widened_batch(batch: &RecordBatch, from: &[Option<usize>], fields: &[Field]) -> Option<RecordBatch> {
+    let rows = batch.num_rows();
+    let (fields, columns): (Vec<Field>, Vec<arrow_array::ArrayRef>) = from
+        .iter()
+        .zip(fields)
+        .map(|(from, field)| match from {
+            Some(column) => (batch.schema_ref().field(*column).clone(), Arc::clone(batch.column(*column))),
+            None => {
+                let missing = "ff".repeat(rows.div_ceil(8));
+                (
+                    field.clone().with_metadata(std::collections::HashMap::from([(MISSING_CELLS_METADATA.to_owned(), missing)])),
+                    arrow_array::new_null_array(&DataType::Null, rows),
+                )
+            }
+        })
+        .unzip();
+    let options = arrow_array::RecordBatchOptions::new().with_row_count(Some(rows));
+    RecordBatch::try_new_with_options(Arc::new(Schema::new(fields)), columns, &options).ok()
 }
 
 /// A row of a page being rebuilt by [`ArrowGridSource::spliced`].
@@ -2595,5 +2673,29 @@ mod missing_tests {
         assert_eq!(source.full_cell_text(at(2)).as_deref(), Some("NULL"));
         // Only the NULL is counted as one.
         assert_eq!(source.null_counts(), [1]);
+    }
+
+    #[test]
+    fn rows_below_keep_their_own_columns_and_a_column_a_page_lacks_has_no_value_there() {
+        let page = |columns: &[(&str, Vec<Option<&str>>)]| {
+            let fields: Vec<Field> = columns.iter().map(|(name, _)| Field::new(*name, DataType::Utf8, true)).collect();
+            let arrays = columns.iter().map(|(_, values)| Arc::new(StringArray::from(values.clone())) as arrow_array::ArrayRef).collect();
+            ArrowGridSource::new(vec![Arc::new(RecordBatch::try_new(Arc::new(Schema::new(fields)), arrays).unwrap())])
+                .with_driver_types(columns.iter().map(|(name, _)| format!("type of {name}")))
+        };
+        let first = page(&[("id", vec![Some("1"), Some("2")]), ("old", vec![Some("a"), None])]);
+        let both = first.with_more_rows(&page(&[("new", vec![Some("n")]), ("id", vec![Some("3")])]));
+        assert_eq!((both.row_count(), both.column_count()), (3, 3));
+        assert_eq!((0..3).map(|column| both.column_name(column).unwrap()).collect::<Vec<_>>(), ["id", "old", "new"]);
+        assert_eq!(both.driver_type(2), Some("type of new"));
+        let text = |row, column| both.cell_text(CellPosition { row, column }).unwrap().to_string();
+        assert_eq!([text(0, 0), text(2, 0), text(0, 1), text(2, 2)], ["1", "3", "a", "n"]);
+        let state = |row, column| both.cell_state(CellPosition { row, column });
+        assert_eq!([state(1, 1), state(2, 1), state(0, 2), state(1, 2)], [CellState::Null, CellState::Missing, CellState::Missing, CellState::Missing]);
+        assert_eq!(both.null_counts(), [0, 1, 0]);
+        // Two columns of one name stay two.
+        let twice = page(&[("id", vec![Some("1")]), ("id", vec![Some("x")])]);
+        let both = twice.with_more_rows(&page(&[("id", vec![Some("2")]), ("id", vec![Some("y")])]));
+        assert_eq!((both.column_count(), both.cell_text(CellPosition { row: 1, column: 1 }).unwrap().as_ref()), (2, "y"));
     }
 }

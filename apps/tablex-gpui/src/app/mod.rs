@@ -1181,6 +1181,7 @@ mod tests {
     include!("tests/chart.rs");
     include!("tests/map.rs");
     include!("tests/run_notice.rs");
+    include!("tests/more_rows.rs");
     include!("tests/live_verify_b.rs");
     include!("tests/connection_isolation_live.rs");
     include!("tests/live_verify_c.rs");

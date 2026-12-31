@@ -1495,8 +1495,10 @@ impl AppRoot {
             .filter(|tab| {
                 self.workspace
                     .runtime(tab.id)
-                    .and_then(|runtime| runtime.driver_page_id)
-                    .is_some_and(|page_id| page_ids.contains(&page_id))
+                    .is_some_and(|runtime| {
+                        let more = runtime.more_driver_pages.iter().map(|(page_id, _)| *page_id);
+                        runtime.driver_page_id.into_iter().chain(more).any(|page_id| page_ids.contains(&page_id))
+                    })
             })
             .map(|tab| tab.id)
             .collect();

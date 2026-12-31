@@ -711,6 +711,8 @@ impl Default for ExportDefaults {
 pub struct Results {
     /// Rows per page of a new tab.
     pub page_size: u32,
+    /// Scrolling to the end of the rows loads the next page below them.
+    pub load_on_scroll: bool,
     pub null_text: String,
     pub right_align_numbers: bool,
     pub show_row_numbers: bool,
@@ -768,6 +770,7 @@ impl Default for Results {
     fn default() -> Self {
         Self {
             page_size: crate::query::DEFAULT_OUTPUT_LIMIT as u32,
+            load_on_scroll: true,
             null_text: "NULL".into(),
             right_align_numbers: true,
             show_row_numbers: true,

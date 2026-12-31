@@ -201,8 +201,15 @@ impl AppRoot {
             return false;
         };
         if !applied {
+            if let Some(runtime) = self.workspace.runtime_mut(tab_id).filter(|runtime| !matches!(runtime.query.status(), crate::query::QueryStatus::Running { .. })) {
+                runtime.pagination.abandon_page();
+            }
             return false;
         }
+        if self.is_loading_more(tab_id) {
+            return result.is_ok_and(|(page, payload, guard)| self.add_mongo_rows(tab_id, page, payload, guard));
+        }
+        self.release_more_driver_pages(tab_id);
         if let Some(page_id) = superseded_driver_page(old_page_id, incoming_page_id) {
             release_driver_page_async(Arc::clone(&session), page_id);
         }
@@ -276,6 +283,7 @@ impl AppRoot {
             .workspace
             .runtime(tab_id)
             .is_some_and(|runtime| runtime.has_staged_sql_changes());
+        let more = self.is_loading_more(tab_id);
         // A result with nowhere to be shown (the session was released while it
         // ran, or staged changes hold the grid) fails the run: it must not read
         // "Ready" over the old rows.
@@ -283,7 +291,8 @@ impl AppRoot {
             Ok(_) if session.is_none() => {
                 self.apply_driver_sql_failure(tab_id, run, &DriverQueryError::NotConnected)
             }
-            Ok(_) if staged => self.reject_driver_result(tab_id, run, STAGED_CHANGES_BLOCK_RESULT),
+            // Rows that go below the loaded ones leave the staged changes where they are.
+            Ok(_) if staged && !more => self.reject_driver_result(tab_id, run, STAGED_CHANGES_BLOCK_RESULT),
             Ok((page, _, _)) => self
                 .workspace
                 .runtime_mut(tab_id)
@@ -292,7 +301,7 @@ impl AppRoot {
             Err(error) => self.apply_driver_sql_failure(tab_id, run, error),
         };
         self.finish_query_task(tab_id, run);
-        let shown = applied && session.is_some() && !staged;
+        let shown = applied && session.is_some() && (!staged || more);
         let (Some(session), true) = (session, shown) else {
             // Dropping the page returns it to the driver.
             drop(result);
@@ -319,8 +328,15 @@ impl AppRoot {
             .workspace
             .runtime(tab_id)
             .and_then(|runtime| runtime.pending_sql.clone());
+        let columns_before = self.grid(tab_id).column_count();
+        // Rows loaded by scrolling go below the ones on screen.
+        let source = match self.workspace.runtime(tab_id).map(|runtime| runtime.grid.source()) {
+            Some(GridContentSource::Arrow(shown)) if more => shown.with_more_rows(&source),
+            _ => source,
+        };
         let landed_page = crate::script_run::ResultPage {
             page: 0,
+            more_pages: 0,
             total: page.total_count,
             total_is_exact: page.total_is_exact,
             truncated: page.flags.truncated,
@@ -332,26 +348,28 @@ impl AppRoot {
             // The driver decides whether another page exists.
             runtime.pagination.set_driver_page_for(kind, page.row_count as usize, page.total_count, page.total_is_exact, page.flags.truncated);
             if let Some(sql) = landed_sql.as_deref() {
-                let shown = runtime.pagination.page();
-                let (offset, next_offset) = (runtime.pagination.offset_of(shown), runtime.pagination.offset_of(shown + 1));
+                let offset = if more { runtime.pagination.last_offset() } else { runtime.pagination.offset() };
+                let next_offset = runtime.pagination.next_offset();
                 runtime.keep_page_token(sql, offset, next_offset, next_token.as_deref());
             }
             runtime.read_note = read_note;
             runtime.commit_sql_run();
-            runtime.grid = grid;
+            runtime.grid = if more { runtime.grid.with_more_rows(GridContentSource::Arrow(source.clone())) } else { grid };
             // New rows replace a plan on screen; the plan stays behind its rail button.
             if runtime.columns_panel.presentation == Presentation::Plan {
                 runtime.columns_panel.presentation = Presentation::Grid;
             }
         }
         // The page of a script's result tab (paging, Refresh) is kept; an editor run ends the script.
-        let landed_page = crate::script_run::ResultPage {
-            // The page the pagination has committed by now.
-            page: self.workspace.runtime(tab_id).map_or(0, |runtime| runtime.pagination.page()),
-            ..landed_page
-        };
+        let (page, more_pages) = self.workspace.runtime(tab_id).map_or((0, 0), |runtime| runtime.pagination.shown_pages());
+        // The pages the pagination has committed by now.
+        let landed_page = crate::script_run::ResultPage { page, more_pages, ..landed_page };
         self.single_page_landed(tab_id, landed_sql.as_deref(), &source, landed_page);
-        self.land_grid_view(tab_id);
+        if more {
+            self.land_more_rows(tab_id, columns_before);
+        } else {
+            self.land_grid_view(tab_id);
+        }
         drop(page_guard);
         true
     }

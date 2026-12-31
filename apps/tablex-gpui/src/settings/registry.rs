@@ -927,6 +927,12 @@ fn build_registry() -> Vec<SettingDescriptor> {
             d,
         )
         .overridable(),
+        toggle(
+            place!("results.load_on_scroll", Results, "Fetching", "Load more rows on scroll", "Scrolling to the end of the rows loads the next page below them. Off: only the pager loads other pages."),
+            |s| s.results.load_on_scroll,
+            |s, v| s.results.load_on_scroll = v,
+            d,
+        ),
         text(
             place!("results.null_text", Results, "Cells", "NULL display text", "What a NULL value shows in the grid."),
             32,

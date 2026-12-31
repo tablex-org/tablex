@@ -380,12 +380,15 @@ impl AppRoot {
                 page_id,
                 source_row,
             }) => {
+                // A document loaded by scrolling is in a page of its own.
+                let (held_page, held_row) =
+                    self.workspace.runtime(tab_id).and_then(|runtime| runtime.driver_page_of_row(source_row)).unwrap_or((page_id, source_row));
                 // The driver read happens off the UI thread and without the
                 // session lock, so a busy session (navigator I/O) can neither
                 // stall nor fail the inspector.
                 let task = cx
                     .background_executor()
-                    .spawn(async move { session.inspect_row(page_id, source_row) });
+                    .spawn(async move { session.inspect_row(held_page, held_row) });
                 cx.spawn(async move |this, cx| {
                     let result = task.await;
                     let _ = this.update(cx, |this, cx| {
@@ -664,6 +667,11 @@ impl AppRoot {
         if let Some(runtime) = self.workspace.runtime_mut(tab_id) {
             runtime.mongo.row_fields.mark_requested(page_id, first, last);
         }
+        // Rows loaded by scrolling are in pages of their own.
+        let wanted: Vec<(u64, (u64, u64))> = match self.workspace.runtime(tab_id) {
+            Some(runtime) => wanted.into_iter().map(|row| (row, runtime.driver_page_of_row(row).unwrap_or((page_id, row)))).collect(),
+            None => return,
+        };
         let expected = wanted.len();
         // Lock-free reads of a page the driver already holds, in one blocking
         // task so a large selection does not occupy the shared pool.
@@ -674,7 +682,7 @@ impl AppRoot {
                 let mut failure = None::<String>;
                 let rows = wanted
                     .into_iter()
-                    .filter_map(|row| match session.inspect_row(page_id, row) {
+                    .filter_map(|(row, (held_page, held_row))| match session.inspect_row(held_page, held_row) {
                         Ok(fields) => Some((row, fields)),
                         Err(error) => {
                             if is_stale_driver_page(&error) {

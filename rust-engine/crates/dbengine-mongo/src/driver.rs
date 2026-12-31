@@ -196,6 +196,10 @@ pub(crate) trait MongoBackend: Send + Sync {
     }
 }
 
+/// The most documents of one page: a Refresh of a grid that holds several pages reads them at once. The bytes of the pages
+/// have a limit of their own (`pages::MAX_PAGE_BYTES`).
+const MAX_PAGE_ROWS: u64 = 10_000;
+
 /// Message of the error a cancelled operation returns.
 pub(crate) const CANCELLED_MESSAGE: &str = "operation cancelled";
 /// Time the client waits beyond the server-side `maxTimeMS` before giving up.
@@ -1164,7 +1168,7 @@ impl MongoDriver {
             sort.unwrap_or_else(|| bson::doc! { "_id": 1 }),
             projection,
             offset,
-            limit.clamp(1, 200),
+            limit.clamp(1, MAX_PAGE_ROWS),
             control,
         )
     }
@@ -1222,7 +1226,7 @@ impl MongoDriver {
                 })
             }
             RunMode::Full => {
-                let limit = limit.clamp(1, 200);
+                let limit = limit.clamp(1, MAX_PAGE_ROWS);
                 let plan = full_pipeline(&request.stages, offset, limit);
                 if let Some(write) = &plan.write {
                     if !request.confirm_write {
@@ -2011,7 +2015,7 @@ mod tests {
         let driver = MongoDriver::from_backend(backend);
 
         let page = driver
-            .mongo_find("app", "users", r#"{active: true}"#, "", "", 17, 999, &AggControl::default())
+            .mongo_find("app", "users", r#"{active: true}"#, "", "", 17, 99_999, &AggControl::default())
             .expect("find page");
 
         assert_eq!(page.documents.len(), 1);
@@ -2020,7 +2024,7 @@ mod tests {
         assert_eq!(calls[0].2, bson::doc! { "active": true });
         assert_eq!(calls[0].3, bson::doc! { "_id": 1 });
         assert_eq!(calls[0].4, 17);
-        assert_eq!(calls[0].5, 200);
+        assert_eq!(calls[0].5, MAX_PAGE_ROWS);
     }
 
     #[test]

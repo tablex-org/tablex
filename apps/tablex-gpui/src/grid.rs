@@ -743,6 +743,15 @@ impl<S: GridSource> GridState<S> {
         self.staged_rows().iter().fold(loaded, |row, staged| if *staged <= row { row + 1 } else { row })
     }
 
+    /// This page with more rows loaded below its own (`source` begins with the same rows): the staged rows stay where
+    /// they are. Not for a locally sorted page, whose order covers the rows it was sorted with.
+    #[must_use]
+    pub fn with_more_rows(&self, source: S) -> Self {
+        let mut grid = Self::new(source);
+        grid.staged_rows.clone_from(&self.staged_rows);
+        grid
+    }
+
     /// The rows the page was loaded with (not the staged rows among them).
     pub fn loaded_row_count(&self) -> usize {
         self.source.row_count()

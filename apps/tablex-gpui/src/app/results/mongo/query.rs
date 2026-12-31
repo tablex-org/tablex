@@ -126,14 +126,14 @@ impl AppRoot {
         pending_run: Option<crate::query::QueryRunId>,
         cx: &mut Context<Self>,
     ) {
-        let Some(limit) = normalize_mongo_page(&mut self.workspace, tab_id) else {
+        let Some(page_rows) = normalize_mongo_page(&mut self.workspace, tab_id) else {
             return;
         };
         // A run the user starts replaces the one the tab runs; a queued one (`pending_run`) is that run.
         if pending_run.is_none() {
             self.supersede_live_run(tab_id, cx);
         }
-        let (run, offset, window) = {
+        let (run, offset, limit, window) = {
             let Some(runtime) = self.workspace.runtime_mut(tab_id) else {
                 return;
             };
@@ -147,7 +147,8 @@ impl AppRoot {
             let Some(run) = run else {
                 return;
             };
-            (run, runtime.pagination.offset().max(0) as u64, runtime.mongo.window)
+            let (offset, rows) = runtime.pagination.begin_shown();
+            (run, offset.max(0) as u64, rows.max(page_rows), runtime.mongo.window)
         };
         // A run is under way or queued: a restored tab that waited to load has nothing left to wait for.
         self.connection_ui.load_on_connect.remove(&tab_id);
@@ -214,7 +215,7 @@ impl AppRoot {
             database.clone(),
             collection.clone(),
             mongo_find_statement(&collection, &filter, &sort, &project),
-            limit,
+            page_rows,
         ));
         let partial = aggregate.is_none() && script.is_none() && super::projection_hides_fields(&project);
         let (find_offset, find_limit) = find_page(window, offset, limit.max(1) as u64);
@@ -242,6 +243,8 @@ impl AppRoot {
         if let Some(page_id) = self
             .workspace
             .runtime(tab_id)
+            // The rows loaded by scrolling go below the page, which stays.
+            .filter(|runtime| !runtime.pagination.is_loading_more())
             .and_then(|runtime| runtime.driver_page_id)
         {
             request.payload["replacement_page_id"] = page_id.into();
@@ -323,6 +326,7 @@ impl AppRoot {
             let _ = this.update(cx, |this, cx| {
                 let lost = result.as_ref().err().is_some_and(|error| crate::sessions::is_connection_lost_error(error));
                 let ok = result.is_ok();
+                let more = this.is_loading_more(tab_id);
                 let elapsed = this.query_elapsed_ms(tab_id, run);
                 let outcome = result.as_ref().map(|(page, ..)| page.row_count as i64).map_err(|error| error.clone());
                 let applied = this.apply_driver_query_result(tab_id, run, connection, result);
@@ -337,7 +341,7 @@ impl AppRoot {
                 if let Some(runtime) = this.workspace.runtime_mut(tab_id).filter(|_| applied) {
                     runtime.mongo.page_is_partial = partial;
                 }
-                if let Some((connection, database, collection, statement, limit)) = history {
+                if let Some((connection, database, collection, statement, limit)) = history.filter(|_| !more) {
                     // A failure counts when it is the tab's own (a cancel leaves the run replaced).
                     let recorded = match outcome {
                         Ok(rows) if applied => Some((rows, None)),
@@ -361,7 +365,7 @@ impl AppRoot {
                         );
                     }
                 }
-                if applied {
+                if applied && !more {
                     this.select_mongo_document(tab_id, 0, cx);
                 }
                 // A find that lost its session reconnects; the tab runs again with the others a reconnect re-runs.
