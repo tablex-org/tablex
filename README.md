@@ -162,3 +162,5 @@ Use GitHub issues for bug reports, feature requests and development discussion.
 ## Support
 
 tablex is free and open source. If it saves you time, you can support its development through [GitHub Sponsors](https://github.com/sponsors/huydangg). Companies that sponsor $100 a month get their logo here.
+
+Contact: [dangqhuy2411@gmail.com](mailto:dangqhuy2411@gmail.com)

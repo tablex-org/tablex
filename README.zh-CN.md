@@ -164,3 +164,5 @@ python3 -m unittest discover scripts/tests
 ## 支持
 
 tablex 免费且开源。如果它为你节省了时间，欢迎通过 [GitHub Sponsors](https://github.com/sponsors/huydangg) 支持开发。每月赞助 100 美元的公司会在这里展示标志。
+
+联系方式：[dangqhuy2411@gmail.com](mailto:dangqhuy2411@gmail.com)
