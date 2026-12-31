@@ -96,11 +96,18 @@ pub(super) struct Estimates {
 struct TabEstimate {
     /// The pause, or the question, that is under way; replacing it drops the answer.
     pending: Option<Task<()>>,
-    /// The selection and the database when the pause began.
-    resting: Option<(std::ops::Range<usize>, String)>,
+    /// The editor when the pause began.
+    resting: Option<Resting>,
     /// The text and the database last asked about.
     asked: Option<(String, String)>,
     answer: Option<Estimate>,
+}
+
+/// What the answer is about: the text (shared with the editor, not copied), the selection and the database.
+struct Resting {
+    text: gpui_component::input::Rope,
+    selection: std::ops::Range<usize>,
+    database: String,
 }
 
 impl Estimates {
@@ -180,13 +187,20 @@ impl AppRoot {
         })
     }
 
-    /// The tab's editor has something new to draw. That is also a blink of its caret, twice a second: only another selection or
-    /// another database begins the pause again.
+    /// The tab's editor has something new to draw. That is also a blink of its caret, twice a second: only another text, selection
+    /// or database begins the pause again. The text is compared too: one that is set, not typed, comes without an event.
     pub(super) fn sql_estimate_editor_notified(&mut self, tab_id: u64, editor: &gpui::Entity<EditorState>, cx: &mut Context<Self>) {
         let Some(tab) = self.workspace.tab(tab_id) else { return };
-        let selection = editor.read(cx).selected_range();
         let resting = self.sql_estimates.tabs.get(&tab_id).and_then(|state| state.resting.as_ref());
-        if resting.is_none_or(|(at, database)| *at != selection || *database != tab.database) {
+        let same = resting.is_some_and(|resting| {
+            let state = editor.read(cx);
+            let text = state.text();
+            resting.selection == state.selected_range()
+                && resting.database == tab.database
+                && resting.text.len() == text.len()
+                && (text.len() > MAX_TEXT_BYTES || resting.text == *text)
+        });
+        if !same {
             self.schedule_sql_estimate(tab_id, cx);
         }
     }
@@ -204,7 +218,10 @@ impl AppRoot {
             self.sql_estimates.remove_tab(tab_id);
             return;
         }
-        let resting = (editor.read(cx).selected_range(), tab.database.clone());
+        let resting = {
+            let state = editor.read(cx);
+            Resting { text: state.text().clone(), selection: state.selected_range(), database: tab.database.clone() }
+        };
         let state = self.sql_estimates.tabs.entry(tab_id).or_default();
         state.resting = Some(resting);
         state.pending = Some(cx.spawn(async move |this, cx| {
@@ -260,6 +277,12 @@ impl AppRoot {
         let spec = self.secondary_session_spec_needing(saved, connection, Capability::QuerySqlEstimate, "").ok()?;
         let session = self.sql_estimates.sessions.entry(connection.to_owned()).or_default();
         Some(Source::Driver(Arc::clone(session), Box::new(spec)))
+    }
+
+    /// The text whose answer has come (tests read it).
+    #[cfg(test)]
+    pub(super) fn sql_estimate_asked(&self, tab_id: u64) -> Option<String> {
+        self.sql_estimates.tabs.get(&tab_id)?.asked.as_ref().map(|(text, _)| text.clone())
     }
 
     /// What the status line says the tab's text reads, and whether that is much.

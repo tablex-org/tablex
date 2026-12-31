@@ -57,10 +57,18 @@ fn the_status_line_says_what_run_would_read_once_the_editor_rests(cx: &mut TestA
     se_rest(visual);
     wait_until(visual, "the selection's", |visual| label(visual).as_deref() == Some("Reads up to 6.0 KB"));
 
+    // A text that is set (from the history, say) with the caret where it was: the number is the new text's.
+    visual.update(|window, cx| editor.update(cx, |state, cx| state.set_value("select 1", window, cx)));
+    se_rest(visual);
+    wait_until(visual, "the first text's", |visual| label(visual).as_deref() == Some("Reads up to 8.0 KB"));
+    visual.update(|window, cx| editor.update(cx, |state, cx| state.set_value("select 12", window, cx)));
+    se_rest(visual);
+    wait_until(visual, "the text that was set", |visual| label(visual).as_deref() == Some("Reads up to 9.0 KB"));
+
     // A text the server refuses has no number, and never the one of the text before.
     visual.update(|window, cx| {
         editor.update(cx, |state, cx| {
-            state.set_selected_range("select 1".len().."select 1".len(), cx);
+            state.set_selected_range("select 12".len().."select 12".len(), cx);
             state.focus(window, cx);
         })
     });
