@@ -160,11 +160,10 @@ impl AppRoot {
             .icon(
                 Icon::empty()
                     .path("icons/filter.svg")
-                    .size(px(12.0))
                     .when(filter_count > 0, |icon| icon.text_color(theme::accent())),
             )
+            .xsmall()
             .compact()
-            .ghost()
             // Grey only while the builder is open: an applied filter shows in the icon and badge.
             .selected(filter_open)
             .tooltip(t!("editor.build_filter"));
@@ -208,8 +207,9 @@ impl AppRoot {
                 )
             });
         let query_preview_button = Button::new(("mongo-query-preview-button", tab_id))
+            .icon(Icon::empty().path("icons/eye.svg"))
+            .xsmall()
             .compact()
-            .text()
             .selected(query_preview_open)
             .child(
                 div()
@@ -268,7 +268,8 @@ impl AppRoot {
             .items_center()
             .child(column_popover);
         let find_expand_button = Button::new(("mongo-find-expand", tab_id))
-            .icon(Icon::new(IconName::Maximize).size(px(12.0)))
+            .icon(Icon::new(IconName::Maximize).text_color(theme::text_muted()))
+            .xsmall()
             .compact()
             .ghost()
             .selected(find_expanded)
@@ -283,11 +284,7 @@ impl AppRoot {
         );
         let can_clear_find =
             filter_count > 0 || (!filter.trim().is_empty() && filter.trim() != "{}");
-        let clear_find = Button::new(("mongo-find-clear", tab_id))
-            .icon(Icon::new(IconName::Close).size(px(11.0)))
-            .compact()
-            .ghost()
-            .tooltip(t!("editor.clear_find_query"))
+        let clear_find = ui::close_button(("mongo-find-clear", tab_id), t!("editor.clear_find_query"))
             .on_click(cx.listener(move |this, _, window, cx| {
                 this.clear_mongo_filters(tab_id, false, window, cx);
             }));
@@ -302,7 +299,8 @@ impl AppRoot {
         let expanded_sort_editor =
             sort_expanded.then(|| self.mongo_expanded_sort_editor(tab_id, window, cx));
         let sort_expand_button = Button::new(("mongo-sort-expand-button", tab_id))
-            .icon(Icon::new(IconName::Maximize).size(px(12.0)))
+            .icon(Icon::new(IconName::Maximize).text_color(theme::text_muted()))
+            .xsmall()
             .compact()
             .ghost()
             .selected(sort_expanded)
@@ -316,12 +314,8 @@ impl AppRoot {
             cx,
         );
         let can_clear_sort = !sort.trim().is_empty();
-        let clear_sort = Button::new(("mongo-sort-clear", tab_id))
+        let clear_sort = ui::close_button(("mongo-sort-clear", tab_id), t!("editor.clear_sort_query"))
             .debug_selector(|| "mongo-sort-clear".into())
-            .icon(Icon::new(IconName::Close).size(px(11.0)))
-            .compact()
-            .ghost()
-            .tooltip(t!("editor.clear_sort_query"))
             .on_click(cx.listener(move |this, _, window, cx| {
                 this.clear_mongo_sort(tab_id, window, cx);
             }));
@@ -424,7 +418,7 @@ impl AppRoot {
                     .flex_1()
                     .min_w(px(MongoBarFit::INPUT_MIN))
                     .h(px(24.0))
-                    // Why Run is off, on hover; the line under the text is the whole mark (no layout shift).
+                    // Why Run is off, on hover; the sign at the end of the field is the whole mark (no layout shift).
                     .when_some(filter_text_error.clone(), |this, message| {
                         this.tooltip(move |window, cx| {
                             gpui_component::tooltip::Tooltip::new(message.clone()).build(window, cx)
@@ -449,18 +443,7 @@ impl AppRoot {
                         )
                         .children(super::editors::empty_hint(&filter_input, super::editors::FILTER_HINT, "mongo-filter-hint", cx)),
                     )
-                    .when(filter_text_error.is_some(), |this| {
-                        this.child(
-                            div()
-                                .debug_selector(|| "mongo-filter-error".into())
-                                .absolute()
-                                .bottom_0()
-                                .left_0()
-                                .right_0()
-                                .h(px(1.0))
-                                .bg(theme::danger()),
-                        )
-                    }),
+                    .children(filter_text_error.clone().map(|message| crate::ui::text_error_mark("mongo-filter-error".into(), message))),
             )
             .when(fit == MongoBarFit::Full || find_expanded, |this| this.child(find_control));
         let sort_field = div()
@@ -492,7 +475,7 @@ impl AppRoot {
                     .flex_1()
                     .min_w(px(MongoBarFit::INPUT_MIN))
                     .h(px(24.0))
-                    // Why Run is off, on hover; the line under the text is the whole mark (no layout shift).
+                    // Why Run is off, on hover; the sign at the end of the field is the whole mark (no layout shift).
                     .when_some(sort_text_error.clone(), |this, message| {
                         this.tooltip(move |window, cx| {
                             gpui_component::tooltip::Tooltip::new(message.clone()).build(window, cx)
@@ -517,18 +500,7 @@ impl AppRoot {
                         )
                         .children(super::editors::empty_hint(&sort_input, super::editors::SORT_HINT, "mongo-sort-hint", cx)),
                     )
-                    .when(sort_text_error.is_some(), |this| {
-                        this.child(
-                            div()
-                                .debug_selector(|| "mongo-sort-error".into())
-                                .absolute()
-                                .bottom_0()
-                                .left_0()
-                                .right_0()
-                                .h(px(1.0))
-                                .bg(theme::danger()),
-                        )
-                    }),
+                    .children(sort_text_error.clone().map(|message| crate::ui::text_error_mark("mongo-sort-error".into(), message))),
             )
             .when(fit == MongoBarFit::Full || sort_expanded, |this| this.child(sort_control));
         let filter_sort_handle = div()
@@ -600,7 +572,7 @@ impl AppRoot {
             .rounded(px(7.0))
             .bg(theme::background())
             .border_1()
-            .border_color(if refused_message.is_some() { theme::danger() } else { theme::border() })
+            .border_color(if refused_message.is_some() { gpui::Rgba { a: 0.55, ..theme::danger() } } else { theme::border() })
             .when_some(refused_message, |this, message| {
                 this.tooltip(move |window, cx| {
                     gpui_component::tooltip::Tooltip::new(message.clone()).build(window, cx)

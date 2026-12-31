@@ -796,8 +796,9 @@ impl AppRoot {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let button = Button::new(("sql-query-preview-button", tab_id))
+            .icon(Icon::empty().path("icons/eye.svg"))
+            .xsmall()
             .compact()
-            .text()
             .selected(open)
             .child(
                 div()
@@ -807,11 +808,7 @@ impl AppRoot {
                     .child(t!("grid.query")),
             )
             .tooltip(t!("grid.show_generated_sql"));
-        let close = Button::new(("sql-query-preview-close", tab_id))
-            .icon(Icon::new(IconName::Close).size(px(14.0)))
-            .compact()
-            .ghost()
-            .tooltip(t!("grid.close_preview"))
+        let close = ui::close_button(("sql-query-preview-close", tab_id), t!("grid.close_preview"))
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.set_sql_table_preview_open(tab_id, false, cx);
             }));
@@ -937,7 +934,8 @@ impl AppRoot {
             let input = self.sql_table_input(tab_id, field, window, cx);
             let editor = expanded.then(|| self.sql_table_expanded_editor(tab_id, field, window, cx));
             let expand_button = Button::new((field.id(Control::Expand), tab_id))
-                .icon(Icon::new(IconName::Maximize).size(px(12.0)))
+                .icon(Icon::new(IconName::Maximize).text_color(theme::text_muted()))
+                .xsmall()
                 .compact()
                 .ghost()
                 .selected(expanded)
@@ -948,15 +946,12 @@ impl AppRoot {
             let popover =
                 self.render_sql_expand_popover(tab_id, field, editor, expand_button, run_block_ref, cx);
             let has_text = !tab_field(&tab, field).trim().is_empty();
-            let clear = Button::new((field.id(Control::Clear), tab_id))
+            let clear_tip = match field {
+                SqlField::Where => "Clear WHERE",
+                SqlField::OrderBy => "Clear ORDER BY",
+            };
+            let clear = ui::close_button((field.id(Control::Clear), tab_id), clear_tip)
                 .debug_selector(move || format!("{slug}-clear"))
-                .icon(Icon::new(IconName::Close).size(px(11.0)))
-                .compact()
-                .ghost()
-                .tooltip(match field {
-                    SqlField::Where => "Clear WHERE",
-                    SqlField::OrderBy => "Clear ORDER BY",
-                })
                 .on_click(cx.listener(move |this, _, window, cx| {
                     this.clear_sql_table_field(tab_id, field, window, cx);
                 }));
@@ -1005,7 +1000,7 @@ impl AppRoot {
                         .flex_1()
                         .min_w(px(0.0))
                         .h(px(24.0))
-                        // What is wrong, on hover; the line under the text is the whole mark (no layout shift).
+                        // What is wrong, on hover; the sign at the end of the field is the whole mark (no layout shift).
                         .when_some(mark.clone(), |this, message| {
                             this.tooltip(move |window, cx| {
                                 gpui_component::tooltip::Tooltip::new(message.clone()).build(window, cx)
@@ -1022,18 +1017,7 @@ impl AppRoot {
                             .child(inline_editor(&input, expanded, cx))
                             .children(empty_hint(&input, order_hint.clone().filter(|_| matches!(field, SqlField::OrderBy)).unwrap_or_else(|| field.placeholder(cql, search, kafka)), field.hint_selector(), cx)),
                         )
-                        .when(mark.is_some(), |this| {
-                            this.child(
-                                div()
-                                    .debug_selector(move || format!("{slug}-error"))
-                                    .absolute()
-                                    .bottom_0()
-                                    .left_0()
-                                    .right_0()
-                                    .h(px(1.0))
-                                    .bg(theme::danger()),
-                            )
-                        }),
+                        .children(mark.clone().map(|message| crate::ui::text_error_mark(format!("{slug}-error"), message))),
                 )
                 .child(
                     div()
@@ -1134,7 +1118,7 @@ impl AppRoot {
             .bg(theme::background())
             .border_1()
             .border_color(if has_error {
-                theme::danger()
+                gpui::Rgba { a: 0.55, ..theme::danger() }
             } else {
                 theme::border()
             })

@@ -688,13 +688,9 @@ impl AppRoot {
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.update_sql_filter_rule(tab_id, rule_id, |rule| rule.disabled = !rule.disabled, cx);
             }));
-        let remove = Button::new(id("sql-filter-remove"))
+        let remove = ui::close_button(id("sql-filter-remove"), t!("grid.remove_rule"))
             .debug_selector(selector("sql-filter-remove"))
-            .icon(Icon::new(IconName::Close).size(px(14.0)))
-            .compact()
-            .ghost()
             .disabled(rule_count == 1)
-            .tooltip(t!("grid.remove_rule"))
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.remove_sql_filter_rule(tab_id, rule_id, cx);
             }));
@@ -994,11 +990,10 @@ impl AppRoot {
             .icon(
                 Icon::empty()
                     .path("icons/filter.svg")
-                    .size(px(12.0))
                     .when(active, |icon| icon.text_color(theme::accent())),
             )
+            .xsmall()
             .compact()
-            .ghost()
             // Grey only while the builder is open: an applied filter shows in the icon and badge.
             .selected(open)
             .tooltip(t!("grid.filter_builder"));

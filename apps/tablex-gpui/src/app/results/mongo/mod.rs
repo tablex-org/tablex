@@ -936,11 +936,7 @@ impl AppRoot {
                     this.open_mongo_text_in_script(tab_id, text.clone(), cx);
                 }))
         });
-        let close = Button::new(("mongo-query-preview-close", tab_id))
-            .icon(Icon::new(IconName::Close).size(px(14.0)))
-            .compact()
-            .ghost()
-            .tooltip("Close preview")
+        let close = ui::close_button(("mongo-query-preview-close", tab_id), "Close preview")
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.set_mongo_query_preview_open(tab_id, false, cx);
             }));

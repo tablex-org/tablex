@@ -1,4 +1,5 @@
 use gpui::{div, px, Div, InteractiveElement, ParentElement, Rgba, StatefulInteractiveElement, Styled};
+use gpui_component::Sizable as _;
 use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::scroll::{ScrollableMask, Scrollbar, ScrollbarMode};
 use gpui_component::{Icon, IconName};
@@ -25,6 +26,35 @@ pub fn icon_button(
         .compact()
         .ghost()
         .tooltip(tooltip)
+}
+
+/// The cross that closes or clears one thing beside it: a small hover box and a quiet glyph, so that a row of tabs reads by its
+/// titles. (`Button` sizes its icon by its own size, whatever size the icon was given.)
+pub fn close_button(id: impl Into<gpui::ElementId>, tooltip: impl Into<gpui::SharedString>) -> Button {
+    Button::new(id)
+        .icon(Icon::new(IconName::Close).text_color(theme::text_muted()))
+        .with_size(px(18.0))
+        .rounded(px(4.0))
+        .compact()
+        .ghost()
+        .tooltip(tooltip)
+}
+
+/// The mark of a text that cannot run: a small sign at the end of its field, which says why on hover. The field gives it the
+/// room, so nothing beside it moves.
+pub fn text_error_mark(selector: String, message: impl Into<gpui::SharedString>) -> impl gpui::IntoElement {
+    let message = message.into();
+    gpui::div()
+        .id(gpui::SharedString::from(selector.clone()))
+        .debug_selector(move || selector)
+        .flex_shrink_0()
+        .size(px(16.0))
+        .my_auto()
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(Icon::empty().path("icons/triangle-alert.svg").size(px(12.0)).text_color(theme::danger()))
+        .tooltip(move |window, cx| gpui_component::tooltip::Tooltip::new(message.clone()).build(window, cx))
 }
 
 /// A long context menu that stays inside the window: it scrolls past the window height less the 8 pt margin the popup keeps

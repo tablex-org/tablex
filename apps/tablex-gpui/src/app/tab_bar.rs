@@ -365,16 +365,18 @@ const PINNED_MIN_WIDTH: f32 = 72.0;
 /// Smallest suffix worth drawing ("@" + a few characters + ellipsis).
 const MIN_SUFFIX_WIDTH: f32 = 28.0;
 
-/// Measured width of the compact ghost close button (32px square).
-const CLOSE_BUTTON_WIDTH: f32 = 32.0;
+/// Width of [`ui::close_button`] (18px square).
+const CLOSE_BUTTON_WIDTH: f32 = 18.0;
 
 /// Horizontal space a tab spends on everything except its text: padding,
 /// icon, gaps and the close button / pin glyph slot.
 fn tab_chrome_width(pinned: bool) -> f32 {
+    // The line at its right is part of the width.
+    const BORDER: f32 = 1.0;
     if pinned {
-        8.0 * 2.0 + 13.0 + 7.0 + 7.0 + 11.0
+        8.0 * 2.0 + 13.0 + 7.0 + 7.0 + 11.0 + BORDER
     } else {
-        10.0 * 2.0 + 13.0 + 7.0 + 7.0 + CLOSE_BUTTON_WIDTH
+        10.0 * 2.0 + 13.0 + 7.0 + 7.0 + CLOSE_BUTTON_WIDTH + BORDER
     }
 }
 
@@ -2107,7 +2109,7 @@ impl AppRoot {
             })
             .when(!pinned, |tab| {
                 tab.child(
-                    ui::icon_button(("tab-close", tab_id), IconName::Close, t!("tab_bar.close_tab"))
+                    ui::close_button(("tab-close", tab_id), t!("tab_bar.close_tab"))
                         .debug_selector(move || format!("tab-close-{tab_id}"))
                         .on_click(cx.listener(move |this, _, window, cx| {
                             this.confirm_close_tab(tab_id, window, cx);
@@ -2511,7 +2513,7 @@ impl AppRoot {
             })
             .child(div().w(px(20.0)).flex_shrink_0().when(!pinned, |slot| {
                 slot.child(
-                    ui::icon_button(("open-tab-close", tab_id), IconName::Close, t!("tab_bar.close_tab"))
+                    ui::close_button(("open-tab-close", tab_id), t!("tab_bar.close_tab"))
                         .debug_selector(move || format!("open-tab-close-{tab_id}"))
                         .on_click(cx.listener(move |this, _, window, cx| {
                             this.confirm_close_tab(tab_id, window, cx);

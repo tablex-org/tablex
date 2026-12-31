@@ -576,11 +576,7 @@ impl AppRoot {
             .disabled(!has_matches)
             .debug_selector(|| "grid-find-next".into())
             .on_click(cx.listener(move |this, _, _, cx| this.find_navigate(tab_id, 1, cx)));
-        let close = Button::new("grid-find-close")
-            .ghost()
-            .xsmall()
-            .icon(Icon::new(IconName::Close).size(px(12.0)))
-            .tooltip(t!("grid.close_esc"))
+        let close = ui::close_button("grid-find-close", t!("grid.close_esc"))
             .debug_selector(|| "grid-find-close".into())
             .on_click(cx.listener(move |this, _, window, cx| this.close_grid_find(tab_id, window, cx)));
         let counter = div()

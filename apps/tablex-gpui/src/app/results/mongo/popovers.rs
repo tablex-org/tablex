@@ -444,7 +444,7 @@ impl AppRoot {
                 .on_click(cx.listener(move |this, _, _, cx| this.add_mongo_filter_group(tab_id, id, cx)))
         });
         let remove = (id != 0).then(|| {
-            ui::icon_button(mongo_filter_element_id("mongo-filter-remove-group", tab_id, id), IconName::Close, t!("mongo_view.remove_group"))
+            ui::close_button(mongo_filter_element_id("mongo-filter-remove-group", tab_id, id), t!("mongo_view.remove_group"))
                 .debug_selector(move || format!("mongo-filter-remove-group-{id}"))
                 .with_size(gpui_component::Size::XSmall)
                 .on_click(cx.listener(move |this, _, _, cx| this.remove_mongo_filter_rule(tab_id, id, cx)))
@@ -501,13 +501,10 @@ impl AppRoot {
             format!("mongo-filter-type-label-{rule_id}"),
         )
         .disabled(!mode.uses_value_type());
-        let remove = ui::icon_button(
-            mongo_filter_element_id("mongo-filter-remove", tab_id, rule_id),
-            IconName::Close,
-            t!("grid.remove_rule"),
+        let remove = ui::close_button(
+            mongo_filter_element_id("mongo-filter-remove", tab_id, rule_id), t!("grid.remove_rule"),
         )
         .debug_selector(move || format!("mongo-filter-remove-{rule_id}"))
-        .with_size(gpui_component::Size::XSmall)
         .on_click(cx.listener(move |this, _, _, cx| {
             this.remove_mongo_filter_rule(tab_id, rule_id, cx);
         }));
@@ -672,7 +669,7 @@ impl AppRoot {
                     .gap(px(6.0))
                     .child(self.mongo_field_control(id, &pick, t!("mongo_view.pick_field").into(), px(260.0)))
                     .child(
-                        ui::icon_button(("mongo-projection-remove", id), IconName::Close, t!("mongo_view.remove_item"))
+                        ui::close_button(("mongo-projection-remove", id), t!("mongo_view.remove_item"))
                             .debug_selector(move || format!("mongo-projection-remove-{id}"))
                             .with_size(gpui_component::Size::XSmall)
                             .on_click(cx.listener(move |this, _, _, cx| this.remove_mongo_projection_field(tab_id, id, cx))),
@@ -737,7 +734,7 @@ impl AppRoot {
                     .child(self.mongo_field_control(id, &pick, t!("mongo_view.pick_field").into(), px(260.0)))
                     .child(div().debug_selector(move || format!("mongo-sort-direction-{id}")).child(direction))
                     .child(
-                        ui::icon_button(("mongo-sort-remove", id), IconName::Close, t!("mongo_view.remove_item"))
+                        ui::close_button(("mongo-sort-remove", id), t!("mongo_view.remove_item"))
                             .debug_selector(move || format!("mongo-sort-remove-{id}"))
                             .with_size(gpui_component::Size::XSmall)
                             .on_click(cx.listener(move |this, _, _, cx| this.remove_mongo_sort_key(tab_id, id, cx))),
