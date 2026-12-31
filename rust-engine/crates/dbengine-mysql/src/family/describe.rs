@@ -113,7 +113,7 @@ async fn load(
 
 /// One page of the properties of the tables and views of `database`, in binary name order after
 /// `after`: `(name, is_view, properties)` of at most `limit` of them, and whether more follow. The
-/// page is one statement for the names and one each for the columns, keys, indexes and foreign
+/// page ends early before a name MariaDB takes for one already in it (see below). The page is one statement for the names and one each for the columns, keys, indexes and foreign
 /// keys of all its tables, whatever its size; the rows of each table go through the builders
 /// [`load`] uses. As the contract says, `references`, `triggers` and `ddl` are left out (`None`).
 pub(super) async fn schema_properties_page(
@@ -124,9 +124,15 @@ pub(super) async fn schema_properties_page(
     after: Option<&str>,
     limit: u64,
 ) -> Result<(Vec<(String, bool, TableProperties)>, bool), BackendError> {
-    let mut sql = String::from(
-        "SELECT TABLE_NAME, TABLE_TYPE FROM information_schema.TABLES \
-         WHERE TABLE_SCHEMA = ? AND TABLE_TYPE <> 'SEQUENCE'",
+    // How the server compares the name: MariaDB opens only one of the tables an `IN` list names twice by its collation (`Items` and
+    // `items` on a case-sensitive server) and says nothing of the other.
+    let weight = match dialect {
+        Dialect::MariaDb => "HEX(WEIGHT_STRING(TABLE_NAME))",
+        Dialect::MySql => "NULL",
+    };
+    let mut sql = format!(
+        "SELECT TABLE_NAME, TABLE_TYPE, {weight} FROM information_schema.TABLES \
+         WHERE TABLE_SCHEMA = ? AND TABLE_TYPE <> 'SEQUENCE'"
     );
     let mut params: Vec<mysql_async::Value> = vec![database.into()];
     if let Some(after) = after {
@@ -134,9 +140,17 @@ pub(super) async fn schema_properties_page(
         params.push(after.into());
     }
     let _ = write!(sql, " ORDER BY CAST(TABLE_NAME AS BINARY) LIMIT {}", limit.saturating_add(1));
-    let mut objects: Vec<(String, String)> = conn.exec(sql, params).await.map_err(failed)?;
-    let more = objects.len() as u64 > limit;
+    let mut objects: Vec<(String, String, Option<String>)> = conn.exec(sql, params).await.map_err(failed)?;
+    let mut more = objects.len() as u64 > limit;
     objects.truncate(usize::try_from(limit).unwrap_or(usize::MAX));
+    let distinct = {
+        let mut seen = std::collections::HashSet::new();
+        objects.iter().take_while(|(_, _, weight)| weight.as_deref().is_none_or(|weight| seen.insert(weight))).count()
+    };
+    if distinct < objects.len() {
+        objects.truncate(distinct);
+        more = true;
+    }
     if objects.is_empty() {
         return Ok((Vec::new(), false));
     }
@@ -146,7 +160,7 @@ pub(super) async fn schema_properties_page(
     let marks = vec!["?"; objects.len()].join(", ");
     let params = || -> Vec<mysql_async::Value> {
         let mut params: Vec<mysql_async::Value> = vec![database.into()];
-        params.extend(objects.iter().map(|(name, _)| mysql_async::Value::from(name.as_str())));
+        params.extend(objects.iter().map(|(name, ..)| mysql_async::Value::from(name.as_str())));
         params
     };
     let column_sql = |generation: &str| {
@@ -270,7 +284,7 @@ pub(super) async fn schema_properties_page(
     Ok((
         objects
             .into_iter()
-            .map(|(name, table_type)| {
+            .map(|(name, table_type, _)| {
                 let columns = column_rows
                     .remove(&name)
                     .into_iter()
