@@ -105,7 +105,7 @@ fn value_text(value: Option<&Json>) -> String {
 }
 
 impl RowChange {
-    /// "id 5 · name: a → b": the first column (a key more often than not), and what the change did.
+    /// "id 5 · name: a → b": the first column (the driver puts the primary key first), and what the change did.
     fn summary(&self) -> String {
         let row = if self.kind == "update" || self.kind == "delete" { &self.before } else { &self.after };
         match self.kind.as_str() {
@@ -614,16 +614,16 @@ mod tests {
         let row = |json: Json| json.as_object().unwrap().clone();
         let update = RowChange {
             kind: "update".into(),
-            before: row(serde_json::json!({"id": 5, "name": "a", "note": null})),
-            after: row(serde_json::json!({"id": 5, "name": "b", "note": "x\ny"})),
-            changed: vec!["name".into(), "note".into()],
+            before: row(serde_json::json!({"id": 5, "city": "a", "note": null})),
+            after: row(serde_json::json!({"id": 5, "city": "b", "note": "x\ny"})),
+            changed: vec!["city".into(), "note".into()],
             ..RowChange::default()
         };
-        assert_eq!(update.summary(), "id 5 · name: a → b · note: NULL → x y");
-        let deleted = RowChange { kind: "delete".into(), before: row(serde_json::json!({"id": 5, "name": "a"})), ..RowChange::default() };
-        assert_eq!(deleted.summary(), "id 5 · name a");
+        assert_eq!(update.summary(), "id 5 · city: a → b · note: NULL → x y");
+        let deleted = RowChange { kind: "delete".into(), before: row(serde_json::json!({"id": 5, "city": "a"})), ..RowChange::default() };
+        assert_eq!(deleted.summary(), "id 5 · city a");
         // A log without the old values says so.
-        assert_eq!(RowChange { before: Map::new(), ..update }.summary(), "name: ? → b · note: ? → x y");
+        assert_eq!(RowChange { before: Map::new(), ..update }.summary(), "city: ? → b · note: ? → x y");
         let long = "é".repeat(MAX_VALUE + 1);
         assert_eq!(value_text(Some(&Json::String(long))).chars().count(), MAX_VALUE + 1);
     }

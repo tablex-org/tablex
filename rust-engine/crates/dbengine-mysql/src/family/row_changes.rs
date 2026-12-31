@@ -41,7 +41,7 @@ use mysql_async::binlog::value::BinlogValue;
 use mysql_async::consts::ColumnType;
 use mysql_async::prelude::Queryable;
 use mysql_async::{BinlogStream, BinlogStreamRequest, Conn, Value};
-use serde_json::{Map, Value as Json};
+use serde_json::Value as Json;
 use std::collections::VecDeque;
 use std::fmt::Write;
 use std::pin::Pin;
@@ -593,10 +593,13 @@ fn undo(table: &Table, columns: &[TableColumn], change: &Change) -> Result<Strin
     Ok(out)
 }
 
+/// The row as a JSON object: the primary key first, then the other columns, each in the table's order (a `Map` would sort
+/// them by name). A reader names the row by its first column.
 fn shown(columns: &[TableColumn], image: &Image) -> String {
-    let values: Map<String, Json> =
-        columns.iter().zip(image).filter_map(|(column, cell)| Some((column.name.clone(), cell.as_ref()?.shown.clone()))).collect();
-    Json::Object(values).to_string()
+    let (keys, others): (Vec<_>, Vec<_>) = columns.iter().zip(image).partition(|(column, _)| column.primary);
+    let fields: Vec<String> =
+        keys.into_iter().chain(others).filter_map(|(column, cell)| Some(format!("{}:{}", Json::from(column.name.as_str()), cell.as_ref()?.shown))).collect();
+    format!("{{{}}}", fields.join(","))
 }
 
 /// One row of the answer.
@@ -1193,6 +1196,18 @@ mod tests {
         let columns = keyed().columns;
         let values = [Value::Int(id), name.map_or(Value::NULL, |name| Value::Bytes(name.into())), Value::Float(ratio), Value::Bytes("1700000000.25".into())];
         values.into_iter().zip(&columns).map(|(value, column)| Some(cell(BinlogValue::Value(value), None, column))).collect()
+    }
+
+    #[test]
+    fn a_row_is_shown_key_first_and_not_by_name() {
+        let mut table = keyed();
+        table.columns[1].name = "a \"city\"".into();
+        table.columns[2].primary = true;
+        table.columns[0].primary = false;
+        assert_eq!(shown(&table.columns, &row(5, Some("x\"y"), 0.5)), r#"{"ratio":0.5,"id":5,"a \"city\"":"x\"y","at":"2023-11-14 22:13:20.25 UTC"}"#);
+        let mut partial = row(5, None, 0.5);
+        partial[3] = None;
+        assert_eq!(shown(&table.columns, &partial), r#"{"ratio":0.5,"id":5,"a \"city\"":null}"#);
     }
 
     #[test]
