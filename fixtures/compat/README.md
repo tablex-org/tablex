@@ -236,7 +236,7 @@ Then:
    `engine-connect` and `engine-driver-host`, and `cargo test -j 4 -p tablex-gpui app::upgrade_compat`).
 3. If the release changed a format on purpose, make the older sets pass again with the old reading
    kept (an alias, a default) rather than by editing their fixtures. A value a *migration* rewrites on
-   purpose goes into `MIGRATED` in `apps/tablex-gpui/src/app/upgrade_compat.rs`, with the version.
+   purpose goes into `with_settings_migrations` in `apps/tablex-gpui/src/app/upgrade_compat.rs`.
 4. Add assertions for what the release added (new tables, new files) in the module of the release,
    and extend the data in the generators; the data only grows (keep every existing value, add new
    rows), because older sets are checked against the same expectations.

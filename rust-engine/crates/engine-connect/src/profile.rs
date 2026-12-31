@@ -843,6 +843,9 @@ impl ConnectionType {
                 color: "#ef4444".into(),
                 confirm_execute: true,
                 confirm_data_change: true,
+                // A statement run here is not final until Commit; one left open too long is rolled back.
+                auto_commit: false,
+                auto_close_idle_transactions: true,
                 ..base
             },
         ]
@@ -969,6 +972,20 @@ pub fn normalize_connection_types(types: &mut Vec<ConnectionType>) {
         if !seen.contains(&builtin.id) {
             types.insert(position.min(types.len()), builtin);
         }
+    }
+}
+
+/// Gives a Production type that still has the presets it was shipped with before 0.1.29 (auto-commit, idle transactions left
+/// open) the current ones. One whose presets were changed is the user's own and stays.
+pub fn adopt_production_manual_commit(types: &mut [ConnectionType]) {
+    let Some(production) = types.iter_mut().find(|ty| ty.id == PRODUCTION) else {
+        return;
+    };
+    let shipped = ConnectionType { confirm_execute: true, confirm_data_change: true, ..Default::default() };
+    let presets = |ty: &ConnectionType| (PresetFlag::ALL.map(|flag| flag.get(ty)), ty.idle_transaction_secs);
+    if presets(production) == presets(&shipped) {
+        production.auto_commit = false;
+        production.auto_close_idle_transactions = true;
     }
 }
 

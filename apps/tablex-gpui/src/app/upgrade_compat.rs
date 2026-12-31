@@ -33,11 +33,23 @@ use std::path::{Path, PathBuf};
 /// The releases whose fixture sets are checked. Append the version when its fixtures are added.
 const VERSIONS: &[&str] = &["v0.1.10", "v0.1.11", "v0.1.12", "v0.1.13", "v0.1.14", "v0.1.15", "v0.1.16", "v0.1.17", "v0.1.18", "v0.1.19", "v0.1.20", "v0.1.21", "v0.1.22", "v0.1.23", "v0.1.24", "v0.1.25", "v0.1.26", "v0.1.27"];
 
-/// `(version, json path)` of values a later migration rewrites on purpose (a settings migration, say):
-/// the survival checks skip them. Settings migration 7 moves `schema_version` of every release that wrote
-/// 6; `ai.mcp_writes` (also rewritten by migration 7, false to true) is `true` in all of these fixtures, so
-/// it needs no entry here.
-const MIGRATED: &[(&str, &str)] = &[("v0.1.9", "schema_version"), ("v0.1.10", "schema_version"), ("v0.1.11", "schema_version")];
+/// What the settings migrations rewrite on purpose in a file of an older schema: the survival checks expect the file as they leave it.
+/// 7 changes only the version here (`ai.mcp_writes`, which it also sets, is `true` in all of these fixtures). 8 gives a Production type
+/// with the presets it was shipped with manual commit and the end of idle transactions.
+fn with_settings_migrations(old: &Value) -> Value {
+    let mut old = old.clone();
+    if old["schema_version"].as_u64().is_some_and(|version| version < 8) {
+        for ty in old["connection_types"].as_array_mut().into_iter().flatten() {
+            if ty["id"] == "production" {
+                assert_eq!((&ty["auto_commit"], &ty["read_only"], &ty["smart_commit"]), (&json!(true), &json!(false), &json!(false)), "the fixtures hold it as shipped");
+                ty["auto_commit"] = json!(false);
+                ty["auto_close_idle_transactions"] = json!(true);
+            }
+        }
+    }
+    old["schema_version"] = json!(crate::settings::SCHEMA_VERSION);
+    old
+}
 
 /// The connections of the fixtures as the app names them (lowercase); the same ones as in
 /// `engine-connect/tests/upgrade_compat.rs`, which holds their records.
@@ -110,9 +122,6 @@ fn read_json(path: &Path) -> Value {
 /// changed, arrays and scalars equal. `new` may hold more (a later release adds fields).
 fn assert_survives(version: &str, file: &str, old: &Value, new: &Value) {
     fn walk(version: &str, file: &str, path: &str, old: &Value, new: &Value) {
-        if MIGRATED.iter().any(|(v, p)| *v == version && *p == path) {
-            return;
-        }
         match (old, new) {
             (Value::Object(old), Value::Object(new)) => {
                 for (key, old_value) in old {
@@ -126,7 +135,11 @@ fn assert_survives(version: &str, file: &str, old: &Value, new: &Value) {
             _ => assert_eq!(old, new, "{version}: {file}: `{path}` changed on load and save"),
         }
     }
-    walk(version, file, "", old, new);
+    if file == "settings.json" {
+        walk(version, file, "", &with_settings_migrations(old), new);
+    } else {
+        walk(version, file, "", old, new);
+    }
 }
 
 // ---- the data of the fixture sets ----------------------------------------------------------------
@@ -1670,7 +1683,7 @@ fn the_settings_of_v0_1_12_keep_the_agent_access_history_and_preview_settings() 
 
     let legacy = store::Legacy::read(Some(&tablex.join("sidebar-preferences.json")));
     let loaded = store::load(&path, &legacy);
-    assert_eq!((loaded.notice.as_deref(), loaded.needs_save), (None, false));
+    assert_eq!((loaded.notice.as_deref(), loaded.needs_save), (None, true));
     let settings = &loaded.settings;
     assert_eq!(settings.ai.agent_access, engine_connect::profile::AgentLevel::ReadWrite);
     assert!(settings.ai.access_notice_pending && settings.ai.mcp_writes);
@@ -1868,7 +1881,7 @@ fn the_files_of_v0_1_14_gain_ask_every_change_and_link_with_editor_and_lose_noth
     let written = read_json(&path);
     assert_survives("v0.1.14", "settings.json", &old, &written);
     assert_eq!(written["ai"]["ask_every_change"], true);
-    assert_eq!((&written["schema_version"], &written["ai"]["mcp_writes"], &written["ai"]["approve_in_app_only"]), (&old["schema_version"], &old["ai"]["mcp_writes"], &json!(true)));
+    assert_eq!((&written["schema_version"], &written["ai"]["mcp_writes"], &written["ai"]["approve_in_app_only"]), (&json!(crate::settings::SCHEMA_VERSION), &old["ai"]["mcp_writes"], &json!(true)));
     let again = store::load(&path, &legacy);
     assert_eq!((again.notice, again.needs_save), (None, false));
     assert_eq!(again.settings, loaded.settings);
@@ -1893,7 +1906,7 @@ fn the_files_of_v0_1_15_hold_ask_every_change_the_map_tiles_and_link_with_editor
     let old = read_json(&path);
     assert_eq!((&old["schema_version"], &old["ai"]["ask_every_change"], &old["results"]["map_osm_tiles"]), (&json!(7), &json!(true), &json!(true)));
     let loaded = store::load(&path, &store::Legacy::read(Some(&tablex.join("sidebar-preferences.json"))));
-    assert_eq!((loaded.notice.as_deref(), loaded.needs_save), (None, false));
+    assert_eq!((loaded.notice.as_deref(), loaded.needs_save), (None, true));
     assert!(loaded.settings.ai.ask_every_change && loaded.settings.results.map_osm_tiles);
     assert!(engine_connect::profile::ask_every_change_in_effect(Some(&path)));
     let sidebar = tablex.join("sidebar-preferences.json");
@@ -1917,7 +1930,7 @@ fn the_files_of_v0_1_16_hold_the_time_zone_settings_the_mongo_tools_the_partitio
     assert_eq!((&old["query"]["mongodump_path"], &old["query"]["mongorestore_path"], &old["navigation"]["partitions_under_table"], &old["security"]["auto_lock_minutes"]), (&json!("x"), &json!("x"), &json!(false), &json!(15)));
 
     let loaded = store::load(&path, &store::Legacy::read(Some(&tablex.join("sidebar-preferences.json"))));
-    assert_eq!((loaded.notice.as_deref(), loaded.needs_save), (None, false));
+    assert_eq!((loaded.notice.as_deref(), loaded.needs_save), (None, true));
     let settings = &loaded.settings;
     assert_eq!((settings.results.datetime_pattern(), settings.results.datetime_zone.as_str()), (DateTimePattern::WithOffset, "UTC"));
     assert_eq!((settings.query.mongodump_path.as_str(), settings.query.mongorestore_path.as_str(), settings.navigation.partitions_under_table), ("x", "x", false));
@@ -1983,7 +1996,7 @@ fn the_files_of_v0_1_17_add_no_setting_no_sidebar_field_and_no_session_field() {
         file["appearance"][key] = json!(value);
         std::fs::write(&path, file.to_string()).unwrap();
         let loaded = store::load(&path, &store::Legacy::read(Some(&tablex.join("sidebar-preferences.json"))));
-        assert_eq!((loaded.notice.as_deref(), loaded.needs_save), (None, false), "{key} {value}");
+        assert_eq!((loaded.notice.as_deref(), loaded.needs_save), (None, true), "{key} {value}");
         let written: Value = serde_json::from_slice(&store::encode(&loaded.settings).unwrap()).unwrap();
         assert_eq!(written["appearance"][key], json!(value), "{key} {value}");
     }

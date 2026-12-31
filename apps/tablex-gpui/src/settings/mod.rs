@@ -19,7 +19,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 /// Schema version written by this build. Bump it together with a new
 /// migration in [`store`].
-pub const SCHEMA_VERSION: u32 = 7;
+pub const SCHEMA_VERSION: u32 = 8;
 
 /// A closed set of named values a setting can take (`Select` options).
 pub trait Choice: Copy + PartialEq + 'static {

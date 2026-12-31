@@ -65,7 +65,17 @@ const MIGRATIONS: &[Migration] = &[
         to: 7,
         apply: merge_mcp_writes_into_agent_access,
     },
+    Migration {
+        to: 8,
+        apply: start_production_in_manual_commit,
+    },
 ];
+
+/// 8: the Production type starts in manual commit. Every file holds the types in full, so one whose Production still has the
+/// presets it came with gets the new ones once; presets the user changed stay.
+fn start_production_in_manual_commit(settings: &mut Settings, _: &Legacy) {
+    engine_connect::profile::adopt_production_manual_commit(&mut settings.connection_types);
+}
 
 /// 7: "Let MCP clients run changes" is gone; the access level decides, and a dangerous change is
 /// asked about (every change, with `ask_every_change`). The file keeps `ai.mcp_writes: true` so an older `tablex-mcp` paired with this
@@ -434,7 +444,7 @@ mod tests {
         assert!(loaded.needs_save, "rewritten at the current version");
         let settings = loaded.settings;
         assert_eq!(settings.schema_version, SCHEMA_VERSION);
-        assert_eq!(SCHEMA_VERSION, 7);
+        assert_eq!(SCHEMA_VERSION, 8);
         assert!(settings.ai.mcp_writes && settings.ai.access_notice_pending);
         assert!(settings.editor.soft_wrap && settings.results.page_size == 321);
         // Version 3 -> 5: the model of the file ends up under Anthropic.
@@ -488,11 +498,11 @@ mod tests {
             // What was chosen stays.
             assert_eq!(ai.agent_access, engine_connect::profile::AgentLevel::Read);
             assert!(loaded.settings.editor.soft_wrap);
-            // Written back, the file keeps the key `true` for an older `tablex-mcp`, at version 7.
+            // Written back, the file keeps the key `true` for an older `tablex-mcp`.
             save(&path, &loaded.settings).unwrap();
             let written: serde_json::Value =
                 serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
-            assert_eq!(written["schema_version"], 7);
+            assert_eq!(written["schema_version"], SCHEMA_VERSION);
             assert_eq!(written["ai"]["mcp_writes"], true);
             assert_eq!(written["ai"]["access_notice_pending"], true);
             assert!(engine_connect::profile::mcp_writes_enabled(Some(&path)));
@@ -592,7 +602,7 @@ mod tests {
         assert!(loaded.settings.ai.ask_every_change && loaded.needs_save);
         save(&path, &loaded.settings).unwrap();
         assert!(engine_connect::profile::ask_every_change_in_effect(Some(&path)));
-        std::fs::write(&path, r#"{"schema_version": 7, "ai": {"approve_in_app_only": true, "ask_every_change": false}}"#).unwrap();
+        std::fs::write(&path, format!(r#"{{"schema_version": {SCHEMA_VERSION}, "ai": {{"approve_in_app_only": true, "ask_every_change": false}}}}"#)).unwrap();
         let said = load(&path, &Legacy::default());
         assert!(!said.settings.ai.ask_every_change && !said.needs_save, "the user said no");
         // A file that does not parse reads as on for `tablex-mcp` (asking is the safe side).
@@ -736,6 +746,33 @@ mod tests {
         assert_eq!(ai.effort, engine_ai::Effort::Max);
         // A version-5 file has no top-level model; a stray one is not read.
         assert_eq!(ai.providers.anthropic.model, engine_ai::DEFAULT_MODEL);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_version_seven_production_type_starts_in_manual_commit_unless_its_presets_were_changed() {
+        let dir = temp_dir();
+        let path = dir.join(FILE_NAME);
+        let production = |fields: &str| {
+            let old = r##""id":"production","name":"Live","color":"#aa0000","confirm_execute":true,"confirm_data_change":true,"auto_commit":true"##;
+            std::fs::write(&path, format!(r#"{{"schema_version": 7, "connection_types": [{{{old}{fields}}}]}}"#)).unwrap();
+            let loaded = load(&path, &Legacy::default());
+            assert!(loaded.needs_save);
+            let ty = loaded.settings.connection_types.into_iter().find(|ty| ty.id == "production").unwrap();
+            assert_eq!((ty.name.as_str(), ty.color.as_str()), ("Live", "#aa0000"));
+            (ty.auto_commit, ty.auto_close_idle_transactions)
+        };
+        assert_eq!(production(""), (false, true), "as shipped, whatever its name, colour and agent access");
+        assert_eq!(production(r#","agent_access":"schema""#), (false, true));
+        for changed in [r#","read_only":true"#, r#","smart_commit":true"#, r#","idle_transaction_secs":120"#, r#","auto_close_idle_transactions":true"#] {
+            let idle = changed.contains("auto_close");
+            assert_eq!(production(changed), (true, idle), "{changed}");
+        }
+        // Turned back to auto-commit after the upgrade: it stays.
+        let mut settings = Settings::default();
+        settings.connection_types[2].auto_commit = true;
+        save(&path, &settings).unwrap();
+        assert_eq!(load(&path, &Legacy::default()).settings, settings);
         std::fs::remove_dir_all(dir).unwrap();
     }
 
