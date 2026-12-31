@@ -522,6 +522,14 @@ static DEFS: &[ShortcutDef] = &[
         bind!(RefreshGridResults),
     ),
     ShortcutDef::new(
+        "results.undo_save",
+        "Results",
+        "Undo Last Save",
+        ANY,
+        &[],
+        bind!(UndoSave),
+    ),
+    ShortcutDef::new(
         "results.open_referenced_row",
         "Results",
         "Open Referenced Row",
@@ -1340,8 +1348,8 @@ mod tests {
         let none = Overrides::new();
         // Bound by the user only: a chord with Alt would be AltGr on some Windows layouts.
         // `editor.run` has none off macOS: there the code editor's own Ctrl+Enter runs the query.
-        const UNBOUND_BY_DEFAULT: [&str; 7] =
-            ["editor.run_at_once", "editor.explain_analyze", "editor.commit", "editor.rollback", "editor.toggle_auto_commit", "editor.run", "editor.toggle_vim"];
+        const UNBOUND_BY_DEFAULT: [&str; 8] =
+            ["editor.run_at_once", "results.undo_save", "editor.explain_analyze", "editor.commit", "editor.rollback", "editor.toggle_auto_commit", "editor.run", "editor.toggle_vim"];
         for def in all() {
             assert!(
                 !def.default_chords().is_empty() || UNBOUND_BY_DEFAULT.contains(&def.id),

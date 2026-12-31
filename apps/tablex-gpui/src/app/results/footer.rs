@@ -866,6 +866,14 @@ impl AppRoot {
             .runtime(tab_id)
             .map(|runtime| runtime.pending_edits.len() + runtime.pending_sql_rows.len())
             .unwrap_or_default();
+        // With nothing staged there is nothing to discard: the button's place offers the undo of the last save.
+        let undo_save = self.last_save(tab_id).is_some().then(|| {
+            ui::action_button("undo-save", tab_id, t!("grid.undo_save"))
+                .small()
+                .tooltip(t!("grid.undo_save_tip"))
+                .debug_selector(|| "undo-save".into())
+                .on_click(cx.listener(move |this, _, window, cx| this.open_undo_save(tab_id, window, cx)))
+        });
         let commit_group = if is_redis || append_only {
             // Redis edits are applied at once: nothing to commit. A Kafka message is never changed.
             div().debug_selector(|| "result-group-commit".into()).into_any_element()
@@ -877,7 +885,7 @@ impl AppRoot {
                 .on_click(cx.listener(move |this, _, window, cx| this.request_commit_mongo(tab_id, window, cx)));
             // A Commit on a driver is a cancellable operation of the tab, as a SQL Apply is: its Rollback turns into Cancel.
             let cancellable = self.mongo_commit_running(tab_id) && self.driver_runtime.query_operations.contains_key(&tab_id);
-            let rollback = ui::action_button("mongo-rollback", tab_id, if cancellable { t!("common.cancel") } else { t!("grid.rollback") })
+            let rollback = if let Some(undo) = undo_save { undo } else { ui::action_button("mongo-rollback", tab_id, if cancellable { t!("common.cancel") } else { t!("grid.rollback") })
                 .small()
                 .debug_selector(|| "mongo-rollback".into())
                 .disabled(!cancellable && (pending == 0 || commit_running))
@@ -888,7 +896,7 @@ impl AppRoot {
                     } else {
                         this.rollback_mongo_mutations(tab_id, cx);
                     }
-                }));
+                })) };
             div()
                 .debug_selector(|| "result-group-commit".into())
                 .flex()
@@ -932,7 +940,7 @@ impl AppRoot {
             // Discard turns into Cancel for as long as it runs.
             let cancellable =
                 applying && self.driver_runtime.query_operations.contains_key(&tab_id);
-            let discard = ui::action_button(
+            let discard = if let Some(undo) = undo_save { undo } else { ui::action_button(
                 "discard-edit",
                 tab_id,
                 if cancellable { t!("common.cancel") } else { t!("grid.discard") },
@@ -947,7 +955,7 @@ impl AppRoot {
                 } else {
                     this.discard_pending_edit(tab_id, cx);
                 }
-            }));
+            })) };
             div()
                 .debug_selector(|| "result-group-commit".into())
                 .flex()

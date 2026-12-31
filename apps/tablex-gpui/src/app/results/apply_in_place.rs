@@ -166,19 +166,30 @@ pub(in crate::app) fn readback_sql(
     table: &str,
     plan: &InPlacePlan,
 ) -> Result<String, String> {
+    rows_by_key_sql(target, schema, table, &plan.columns, &plan.key_columns, &plan.keys)
+}
+
+/// The `SELECT` of `columns` of the rows with the keys `keys`.
+pub(in crate::app) fn rows_by_key_sql(
+    target: SqlTarget,
+    schema: Option<&str>,
+    table: &str,
+    columns: &[String],
+    key_columns: &[crate::catalog::CatalogColumn],
+    keys: &[crate::workspace::RowKey],
+) -> Result<String, String> {
     let literal = |column: &crate::catalog::CatalogColumn, key: &crate::workspace::RowKey| -> Result<String, String> {
         let text = key.get(&column.name).and_then(key_text).ok_or("a key value cannot be written")?;
         CopyCell::new(&text, &column.data_type, false).sql(target)
     };
-    let columns = plan.columns.iter().map(|name| target.quote(name)).collect::<Result<Vec<_>, _>>()?;
+    let columns = columns.iter().map(|name| target.quote(name)).collect::<Result<Vec<_>, _>>()?;
     let from = crate::sql_table::qualified_table(target.dialect, schema, table).map_err(|error| error.to_string())?;
-    let condition = match plan.key_columns.as_slice() {
+    let condition = match key_columns {
         [only] => {
-            let literals = plan.keys.iter().map(|key| literal(only, key)).collect::<Result<Vec<_>, _>>()?;
+            let literals = keys.iter().map(|key| literal(only, key)).collect::<Result<Vec<_>, _>>()?;
             format!("{} IN ({})", target.quote(&only.name)?, literals.join(", "))
         }
-        several => plan
-            .keys
+        several => keys
             .iter()
             .map(|key| {
                 let parts = several
@@ -191,6 +202,37 @@ pub(in crate::app) fn readback_sql(
             .join(" OR "),
     };
     Ok(format!("SELECT {} FROM {from} WHERE {condition}", columns.join(", ")))
+}
+
+/// Runs `request` and copies the rows out of the driver's page. The caller waits for this only a moment: a session that
+/// stays busy (a long navigator call holds its lock) is an error, not a wait.
+pub(in crate::app) fn read_rows(session: &Arc<engine_driver_host::SharedDriverSession>, runner: &engine_driver_host::QueryRunner, request: &str) -> Result<RecordBatch, DriverQueryError> {
+    let page = runner.open_query(request)?;
+    let session_for_guard = Arc::clone(session);
+    let mut attempts = 0;
+    let mut session = loop {
+        match session.try_lock() {
+            Ok(session) => break session,
+            Err(_) if attempts < READBACK_LOCK_ATTEMPTS => {
+                attempts += 1;
+                std::thread::sleep(READBACK_LOCK_WAIT);
+            }
+            Err(_) => {
+                runner.release_page(page.page_id);
+                return Err(DriverQueryError::Session("the session is busy".into()));
+            }
+        }
+    };
+    session.adopt_page(runner, page.page_id)?;
+    let guard = DriverPageGuard::new(session_for_guard, page.page_id);
+    let lease = session.acquire_arrow_page(page.page_id, 0, page.row_count)?;
+    // SAFETY: the lease holds the Arrow C Data pair the driver exported for this page; import consumes it once.
+    let imported = unsafe { lease.into_record_batch() }?;
+    // The rows are copied out before the page goes back to the driver.
+    let batch = imported.batch.clone();
+    drop(imported);
+    drop(guard);
+    Ok(batch)
 }
 
 /// The page after the Apply: the plan's rows, the read-back ones taken from `fresh`. `None` when a key was not
@@ -323,36 +365,8 @@ impl AppRoot {
         })
         .expect("a read-back request serializes");
         let work = cx.background_executor().spawn(async move {
-            smol::unblock(move || {
-                let page = runner.open_query(&request)?;
-                let session_for_guard = Arc::clone(&session);
-                // The Apply has landed and waits for this only a moment: a session that stays busy (a long navigator
-                // call holds its lock) makes the page be read again instead, which does not hold the Apply back.
-                let mut attempts = 0;
-                let mut session = loop {
-                    match session.try_lock() {
-                        Ok(session) => break session,
-                        Err(_) if attempts < READBACK_LOCK_ATTEMPTS => {
-                            attempts += 1;
-                            std::thread::sleep(READBACK_LOCK_WAIT);
-                        }
-                        Err(_) => {
-                            runner.release_page(page.page_id);
-                            return Err(DriverQueryError::Session("the session is busy".into()));
-                        }
-                    }
-                };
-                session.adopt_page(&runner, page.page_id)?;
-                let guard = DriverPageGuard::new(session_for_guard, page.page_id);
-                let lease = session.acquire_arrow_page(page.page_id, 0, page.row_count)?;
-                // SAFETY: the lease holds the Arrow C Data pair the driver exported for this page; import consumes it once.
-                let imported = unsafe { lease.into_record_batch() }?;
-                // The rows are copied into the page on screen before the page goes back to the driver.
-                let batch = imported.batch.clone();
-                drop(imported);
-                drop(guard);
-                Ok::<_, DriverQueryError>(batch)
-            })
+            // The Apply has landed: a busy session makes the page be read again instead, which does not hold it back.
+            smol::unblock(move || read_rows(&session, &runner, &request))
             .await
         });
         let task = cx.spawn(async move |this, cx| {

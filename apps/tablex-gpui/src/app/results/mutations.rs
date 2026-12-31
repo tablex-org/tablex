@@ -500,6 +500,12 @@ impl AppRoot {
         tab_id: u64,
         row: usize,
     ) -> Result<CloneSqlRow, String> {
+        self.copied_sql_row(tab_id, row, false)
+    }
+
+    /// The insert of a copy of `row`. `restore`: of the row itself as the page loaded it, its key and identity value
+    /// included and nothing staged over it, which brings it back after it was deleted.
+    pub(in crate::app) fn copied_sql_row(&self, tab_id: u64, row: usize, restore: bool) -> Result<CloneSqlRow, String> {
         let tab = self.workspace.tab(tab_id).ok_or("No active SQL table")?;
         let grid = self.grid(tab_id);
         if !self.sql_table_connected(tab_id) || row >= grid.row_count() {
@@ -512,7 +518,8 @@ impl AppRoot {
         if runtime.sql_apply_running {
             return Err("Wait for SQL Apply to finish".into());
         }
-        if runtime.structure_columns.is_empty() || self.untold_columns(tab_id).is_some() {
+        // A row that comes back names every column's value; the server refuses it if one of them is generated.
+        if runtime.structure_columns.is_empty() || (!restore && self.untold_columns(tab_id).is_some()) {
             return Err(
                 "Cannot safely clone SQL rows: catalog generated/default metadata is unavailable"
                     .into(),
@@ -539,10 +546,10 @@ impl AppRoot {
         let mut types = Vec::new();
         let mut missing = Vec::new();
         for column in &columns {
-            if column.is_generated == Some(true) || column.auto_increment == Some(true) {
+            if column.is_generated == Some(true) || (column.auto_increment == Some(true) && !restore) {
                 continue;
             }
-            if column.primary_key {
+            if column.primary_key && !restore {
                 missing.push(column.name.clone());
                 continue;
             }
@@ -565,7 +572,7 @@ impl AppRoot {
                     .iter()
                     .position(|index| *index == source_column)
             };
-            let pending = display_column.and_then(|index| {
+            let pending = display_column.filter(|_| !restore).and_then(|index| {
                 runtime
                     .pending_edits
                     .iter()

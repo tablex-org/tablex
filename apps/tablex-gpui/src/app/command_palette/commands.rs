@@ -43,6 +43,8 @@ pub(in crate::app) enum StaticAction {
     Text(TextTool),
     LocateInSidebar,
     RenameAlias,
+    /// Puts back what the last Apply or Commit of the grid stored.
+    UndoSave,
     /// The MongoDB script's aggregation call, in the aggregation builder.
     OpenInAggregationBuilder,
     SaveScriptAsPipeline,
@@ -98,7 +100,7 @@ pub(in crate::app) enum StaticAction {
 }
 
 impl StaticAction {
-    pub(super) const ALL: [Self; 93] = [
+    pub(super) const ALL: [Self; 94] = [
         Self::NewQuery,
         Self::NewConnection,
         Self::SaveQuery,
@@ -141,6 +143,7 @@ impl StaticAction {
         Self::Text(TextTool::DeleteEmptyLines),
         Self::LocateInSidebar,
         Self::RenameAlias,
+        Self::UndoSave,
         Self::OpenInAggregationBuilder,
         Self::SaveScriptAsPipeline,
         Self::AddSnippetFromSelection,
@@ -231,6 +234,7 @@ impl StaticAction {
             Self::Text(tool) => tool.title_in(locale),
             Self::LocateInSidebar => rust_i18n::t!("editor.locate_in_sidebar", locale = locale),
             Self::RenameAlias => rust_i18n::t!("editor.rename_alias", locale = locale),
+            Self::UndoSave => rust_i18n::t!("grid.undo_save_command", locale = locale),
             Self::OpenInAggregationBuilder => rust_i18n::t!("aggregate.open_in_builder", locale = locale),
             Self::SaveScriptAsPipeline => rust_i18n::t!("aggregate.save_as_pipeline", locale = locale),
             Self::AddSnippetFromSelection => rust_i18n::t!("editor.add_snippet_from_selection", locale = locale),
@@ -294,6 +298,7 @@ impl StaticAction {
             Self::FormatSql => Some("editor.format_sql"),
             Self::ExplainPlan => Some("editor.explain"),
             Self::RenameAlias => Some("editor.rename_alias"),
+            Self::UndoSave => Some("results.undo_save"),
             Self::ExplainPlanAnalyze => Some("editor.explain_analyze"),
             Self::CommitTransaction => Some("editor.commit"),
             Self::RollbackTransaction => Some("editor.rollback"),
@@ -348,6 +353,7 @@ impl StaticAction {
             Self::Text(tool) => tool.detail_in(locale),
             Self::LocateInSidebar => rust_i18n::t!("editor.locate_in_sidebar_detail", locale = locale),
             Self::RenameAlias => rust_i18n::t!("editor.rename_alias_detail", locale = locale),
+            Self::UndoSave => rust_i18n::t!("grid.undo_save_tip", locale = locale),
             Self::OpenInAggregationBuilder => rust_i18n::t!("aggregate.open_in_builder_detail", locale = locale),
             Self::SaveScriptAsPipeline => rust_i18n::t!("aggregate.save_as_pipeline_detail", locale = locale),
             Self::AddSnippetFromSelection => rust_i18n::t!("editor.add_snippet_from_selection_detail", locale = locale),
@@ -432,6 +438,7 @@ impl StaticAction {
             Self::UsersAndPrivileges => "users roles accounts permissions privileges grant revoke password create user create role drop user security access",
             Self::FormatSql => "format beautify prettify indent reformat sql query",
             Self::Text(tool) => tool.keywords(),
+            Self::UndoSave => "undo save apply commit revert restore put back row changes deleted edited grid",
             Self::RenameAlias => "rename refactor alias cte with common table expression caret identifier",
             Self::LocateInSidebar => "locate reveal find select navigator tree sidebar table view caret identifier",
             Self::OpenInAggregationBuilder => "aggregate aggregation pipeline builder stages open mongodb script",
@@ -517,6 +524,7 @@ impl StaticAction {
             Self::ProfileTable => "icons/chart-column-big.svg",
             Self::FormatSql | Self::Text(_) | Self::RenameAlias => "icons/braces.svg",
             Self::LocateInSidebar => "icons/locate-fixed.svg",
+            Self::UndoSave => "icons/undo-2.svg",
             Self::OpenInAggregationBuilder | Self::SaveScriptAsPipeline => "icons/list-ordered.svg",
             Self::AddSnippetFromSelection | Self::ManageSnippets => "icons/braces.svg",
             Self::CompareSelectionWithClipboard | Self::CompareCellWithClipboard => "icons/git-compare.svg",
@@ -598,6 +606,7 @@ impl StaticAction {
             Self::FormatSql => app.format_sql(window, cx),
             Self::Text(tool) => app.run_text_tool(tool, window, cx),
             Self::RenameAlias => app.open_rename_alias_dialog(window, cx),
+            Self::UndoSave => app.open_undo_save_of_active_tab(window, cx),
             Self::LocateInSidebar => app.locate_identifier_in_sidebar(window, cx),
             Self::OpenInAggregationBuilder => {
                 if let Some(tab_id) = app.active_script_tab() {

@@ -868,6 +868,9 @@ impl Render for AppRoot {
             .on_action(cx.listener(|this, action: &super::text_tools::RunTextTool, window, cx| {
                 this.run_text_tool(action.0, window, cx);
             }))
+            .on_action(cx.listener(|this, _: &UndoSave, window, cx| {
+                this.open_undo_save_of_active_tab(window, cx);
+            }))
             .on_action(cx.listener(|this, _: &RenameAlias, window, cx| {
                 this.open_rename_alias_dialog(window, cx);
             }))

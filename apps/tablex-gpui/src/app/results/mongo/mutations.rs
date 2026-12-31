@@ -1,5 +1,9 @@
 use super::super::super::*;
 
+/// What is done when the last of several writes ended: how many were stored, or how many before the one that failed, and
+/// whether that one (an insert) may be stored too.
+pub(in crate::app) type MongoSent = Box<dyn FnOnce(&mut AppRoot, Result<usize, (usize, DriverQueryError)>, bool, &mut Context<AppRoot>)>;
+
 impl AppRoot {
     /// A Commit of the tab's staged changes is on its way to the server.
     pub(in crate::app) fn mongo_commit_running(&self, tab_id: u64) -> bool {
@@ -140,24 +144,46 @@ impl AppRoot {
         if self.scenario_ui.service.is_some() {
             return;
         }
-        let Some(requests) = self.workspace.runtime(tab.id).map(|runtime| {
-            runtime
-                .mongo
-                .mutations
-                .active()
-                .iter()
-                .map(|mutation| mutation.request().clone())
-                .collect::<Vec<_>>()
-        }) else {
+        let Some((mutations, whole)) = self.workspace.runtime(tab.id).map(|runtime| (runtime.mongo.mutations.active().to_vec(), !runtime.mongo.page_is_partial)) else {
             return;
         };
-        if requests.is_empty() || !self.driver_runtime.sessions.contains_key(&tab.connection_id) {
+        let Some(session) = self.driver_runtime.sessions.get(&tab.connection_id).cloned().filter(|_| !mutations.is_empty()) else {
             return;
-        }
+        };
         if let Some(runtime) = self.workspace.runtime_mut(tab.id) {
             runtime.mongo.commit_status = crate::mongo_result::MongoCommitStatus::Running;
         }
-        self.send_next_mongo_mutation(tab.id, tab.connection_id, requests.into_iter(), 0, cx);
+        let requests: Vec<_> = mutations.iter().map(|mutation| mutation.request().clone()).collect();
+        let rows = self.mongo_rows_to_keep(tab_id, &mutations);
+        let connection = tab.connection_id.clone();
+        let done = move |documents: HashMap<usize, serde_json::Map<String, serde_json::Value>>| -> MongoSent {
+            Box::new(move |this, result, unsure, cx| {
+                let committed = match &result {
+                    Ok(committed) | Err((committed, _)) => *committed,
+                };
+                this.keep_saved_documents(&tab, &mutations, committed, &documents, whole);
+                this.finish_mongo_commit(tab_id, &tab.connection_id, result, cx);
+                let status = this.workspace.runtime_mut(tab_id).map(|runtime| &mut runtime.mongo.commit_status);
+                if let Some(crate::mongo_result::MongoCommitStatus::Partial { error, .. }) = status.filter(|_| unsure) {
+                    *error = format!("{error} {}", t!("grid.insert_may_be_saved"));
+                }
+            })
+        };
+        if rows.is_empty() {
+            self.send_next_mongo_mutation(tab_id, connection, requests.into_iter(), 0, done(HashMap::new()), cx);
+        } else {
+            // The documents as the page holds them, for an undo of this Commit: the first write drops the page.
+            let work = cx.background_executor().spawn(smol::unblock(move || {
+                rows.into_iter()
+                    .filter_map(|(row, page, held)| Some((row, super::super::undo_saved::document_of_fields(session.inspect_row(page, held).ok()?.fields))))
+                    .collect::<HashMap<_, _>>()
+            }));
+            cx.spawn(async move |this, cx| {
+                let documents = work.await;
+                let _ = this.update(cx, |this, cx| this.send_next_mongo_mutation(tab_id, connection, requests.into_iter(), 0, done(documents), cx));
+            })
+            .detach();
+        }
         self.notify_tab(tab_id, cx);
     }
 
@@ -170,16 +196,17 @@ impl AppRoot {
     /// A Cancel takes that registration: when it is gone after a request
     /// finished, the user cancelled, so no further request is sent and the
     /// unsent changes stay staged.
-    fn send_next_mongo_mutation(
+    pub(in crate::app) fn send_next_mongo_mutation(
         &mut self,
         tab_id: u64,
         connection: String,
         mut remaining: std::vec::IntoIter<engine_driver_api::MutationRequest>,
         committed: usize,
+        done: MongoSent,
         cx: &mut Context<Self>,
     ) {
         let Some(request) = remaining.next() else {
-            self.finish_mongo_commit(tab_id, &connection, Ok(committed), cx);
+            done(self, Ok(committed), false, cx);
             return;
         };
         let PreparedDriverQuery {
@@ -189,7 +216,7 @@ impl AppRoot {
         } = match self.begin_driver_query(&connection) {
             Ok(prepared) => prepared,
             Err(error) => {
-                self.finish_mongo_commit(tab_id, &connection, Err((committed, error)), cx);
+                done(self, Err((committed, error)), false, cx);
                 return;
             }
         };
@@ -220,27 +247,23 @@ impl AppRoot {
                     Err(error) => {
                         // Cut off with no answer: the server may hold the insert, and a second Commit would add it again.
                         let unsure = inserting && (cancelled || error.is_cancelled() || error.is_connection_lost());
-                        this.finish_mongo_commit(tab_id, &connection, Err((committed, error)), cx);
-                        let status = this.workspace.runtime_mut(tab_id).map(|runtime| &mut runtime.mongo.commit_status);
-                        if let Some(crate::mongo_result::MongoCommitStatus::Partial { error, .. }) = status.filter(|_| unsure) {
-                            *error = format!("{error} {}", t!("grid.insert_may_be_saved"));
-                        }
+                        done(this, Err((committed, error)), unsure, cx);
                     }
-                    Ok(done) => {
+                    Ok(answer) => {
                         // Other tabs of the connection may show pages this
                         // write dropped; this tab re-runs after the commit.
                         this.invalidate_driver_pages(
                             &connection,
-                            &done.invalidated_page_ids,
+                            &answer.invalidated_page_ids,
                             Some(tab_id),
                             cx,
                         );
                         let committed = committed + 1;
                         if cancelled && remaining.len() > 0 {
                             let stop = Err((committed, DriverQueryError::Cancelled));
-                            this.finish_mongo_commit(tab_id, &connection, stop, cx);
+                            done(this, stop, false, cx);
                         } else {
-                            this.send_next_mongo_mutation(tab_id, connection, remaining, committed, cx);
+                            this.send_next_mongo_mutation(tab_id, connection, remaining, committed, done, cx);
                         }
                     }
                 }

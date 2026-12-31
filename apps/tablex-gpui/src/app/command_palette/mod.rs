@@ -279,6 +279,7 @@ impl AppRoot {
                         bookmarks: !self.navigator.preferences().bookmarks.is_empty(),
                         can_lock: self.vault_status() == crate::credentials::VaultStatus::Unlocked,
                         can_unlock: self.vault_status() == crate::credentials::VaultStatus::Locked,
+                        undo_save: self.workspace.active_tab().is_some_and(|tab| self.last_save(tab.id).is_some()),
                         script_aggregate: self.active_script_tab().is_some_and(|tab| self.script_has_aggregate(tab)),
                     },
                 )),

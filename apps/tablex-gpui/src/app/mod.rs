@@ -1337,6 +1337,7 @@ mod tests {
     include!("tests/driver_manager.rs");
     include!("tests/driver_manager_live.rs");
     include!("tests/sql_driver_edit.rs");
+    include!("tests/undo_saved.rs");
     include!("tests/sql_clone_row.rs");
     include!("tests/multirow_menu.rs");
     include!("tests/sql_review_fixes.rs");

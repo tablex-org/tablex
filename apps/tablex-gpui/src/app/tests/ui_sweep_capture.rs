@@ -334,6 +334,8 @@ const SWEEP_SCRIPTS: &[(&str, &str, &str, SweepScript)] = &[
     ("v129-kafka-registry", "new-connection", "sample", sweep_v129_kafka_registry),
     ("v129-rename-alias", "connection-tree", "sample", sweep_v129_rename_alias),
     ("v129-refresh-staged", "result-grid", "populated", sweep_v129_refresh_staged),
+    ("v129-undo-save", "result-grid", "populated", |c| sweep_v129_undo_save(c, false)),
+    ("v129-undo-save-changed", "result-grid", "populated", |c| sweep_v129_undo_save(c, true)),
     ("v129-settings-scroll", "settings-ai", "sample", |c| sweep_settings_jump(c, "results.load_on_scroll")),
     ("v129-settings-notify", "settings-ai", "sample", |c| sweep_settings_jump(c, "query.notify_after_secs")),
     ("grid-clone-staged", "result-grid", "populated", |c| sweep_clone_row(c, CloneSweep::Staged)),
@@ -625,6 +627,36 @@ fn sweep_v129_decoded(c: &mut SweepCapture, row: usize) -> Result<(), String> {
     c.settle();
     let name = c.name.clone();
     c.shot_all(&name)
+}
+
+/// The footer's "Undo Save" button and its dialog; `changed`: with rows somebody changed since and one that cannot come back.
+fn sweep_v129_undo_save(c: &mut SweepCapture, changed: bool) -> Result<(), String> {
+    use super::results::undo_saved::{Checked, Now, SqlStep, Steps};
+    let step = |change: serde_json::Value| SqlStep { change: serde_json::from_value(change).expect("a change"), now: Now::Gone };
+    let steps = vec![
+        step(serde_json::json!({"op": "insert", "values": {"id": 1042, "customer": "Ada's bookshop", "status": "paid", "total": "129.50"}, "keep_identity": true})),
+        step(serde_json::json!({"op": "delete", "key": {"id": 1107}})),
+        step(serde_json::json!({"op": "update", "key": {"id": 1003}, "values": {"status": "pending", "total": "84.00"}})),
+    ];
+    let blocked = if changed { vec!["id = 1051: the deleted row cannot be added again (area: this value is shown as the server's text)".to_owned()] } else { Vec::new() };
+    let tab_id = c.with_app(|this, _, cx| {
+        let tab = this.workspace.tab(this.active_id()).expect("a tab").clone();
+        this.keep_saved(&tab, Steps::Sql(steps), blocked, false);
+        this.notify_tab(tab.id, cx);
+        tab.id
+    });
+    c.settle();
+    let name = c.name.clone();
+    if !changed {
+        c.shot_all(&format!("{name}-footer"))?;
+    }
+    c.with_app(|this, window, cx| {
+        let saved = this.last_save(tab_id).expect("the save").clone();
+        let since = if changed { vec!["id = 1003: status is now shipped".to_owned(), "id = 1107 is no longer there.".to_owned()] } else { Vec::new() };
+        this.show_undo_save(tab_id, &saved, Checked::Changed(since), window, cx);
+    });
+    c.settle();
+    c.shot(&name, c.handle)
 }
 
 fn sweep_v129_redis_copy(c: &mut SweepCapture) -> Result<(), String> {

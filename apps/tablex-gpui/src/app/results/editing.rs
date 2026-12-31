@@ -1528,7 +1528,7 @@ impl AppRoot {
         } else {
             self.driver_sql_batch_request(&tab, &submitted_edits, &submitted_rows)
         };
-        let mut request = match request {
+        let request = match request {
             Ok(request) => request,
             Err(error) => {
                 self.view_mut(tab_id).detail_ui.error = Some(error.to_string());
@@ -1536,14 +1536,34 @@ impl AppRoot {
                 return;
             }
         };
-        let prepared = match self.begin_driver_query(&tab.connection_id) {
+        let reversed = self.reverse_of_batch(&tab, &submitted_edits, &submitted_rows, &request);
+        let connection = tab.connection_id.clone();
+        self.send_sql_batch(tab_id, connection, request, cx, move |this, result, cx| {
+            let inserted_keys = result.as_ref().map(|done| done.inserted_keys.clone()).unwrap_or_default();
+            let result = result.map(|_| ());
+            this.keep_saved_batch(&tab, reversed, &result, &inserted_keys);
+            this.finish_sql_apply_with(tab_id, &submitted_edits, &submitted_rows, result, inserted_keys, true, cx);
+        });
+        self.notify_tab(tab_id, cx);
+    }
+
+    /// Sends `request`, a batch of row changes, for `tab_id` off the UI thread and calls `done` with the driver's answer.
+    /// The tab is "applying" from here on; `done` ends it.
+    pub(in crate::app) fn send_sql_batch(
+        &mut self,
+        tab_id: u64,
+        connection: String,
+        mut request: engine_driver_api::MutationRequest,
+        cx: &mut Context<Self>,
+        done: impl FnOnce(&mut Self, Result<engine_driver_api::MutationResult, SqlApplyError>, &mut Context<Self>) + 'static,
+    ) {
+        let prepared = match self.begin_driver_query(&connection) {
             Ok(prepared) => prepared,
             // No operation could be registered (the session was disconnected):
             // the same failure a rejected request is.
             Err(error) => {
                 self.note_driver_connection_lost(tab_id, &error);
-                let result = Err(SqlApplyError::from(error));
-                self.finish_sql_apply(tab_id, &submitted_edits, &submitted_rows, result, cx);
+                done(self, Err(SqlApplyError::from(error)), cx);
                 return;
             }
         };
@@ -1570,7 +1590,6 @@ impl AppRoot {
             })
             .await
         });
-        let connection = tab.connection_id.clone();
         let task = cx.spawn(async move |this, cx| {
             let result = work.await;
             let _ = this.update(cx, |this, cx| {
@@ -1587,7 +1606,6 @@ impl AppRoot {
                 if let Err(error) = &result {
                     this.note_driver_connection_lost(tab_id, error);
                 }
-                let mut inserted_keys = Vec::new();
                 if let Ok(done) = &result {
                     this.invalidate_driver_pages(
                         &connection,
@@ -1595,14 +1613,11 @@ impl AppRoot {
                         Some(tab_id),
                         cx,
                     );
-                    inserted_keys = done.inserted_keys.clone();
                 }
-                let result = result.map(|_| ()).map_err(SqlApplyError::from);
-                this.finish_sql_apply_with(tab_id, &submitted_edits, &submitted_rows, result, inserted_keys, true, cx);
+                done(this, result.map_err(SqlApplyError::from), cx);
             });
         });
         task.detach();
-        self.notify_tab(tab_id, cx);
     }
 
     /// The `batch` request for the staged changes of `tab`: updates first (one
@@ -1998,6 +2013,18 @@ pub(in crate::app) enum SqlApplyError {
     PartiallyApplied(PartialApply),
 }
 
+impl SqlApplyError {
+    /// The server never answered the commit: the changes may or may not be stored.
+    pub(in crate::app) fn outcome_unknown(&self) -> bool {
+        matches!(self, Self::Failed(error) if driver_rejection(error).is_some_and(|(code, _)| code == engine_driver_api::sql::codes::MUTATION_COMMIT_UNKNOWN))
+    }
+}
+
+/// The driver's own words of a refusal, without the code in front of them.
+pub(in crate::app) fn rejection_message(error: &str) -> &str {
+    driver_rejection(error).map_or(error, |(_, message)| message)
+}
+
 /// The outcome of a `mutation.partially_applied` answer: the batch's change
 /// indexes (updates first, one per row; then inserts and deletes in staging
 /// order) that were applied, failed and never attempted.
@@ -2107,7 +2134,7 @@ pub(in crate::app) fn commit_unknown_message(message: &str, page_read: bool) -> 
 /// For each staged cell edit and each staged row operation, the index of the
 /// batch change it became (`driver_sql_batch_request` merges the edits of one
 /// row into one update, in first-seen order; inserts and deletes follow).
-fn batch_change_indexes(
+pub(in crate::app) fn batch_change_indexes(
     edits: &[crate::workspace::PendingCellEdit],
     rows: &[crate::workspace::PendingSqlRow],
 ) -> (Vec<usize>, Vec<usize>) {

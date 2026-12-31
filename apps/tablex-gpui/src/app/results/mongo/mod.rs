@@ -313,6 +313,13 @@ pub(in crate::app) fn projection_hides_fields(project: &str) -> bool {
 pub(in crate::app) fn mongo_insert_mutation(tab: &Tab, text: &str) -> Result<crate::mongo_result::PendingMongoMutation, String> {
     let parsed = engine_mongo_script::shell_value::parse_document(text, engine_mongo_script::shell_value::NumberTyping::Mongosh)
         .map_err(|error| error.to_string())?;
+    // The `_id` is made here, as the driver would: an undo of the Commit then knows which document it added.
+    let mut stored = parsed.clone();
+    if !stored.contains_key("_id") {
+        stored = bson::Document::new();
+        stored.insert("_id", bson::oid::ObjectId::new());
+        stored.extend(parsed.clone());
+    }
     let document = bson::Bson::Document(parsed).into_canonical_extjson();
     let request = engine_driver_api::MutationRequest {
         operation_id: crate::mongo_result::STAGED_OPERATION_ID,
@@ -320,7 +327,7 @@ pub(in crate::app) fn mongo_insert_mutation(tab: &Tab, text: &str) -> Result<cra
         database: Some(tab.database.clone()),
         object: Some(tab.collection.clone()),
         identity: serde_json::json!({}),
-        payload: document.clone(),
+        payload: bson::Bson::Document(stored).into_canonical_extjson(),
     };
     Ok(crate::mongo_result::PendingMongoMutation::Insert { request, document })
 }

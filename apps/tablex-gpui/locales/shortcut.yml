@@ -176,6 +176,10 @@ shortcut:
     en: "Refresh Results"
     vi: "Làm mới kết quả"
     zh-CN: 刷新结果
+  title_results_undo_save:
+    en: "Undo Last Save"
+    vi: "Hoàn tác lần lưu gần nhất"
+    zh-CN: 撤销上次保存
   title_results_open_referenced_row:
     en: "Open Referenced Row"
     vi: "Mở dòng được tham chiếu"

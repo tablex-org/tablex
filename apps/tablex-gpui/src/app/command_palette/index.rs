@@ -520,6 +520,8 @@ pub(super) struct ConnectedOffers {
     pub(super) can_lock: bool,
     /// The master password is on and tablex is locked (Unlock tablex).
     pub(super) can_unlock: bool,
+    /// The active tab's last save can be undone (Undo Last Save).
+    pub(super) undo_save: bool,
     /// The statement under the caret of the active MongoDB script is one aggregation call.
     pub(super) script_aggregate: bool,
 }
@@ -544,6 +546,7 @@ pub(super) fn actions_segment(
             StaticAction::GoToBookmark => connections.bookmarks,
             StaticAction::LockNow => connections.can_lock,
             StaticAction::UnlockNow => connections.can_unlock,
+            StaticAction::UndoSave => connections.undo_save,
             StaticAction::OpenInAggregationBuilder | StaticAction::SaveScriptAsPipeline => connections.script_aggregate,
             StaticAction::ExplainPlan | StaticAction::ExplainPlanAnalyze => explain,
             StaticAction::FormatSql

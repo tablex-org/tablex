@@ -1480,3 +1480,119 @@ grid:
     en: "Decoded (gzip, MessagePack, Protobuf)"
     vi: "Giải mã (gzip, MessagePack, Protobuf)"
     zh-CN: "解码（gzip、MessagePack、Protobuf）"
+  undo_save:
+    en: "Undo Save"
+    vi: "Hoàn tác lưu"
+    zh-CN: "撤销保存"
+  undo_save_command:
+    en: "Undo Last Save"
+    vi: "Hoàn tác lần lưu gần nhất"
+    zh-CN: "撤销上次保存"
+  undo_save_tip:
+    en: "Put back what the last save changed"
+    vi: "Trả lại những gì lần lưu gần nhất đã thay đổi"
+    zh-CN: "还原上次保存所做的更改"
+  undo_save_title:
+    en: "Undo the last save?"
+    vi: "Hoàn tác lần lưu gần nhất?"
+    zh-CN: "撤销上次保存？"
+  undo_save_summary:
+    en: "%{count} change(s) will be made to %{table} on %{connection}:"
+    vi: "Sẽ thực hiện %{count} thay đổi trên %{table}, %{connection}:"
+    zh-CN: "将对 %{connection} 上的 %{table} 进行 %{count} 处更改："
+  undo_save_nothing:
+    en: "There is no save to undo in this tab."
+    vi: "Tab này không có lần lưu nào để hoàn tác."
+    zh-CN: "此标签页没有可撤销的保存。"
+  undo_save_changed:
+    en: "Changed since the save. Undoing overwrites what is there now:"
+    vi: "Đã thay đổi sau khi lưu. Hoàn tác sẽ ghi đè dữ liệu hiện có:"
+    zh-CN: "保存后已被更改。撤销将覆盖现有内容："
+  undo_save_blocked:
+    en: "Cannot be undone:"
+    vi: "Không hoàn tác được:"
+    zh-CN: "无法撤销："
+  undo_save_more:
+    en: "and %{count} more"
+    vi: "và %{count} mục nữa"
+    zh-CN: "以及另外 %{count} 项"
+  undo_save_long:
+    en: "%{start}… (%{size} KB, too long to show)"
+    vi: "%{start}… (%{size} KB, quá dài để hiển thị)"
+    zh-CN: "%{start}…（%{size} KB，过长无法显示）"
+  undo_save_not_checked:
+    en: "The rows were not checked for changes made since the save."
+    vi: "Chưa kiểm tra được các dòng có bị thay đổi sau khi lưu hay không."
+    zh-CN: "未检查这些行在保存后是否被更改。"
+  undo_save_checked_by_server:
+    en: "An edited item that has changed since the save is refused, and nothing is changed."
+    vi: "Nếu mục đã sửa bị thay đổi sau khi lưu, thao tác sẽ bị từ chối và không có gì thay đổi."
+    zh-CN: "如果已编辑的项目在保存后被更改，操作将被拒绝，且不会更改任何内容。"
+  undo_save_nulls:
+    en: "Attributes that were NULL are left out of the items that come back."
+    vi: "Thuộc tính có giá trị NULL sẽ không có trong các mục được khôi phục."
+    zh-CN: "恢复的项目中不包含原值为 NULL 的属性。"
+  undo_save_triggers:
+    en: "Other rows changed by triggers or foreign keys are not put back."
+    vi: "Các dòng khác bị thay đổi do trigger hoặc khóa ngoại sẽ không được khôi phục."
+    zh-CN: "由触发器或外键更改的其他行不会还原。"
+  undo_save_no_key:
+    en: "An added row: the server did not say which key it got."
+    vi: "Một dòng đã thêm: máy chủ không cho biết khóa của dòng đó."
+    zh-CN: "一个新增的行：服务器未返回其键。"
+  undo_save_no_old_value:
+    en: "%{key}: the old value cannot be written back (%{reason})."
+    vi: "%{key}: không ghi lại được giá trị cũ (%{reason})."
+    zh-CN: "%{key}：无法写回旧值（%{reason}）。"
+  undo_save_no_row:
+    en: "%{key}: the deleted row cannot be added again (%{reason})."
+    vi: "%{key}: không thêm lại được dòng đã xóa (%{reason})."
+    zh-CN: "%{key}：无法重新添加已删除的行（%{reason}）。"
+  undo_save_projection:
+    en: "%{key}: the page showed only some fields of the document."
+    vi: "%{key}: trang chỉ hiển thị một số trường của document."
+    zh-CN: "%{key}：页面仅显示了文档的部分字段。"
+  undo_save_page_gone:
+    en: "%{key}: the document as it was is no longer loaded."
+    vi: "%{key}: nội dung cũ của document không còn được giữ."
+    zh-CN: "%{key}：文档的原内容已不再加载。"
+  undo_save_row_exists:
+    en: "%{key} is there again."
+    vi: "%{key} đã có lại."
+    zh-CN: "%{key} 已重新存在。"
+  undo_save_row_gone:
+    en: "%{key} is no longer there."
+    vi: "%{key} không còn nữa."
+    zh-CN: "%{key} 已不存在。"
+  undo_save_value_changed:
+    en: "%{key}: %{column} is now %{value}"
+    vi: "%{key}: %{column} hiện là %{value}"
+    zh-CN: "%{key}：%{column} 现在是 %{value}"
+  undo_save_does_delete:
+    en: "Delete %{key}"
+    vi: "Xóa %{key}"
+    zh-CN: "删除 %{key}"
+  undo_save_does_insert:
+    en: "Add %{values}"
+    vi: "Thêm %{values}"
+    zh-CN: "添加 %{values}"
+  undo_save_does_update:
+    en: "Change %{key}: %{values}"
+    vi: "Sửa %{key}: %{values}"
+    zh-CN: "更改 %{key}：%{values}"
+  undo_save_does_remove:
+    en: "remove %{column}"
+    vi: "bỏ %{column}"
+    zh-CN: "移除 %{column}"
+  undo_save_cancelled:
+    en: "The undo was cancelled; the save stays as it is."
+    vi: "Đã hủy hoàn tác; lần lưu giữ nguyên."
+    zh-CN: "撤销已取消；保存的内容保持不变。"
+  undo_save_failed:
+    en: "The save could not be undone: %{error}"
+    vi: "Không hoàn tác được lần lưu: %{error}"
+    zh-CN: "无法撤销保存：%{error}"
+  undo_save_partial:
+    en: "%{count} change(s) of the save were undone, the others were not: %{error}"
+    vi: "Đã hoàn tác %{count} thay đổi của lần lưu, phần còn lại thì chưa: %{error}"
+    zh-CN: "已撤销该次保存的 %{count} 处更改，其余未撤销：%{error}"

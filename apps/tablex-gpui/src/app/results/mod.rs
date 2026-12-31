@@ -49,6 +49,7 @@ pub(super) mod sql_columns;
 pub(super) mod sql_filter;
 pub(super) mod sql_table;
 pub(super) mod staged_insert;
+pub(super) mod undo_saved;
 pub(super) mod xlsx_book;
 
 pub(super) use column_type::grid_column_type_color;
@@ -108,6 +109,8 @@ pub(super) fn query_preview_body(
             // The panel's height less its header and this body's padding.
             gpui::StyleRefinement::default()
                 .min_h(px(124.0))
+                // The copy button lies over the block's corner: a long first line wraps before it.
+                .pr(px(40.0))
                 .rounded(px(4.0)),
         ))
         .code_block_actions(move |block, _, _| {
@@ -260,6 +263,8 @@ pub(super) struct TabView {
     /// Where the grid was and what was selected when Apply reloaded the page: the reloaded page lands there instead of
     /// at its first row (taken by the next page that lands, dropped by a failed run).
     pub(super) kept_grid_view: Option<KeptGridView>,
+    /// The saves of the grid that can be undone (see `undo_saved`).
+    pub(super) saved: undo_saved::SavedStack,
     /// How far down the rows were scrolled when their end was last looked at (see `more_rows`).
     pub(super) scrolled_to: gpui::Pixels,
     /// The record view's field list.
@@ -318,6 +323,7 @@ impl Default for TabView {
             sql_enter_held: false,
             grid_scroll: UniformListScrollHandle::new(),
             kept_grid_view: None,
+            saved: Default::default(),
             scrolled_to: px(0.0),
             record_scroll: UniformListScrollHandle::new(),
             grid_horizontal_scroll: ScrollHandle::new(),
@@ -828,7 +834,10 @@ impl AppRoot {
     /// A new page landed: back at its first row with nothing selected, or, after an Apply, where the grid was.
     pub(super) fn land_grid_view(&mut self, tab_id: u64) {
         let kept = self.view_mut(tab_id).kept_grid_view.take();
+        // What the Apply said (part of it was stored, or nobody knows whether it was) is still to be read.
+        let said = kept.as_ref().and_then(|_| self.view(tab_id).detail_ui.error.clone());
         self.reset_tab_view(tab_id);
+        self.view_mut(tab_id).detail_ui.error = said;
         let (rows, columns) = {
             let grid = self.grid(tab_id);
             (grid.row_count(), grid.column_count())

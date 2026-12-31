@@ -583,7 +583,12 @@ fn several_rows_of_documents_clone_without_their_ids_and_keep_their_types(cx: &m
     mr_select_rows(&app, visual, 0, 2);
     mr_right_click(visual, 1, name);
     mr_click(visual, "grid-menu-clone");
-    let staged = mr_mutations(&app, visual);
+    let mut staged = mr_mutations(&app, visual);
+    // Each copy has an id of its own, made here so that an undo of the Commit finds it.
+    let mut ids: Vec<String> = staged.iter_mut().map(|(_, document)| document.as_object_mut().unwrap().shift_remove("_id").expect("an id").to_string()).collect();
+    ids.sort();
+    ids.dedup();
+    assert!(ids.len() == 3 && ids.iter().all(|id| id.contains("$oid")), "{ids:?}");
     assert_eq!(staged, stored.into_iter().map(|document| ("insert".to_owned(), document)).collect::<Vec<_>>());
     // One step: Undo takes all the copies back.
     app.update(visual, |this, cx| this.undo_mongo_mutation(this.active_id(), cx));

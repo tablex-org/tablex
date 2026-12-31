@@ -29,6 +29,7 @@ gpui::actions!(
         CompareEditorWithClipboard,
         LocateInSidebar,
         RenameAlias,
+        UndoSave,
         OpenInAggregationBuilder,
         SaveScriptAsPipeline,
         AddSnippetFromSelection,
