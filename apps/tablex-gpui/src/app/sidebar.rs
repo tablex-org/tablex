@@ -1264,11 +1264,20 @@ impl AppRoot {
     /// Opens the New Query tab scoped to a loaded navigator node. Split from
     /// the visible-row gate above so the command palette (whose targets may
     /// sit in collapsed branches) shares the exact same tab construction.
+    /// Its editor has the keyboard.
     pub(super) fn open_new_query_for_node(
         &mut self,
         id: &NavigatorNodeId,
         cx: &mut Context<Self>,
     ) -> bool {
+        let opened = self.open_query_tab_of_node(id, cx);
+        if opened {
+            self.query_editors.focus_when_made = self.workspace.active_tab().map(|tab| tab.id);
+        }
+        opened
+    }
+
+    fn open_query_tab_of_node(&mut self, id: &NavigatorNodeId, cx: &mut Context<Self>) -> bool {
         // A Redis connection or database opens the command console.
         let redis_connection = match id {
             NavigatorNodeId::Connection { connection } | NavigatorNodeId::Provider { connection, .. } => {

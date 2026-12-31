@@ -2545,3 +2545,41 @@ fn a_load_that_never_answers_fails_its_node_with_a_message_and_retry_loads_it_ag
         assert!(this.navigator_ui.load_watchdogs.contains_key(&views));
     });
 }
+
+#[gpui::test]
+fn a_new_query_is_typed_into_at_once_on_every_kind(cx: &mut TestAppContext) {
+    let (app, visual) = sidebar_test_app(cx);
+    settle(visual);
+    let mut typed = 0;
+    for kind in crate::connections::ConnectionKind::ALL {
+        let node = NavigatorNodeId::Connection { connection: crate::ui_fixture::POSTGRES_ID.into() };
+        let opened = app.update(visual, |this, cx| {
+            let saved = this.saved_connections.iter_mut().find(|saved| saved.matches_id(crate::ui_fixture::POSTGRES_ID)).expect("a connection");
+            saved.kind = kind;
+            this.navigator.set_connections(this.saved_connections.clone());
+            this.open_new_query_for_node(&node, cx)
+        });
+        assert!(opened || kind == crate::connections::ConnectionKind::Nats, "{kind:?}");
+        if !opened {
+            continue;
+        }
+        settle(visual);
+        visual.simulate_input("xyz");
+        settle(visual);
+        let text = app.read_with(visual, |this, _| this.workspace.active_tab().expect("a tab").sql.clone());
+        assert!(text.contains("xyz"), "{kind:?}: {text:?}");
+        typed += 1;
+    }
+    assert!(typed >= crate::connections::ConnectionKind::ALL.len() - 1);
+}
+
+#[gpui::test]
+fn the_new_query_button_moves_the_keyboard_to_the_editor(cx: &mut TestAppContext) {
+    let (app, visual) = sidebar_test_app(cx);
+    settle(visual);
+    app.update(visual, |this, cx| this.open_scoped_or_generic_query(cx));
+    settle(visual);
+    visual.simulate_input("abc");
+    settle(visual);
+    assert!(app.read_with(visual, |this, _| this.workspace.active_tab().expect("a tab").sql.contains("abc")));
+}

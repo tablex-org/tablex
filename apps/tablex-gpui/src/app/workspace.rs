@@ -47,6 +47,8 @@ pub(super) struct WorkspaceEditors {
     pub(super) by_tab: HashMap<u64, gpui::Entity<EditorState>>,
     /// Text to select when a tab's editor is created (the first placeholder of a "New ..." template).
     pub(super) pending_selection: HashMap<u64, std::ops::Range<usize>>,
+    /// The tab New Query just opened: its editor takes the keyboard when it is made.
+    pub(super) focus_when_made: Option<u64>,
     /// SQL colors of the Mongo script tabs' editors.
     pub(super) sql_highlight: HashMap<u64, super::script_highlight::SqlHighlight>,
     /// The live checks of the SQL editors (unknown tables and columns).
@@ -590,6 +592,13 @@ impl AppRoot {
         self.query_editors.by_tab.insert(tab_id, editor.clone());
         if let Some(range) = self.query_editors.pending_selection.remove(&tab_id) {
             editor.update(cx, |state, cx| state.set_selected_range(range, cx));
+        }
+        if self.query_editors.focus_when_made.take_if(|tab| *tab == tab_id).is_some() {
+            // Made while the tab is drawn: the keyboard moves once that is done.
+            let editor = editor.downgrade();
+            window.defer(cx, move |window, cx| {
+                let _ = editor.update(cx, |state, cx| state.focus(window, cx));
+            });
         }
         if language == "javascript" {
             self.start_sql_highlight(tab_id, &editor, cx);

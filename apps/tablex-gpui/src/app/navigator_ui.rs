@@ -1276,7 +1276,8 @@ impl AppRoot {
             .as_ref()
             .is_some_and(|id| self.new_query_for_sidebar_node(id, cx));
         if !handled {
-            self.workspace.open_query_tab("Query");
+            let tab = self.workspace.open_query_tab("Query");
+            self.query_editors.focus_when_made = Some(tab);
             self.notify_chrome(cx);
         }
     }
