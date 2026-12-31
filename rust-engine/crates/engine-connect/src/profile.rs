@@ -2989,9 +2989,7 @@ mod tests {
     /// A kind added to `records::ConnectionKind` must be added to
     /// `engine_agent::ConnectionKind` (classification, read-only scope, explain, transactions,
     /// blocked functions), or listed here so that leaving it out is a decision, not an oversight.
-    const NOT_SERVED_BY_AGENTS: &[(ConnectionKind, &str)] =
-        // BigQuery: next
-        &[(ConnectionKind::Bigquery, "the agent tools do not judge its statements yet")];
+    const NOT_SERVED_BY_AGENTS: &[(ConnectionKind, &str)] = &[];
 
     #[test]
     fn a_bigquery_endpoint_is_its_project() {

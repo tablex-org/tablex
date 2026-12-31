@@ -138,9 +138,11 @@ fn a_script_of_bigquery_goes_whole_as_one_run(cx: &mut TestAppContext) {
         let runtime = this.workspace.runtime(tab).unwrap();
         assert!(runtime.script.is_none(), "no statement-by-statement run");
         assert_eq!(runtime.last_executed_query.as_deref(), Some(script));
-        // Nor at once: what only reads cannot be told there yet.
-        assert!(!this.runs_queries_at_once(tab));
-        assert!(this.together_problem(tab, &["SELECT 1", "DELETE FROM items"]).is_some());
+        // "At once" asks for a job each, of what only reads.
+        assert!(this.runs_queries_at_once(tab));
+        assert_eq!(this.together_problem(tab, &["SELECT 1", "FROM items |> SELECT id"]), None);
+        assert!(this.together_problem(tab, &["SELECT 1", "DELETE FROM items WHERE id = 1"]).is_some());
+        assert!(this.together_problem(tab, &["SELECT 1", "SELECT AI.GENERATE('x')"]).is_some(), "sends rows to a model");
     });
 }
 

@@ -81,11 +81,10 @@ fn a_bigquery_table_offers_what_bigquery_can_do(cx: &mut TestAppContext) {
         this.saved_connections.iter_mut().find(|saved| saved.matches_id(OA_PG)).unwrap().kind = ConnectionKind::Bigquery;
         this.object_menu_items(&oa_pg_object("orders"))
     });
-    for offered in [ObjectMenuItem::DuplicateTable, ObjectMenuItem::Truncate, ObjectMenuItem::ImportData, ObjectMenuItem::TransferData, ObjectMenuItem::GenerateTestData] {
+    for offered in [ObjectMenuItem::DuplicateTable, ObjectMenuItem::Truncate, ObjectMenuItem::ImportData, ObjectMenuItem::TransferData, ObjectMenuItem::GenerateTestData, ObjectMenuItem::GenerateCode] {
         assert!(items.contains(&offered), "{offered:?}: {items:?}");
     }
-    // Not yet: the agent crate does not know the kind.
-    for hidden in [ObjectMenuItem::GenerateCode, ObjectMenuItem::Dependencies, ObjectMenuItem::ProfileTable, ObjectMenuItem::RowChanges] {
+    for hidden in [ObjectMenuItem::Dependencies, ObjectMenuItem::ProfileTable, ObjectMenuItem::RowChanges] {
         assert!(!items.contains(&hidden), "{hidden:?}: {items:?}");
     }
 }

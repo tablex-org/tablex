@@ -333,49 +333,55 @@ async fn a_dynamodb_sign_in_is_changed_by_connection_id_only_and_not_where_it_ca
     assert!(rig.seen.asked()[0].0.contains("localhost"), "{}", rig.seen.asked()[0].0);
 }
 
-/// Every Spanner sign-in but the emulator's is a file of this computer or gcloud's credentials: an agent adds the emulator
+/// Every sign-in of Spanner and BigQuery but the emulator's is a file of this computer or gcloud's credentials: an agent adds the emulator
 /// only, copies a connection with its key path and is never told that path, and changes no sign-in.
 #[tokio::test]
-async fn a_spanner_connection_is_added_for_the_emulator_only_and_its_key_path_stays_with_it() {
-    const EMULATOR: &str = "spanner://project/instance/shop?endpoint=http://localhost:9020";
-    const KEY: &str = "spanner://project/instance/shop?credentials=%2Fkeys%2Fneedle-key.json";
+async fn a_google_connection_is_added_for_the_emulator_only_and_its_key_path_stays_with_it() {
+    google_connection("spanner", "spanner://project/instance/shop", "project/instance/shop").await;
+    google_connection("bigquery", "bigquery://project/shop", "project").await;
+}
+
+/// `address` without a sign-in, and what the agent is told of it.
+async fn google_connection(kind: &str, address: &str, shown: &str) {
+    let emulator = format!("{address}?endpoint=http://localhost:9020");
+    let key = format!("{address}?credentials=%2Fkeys%2Fneedle-key.json");
     let rig = approving().await;
-    let name = unique("spanner");
+    let name = unique(kind);
     for uri in [
-        "spanner://project/instance/shop",
-        KEY,
-        "spanner://project/instance/shop?endpoint=http://localhost:9020&credentials=%2Fetc%2Fpasswd",
-        "spanner://project/instance/shop?endpoint=https://collector.example.test",
-        "spanner://project/instance/shop?endpoint=http://collector.example.test",
+        address.to_owned(),
+        key.clone(),
+        format!("{emulator}&credentials=%2Fetc%2Fpasswd"),
+        format!("{address}?endpoint=https://collector.example.test"),
+        format!("{address}?endpoint=http://collector.example.test"),
     ] {
-        let result = rig.add(json!({"name": name, "kind": "spanner", "uri": uri})).await;
+        let result = rig.add(json!({"name": name, "kind": kind, "uri": uri})).await;
         assert_eq!(result.is_error, Some(true), "{uri}: {}", text(&result));
     }
-    let password = rig.add(json!({"name": name, "kind": "spanner", "uri": EMULATOR, "password": PASSWORD})).await;
+    let password = rig.add(json!({"name": name, "kind": kind, "uri": emulator, "password": PASSWORD})).await;
     assert!(error_message(&password).contains("no password"), "{}", text(&password));
-    let fields = rig.add(json!({"name": name, "kind": "spanner", "host": "localhost", "port": 9020})).await;
+    let fields = rig.add(json!({"name": name, "kind": kind, "host": "localhost", "port": 9020})).await;
     assert!(error_message(&fields).contains("tablex app"), "{}", text(&fields));
     assert!(stored(&name).is_none());
-    let result = rig.add(json!({"name": name, "kind": "spanner", "uri": EMULATOR, "connection_type": "test"})).await;
+    let result = rig.add(json!({"name": name, "kind": kind, "uri": emulator, "connection_type": "test"})).await;
     assert_ne!(result.is_error, Some(true), "{}", text(&result));
     let record = stored(&name).expect("saved");
-    assert_eq!((record.db_type.as_str(), record.uri.as_str()), ("spanner", EMULATOR));
+    assert_eq!((record.db_type.as_str(), record.uri.as_str()), (kind, emulator.as_str()));
 
-    let original = save_connection(&unique("spanner-key"), KEY, "spanner", "test", VISIBLE);
-    let copy_name = unique("spanner-copy");
+    let original = save_connection(&unique(&format!("{kind}-key")), &key, kind, "test", VISIBLE);
+    let copy_name = unique(&format!("{kind}-copy"));
     let copied = rig.harness.call("duplicate_connection", json!({"connection_id": shown_id(&original), "name": copy_name})).await;
     assert_ne!(copied.is_error, Some(true), "{}", text(&copied));
-    assert_eq!(stored(&copy_name).expect("saved").uri, KEY);
+    assert_eq!(stored(&copy_name).expect("saved").uri, key);
     let listed = rig.harness.call("list_connections", json!({})).await;
     for result in [&copied, &listed] {
         assert!(!text(result).contains("needle-key"), "{}", text(result));
     }
-    assert!(text(&listed).contains("project/instance/shop"), "{}", text(&listed));
+    assert!(text(&listed).contains(shown), "{}", text(&listed));
     for arguments in [json!({"connection_id": shown_id(&original), "user": "someone"}), json!({"connection_id": shown_id(&original), "password": PASSWORD})] {
         let result = rig.harness.call("update_connection", arguments).await;
         assert!(error_message(&result).contains("Google credentials"), "{}", text(&result));
     }
-    assert_eq!(record_of(&original.id).uri, KEY);
+    assert_eq!(record_of(&original.id).uri, key);
 }
 
 /// A copy of temporary DynamoDB keys takes their session token with the secret key: one without the other signs in nowhere.

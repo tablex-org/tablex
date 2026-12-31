@@ -405,14 +405,6 @@ impl AppRoot {
                 )
             });
         }
-        // Where no code can be written from a table (see `codegen::supports`), Generate Code is not offered.
-        let of_saved = |id: &NavigatorNodeId| match id {
-            NavigatorNodeId::Object { connection, .. } => self.saved_connections.iter().find(|saved| saved.matches_id(connection)).map(|saved| saved.kind),
-            _ => None,
-        };
-        if of_saved(id).is_some_and(|kind| !crate::codegen::supports(kind)) {
-            items.retain(|item| *item != ObjectMenuItem::GenerateCode);
-        }
         // BigQuery takes all of what follows: it has `CREATE TABLE .. LIKE` and `RENAME COLUMN`, and a new table needs no key.
         // N/A on Spanner: it has no `CREATE TABLE .. LIKE` to duplicate with, and cannot rename a column. A file is imported into an
         // existing table only: a new one needs a primary key, which the import does not ask for.

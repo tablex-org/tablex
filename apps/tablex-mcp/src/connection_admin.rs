@@ -513,8 +513,8 @@ impl ConnectionStore {
                 let kind = ConnectionKind::from_persisted(request.kind.driver_id())
                     .ok_or_else(|| AgentError::invalid("this kind of connection is not supported"))?;
                 let tls = Self::tls_choice(request, kind)?;
-                if kind == ConnectionKind::Spanner && request.password.is_some() {
-                    return Err(AgentError::invalid("a Spanner connection has no password: leave `password` out"));
+                if kind.signs_in_with_google() && request.password.is_some() {
+                    return Err(AgentError::invalid("a connection to a Google Cloud service has no password: leave `password` out"));
                 }
                 if let Some(password) = &request.password {
                     new_connection::check_password(password).map_err(AgentError::invalid)?;
