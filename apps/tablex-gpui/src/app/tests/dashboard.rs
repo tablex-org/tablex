@@ -1434,12 +1434,14 @@ fn live_redis_the_rates_move_under_load(cx: &mut TestAppContext) {
     let thread = std::thread::spawn(move || {
         let mut n = 0u64;
         while !running.load(std::sync::atomic::Ordering::Relaxed) {
-            n += 1;
+            n = (n + 1) % 200;
             for command in [format!("SET tablex:dash:{n} x"), format!("GET tablex:dash:{n}"), format!("GET tablex:dash:missing:{n}")] {
                 let _ = worker.query("redis.command", crate::redis::command_payload(&command, true), 0);
             }
         }
-        let _ = worker.query("redis.command", crate::redis::command_payload("FLUSHDB", true), 0);
+        // Its own keys only: the server may hold data of someone else.
+        let keys: Vec<String> = (0..200).map(|n| format!("tablex:dash:{n}")).collect();
+        let _ = worker.query("redis.command", crate::redis::command_payload(&format!("DEL {}", keys.join(" ")), true), 0);
     });
     let moved = live_wait_for(&mut rig, "commands per second and the hit ratio move", |snapshot| {
         chart(snapshot, "ops").current[0].is_some_and(|ops| ops > 0.0) && chart(snapshot, "hit_ratio").current[0].is_some_and(|ratio| ratio > 0.0 && ratio < 100.0)
