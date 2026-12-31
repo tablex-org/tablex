@@ -955,6 +955,7 @@ impl AppRoot {
         let has_pending = runtime.has_staged_changes()
             || view.grid_ui.inline_edit.is_some()
             || view.detail_ui.edit.is_some();
+        self.view_mut(tab_id).grid_ui.reload_after_apply = false;
         // A refresh also reads the table's columns again (the driver may have changed).
         self.reload_table_structure(tab_id, cx);
         if !has_pending {
@@ -963,38 +964,96 @@ impl AppRoot {
         }
         let root = cx.entity().downgrade();
         window.open_alert_dialog(cx, move |dialog, _, _| {
-            let root = root.clone();
+            let (discard, save, enter) = (root.clone(), root.clone(), root.clone());
             dialog
-                .title(t!("grid.discard_staged_changes_and_refresh"))
-                .child(t!("grid.cancel_preserves_all_edits_inserts_and_deletions"))
-                .button_props(
-                    gpui_component::dialog::DialogButtonProps::default()
-                        .ok_text(t!("grid.discard_and_refresh")),
-                )
+                .width(px(460.0))
+                .title(t!("grid.save_changes_before_refresh"))
+                .child(div().debug_selector(|| "refresh-staged-body".into()).child(t!("grid.save_changes_before_refresh_body")))
                 .confirm()
-                .on_ok(move |_, _, cx| {
-                    let _ = root.update(cx, |this, cx| {
-                        if this.workspace.tab(tab_id).is_none() {
-                            return;
-                        }
-                        let view = this.view_mut(tab_id);
-                        view.grid_ui.inline_edit = None;
-                        view.detail_ui.edit = None;
-                        if let Some(runtime) = this.workspace.runtime_mut(tab_id) {
-                            runtime.pending_edits.clear();
-                            runtime.pending_sql_rows.clear();
-                            runtime.sync_staged_gaps();
-                            runtime.pending_deleted_rows.clear();
-                            runtime.clear_pending_cell_texts();
-                            runtime.mongo.mutations.rollback();
-                            rebuild_mongo_pending_overlay(runtime);
-                        }
-                        this.rerun_shown_result(tab_id, false, cx);
+                .footer(
+                    gpui_component::dialog::DialogFooter::new()
+                        .child(
+                            div()
+                                .debug_selector(|| "refresh-staged-cancel".into())
+                                .child(gpui_component::dialog::DialogClose::new().trigger(|button| button.label(t!("common.cancel")))),
+                        )
+                        .child(div().debug_selector(|| "refresh-staged-discard".into()).child(
+                            Button::new("refresh-staged-discard").label(t!("grid.discard_and_refresh")).danger().on_click(move |_, window, cx| {
+                                window.close_dialog(cx);
+                                let _ = discard.update(cx, |this, cx| this.discard_and_refresh(tab_id, cx));
+                            }),
+                        ))
+                        .child(div().debug_selector(|| "refresh-staged-save".into()).child(
+                            Button::new("refresh-staged-save").label(t!("grid.save_and_refresh")).primary().on_click(move |_, window, cx| {
+                                window.close_dialog(cx);
+                                let _ = save.update(cx, |this, cx| this.save_and_refresh(tab_id, window, cx));
+                            }),
+                        )),
+                )
+                // Enter saves. The dialog closes first: saving may ask its own question (a type that confirms data changes).
+                .on_ok(move |_, window, cx| {
+                    let enter = enter.clone();
+                    window.defer(cx, move |window, cx| {
+                        let _ = enter.update(cx, |this, cx| this.save_and_refresh(tab_id, window, cx));
                     });
                     true
                 })
         });
     }
+
+    /// Drops everything staged in `tab_id`, open cell editors included, and reads the page again.
+    fn discard_and_refresh(&mut self, tab_id: u64, cx: &mut Context<Self>) {
+        if self.workspace.tab(tab_id).is_none() {
+            return;
+        }
+        let view = self.view_mut(tab_id);
+        view.grid_ui.inline_edit = None;
+        view.detail_ui.edit = None;
+        if let Some(runtime) = self.workspace.runtime_mut(tab_id) {
+            runtime.pending_edits.clear();
+            runtime.pending_sql_rows.clear();
+            runtime.sync_staged_gaps();
+            runtime.pending_deleted_rows.clear();
+            runtime.clear_pending_cell_texts();
+            runtime.mongo.mutations.rollback();
+            rebuild_mongo_pending_overlay(runtime);
+        }
+        self.rerun_shown_result(tab_id, false, cx);
+    }
+
+    /// Stages what the open cell editors hold, saves everything that is staged and reads the page again. A value that
+    /// cannot be staged keeps its editor open with the reason; a save that fails keeps what was staged, and neither refreshes.
+    fn save_and_refresh(&mut self, tab_id: u64, window: &mut Window, cx: &mut Context<Self>) {
+        if self.workspace.tab(tab_id).is_none() {
+            return;
+        }
+        self.commit_inline_edit(tab_id, super::editing::InlineEditExit::Submit, Some(window), cx);
+        self.commit_cell_detail_editor(tab_id, cx);
+        let view = self.view(tab_id);
+        if view.grid_ui.inline_edit.is_some() || view.detail_ui.edit.is_some() {
+            return;
+        }
+        let Some(runtime) = self.workspace.runtime(tab_id) else {
+            return;
+        };
+        let (sql, mongo) = (runtime.has_staged_sql_changes(), runtime.mongo.has_pending_mutations());
+        if mongo {
+            // A finished MongoDB commit always reads the page again.
+            self.request_commit_mongo(tab_id, window, cx);
+        } else if sql {
+            // Refresh means the whole page, not the saved rows alone.
+            self.view_mut(tab_id).grid_ui.reload_after_apply = true;
+            // The question about the refresh was the confirmation, unless the connection's type asks for its own.
+            if self.effective_for_tab(tab_id).confirm_data_change {
+                self.confirm_apply_sql_changes(tab_id, window, cx);
+            } else {
+                self.apply_pending_edit(tab_id, cx);
+            }
+        } else {
+            self.rerun_shown_result(tab_id, false, cx);
+        }
+    }
+
     /// A SQL table result whose connection is open: edits, clones, Copy As SQL and SQL export go through it.
     pub(in crate::app) fn sql_table_connected(&self, tab_id: u64) -> bool {
         self.sql_table_of(tab_id, |_| true)

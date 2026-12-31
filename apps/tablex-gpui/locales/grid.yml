@@ -608,14 +608,18 @@ grid:
     en: Wait for the current operation to finish.
     vi: Hãy chờ thao tác hiện tại kết thúc.
     zh-CN: 请等待当前操作完成。
-  discard_staged_changes_and_refresh:
-    en: "Discard staged changes and refresh?"
-    vi: "Bỏ các thay đổi đang chờ và làm mới?"
-    zh-CN: 放弃暂存的更改并刷新？
-  cancel_preserves_all_edits_inserts_and_deletions:
-    en: "Cancel preserves all edits, inserts and deletions in this tab."
-    vi: "Huỷ sẽ giữ nguyên mọi thay đổi sửa, thêm và xoá trong tab này."
-    zh-CN: 取消会保留此标签页中的所有编辑、插入和删除。
+  save_changes_before_refresh:
+    en: "Save your changes before refreshing?"
+    vi: "Lưu các thay đổi trước khi làm mới?"
+    zh-CN: 刷新前保存更改？
+  save_changes_before_refresh_body:
+    en: "This tab has edits, inserts or deletions that are not saved yet. Cancel keeps them and does not refresh."
+    vi: "Tab này có thay đổi sửa, thêm hoặc xoá chưa lưu. Huỷ sẽ giữ nguyên và không làm mới."
+    zh-CN: 此标签页中有尚未保存的编辑、插入或删除。取消会保留它们，并且不刷新。
+  save_and_refresh:
+    en: Save and Refresh
+    vi: Lưu và làm mới
+    zh-CN: 保存并刷新
   discard_and_refresh:
     en: Discard and Refresh
     vi: Bỏ và làm mới

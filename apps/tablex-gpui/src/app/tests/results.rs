@@ -2129,12 +2129,55 @@ fn refresh_confirm_discards_sql_staging_only_after_acceptance(cx: &mut TestAppCo
     app.update(visual, |this, _| {
         assert_eq!(context_runtime(this).pending_sql_rows.len(), 1)
     });
-    visual.simulate_keystrokes("enter");
-    visual.run_until_parked();
+    click_refresh_choice(visual, "refresh-staged-discard");
     app.update(visual, |this, _| {
         let tab_id = this.workspace.active_tab().unwrap().id;
         assert!(context_runtime(this).pending_sql_rows.is_empty());
         assert!(this.workspace.runtime(tab_id).unwrap().query.generation() > generation);
+    });
+}
+
+fn click_refresh_choice(visual: &mut gpui::VisualTestContext, selector: &'static str) {
+    let button = visual.debug_bounds(selector).unwrap_or_else(|| panic!("no {selector} in the refresh question"));
+    visual.simulate_click(button.center(), Default::default());
+    visual.run_until_parked();
+}
+
+/// A save that fails keeps what was staged and does not read the page again (the fixture refuses row operations).
+#[gpui::test]
+fn save_and_refresh_keeps_the_staging_when_the_save_fails(cx: &mut TestAppContext) {
+    let (app, visual) = context_test_app(cx, "result-grid", "sample");
+    let generation = app.update(visual, |this, cx| {
+        let tab_id = this.workspace.active_tab().unwrap().id;
+        let request = this.prepare_sql_delete(this.active_id(), 0).unwrap();
+        this.stage_sql_delete(request, 0, tab_id, cx);
+        this.workspace.runtime(tab_id).unwrap().query.generation()
+    });
+    app.update_in(visual, |this, window, cx| this.refresh_tab_results(this.active_id(), window, cx));
+    visual.run_until_parked();
+    click_refresh_choice(visual, "refresh-staged-save");
+    app.update(visual, |this, _| {
+        let tab_id = this.workspace.active_tab().unwrap().id;
+        assert_eq!(context_runtime(this).pending_sql_rows.len(), 1);
+        assert_eq!(this.workspace.runtime(tab_id).unwrap().query.generation(), generation);
+        assert!(this.view(tab_id).detail_ui.error.is_some());
+    });
+}
+
+/// Enter saves: the MongoDB changes are committed and the page is read again.
+#[gpui::test]
+fn enter_in_the_refresh_question_commits_mongo_changes_and_refreshes(cx: &mut TestAppContext) {
+    let (app, visual) = context_test_app(cx, "mongo-grid", "pending-edits");
+    let generation = app.update(visual, |this, _| context_runtime(this).query.generation());
+    app.update_in(visual, |this, window, cx| this.refresh_tab_results(this.active_id(), window, cx));
+    visual.run_until_parked();
+    visual.simulate_keystrokes("enter");
+    visual.run_until_parked();
+    app.update(visual, |this, _| {
+        let runtime = context_runtime(this);
+        assert!(runtime.mongo.mutations.active().is_empty());
+        assert!(matches!(runtime.mongo.commit_status, crate::mongo_result::MongoCommitStatus::Idle), "{:?}", runtime.mongo.commit_status);
+        assert!(runtime.query.generation() > generation);
     });
 }
 
@@ -2180,8 +2223,7 @@ fn refresh_confirm_discards_mongo_staging_and_reruns_current_tab(cx: &mut TestAp
         this.refresh_tab_results(this.active_id(), window, cx)
     });
     visual.run_until_parked();
-    visual.simulate_keystrokes("enter");
-    visual.run_until_parked();
+    click_refresh_choice(visual, "refresh-staged-discard");
     app.update(visual, |this, _| {
         assert!(context_runtime(this).mongo.mutations.active().is_empty());
         assert!(context_runtime(this).query.generation() > generation);

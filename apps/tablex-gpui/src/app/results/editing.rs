@@ -1236,7 +1236,8 @@ impl AppRoot {
         in_place: bool,
         cx: &mut Context<Self>,
     ) {
-        if in_place && result.is_ok() {
+        let reload = std::mem::take(&mut self.view_mut(tab_id).grid_ui.reload_after_apply);
+        if in_place && !reload && result.is_ok() {
             if let Some(plan) = self.plan_apply_in_place(tab_id, submitted_edits, submitted_rows, &inserted_keys) {
                 self.view_mut(tab_id).detail_ui.error = None;
                 // The tab stays "applying" until the page is changed.

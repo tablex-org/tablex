@@ -170,6 +170,8 @@ pub(super) struct GridUiState {
     /// The left button went down on a cell and is still held (see `drag_select`).
     pub(super) cell_drag: Option<drag_select::CellDrag>,
     pub(super) inline_edit: Option<editing::InlineCellEdit>,
+    /// The Apply under way came from "Save and Refresh": it ends by reading the whole page.
+    pub(super) reload_after_apply: bool,
     pub(super) context_cell: Option<CellPosition>,
     /// Display column of the header that was right-clicked (its menu's target).
     pub(super) context_header: Option<usize>,
@@ -205,6 +207,7 @@ impl Default for GridUiState {
             )),
             cell_drag: None,
             inline_edit: None,
+            reload_after_apply: false,
             context_cell: None,
             context_header: None,
             sort_menu: None,
