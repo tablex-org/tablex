@@ -2,10 +2,11 @@
 //!
 //! * A statement that only reads runs through `jobs.query`, and its result pages are decoded as they are fetched. At most
 //!   one page (+1 lookahead row) is held, and never more than [`MAX_PAGE_BYTES`].
-//! * A single read is pageable, and runs once: it is sent as written, its job is kept (a few of them), and a later page of
-//!   the same text is read from that job's result by `startIndex`. A page at offset 0 runs the query afresh, and so does
-//!   a write on the connection, or a result that is gone. A result too large for one query is asked for a page at a time,
-//!   with `LIMIT n+1 OFFSET m` appended.
+//! * A single read is pageable, and runs once for every [`RUN_ROWS`] rows: a `LIMIT` of that many is appended unless the
+//!   text has one, so that a big table opens without its whole result being built; the job is kept (a few of them), and a
+//!   later page of the same text is read from that job's result by `startIndex`. A page at offset 0 runs the query afresh,
+//!   and so does a write on the connection, or a result that is gone. A result too large to answer with is asked for a page
+//!   at a time.
 //! * Anything that may write runs once, as a job of a known id (`job::write`). A write that was sent and got no answer is
 //!   `query.commit_unknown`.
 //! * A script is one job: its statements run as BigQuery runs them (with its variables and transactions), and the page is
@@ -20,7 +21,7 @@ use crate::api::{ApiError, Area};
 use crate::dialect::{split, Script, Statement};
 use crate::job::{self, JobRef, WriteError};
 use crate::types::{Column, Ty};
-use crate::{Connection, PageKey};
+use crate::{Connection, Kept, PageKey};
 use arrow_array::RecordBatch;
 use arrow_schema::{Field, Schema};
 use engine_driver_kit::api::sql::codes;
@@ -34,6 +35,8 @@ use std::time::{Duration, Instant};
 /// Rows of a page when the request says `limit: 0`.
 const DEFAULT_PAGE_ROWS: u64 = 200;
 const MAX_PAGE_ROWS: u64 = 100_000;
+/// The rows of a pageable read that one run of it makes: their pages cost nothing more.
+const RUN_ROWS: u64 = 50_000;
 /// What a page may weigh before the query is stopped with `query.reply_too_large`.
 pub(crate) const MAX_PAGE_BYTES: usize = 256 * 1024 * 1024;
 /// How long the jobs of a finished script are asked about, cancelled or not: its changes are applied.
@@ -276,10 +279,10 @@ fn later_page(
     window: Window,
     cancelled: &dyn Fn() -> bool,
 ) -> Result<Option<Rows>, BackendError> {
-    let Some(job) = connection.kept(key) else {
+    let Some((job, from)) = connection.kept(key, offset, offset + window.keep() as u64) else {
         return Ok(None);
     };
-    match job::page_at(&connection.api, &job, offset, window.max_results(), cancelled) {
+    match job::page_at(&connection.api, &job, offset - from, window.max_results(), cancelled) {
         Ok(reply) => collect(connection, &job, reply, window, cancelled),
         // Results are kept for about a day, and not beyond their job.
         Err(error) if error.not_found() => {
@@ -302,22 +305,33 @@ fn run_paged(
 ) -> Result<Outcome, BackendError> {
     let api = &connection.api;
     let failed = |error| read_error(error, cancelled());
-    // Past the first page nothing of the first reply is wanted.
-    let first = if offset == 0 { window.max_results() } else { 0 };
-    let (job, reply) = match job::read(api, query, first, cancelled) {
+    let keep = window.keep() as u64;
+    let mut run = query.clone();
+    // The rows this run makes: some past its own, so that no page is cut in two.
+    let (from, end) = match statement.takes_limit {
+        true => {
+            let from = offset - offset % RUN_ROWS;
+            run["query"] = statement.limited(RUN_ROWS + keep, from).into();
+            (from, from + RUN_ROWS + keep)
+        }
+        false => (0, u64::MAX),
+    };
+    // Past the first page of the run nothing of the first reply is wanted.
+    let first = if offset == from { window.max_results() } else { 0 };
+    let (job, reply) = match job::read(api, &run, first, cancelled) {
         Ok(read) => read,
-        // The whole result is more than BigQuery answers with: the page alone is asked for.
+        // The rows are more than BigQuery answers with: the page alone is asked for.
         Err(error) if error.too_large() && statement.takes_limit => {
             let mut query = query.clone();
-            query["query"] = statement.limited(window.keep() as u64, offset).into();
+            query["query"] = statement.limited(keep, offset).into();
             return read(connection, &query, false, window, cancelled);
         }
         Err(error) => return Err(failed(error)),
     };
-    connection.keep(key, job.clone());
-    let reply = match offset {
+    connection.keep(Kept { key, job: job.clone(), from, end });
+    let reply = match offset - from {
         0 => reply,
-        offset => job::page_at(api, &job, offset, window.max_results(), cancelled).map_err(failed)?,
+        row => job::page_at(api, &job, row, window.max_results(), cancelled).map_err(failed)?,
     };
     Ok(collect(connection, &job, reply, window, cancelled)?.map_or(Outcome::Changed(0), Outcome::Rows))
 }

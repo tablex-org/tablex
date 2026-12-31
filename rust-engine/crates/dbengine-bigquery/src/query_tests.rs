@@ -22,7 +22,7 @@ fn wait_for(calls: &Calls, verb: &str) -> Sent {
 }
 
 #[test]
-fn a_query_is_a_jobs_query_sent_as_written() {
+fn a_query_is_a_jobs_query_limited_to_the_rows_of_one_run() {
     let (kit, calls, _server) = connect_with("&location=EU&max_bytes_billed=5000", |_, _| ok(numbers(&[1, 2, 3])));
     let grid = kit
         .request(kit.operation(), json!({"limit": 2, "database": "tablex-test",
@@ -32,7 +32,7 @@ fn a_query_is_a_jobs_query_sent_as_written() {
     assert_eq!(grid.page["flags"]["truncated"], true);
     assert_eq!((grid.names(), grid.types()), (vec!["n"], vec!["INT64"]));
     let body = sent(&calls, "query", 0).body;
-    assert_eq!(body["query"], "SELECT n FROM t ORDER BY n -- all;");
+    assert_eq!(body["query"], "SELECT n FROM t ORDER BY n -- all;\nLIMIT 50003");
     assert_eq!(body["useLegacySql"], false);
     assert_eq!(body["requestId"].as_str().map(str::len), Some(32));
     assert_eq!(body["defaultDataset"], json!({"projectId": "tablex-test", "datasetId": "other"}));
@@ -81,6 +81,31 @@ fn later_pages_are_read_from_the_result_and_the_query_runs_once() {
     // Another default dataset makes it another query.
     kit.request(kit.operation(), json!({"offset": 2, "limit": 2, "payload": {"sql": sql, "schema": "other"}})).expect("other");
     assert_eq!(verbs(&calls)[7..], ["query", "results"]);
+}
+
+#[test]
+fn a_page_past_the_rows_of_a_run_runs_the_next_ones() {
+    let (kit, calls, _server) = connect(|call, _| match call.verb {
+        "query" => ok(window(0, 3)),
+        _ => ok(window(7, 3)),
+    });
+    let sql = "SELECT n FROM t ORDER BY n";
+    kit.page(sql, 0, 2).expect("0");
+    // The last page that starts in the first run is whole.
+    kit.page(sql, 49_999, 2).expect("49999");
+    assert_eq!(verbs(&calls), ["query", "results"]);
+    kit.page(sql, 50_002, 2).expect("50002");
+    kit.page(sql, 50_000, 2).expect("back");
+    kit.page(sql, 40, 2).expect("and in the first run");
+    assert_eq!(verbs(&calls)[2..], ["query", "results", "results", "results"]);
+    assert_eq!(sent(&calls, "query", 1).body["query"], "SELECT n FROM t ORDER BY n\nLIMIT 50003 OFFSET 50000");
+    assert!(sent(&calls, "results", 1).path.ends_with("&startIndex=2"));
+    // A text with a limit of its own is sent as written, and runs once.
+    let (kit, calls, _server) = connect(|_, _| ok(window(0, 3)));
+    let sql = "SELECT n FROM t LIMIT 200000";
+    kit.page(sql, 0, 2).expect("0");
+    kit.page(sql, 120_000, 2).expect("120000");
+    assert_eq!((verbs(&calls), sent(&calls, "query", 0).body["query"].as_str()), (vec!["query", "results"], Some(sql)));
 }
 
 #[test]
@@ -505,10 +530,11 @@ fn a_read_only_run_needs_bigquery_to_call_the_text_a_select() {
     assert_eq!(run(&scripts, "SELECT 1; SELECT 2", json!({"read_only": true})).expect("reads").first(), "2");
     assert_eq!(verbs(&seen), ["dry", "dry", "query", "job"]);
     assert_eq!(sent(&seen, "dry", 1).body["configuration"]["query"]["query"], "SELECT 2");
-    // What is judged is what is sent.
+    // What is judged is what is sent, less the limit of the run.
     let dry = sent(&calls, "dry", 0).body;
     assert_eq!(dry["configuration"]["dryRun"], true);
-    assert_eq!(dry["configuration"]["query"]["query"], sent(&calls, "query", 0).body["query"]);
+    assert_eq!(dry["configuration"]["query"]["query"], "SELECT n FROM t");
+    assert_eq!(sent(&calls, "query", 0).body["query"], "SELECT n FROM t\nLIMIT 50201");
 }
 
 #[test]

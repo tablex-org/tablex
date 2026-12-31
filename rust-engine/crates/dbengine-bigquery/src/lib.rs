@@ -40,6 +40,14 @@ const KEPT_RESULTS: usize = 8;
 /// What makes two requests pages of one result: the text and its default dataset.
 pub(crate) type PageKey = (String, Option<String>);
 
+/// A job that ran a paged query, and which rows of the whole its result holds.
+pub(crate) struct Kept {
+    pub key: PageKey,
+    pub job: JobRef,
+    pub from: u64,
+    pub end: u64,
+}
+
 /// One kit connection: one project.
 pub struct Connection {
     pub(crate) api: Arc<Api>,
@@ -50,7 +58,7 @@ pub struct Connection {
     gate: Mutex<()>,
     closed: AtomicBool,
     /// The job of each query paged last, the newest at the end.
-    results: Mutex<Vec<(PageKey, JobRef)>>,
+    results: Mutex<Vec<Kept>>,
     /// Where each dataset asked about lives (`None`: the server did not say).
     locations: Mutex<HashMap<String, Option<String>>>,
 }
@@ -90,26 +98,26 @@ impl Connection {
         })
     }
 
-    fn results(&self) -> MutexGuard<'_, Vec<(PageKey, JobRef)>> {
+    fn results(&self) -> MutexGuard<'_, Vec<Kept>> {
         self.results.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// The job that holds the result `key` names, when it was paged lately.
-    pub(crate) fn kept(&self, key: &PageKey) -> Option<JobRef> {
-        self.results().iter().find(|(kept, _)| kept == key).map(|(_, job)| job.clone())
+    /// The job whose result holds the rows `from..end` of what `key` names, when it was paged lately, and its first row's number.
+    pub(crate) fn kept(&self, key: &PageKey, from: u64, end: u64) -> Option<(JobRef, u64)> {
+        self.results().iter().find(|kept| kept.key == *key && kept.from <= from && end <= kept.end).map(|kept| (kept.job.clone(), kept.from))
     }
 
-    pub(crate) fn keep(&self, key: PageKey, job: JobRef) {
+    pub(crate) fn keep(&self, kept: Kept) {
         let mut results = self.results();
-        results.retain(|(kept, _)| *kept != key);
+        results.retain(|other| other.key != kept.key || other.from != kept.from);
         if results.len() == KEPT_RESULTS {
             results.remove(0);
         }
-        results.push((key, job));
+        results.push(kept);
     }
 
     pub(crate) fn forget(&self, key: &PageKey) {
-        self.results().retain(|(kept, _)| kept != key);
+        self.results().retain(|kept| kept.key != *key);
     }
 
     /// Something was written: every page is read afresh.
