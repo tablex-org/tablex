@@ -225,3 +225,99 @@ INSERT INTO demo.{name} (id, name, price, data, tags, made, score) VALUES
     eprintln!("a table without a key: {why:?}");
     assert!(why.as_deref().is_some_and(|why| why.contains("primary key")), "{why:?}");
 }
+
+/// BigQuery itself, signed in with this computer's gcloud (`gcloud auth application-default login`). Only public data is read,
+/// so a project without billing is enough:
+///
+///   TABLEX_BIGQUERY_PROJECT=<project> cargo test -p tablex-gpui live_verify_bigquery_itself -- --ignored --nocapture
+#[gpui::test]
+#[ignore = "needs TABLEX_BIGQUERY_PROJECT and this computer's gcloud sign-in"]
+fn live_verify_bigquery_itself(cx: &mut TestAppContext) {
+    use crate::sql_filter::{SqlFilterConjunction as Join, SqlFilterMode as Mode, SqlFilterRule, TextCast};
+    const PUBLIC: &str = "bigquery-public-data";
+    let Some(project) = vc_uri("TABLEX_BIGQUERY_PROJECT") else { return };
+    let mut rig = bigquery_rig(cx, &format!("bigquery://{project}?projects={PUBLIC}"));
+    let key = rig.key.clone();
+    let dialect = crate::sql_table::SqlDialect::BIGQUERY;
+
+    // 1. The tree, down to the columns of a public table.
+    rig.expand(&connection_node(&key));
+    assert_eq!(rig.tree_children(&connection_node(&key)), [project.as_str(), PUBLIC]);
+    rig.expand(&database_node(&key, PUBLIC));
+    let datasets = rig.tree_children(&database_node(&key, PUBLIC));
+    assert!(datasets.len() > 200 && datasets.iter().any(|label| label == "samples"), "{} datasets", datasets.len());
+    let node = object_node(&key, PUBLIC, "samples", "shakespeare");
+    // Hundreds of datasets are above it: each row is brought into view before it is clicked.
+    for id in [schema_node(&key, PUBLIC, "samples"), group_node(&key, PUBLIC, "samples", ObjectGroup::Tables), node.clone()] {
+        let index = rig.node_index(&id).expect("a listed row");
+        rig.app.update(rig.visual, |this, cx| {
+            this.sidebar.scroll.scroll_to_item(index, gpui::ScrollStrategy::Top);
+            this.notify_chrome(cx);
+        });
+        settle(rig.visual);
+        rig.expand(&id);
+    }
+    assert_eq!(rig.tree_children(&node), ["Columns", "Constraints", "Foreign Keys"]);
+
+    // 2. Its rows, by pages, sorted and filtered.
+    rig.app.update(rig.visual, |this, cx| this.open_sql_object_tab("shakespeare", &key, PUBLIC, "samples", "shakespeare", cx));
+    let app = rig.app.clone();
+    wait_until(rig.visual, "the table tab", |visual| app.read_with(visual, |this, _| this.workspace.active_tab().is_some_and(|tab| tab.collection == "shakespeare")));
+    rig.tab = rig.app.read_with(rig.visual, |this, _| this.workspace.active_tab().expect("a tab").id);
+    let tab = rig.tab;
+    ddb_wait(&mut rig, "the table rows");
+    rig.wait_structure();
+    let statement = rig.app.read_with(rig.visual, |this, _| this.sql_table_statement(this.workspace.tab(tab).unwrap())).unwrap();
+    eprintln!("{statement}: {} rows", rig.rows());
+    // The project goes beside the statement, not in it.
+    assert_eq!((statement.as_str(), rig.rows()), ("SELECT * FROM `samples`.`shakespeare`", 200));
+    rig.set_page_size(3);
+    rig.rerun_table("", "word_count DESC, word");
+    let first = search_cells(&rig, "word_count");
+    ddb_page(&mut rig, true);
+    let second = search_cells(&rig, "word_count");
+    eprintln!("{first:?} then {second:?}");
+    assert!(first.len() == 3 && second.len() == 3 && first != second);
+    rig.set_page_size(100);
+    let structure = rig.app.read_with(rig.visual, |this, _| this.workspace.runtime(tab).unwrap().structure_columns.clone());
+    let kind_of = |column: &str| crate::app::results::sql_filter::column_kind_of(structure.iter().find(|candidate| candidate.name == column).map(|column| column.data_type.as_str()));
+    for (column, mode, value) in [("word", Mode::Equals, "Hamlet"), ("word", Mode::Like, "o'er"), ("word", Mode::Like, "_"), ("word", Mode::BeginsWith, "Ham"), ("word_count", Mode::In, "900, 995"), ("word_count", Mode::Like, "99")] {
+        let rule = SqlFilterRule { column: column.into(), mode, value: value.into(), conjunction: Join::And, ..SqlFilterRule::default() };
+        let condition = crate::sql_filter::build_where_with(dialect, TextCast::for_connection(ConnectionKind::Bigquery, dialect), &[rule], kind_of).unwrap();
+        rig.rerun_table(&condition, "word");
+        vl_ok(&mut rig, "the filter");
+        let cells = search_cells(&rig, column);
+        eprintln!("{condition}: {} rows, {:?}", cells.len(), cells.iter().take(3).collect::<Vec<_>>());
+        // No word of the plays has an underscore: were the escape not read, every word would be found.
+        assert_eq!(cells.is_empty(), value == "_", "{condition}");
+    }
+
+    // 3. Nothing of the other project is edited.
+    rig.rerun_table("", "word");
+    let column = ca_column(&mut rig, "word");
+    rig.app.update_in(rig.visual, |this, window, cx| this.begin_inline_edit(tab, 0, column, window, cx));
+    settle(rig.visual);
+    assert_eq!(rig.editing(), None);
+    eprintln!("an edit there: {:?}", rig.detail_error());
+
+    // 4. A query tab: a result, a mistake, and what the text would read.
+    let sql_tab = rig.app.update(rig.visual, |this, _| this.workspace.open_query_tab_with_metadata("other", TabMetadata { connection_id: key.clone(), ..Default::default() }));
+    ddb_use(&mut rig, sql_tab);
+    let text = format!("SELECT corpus, SUM(word_count) AS words FROM `{PUBLIC}`.samples.shakespeare GROUP BY corpus ORDER BY words DESC");
+    run_confirmed(&mut rig, &text);
+    vl_ok(&mut rig, "the query");
+    assert_eq!(search_cells(&rig, "corpus")[0], "hamlet");
+    rig.set_page_size(100);
+    rig.run("SELECT n FROM UNNEST(GENERATE_ARRAY(1, 250)) AS n ORDER BY n");
+    rig.scroll_through_250_rows();
+    let editor = rig.app.read_with(rig.visual, |this, _| this.query_editors.by_tab.get(&sql_tab).cloned()).expect("an editor");
+    let typed = format!("SELECT word FROM `{PUBLIC}`.samples.shakespeare");
+    let asked = typed.clone();
+    rig.visual.update(|window, cx| editor.update(cx, |state, cx| state.set_value(asked, window, cx)));
+    settle(rig.visual);
+    rig.visual.executor().advance_clock(Duration::from_millis(700));
+    wait_until(rig.visual, "the estimate", |visual| app.read_with(visual, |this, _| this.sql_estimate_asked(sql_tab).as_deref() == Some(typed.as_str())));
+    let label = rig.app.read_with(rig.visual, |this, _| this.sql_estimate_label(sql_tab));
+    eprintln!("the estimate: {label:?}");
+    assert!(label.is_some());
+}
