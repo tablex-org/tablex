@@ -1358,18 +1358,16 @@ impl MongoResultState {
 
     pub fn observe_result_columns(&mut self, columns: impl IntoIterator<Item = String>) {
         let result_columns = columns.into_iter().collect::<Vec<_>>();
+        // Documents differ in their fields: one that shows up later (another page, another filter) is shown, only what the user
+        // hid stays hidden, and a field this page lacks keeps its choice for the next one.
+        let nothing_chosen = self.visible_columns.is_empty();
         for name in &result_columns {
-            if !self.known_columns.iter().any(|known| known == name) {
+            let new = !self.known_columns.iter().any(|known| known == name);
+            if new {
                 self.known_columns.push(name.clone());
             }
-        }
-
-        if !result_columns.is_empty() {
-            if self.visible_columns.is_empty() {
-                self.visible_columns = result_columns.iter().cloned().collect();
-            } else {
-                self.visible_columns =
-                    selection_for_columns(&self.visible_columns, &result_columns);
+            if new || nothing_chosen {
+                self.visible_columns.insert(name.clone());
             }
         }
 
@@ -1945,6 +1943,22 @@ mod tests {
             state.visible_columns,
             HashSet::from(["_id".into(), "status".into()])
         );
+    }
+
+    #[test]
+    fn a_field_that_shows_up_later_is_shown_and_a_hidden_one_stays_hidden() {
+        let columns = |names: &[&str]| names.iter().map(|name| (*name).to_owned()).collect::<Vec<String>>();
+        let mut state = MongoResultState::new();
+        state.observe_result_columns(columns(&["_id", "name", "status"]));
+        state.set_visible_column("name", false);
+        // Another page: `status` is in none of its documents, `when` is new.
+        let page = columns(&["_id", "name", "when"]);
+        state.observe_result_columns(page.clone());
+        assert_eq!(state.visible_source_indices(&page), vec![0, 2]);
+        // Back on the first one.
+        let page = columns(&["_id", "name", "status"]);
+        state.observe_result_columns(page.clone());
+        assert_eq!(state.visible_source_indices(&page), vec![0, 2]);
     }
 
     #[test]
