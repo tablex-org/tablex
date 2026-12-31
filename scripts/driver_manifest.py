@@ -165,6 +165,7 @@ DRIVER_META = {
     "nats": ("message_queue", "NATS and JetStream: streams, key-value buckets, object stores, publish, request and live subscriptions, with TLS, password, token, NKey or credentials file."),
     "dynamodb": ("nosql", "Amazon DynamoDB over its API, with PartiQL, table browsing and conditional edits, access keys or an AWS profile."),
     "spanner": ("sql", "Google Cloud Spanner over its REST API, in the GoogleSQL and PostgreSQL dialects, with a service account key or gcloud application default credentials."),
+    "bigquery": ("analytics", "Google BigQuery over its REST API, in GoogleSQL, with a service account key or gcloud application default credentials."),
 }
 
 
