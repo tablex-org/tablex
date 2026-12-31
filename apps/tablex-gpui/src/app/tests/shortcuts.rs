@@ -136,6 +136,7 @@ fn old_binding_table(cx: &gpui::App) -> Vec<gpui::KeyBinding> {
         shortcuts::key_binding(cx, "secondary-shift-enter", RunSelection, None),
         shortcuts::key_binding(cx, "secondary-6", ToggleResults, None),
         shortcuts::key_binding(cx, "alt-p", RunFromCursor, None),
+        shortcuts::key_binding(cx, "f2", RenameAlias, Some("Input && mode == editor")),
     ];
     if !cfg!(target_os = "macos") {
         table.push(shortcuts::key_binding(cx, 
