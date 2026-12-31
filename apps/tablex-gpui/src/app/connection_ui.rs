@@ -1715,6 +1715,7 @@ impl AppRoot {
         self.driver_runtime.connect_zones.remove(connection_id);
         self.driver_runtime.session_handles.remove(connection_id);
         self.driver_runtime.session_uris.remove(connection_id);
+        self.sql_estimates.forget_connection(connection_id, cx);
         self.sync_sidebar_connections(cx);
         if !had_session && !self.navigator_ui.pending_loads.contains_key(connection_id) {
             self.redispatch_schema_waiters(orphaned, cx);

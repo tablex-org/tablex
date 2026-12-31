@@ -551,6 +551,7 @@ impl AppRoot {
                         }
                         this.schedule_sql_highlight(tab_id_for_events, cx);
                         this.schedule_sql_diagnostics(tab_id_for_events, cx);
+                        this.schedule_sql_estimate(tab_id_for_events, cx);
                         this.note_script_edit(tab_id_for_events);
                     }
                     // Cmd+Enter arrives as the secondary enter binding.
@@ -574,7 +575,8 @@ impl AppRoot {
         // character typed changes it: the second character then replaces the first. The anchor is
         // only read at the moment the query is set, so it is cleared once the panel has set it
         // (setting the unchanged query is what clears it). A flag read per editor notification.
-        cx.observe(&editor, |_, editor, cx| {
+        cx.observe(&editor, move |this, editor, cx| {
+            this.sql_estimate_editor_notified(tab_id_for_events, &editor, cx);
             let anchored = {
                 let session = editor.read(cx).search_session();
                 (session.open && session.anchor_offset.is_some())
@@ -602,6 +604,7 @@ impl AppRoot {
         self.query_editors.pending_selection.remove(&tab_id);
         self.query_editors.sql_highlight.remove(&tab_id);
         self.query_editors.diagnostics.remove(&tab_id);
+        self.sql_estimates.remove_tab(tab_id);
         self.query_editors.lex_safe.remove(&tab_id);
         self.query_editors.script_aggregate.remove(&tab_id);
         self.query_editors.vim.tab_removed(tab_id);

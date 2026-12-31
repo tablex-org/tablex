@@ -201,6 +201,16 @@ impl AppRoot {
                         )
                     }),
             )
+            .children(self.sql_estimate_label(tab_id).map(|(text, much)| {
+                div()
+                    .id(("editor-status-estimate", tab_id))
+                    .debug_selector(|| "editor-status-estimate".into())
+                    .flex_shrink_0()
+                    .whitespace_nowrap()
+                    .when(much, |this| this.text_color(theme::warning()))
+                    .tooltip(|window, cx| gpui_component::tooltip::Tooltip::new(t!("editor.reads_tooltip").to_string()).build(window, cx))
+                    .child(crate::ui::numbers_mono(&text, &mono))
+            }))
             .children(selection.map(selection_label))
             .child(label(position, "editor-status-position"))
             // Not monospace: it is a name, and the one item that is not a number.

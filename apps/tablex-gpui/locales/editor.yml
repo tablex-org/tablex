@@ -80,6 +80,26 @@ editor:
     en: "Ln %{line}, Col %{column}"
     vi: "Dòng %{line}, Cột %{column}"
     zh-CN: 第 %{line} 行，第 %{column} 列
+  reads:
+    en: "Reads %{size}"
+    vi: "Đọc %{size}"
+    zh-CN: 读取 %{size}
+  reads_at_least:
+    en: "Reads at least %{size}"
+    vi: "Đọc ít nhất %{size}"
+    zh-CN: 至少读取 %{size}
+  reads_at_most:
+    en: "Reads up to %{size}"
+    vi: "Đọc tối đa %{size}"
+    zh-CN: 最多读取 %{size}
+  reads_about:
+    en: "Reads about %{size}"
+    vi: "Đọc khoảng %{size}"
+    zh-CN: 约读取 %{size}
+  reads_tooltip:
+    en: "What Run would read, as the server says without running it. On-demand queries are billed by this number."
+    vi: "Lượng dữ liệu Chạy sẽ đọc, theo máy chủ ước tính mà không chạy câu lệnh. Truy vấn trả theo lượng dùng được tính tiền theo số này."
+    zh-CN: 点击运行将读取的数据量，由服务器在不执行语句的情况下估算。按需查询按此数量计费。
   status_selected_one:
     en: "Selected: 1 char"
     vi: "Đang chọn: 1 ký tự"

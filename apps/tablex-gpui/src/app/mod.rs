@@ -160,6 +160,7 @@ pub(crate) mod soak;
 mod source_tab;
 mod snippets_ui;
 mod sql_diagnostics;
+mod sql_estimate;
 mod sql_editor;
 mod text_tools;
 mod sql_image;
@@ -440,6 +441,8 @@ pub struct AppRoot {
     /// Tests: what the Row Changes dialog reads instead of a server's log.
     #[cfg(test)]
     row_changes_injected: Option<row_changes::Injected>,
+    /// What the text of the SQL editors would read, on a database that bills by it.
+    sql_estimates: sql_estimate::Estimates,
     completion_loads: completion::CompletionLoads,
     format_ui: sql_editor::FormatUi,
     /// The user's snippets and the snippet sources, offered by the completion.
@@ -798,6 +801,7 @@ impl AppRoot {
             object_dependencies: Default::default(),
             #[cfg(test)]
             row_changes_injected: None,
+            sql_estimates: sql_estimate::Estimates::default(),
             completion_loads: completion::CompletionLoads::default(),
             format_ui: sql_editor::FormatUi::default(),
             snippets: snippets_ui::SnippetsUi::new(if scenario_enabled {
@@ -1198,6 +1202,7 @@ mod tests {
     include!("tests/more_rows.rs");
     include!("tests/script_together.rs");
     include!("tests/rename_alias.rs");
+    include!("tests/sql_estimate.rs");
     include!("tests/redis_copy.rs");
     include!("tests/live_verify_b.rs");
     include!("tests/connection_isolation_live.rs");
