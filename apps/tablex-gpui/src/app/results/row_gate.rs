@@ -33,6 +33,7 @@ pub(in crate::app) const fn kind_rows(kind: ConnectionKind) -> KindRows {
         | ConnectionKind::Clickhouse
         | ConnectionKind::Duckdb
         | ConnectionKind::Mssql
+        | ConnectionKind::Oracle
         | ConnectionKind::Db2
         | ConnectionKind::Firebird
         | ConnectionKind::Trino
@@ -43,9 +44,8 @@ pub(in crate::app) const fn kind_rows(kind: ConnectionKind) -> KindRows {
         ConnectionKind::Cassandra => rows(true, false),
         // A message is appended and read, never changed in place.
         ConnectionKind::Kafka => rows(false, true),
-        // No table rows: Redis keys have element controls of their own, NATS has streams, and Oracle's tree opens no
-        // table tab (`sql_driver::is_sql_kind`).
-        ConnectionKind::Redis | ConnectionKind::Nats | ConnectionKind::Oracle => rows(false, false),
+        // No table rows: Redis keys have element controls of their own, NATS has streams.
+        ConnectionKind::Redis | ConnectionKind::Nats => rows(false, false),
     }
 }
 
@@ -462,7 +462,7 @@ mod tests {
             (Clickhouse, true, true),
             (Duckdb, true, true),
             (Mssql, true, true),
-            (Oracle, false, false),
+            (Oracle, true, true),
             (Db2, true, true),
             (Firebird, true, true),
             (Trino, true, true),

@@ -25,24 +25,25 @@ pub const MAX_NODES: usize = 100_000;
 
 /// Kinds whose catalog is the typed SQL tree.
 pub fn is_sql_kind(kind: ConnectionKind) -> bool {
-    matches!(
-        kind,
+    match kind {
         ConnectionKind::Postgres
-            | ConnectionKind::Sqlite
-            | ConnectionKind::Mysql
-            | ConnectionKind::Mariadb
-            | ConnectionKind::Clickhouse
-            | ConnectionKind::Duckdb
-            | ConnectionKind::Mssql
-            | ConnectionKind::Db2
-            | ConnectionKind::Firebird
-            | ConnectionKind::Trino
-            | ConnectionKind::Cassandra
-            | ConnectionKind::Elasticsearch
-            | ConnectionKind::Kafka
-            | ConnectionKind::Dynamodb
-            | ConnectionKind::Spanner
-    )
+        | ConnectionKind::Sqlite
+        | ConnectionKind::Mysql
+        | ConnectionKind::Mariadb
+        | ConnectionKind::Clickhouse
+        | ConnectionKind::Duckdb
+        | ConnectionKind::Mssql
+        | ConnectionKind::Oracle
+        | ConnectionKind::Db2
+        | ConnectionKind::Firebird
+        | ConnectionKind::Trino
+        | ConnectionKind::Cassandra
+        | ConnectionKind::Elasticsearch
+        | ConnectionKind::Kafka
+        | ConnectionKind::Dynamodb
+        | ConnectionKind::Spanner => true,
+        ConnectionKind::Mongodb | ConnectionKind::Redis | ConnectionKind::Nats => false,
+    }
 }
 
 /// Why a catalog load did not produce its nodes.

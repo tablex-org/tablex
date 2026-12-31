@@ -4384,6 +4384,21 @@ mod tests {
         assert!(!state.supports_action(&id, false, NavigatorAction::Edit));
     }
 
+    /// New Query on the row of a connection: every kind but NATS, which has no query language. A kind missing here has a grey
+    /// menu entry, and New Query in the title bar opens a tab without a connection.
+    #[test]
+    fn every_kind_with_a_query_language_offers_new_query_on_its_connection() {
+        for kind in ConnectionKind::ALL {
+            let mut conn = sqlite_conn(CONN, "Any");
+            conn.kind = kind;
+            let state = NavigatorState::new(vec![conn]);
+            let id = NavigatorNodeId::Connection { connection: CONN.into() };
+            let offered = kind != ConnectionKind::Nats;
+            assert_eq!(state.supports_action(&id, true, NavigatorAction::NewQuery), offered, "{kind:?}");
+            assert_eq!(state.available_actions(&id, true).contains(&NavigatorAction::NewQuery), offered, "{kind:?}");
+        }
+    }
+
     #[test]
     fn expansion_dispatches_one_load_and_blocks_duplicates() {
         let mut state = NavigatorState::new(vec![sqlite_conn(CONN, "Local DB")]);

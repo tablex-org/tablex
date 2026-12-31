@@ -236,6 +236,69 @@ fn live_verify_l_oracle_navigator_generate_sql_explain_maintenance_and_object_ac
     assert_eq!(oa_scalar(&mut rig, &format!("SELECT COUNT(*) FROM {scratch}.ORDERS")), "3", "an unselected table keeps its rows");
 }
 
+/// A table of the user's own schema opens from the tree with its rows, and its rows are edited, added and deleted there.
+#[gpui::test]
+#[ignore = "needs TABLEX_TEST_ORACLE_URI (an Oracle server of its own)"]
+fn live_verify_l_oracle_table_opens_from_the_tree_and_its_rows_are_changed(cx: &mut TestAppContext) {
+    let Some(uri) = vc_uri("TABLEX_TEST_ORACLE_URI") else { return };
+    let table = vc_name("CF_VLT").to_uppercase();
+    let mut rig = nav_rig(cx, ConnectionKind::Oracle, ORACLE_DRIVER, &uri);
+    let _cleanup = OaCleanup(rig.session.clone(), vec![format!("DROP TABLE {table} PURGE")]);
+    run_confirmed(&mut rig, &format!("CREATE TABLE {table} (ID NUMBER(10) PRIMARY KEY, NAME VARCHAR2(40))"));
+    run_confirmed(&mut rig, &format!("INSERT INTO {table} VALUES (1, 'one')"));
+    run_confirmed(&mut rig, &format!("INSERT INTO {table} VALUES (2, 'two')"));
+    run_confirmed(&mut rig, "COMMIT");
+    let schema = oa_scalar(&mut rig, "SELECT USER FROM dual");
+    let request = Request::OpenObject {
+        connection_id: rig.key.clone(),
+        database: Some(vc_database(&uri)),
+        schema: Some(schema.clone()),
+        object: table.clone(),
+        nonce: String::new(),
+        mac: String::new(),
+    };
+    let app = rig.app.clone();
+    let reply = channel_request(&app, rig.visual, request);
+    assert!(reply.ok, "{reply:?}");
+    wait_until(rig.visual, "the table tab", |visual| app.read_with(visual, |this, _| this.workspace.active_tab().is_some_and(|tab| tab.collection == table)));
+    rig.tab = app.read_with(rig.visual, |this, _| this.workspace.active_tab().unwrap().id);
+    rig.wait_status("the rows", |status| matches!(status, crate::query::QueryStatus::Ready { .. } | crate::query::QueryStatus::Failed(_)));
+    vl_ok(&mut rig, "the table tab");
+    rig.wait_structure();
+    assert_eq!(rig.rows(), 2);
+    let row_of = |rig: &SqlRig<'_>, id: &str| search_cells(rig, "ID").iter().position(|cell| cell == id).unwrap();
+    let (row, column) = (row_of(&rig, "1"), ca_column(&mut rig, "NAME"));
+    rig.edit_cell(row, column, "new");
+    rig.stage_insert(r#"{"ID":3,"NAME":"added"}"#);
+    let row = row_of(&rig, "2");
+    rig.delete_row(row);
+    assert_eq!(rig.staged(), (1, 2), "{:?}", rig.detail_error());
+    rig.apply();
+    rig.wait_apply_finished_or_error();
+    rig.wait_not_running("the reload after Apply");
+    assert!(rig.log().is_empty(), "{:?} {:?}", rig.detail_error(), rig.log_text());
+    // What another session reads: the changes are committed.
+    let read = format!("SELECT LISTAGG(ID || NAME, ',') WITHIN GROUP (ORDER BY ID) FROM {table}");
+    rig.tab = rig.second_tab();
+    assert_eq!(oa_scalar(&mut rig, &read), "1new,3added");
+}
+
+/// New Query on the connection's row opens a tab of that connection, which runs.
+#[gpui::test]
+#[ignore = "needs TABLEX_TEST_ORACLE_URI (an Oracle server of its own)"]
+fn live_verify_l_oracle_new_query_of_the_connection_runs(cx: &mut TestAppContext) {
+    let Some(uri) = vc_uri("TABLEX_TEST_ORACLE_URI") else { return };
+    let mut rig = nav_rig(cx, ConnectionKind::Oracle, ORACLE_DRIVER, &uri);
+    let (app, key) = (rig.app.clone(), rig.key.clone());
+    let before = rig.tab;
+    let opened = app.update(rig.visual, |this, cx| this.new_query_for_sidebar_node(&NavigatorNodeId::Connection { connection: key.clone() }, cx));
+    assert!(opened, "New Query is offered");
+    rig.tab = app.read_with(rig.visual, |this, _| this.workspace.active_tab().unwrap().id);
+    assert_ne!(rig.tab, before);
+    assert_eq!(app.read_with(rig.visual, |this, _| this.workspace.active_tab().unwrap().connection_id.clone()), key);
+    assert_eq!(oa_scalar(&mut rig, "SELECT 40 + 2 FROM dual"), "42");
+}
+
 /// The active tab's SQL once it holds `needle` (a generated statement is put in a new tab after the describe).
 fn wait_active_sql(rig: &mut SqlRig<'_>, needle: &str) -> String {
     for _ in 0..1500 {

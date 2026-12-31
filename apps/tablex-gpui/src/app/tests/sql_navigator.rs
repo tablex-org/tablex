@@ -20,6 +20,8 @@ fn nav_rig<'a>(
     rig.app.update(rig.visual, |this, cx| {
         this.saved_connections.retain(|saved| saved.matches_id(&key));
         this.navigator.set_connections(this.saved_connections.clone());
+        // As the app's connect does: a kind missing from `is_sql_kind` gets the plain tree of its driver.
+        this.navigator.enable_provider(&key);
         this.sync_sidebar_connections(cx);
     });
     settle(rig.visual);
