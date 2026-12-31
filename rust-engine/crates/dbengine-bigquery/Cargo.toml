@@ -5,9 +5,9 @@ edition = "2021"
 license = "Apache-2.0"
 
 # The oldest tablex this driver works with (read by scripts/package-driver.sh into the catalog's
-# minAppVersion): the BigQuery driver is new in 0.1.29.
+# minAppVersion): the BigQuery driver is new in 0.1.30.
 [package.metadata.tablex]
-min-app-version = "0.1.29"
+min-app-version = "0.1.30"
 
 [lib]
 crate-type = ["cdylib", "rlib"]

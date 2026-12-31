@@ -980,7 +980,7 @@ pub fn normalize_connection_types(types: &mut Vec<ConnectionType>) {
     }
 }
 
-/// Gives a Production type that still has the presets it was shipped with before 0.1.29 (auto-commit, idle transactions left
+/// Gives a Production type that still has the presets it was shipped with before 0.1.30 (auto-commit, idle transactions left
 /// open) the current ones. One whose presets were changed is the user's own and stays.
 pub fn adopt_production_manual_commit(types: &mut [ConnectionType]) {
     let Some(production) = types.iter_mut().find(|ty| ty.id == PRODUCTION) else {

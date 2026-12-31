@@ -6754,7 +6754,7 @@ fn sweep_kafka_form(c: &mut SweepCapture, url: &str) -> Result<(), String> {
 }
 
 /// A Kafka cluster in the sidebar: the cluster is the one database, its schemas are the topics, the consumer groups and the brokers.
-/// v0.1.29: the schema registry of a Kafka connection's form.
+/// v0.1.30: the schema registry of a Kafka connection's form.
 fn sweep_v129_kafka_registry(c: &mut SweepCapture) -> Result<(), String> {
     sweep_kafka_form(c, "kafka://broker1.example.com:9092,broker2.example.com:9092/?schema_registry=https%3A%2F%2Fregistry.example.com%3A8081&schema_registry_user=reader&schema_registry_password=s3cret")
 }
