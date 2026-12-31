@@ -233,7 +233,7 @@ impl AppRoot {
             key_raw,
             &redis::tab_label(display, db),
         );
-        if created {
+        if created || self.nothing_run_yet(tab_id) {
             self.run_tab_query(tab_id, cx);
             self.load_redis_key_info(tab_id, cx);
         }

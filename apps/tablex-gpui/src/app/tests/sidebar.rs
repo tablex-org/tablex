@@ -2583,3 +2583,52 @@ fn the_new_query_button_moves_the_keyboard_to_the_editor(cx: &mut TestAppContext
     settle(visual);
     assert!(app.read_with(visual, |this, _| this.workspace.active_tab().expect("a tab").sql.contains("abc")));
 }
+
+#[gpui::test]
+fn opening_an_object_from_the_tree_loads_its_restored_tab_once_on_every_kind(cx: &mut TestAppContext) {
+    use crate::connections::ConnectionKind;
+    use crate::query::QueryStatus;
+    let (app, visual) = sidebar_test_app(cx);
+    settle(visual);
+    let connection = crate::ui_fixture::POSTGRES_ID;
+    for kind in ConnectionKind::ALL {
+        // NATS has tabs of its own, which read when they open.
+        if kind == ConnectionKind::Nats {
+            continue;
+        }
+        app.update(visual, |this, _| {
+            let saved = this.saved_connections.iter_mut().find(|saved| saved.matches_id(connection)).expect("a connection");
+            saved.kind = kind;
+            this.navigator.set_connections(this.saved_connections.clone());
+        });
+        let open = |this: &mut AppRoot, cx: &mut gpui::Context<AppRoot>| {
+            match kind {
+                ConnectionKind::Mongodb => this.open_collection_target(connection, "app", "orders", cx),
+                ConnectionKind::Redis => {
+                    this.open_redis_key_tab(connection, "0", &crate::redis::encode_key(b"orders"), "orders", cx);
+                }
+                _ => this.open_sql_table_data_tab("orders", connection, "app", "public", "orders", cx),
+            }
+            let id = this.workspace.active_tab().expect("a tab").id;
+            (id, this.workspace.runtime(id).expect("a runtime").query.status().clone())
+        };
+        let (_, first) = app.update(visual, open);
+        assert!(!matches!(first, QueryStatus::Idle), "{kind:?}: a new tab loads");
+        settle(visual);
+        // The next start: the tabs are back, nothing was run in them.
+        let tab = app.update(visual, |this, _| {
+            let session = this.workspace.snapshot();
+            this.workspace.restore_snapshot(&session, |_| true);
+            this.workspace.active_tab().expect("the tab is back").id
+        });
+        assert!(app.read_with(visual, |this, _| this.nothing_run_yet(tab)), "{kind:?}");
+        let (again, status) = app.update(visual, open);
+        assert_eq!(again, tab, "{kind:?}: the same tab");
+        assert!(!matches!(status, QueryStatus::Idle), "{kind:?}: it loads: {status:?}");
+        settle(visual);
+        let before = app.read_with(visual, |this, _| format!("{:?}", this.workspace.runtime(tab).expect("a runtime").query.status()));
+        let (_, after) = app.update(visual, open);
+        assert_eq!(format!("{after:?}"), before, "{kind:?}: what it shows is kept");
+        app.update(visual, |this, _| this.workspace.close_tab(tab));
+    }
+}

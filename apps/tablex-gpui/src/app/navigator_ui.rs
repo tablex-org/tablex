@@ -983,13 +983,24 @@ impl AppRoot {
                 );
             }
         }
-        if created {
-            self.run_active_tab_query(cx);
-        }
+        self.load_opened_tab(created, cx);
         self.notify_chrome(cx);
     }
 
-    /// Opens (or reuses) the Mongo collection tab and runs it when new.
+    /// The active tab was opened from the tree (`created`, or an open one was brought to the front): its data loads when
+    /// nothing was run in it yet, as in a tab restored from the last session. One that has its data keeps it.
+    fn load_opened_tab(&mut self, created: bool, cx: &mut Context<Self>) {
+        let idle = self.workspace.active_tab().is_some_and(|tab| self.nothing_run_yet(tab.id));
+        if created || idle {
+            self.run_active_tab_query(cx);
+        }
+    }
+
+    pub(super) fn nothing_run_yet(&self, tab_id: u64) -> bool {
+        self.workspace.runtime(tab_id).is_none_or(|runtime| matches!(runtime.query.status(), crate::query::QueryStatus::Idle))
+    }
+
+    /// Opens (or reuses) the Mongo collection tab and runs it when nothing was run in it yet.
     pub(super) fn open_collection_target(
         &mut self,
         connection: &str,
@@ -1000,9 +1011,7 @@ impl AppRoot {
         let (_, created) = self
             .workspace
             .open_or_activate_collection_tab(connection, database, collection);
-        if created {
-            self.run_active_tab_query(cx);
-        }
+        self.load_opened_tab(created, cx);
         self.notify_chrome(cx);
     }
 
