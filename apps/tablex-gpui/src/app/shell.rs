@@ -799,6 +799,9 @@ impl Render for AppRoot {
             .on_action(cx.listener(|this, _: &RunFromCursor, _, cx| {
                 this.run_active_tab_span(super::workspace::RunSpan::FromCursor, cx);
             }))
+            .on_action(cx.listener(|this, _: &RunQueriesAtOnce, _, cx| {
+                this.run_active_tab_span(super::workspace::RunSpan::Together, cx);
+            }))
             .on_action(cx.listener(|this, _: &ExplainPlan, _, cx| {
                 this.explain_active_tab(engine_plan::ExplainMode::Estimate, cx);
             }))

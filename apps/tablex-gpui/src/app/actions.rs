@@ -38,6 +38,7 @@ gpui::actions!(
         RunSelection,
         RunFromCursor,
         ExplainPlan,
+        RunQueriesAtOnce,
         ExplainPlanAnalyze,
         CommitTransaction,
         RollbackTransaction,

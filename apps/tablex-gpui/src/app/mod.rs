@@ -132,6 +132,7 @@ mod script_aggregate;
 mod script_highlight;
 mod script_run;
 mod script_toolbar;
+pub(crate) mod script_together;
 mod session_persist;
 mod settings_ai;
 mod settings_format;
@@ -1183,6 +1184,7 @@ mod tests {
     include!("tests/run_notice.rs");
     include!("tests/more_rows.rs");
     include!("tests/live_verify_b.rs");
+    include!("tests/script_together.rs");
     include!("tests/connection_isolation_live.rs");
     include!("tests/live_verify_c.rs");
     include!("tests/live_verify_mssql_text.rs");

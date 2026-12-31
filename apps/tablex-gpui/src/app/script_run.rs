@@ -14,7 +14,7 @@
 
 use super::*;
 use crate::script_run::{
-    one_line, Flow, PlannedStatement, ResultPage, ScriptRun, ScriptTab, ScriptTarget, ScriptView,
+    one_line, Flow, Plan, PlannedStatement, ResultPage, ScriptRun, ScriptTab, ScriptTarget, ScriptView,
     StatementOutcome, StatementStatus,
 };
 use crate::grid::GridSource as _;
@@ -41,6 +41,8 @@ impl AppRoot {
             .tab(tab_id)
             .is_some_and(|tab| RunKind::of_tab(tab) == RunKind::Sql && !tab.query_mode.is_mongo());
         let console = self.search_console_ranges(tab_id, &sql);
+        // Run Queries at Once: for this text (another one was run since when it is not).
+        let at_once = self.workspace.runtime_mut(tab_id).and_then(|runtime| runtime.run_at_once.take()).is_some_and(|text| text == sql);
         let ranges = match &console {
             Some(ranges) => ranges.clone(),
             None if splits => crate::sql_script::statement_ranges(&sql, &self.sql_lex(tab_id)),
@@ -64,10 +66,23 @@ impl AppRoot {
             }
             return;
         }
+        if at_once {
+            let texts: Vec<&str> = ranges.iter().map(|range| &sql[range.clone()]).collect();
+            if let Some(problem) = self.together_problem(tab_id, &texts) {
+                self.drop_preview_handoff();
+                self.refuse_statement(tab_id, &sql, problem, cx);
+                return;
+            }
+        }
         let statements = ranges
             .into_iter()
             .map(|range| PlannedStatement { sql: sql[range.clone()].to_owned(), range, confirmed: false })
             .collect();
+        if at_once {
+            // They all read: there is nothing to confirm.
+            self.run_planned_script(tab_id, statements, true, cx);
+            return;
+        }
         self.confirm_and_run_script(tab_id, statements, cx);
     }
 
@@ -89,7 +104,7 @@ impl AppRoot {
         // confirmation the user pre-approved in Settings.
         if !self.effective_for(&connection).confirm_dangerous {
             statements.iter_mut().for_each(|statement| statement.confirmed = true);
-            self.run_planned_script(tab_id, statements, cx);
+            self.run_planned_script(tab_id, statements, false, cx);
             return;
         }
         let lex = self.sql_lex(tab_id);
@@ -106,7 +121,7 @@ impl AppRoot {
         };
         let dangers: Vec<(usize, &'static str)> = statements.iter().enumerate().filter_map(|(index, statement)| Some((index, danger(&statement.sql)?))).collect();
         if dangers.is_empty() {
-            self.run_planned_script(tab_id, statements, cx);
+            self.run_planned_script(tab_id, statements, false, cx);
             return;
         }
         let Some(window) = self.driver_runtime.window else {
@@ -202,23 +217,23 @@ impl AppRoot {
                 )
                 .on_ok(move |_, _, cx| {
                     let statements = statements.clone();
-                    let _ = root.update(cx, |this, cx| this.run_planned_script(tab_id, statements, cx));
+                    let _ = root.update(cx, |this, cx| this.run_planned_script(tab_id, statements, false, cx));
                     true
                 })
         });
         cx.notify();
     }
 
-    fn run_planned_script(&mut self, tab_id: u64, statements: Vec<PlannedStatement>, cx: &mut Context<Self>) {
+    fn run_planned_script(&mut self, tab_id: u64, statements: Vec<PlannedStatement>, at_once: bool, cx: &mut Context<Self>) {
         self.drop_preview_handoff();
         let Some(first) = statements.first().map(|statement| statement.sql.clone()) else {
             return;
         };
-        self.start_run(tab_id, first, None, None, Some(statements), cx);
+        self.start_run(tab_id, first, None, None, Some(Plan { statements, at_once }), cx);
     }
 
     /// The run `run` of `request.tab_id` is a script: its statements, and where they go.
-    pub(super) fn begin_script(&mut self, run: crate::query::QueryRunId, request: &SqlRun, statements: Vec<PlannedStatement>) {
+    pub(super) fn begin_script(&mut self, run: crate::query::QueryRunId, request: &SqlRun, plan: Plan) {
         let on_error = self.settings.editor.on_script_error;
         let max_results = self.settings.editor.max_result_tabs.max(1) as usize;
         let target = ScriptTarget {
@@ -229,7 +244,9 @@ impl AppRoot {
             read_only: request.read_only,
         };
         if let Some(runtime) = self.workspace.runtime_mut(request.tab_id) {
-            runtime.script_run = Some(ScriptRun::new(run, target, statements, on_error, max_results));
+            let mut script = ScriptRun::new(run, target, plan.statements, on_error, max_results);
+            script.at_once = plan.at_once;
+            runtime.script_run = Some(script);
         }
     }
 
@@ -425,9 +442,8 @@ impl AppRoot {
         cx: &mut Context<Self>,
     ) {
         if run.is_some() {
-            let took = view.reports.iter().filter_map(|report| report.duration).sum();
             let failed = view.reports.iter().any(|report| matches!(report.status, crate::script_run::StatementStatus::Error(_) | crate::script_run::StatementStatus::Unconfirmed(_)));
-            self.note_run_ended(tab_id, took, super::run_notice::RunEnd::of(failed), cx);
+            self.note_run_ended(tab_id, view.took, super::run_notice::RunEnd::of(failed), cx);
         }
         // The objects the script created, dropped or altered: the navigator lists them once, at the end.
         self.refresh_navigator_after_ddl(tab_id, cx);
@@ -651,7 +667,11 @@ impl AppRoot {
                     .border_color(theme::border())
                     .text_size(px(12.0))
                     .text_color(theme::text_muted())
-                    .child(t!("script_run.running_statement_of", p1 = script.done() + 1, p2 = script.len()).into_owned())
+                    .child(if script.at_once {
+                        t!("script_run.running_at_once", done = script.done(), total = script.len()).into_owned()
+                    } else {
+                        t!("script_run.running_statement_of", p1 = script.done() + 1, p2 = script.len()).into_owned()
+                    })
                     .into_any_element(),
             );
         }

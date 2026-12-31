@@ -23,6 +23,7 @@ use super::run::{CommandResult, Done, Executor, Failure};
 use crate::app::data_import::{first_cell, message_of};
 use crate::app::structure_edit::apply::{ApplyControl, SessionSpec};
 use crate::connections::ConnectionKind;
+use crate::script_run::{ResultPage, StatementOutcome};
 
 #[derive(Serialize)]
 struct Request<'a> {
@@ -43,6 +44,16 @@ struct Payload<'a> {
     /// The user chose to run the file: a statement the driver would ask about (`DROP`, `DELETE` without `WHERE`)
     /// is part of it.
     confirmed: bool,
+    /// Capability `query.read_only`: the connection is read-only.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    read_only: bool,
+}
+
+/// How a statement is sent.
+struct Sending {
+    run_to_end: bool,
+    confirmed: bool,
+    read_only: bool,
 }
 
 /// Why the run's session could not be made ready.
@@ -161,6 +172,10 @@ impl DriverExecutor {
 
     /// [`Self::send`] that keeps the page (the first `keep` rows of what the statement returns) until the caller releases it.
     fn send_page(&mut self, sql: &str, cancellable: bool, keep: u64) -> Result<QueryPage, Failure> {
+        self.send_as(sql, cancellable, keep, Sending { run_to_end: self.run_to_end, confirmed: true, read_only: false })
+    }
+
+    fn send_as(&mut self, sql: &str, cancellable: bool, keep: u64, how: Sending) -> Result<QueryPage, Failure> {
         if cancellable && self.control.is_cancelled() {
             return Err(Failure::Cancelled);
         }
@@ -179,12 +194,33 @@ impl DriverExecutor {
             object: None,
             offset: 0,
             limit: keep,
-            payload: Payload { sql, run_to_end: self.run_to_end, confirmed: true },
+            payload: Payload { sql, run_to_end: how.run_to_end, confirmed: how.confirmed, read_only: how.read_only },
         };
         let json = serde_json::to_string(&request).map_err(|error| Failure::Lost(error.to_string()));
         let page = json.and_then(|json| self.session.open_query(&json).map_err(|error| self.failure(&error)));
         self.control.clear_running();
         page
+    }
+
+    /// Reads the first page of `sql` as the editor does (`limit` rows, with whether there are more), cancelled through `control`.
+    pub(in crate::app) fn read(&mut self, sql: &str, limit: u64, read_only: bool, control: Arc<ApplyControl>) -> Result<StatementOutcome, Failure> {
+        self.control = control;
+        let page = self.send_as(sql, true, limit, Sending { run_to_end: false, confirmed: false, read_only })?;
+        if page.columns.is_empty() {
+            let _ = self.session.release_page(page.page_id);
+            return Ok(StatementOutcome::Command { affected: page.total_count.filter(|_| page.total_is_exact) });
+        }
+        let batch = self.session.acquire_arrow_page(page.page_id, 0, page.row_count).map_err(|error| Failure::Rejected(error.to_string())).and_then(|lease| {
+            // SAFETY: the lease holds the Arrow C Data pair the driver exported for this page; import consumes it once.
+            unsafe { lease.into_record_batch() }.map_err(|error| Failure::Rejected(error.to_string()))
+        });
+        let _ = self.session.release_page(page.page_id);
+        Ok(StatementOutcome::Rows {
+            source: crate::grid_arrow::ArrowGridSource::from_imported_page(batch?)
+                .with_driver_types(page.columns.iter().map(|column| column.data_type.clone()))
+                .with_binary_display(crate::grid_arrow::BinaryDisplay::Hex),
+            page: ResultPage { page: 0, more_pages: 0, total: page.total_count, total_is_exact: page.total_is_exact, truncated: page.flags.truncated },
+        })
     }
 
     /// Runs `sql` and keeps what it did: the first `keep` rows of the result set it returns, or the rows it changed. The page of rows is

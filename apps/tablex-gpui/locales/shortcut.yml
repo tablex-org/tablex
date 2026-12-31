@@ -104,6 +104,10 @@ shortcut:
     en: "Run From Cursor"
     vi: "Chạy từ con trỏ"
     zh-CN: 从光标处运行
+  title_editor_run_at_once:
+    en: "Run Queries at Once"
+    vi: "Chạy các truy vấn cùng lúc"
+    zh-CN: 同时运行多条查询
   title_editor_explain:
     en: "Explain Plan"
     vi: "Giải thích kế hoạch"

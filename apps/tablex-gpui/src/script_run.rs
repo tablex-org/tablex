@@ -79,14 +79,13 @@ impl StatementReport {
 /// Longest statement text a result tab's tooltip shows.
 const TOOLTIP_LINE: usize = 120;
 
-fn summarize(reports: &[StatementReport]) -> String {
+fn summarize(reports: &[StatementReport], took: Duration) -> String {
     let failed = reports
         .iter()
         .filter(|report| matches!(report.status, StatementStatus::Error(_) | StatementStatus::Cancelled))
         .count();
     let skipped = reports.iter().filter(|report| report.status == StatementStatus::Skipped).count();
     let unconfirmed = reports.iter().filter(|report| matches!(report.status, StatementStatus::Unconfirmed(_))).count();
-    let total: Duration = reports.iter().filter_map(|report| report.duration).sum();
     let mut summary = t!("script_run.statements", p1 = reports.len()).into_owned();
     if failed > 0 {
         summary.push_str(&t!("script_run.failed", failed = failed).into_owned());
@@ -97,7 +96,7 @@ fn summarize(reports: &[StatementReport]) -> String {
     if skipped > 0 {
         summary.push_str(&t!("script_run.skipped", skipped = skipped).into_owned());
     }
-    summary.push_str(&format!(" \u{00B7} {}", format_duration(total)));
+    summary.push_str(&format!(" \u{00B7} {}", format_duration(took)));
     summary
 }
 
@@ -179,6 +178,8 @@ pub struct ScriptView {
     pub tabs: Vec<TabLabel>,
     /// "12 statements · 1 failed · 340 ms", formatted once.
     pub summary: SharedString,
+    /// How long the run took: its statements one after the other, or the longest way through those that ran at once.
+    pub took: Duration,
 }
 
 impl ScriptView {
@@ -240,6 +241,14 @@ pub struct PlannedStatement {
     pub confirmed: bool,
 }
 
+/// The statements of a script about to run, and how.
+#[derive(Debug, Clone)]
+pub struct Plan {
+    pub statements: Vec<PlannedStatement>,
+    /// They all read, and run at the same time.
+    pub at_once: bool,
+}
+
 /// What a finished statement produced.
 pub enum StatementOutcome {
     /// A result set.
@@ -286,6 +295,10 @@ pub struct ScriptRun {
     reports: Vec<StatementReport>,
     results: Vec<ScriptResult>,
     started: Option<Instant>,
+    /// The statements all read, and run at the same time.
+    pub at_once: bool,
+    /// The statements on their way, when they run at the same time.
+    pub(crate) together: Option<crate::app::script_together::Together>,
 }
 
 impl ScriptRun {
@@ -306,7 +319,14 @@ impl ScriptRun {
             max_results,
             results: Vec::new(),
             started: None,
+            at_once: false,
+            together: None,
         }
+    }
+
+    /// The statements' texts, in order.
+    pub fn texts(&self) -> Vec<String> {
+        self.statements.iter().map(|statement| statement.sql.clone()).collect()
     }
 
     /// The statement to send now (the one after the last recorded), and its index.
@@ -320,7 +340,7 @@ impl ScriptRun {
 
     /// Statements that have ended.
     pub fn done(&self) -> usize {
-        self.reports.len()
+        self.together.as_ref().map_or(self.reports.len(), |together| together.done())
     }
 
     /// The current statement is being sent: its duration counts from here.
@@ -330,17 +350,29 @@ impl ScriptRun {
 
     /// Records how the current statement ended; says whether the next one runs.
     pub fn record(&mut self, outcome: StatementOutcome) -> Flow {
-        let Some(statement) = self.statements.get(self.next) else {
+        if self.next >= self.statements.len() {
             return Flow::Done;
-        };
+        }
+        let duration = self.started.take().map(|started| started.elapsed());
+        let stop = self.report(duration, outcome);
+        if stop || self.next >= self.statements.len() {
+            Flow::Done
+        } else {
+            Flow::Next
+        }
+    }
+
+    /// Writes down how the next statement ended; says whether nothing may run after it.
+    fn report(&mut self, duration: Option<Duration>, outcome: StatementOutcome) -> bool {
         let index = self.next;
+        let statement = &self.statements[index];
         let mut report = StatementReport {
             range: statement.range.clone(),
             sql: statement.sql.clone(),
             status: StatementStatus::Ok,
             rows: None,
             affected: None,
-            duration: self.started.take().map(|started| started.elapsed()),
+            duration,
             result: None,
             rows_not_kept: false,
         };
@@ -371,28 +403,45 @@ impl ScriptRun {
         }
         self.reports.push(report);
         self.next += 1;
-        if stop || self.next >= self.statements.len() {
-            Flow::Done
-        } else {
-            Flow::Next
-        }
+        stop
+    }
+
+    /// Writes down that the next statement did not run.
+    fn skip(&mut self) {
+        let statement = &self.statements[self.next];
+        self.reports.push(StatementReport {
+            range: statement.range.clone(),
+            sql: statement.sql.clone(),
+            status: StatementStatus::Skipped,
+            rows: None,
+            affected: None,
+            duration: None,
+            result: None,
+            rows_not_kept: false,
+        });
+        self.next += 1;
     }
 
     /// The run is over (it ran out of statements, stopped, or was cancelled): statements that
     /// did not run are skipped, and the first failure, else the first result, is shown.
     pub fn finish(mut self) -> ScriptView {
-        for statement in self.statements.drain(self.next..) {
-            self.reports.push(StatementReport {
-                range: statement.range,
-                sql: statement.sql,
-                status: StatementStatus::Skipped,
-                rows: None,
-                affected: None,
-                duration: None,
-                result: None,
-                rows_not_kept: false,
-            });
+        let mut took = None;
+        if let Some(together) = self.together.take() {
+            let (outcomes, run) = together.outcomes();
+            took = Some(run);
+            for ended in outcomes {
+                match ended {
+                    Some((duration, outcome)) => {
+                        self.report(Some(duration), outcome);
+                    }
+                    None => self.skip(),
+                }
+            }
         }
+        while self.next < self.statements.len() {
+            self.skip();
+        }
+        let took = took.unwrap_or_else(|| self.reports.iter().filter_map(|report| report.duration).sum());
         let shown = if self
             .reports
             .iter()
@@ -412,18 +461,22 @@ impl ScriptRun {
                 tooltip: self.reports[result.statement].one_line(TOOLTIP_LINE).into(),
             })
             .collect();
-        let summary = summarize(&self.reports);
-        ScriptView { reports: self.reports, results: self.results, shown, tabs, summary: summary.into() }
+        let summary = summarize(&self.reports, took);
+        ScriptView { reports: self.reports, results: self.results, shown, tabs, summary: summary.into(), took }
     }
 
     /// The statement that is on its way.
     pub fn running_sql(&self) -> Option<&str> {
+        if self.at_once {
+            return None;
+        }
         self.statements.get(self.next).map(|statement| statement.sql.as_str())
     }
 
     /// Cancel: the statement that was running ends as cancelled, the rest are skipped.
     pub fn cancel(mut self) -> ScriptView {
-        if self.next < self.statements.len() {
+        // Those that ran at once are read in `finish`, which ends the ones still on their way.
+        if self.next < self.statements.len() && self.together.is_none() {
             self.record(StatementOutcome::Failed { message: String::new(), cancelled: true, fatal: true });
         }
         self.finish()

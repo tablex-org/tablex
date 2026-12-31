@@ -20,6 +20,22 @@ script_run:
     en: "Running statement %{p1} of %{p2}…"
     vi: "Đang chạy câu lệnh %{p1} trên %{p2}…"
     zh-CN: 正在运行第 %{p1}/%{p2} 条语句…
+  running_at_once:
+    en: "Running %{total} queries at once, %{done} done…"
+    vi: "Đang chạy %{total} truy vấn cùng lúc, xong %{done}…"
+    zh-CN: 正在同时运行 %{total} 条查询，已完成 %{done} 条…
+  at_once_not_a_read:
+    en: "Only queries that read can run at once, and statement %{number} is not one: %{statement}. Run Script runs them one after the other."
+    vi: "Chỉ các truy vấn đọc mới chạy cùng lúc được, câu lệnh %{number} thì không phải: %{statement}. Chạy script sẽ chạy lần lượt từng câu."
+    zh-CN: 只有读取数据的查询才能同时运行，第 %{number} 条语句不是：%{statement}。“运行脚本”会逐条运行。
+  at_once_transaction:
+    en: "This tab has an open transaction, and queries that run at once use other sessions, which do not see it. Commit or roll back first, or use Run Script."
+    vi: "Tab này đang mở giao dịch, còn các truy vấn chạy cùng lúc dùng phiên khác nên không thấy nó. Hãy commit hoặc rollback trước, hoặc dùng Chạy script."
+    zh-CN: 此标签页有未结束的事务，而同时运行的查询使用其他会话，看不到该事务。请先提交或回滚，或使用“运行脚本”。
+  at_once_in_memory:
+    en: "Queries that run at once use other sessions, and an in-memory database exists only in this one. Use Run Script."
+    vi: "Các truy vấn chạy cùng lúc dùng phiên khác, mà cơ sở dữ liệu trong bộ nhớ chỉ có ở phiên này. Hãy dùng Chạy script."
+    zh-CN: 同时运行的查询使用其他会话，而内存数据库只存在于当前会话中。请使用“运行脚本”。
   and_more:
     en: "and %{more} more"
     vi: "và %{more} câu nữa"

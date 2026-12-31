@@ -1155,6 +1155,9 @@ impl AppRoot {
         cx: &mut Context<Self>,
     ) {
         let tab_id = request.tab_id;
+        if self.workspace.runtime(tab_id).and_then(|runtime| runtime.script_run.as_ref()).is_some_and(|script| script.run == run && script.at_once) {
+            return self.start_together(run, request, cx);
+        }
         // The tab's session: its own in manual commit mode (opened below when it is not yet), or
         // the connection's. A statement the mode refuses fails the run before anything is sent.
         // Smart commit: a statement that modifies starts a transaction on the tab's own session first.

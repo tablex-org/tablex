@@ -392,7 +392,7 @@ fn a_dangerous_statement_the_user_was_not_asked_about_still_fails(cx: &mut TestA
         crate::script_run::PlannedStatement { range: 28..36, sql: "SELECT 2".into(), confirmed: false },
     ];
     rig.app.update(rig.visual, |this, cx| {
-        this.start_run(tab, "SELECT 1".into(), None, None, Some(statements), cx);
+        this.start_run(tab, "SELECT 1".into(), None, None, Some(crate::script_run::Plan { statements, at_once: false }), cx);
     });
     rig.wait_script_done();
     let statuses: Vec<_> = rig.statements().into_iter().map(|(status, _)| status).collect();

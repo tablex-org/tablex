@@ -659,6 +659,7 @@ mod export_selection_tests {
             shown: ScriptTab::Result(0),
             tabs: vec![],
             summary: "".into(),
+            took: std::time::Duration::ZERO,
         };
         let (sheets, statements) = script_workbook(&view, true);
         assert_eq!(sheets.iter().map(|sheet| sheet.name.as_str()).collect::<Vec<_>>(), ["Result 1", "Result 2"]);

@@ -156,6 +156,8 @@ pub(super) enum RunSpan {
     Selection,
     /// The statement at the cursor and all after it.
     FromCursor,
+    /// The queries of the selection, else of the whole editor, at the same time (`script_together`).
+    Together,
 }
 
 #[derive(Default)]
@@ -1468,6 +1470,9 @@ impl AppRoot {
             Some(sorted) if span.is_none() => (sorted.clone(), false),
             _ => (self.cut_to_scope(tab_id, press, span), true),
         };
+        if let Some(runtime) = self.workspace.runtime_mut(tab_id) {
+            runtime.run_at_once = matches!(span, Some(RunSpan::Together)).then(|| sql.clone());
+        }
         // The text the user typed may have `:name` / `${name}` parameters: ask for them first.
         if from_scope && self.prompt_parameters(tab_id, &sql, AfterParams::Run, cx) {
             return;
@@ -1868,7 +1873,7 @@ impl AppRoot {
                 match span {
                     Some(RunSpan::FromCursor) => self.run_mongo_script_from_cursor(tab_id, cx),
                     Some(RunSpan::Selection) => self.run_script_selection(tab_id, cx),
-                    Some(RunSpan::Script) => self.run_mongo_script_tab(tab_id, cx),
+                    Some(RunSpan::Script | RunSpan::Together) => self.run_mongo_script_tab(tab_id, cx),
                     None => match self.mongo_in_run_scope(tab_id, cx) {
                         Some(part) => self.run_mongo_script_text(tab_id, part, cx),
                         None => self.run_mongo_script_tab(tab_id, cx),
@@ -1995,6 +2000,10 @@ impl AppRoot {
         let at_cursor = |cursor: usize| self.statement_at_in(tab_id, script, cursor);
         match span {
             Some(RunSpan::Script) => return script.clone(),
+            Some(RunSpan::Together) => {
+                let selection = press.editor.as_ref().map(|(selection, _)| selection).filter(|selection| !selection.trim().is_empty());
+                return selection.unwrap_or(script).clone();
+            }
             Some(RunSpan::Selection) => {
                 let Some((selection, cursor)) = &press.editor else {
                     return script.clone();
@@ -2113,7 +2122,7 @@ impl AppRoot {
         sql: String,
         page: Option<u64>,
         explain: Option<drivers::ExplainRun>,
-        script: Option<Vec<crate::script_run::PlannedStatement>>,
+        script: Option<crate::script_run::Plan>,
         cx: &mut Context<Self>,
     ) {
         let Some(tab) = self.workspace.tab(tab_id) else {
@@ -2221,7 +2230,7 @@ impl AppRoot {
             collection: tab_collection,
             limit,
             offset,
-            confirmed: script.as_ref().and_then(|plan| plan.first()).is_some_and(|first| first.confirmed),
+            confirmed: script.as_ref().and_then(|plan| plan.statements.first()).is_some_and(|first| first.confirmed),
             read_only,
         };
         if let Some(plan) = script {

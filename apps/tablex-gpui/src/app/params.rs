@@ -221,7 +221,13 @@ impl AppRoot {
         }
         let bound = bound?;
         match then {
-            AfterParams::Run => self.run_typed_sql(tab_id, bound, true, cx),
+            AfterParams::Run => {
+                // Run Queries at Once runs the text with its values.
+                if let Some(text) = self.workspace.runtime_mut(tab_id).and_then(|runtime| runtime.run_at_once.as_mut()) {
+                    text.clone_from(&bound);
+                }
+                self.run_typed_sql(tab_id, bound, true, cx)
+            }
             AfterParams::Explain(mode) => self.explain_bound(tab_id, mode, bound, cx),
         }
         Ok(())

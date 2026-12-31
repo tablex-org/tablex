@@ -351,6 +351,15 @@ static DEFS: &[ShortcutDef] = &[
         &["alt-p"],
         bind!(RunFromCursor),
     ),
+    // For queries that do not depend on each other, so not a chord to press by habit: the Run menu offers it, and Settings can bind it.
+    ShortcutDef::new(
+        "editor.run_at_once",
+        "Editor",
+        "Run Queries at Once",
+        ANY,
+        &[],
+        bind!(RunQueriesAtOnce),
+    ),
     // Explain Execution Plan chord (Ctrl+Shift+E; Cmd+Shift+E on macOS). Neither the
     // keymap nor the code editor binds it. Explain Analyze runs the statement, so it has no default
     // chord (Ctrl+Alt is AltGr on Windows layouts and types characters): the button menu and the
@@ -1323,8 +1332,8 @@ mod tests {
         let none = Overrides::new();
         // Bound by the user only: a chord with Alt would be AltGr on some Windows layouts.
         // `editor.run` has none off macOS: there the code editor's own Ctrl+Enter runs the query.
-        const UNBOUND_BY_DEFAULT: [&str; 6] =
-            ["editor.explain_analyze", "editor.commit", "editor.rollback", "editor.toggle_auto_commit", "editor.run", "editor.toggle_vim"];
+        const UNBOUND_BY_DEFAULT: [&str; 7] =
+            ["editor.run_at_once", "editor.explain_analyze", "editor.commit", "editor.rollback", "editor.toggle_auto_commit", "editor.run", "editor.toggle_vim"];
         for def in all() {
             assert!(
                 !def.default_chords().is_empty() || UNBOUND_BY_DEFAULT.contains(&def.id),

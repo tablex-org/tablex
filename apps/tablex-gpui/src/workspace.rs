@@ -335,6 +335,8 @@ pub struct TabRuntime {
     pub shell: Option<crate::mongo_shell::ShellView>,
     /// The script run in flight (several statements, one at a time).
     pub script_run: Option<crate::script_run::ScriptRun>,
+    /// The text Run Queries at Once was pressed for, until it starts.
+    pub run_at_once: Option<String>,
     /// Groups of the navigator that statements run from this tab changed (created, dropped, altered) since the last refresh:
     /// a script lists each once and the navigator reloads them when it ends.
     pub pending_ddl: Vec<crate::ddl_refresh::DdlTarget>,
@@ -443,6 +445,7 @@ impl Default for TabRuntime {
             plan: None,
             shell: None,
             script_run: None,
+            run_at_once: None,
             pending_ddl: Vec::new(),
             script: None,
             editor_run_pending: false,

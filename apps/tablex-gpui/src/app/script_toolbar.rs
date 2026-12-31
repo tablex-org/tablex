@@ -708,6 +708,7 @@ impl AppRoot {
         let Some(anchor) = anchor.filter(|_| !running) else {
             return if primary { button.primary() } else { button.ghost() }.into_any_element();
         };
+        let at_once = self.runs_queries_at_once(tab_id);
         let root = cx.entity().downgrade();
         let split = DropdownButton::new(("run-split", tab_id))
             .small()
@@ -743,6 +744,7 @@ impl AppRoot {
                     .item(item("script-run-script", "editor.run_script", RunSpan::Script))
                     .item(item("script-run-selected", "editor.run_selection", RunSpan::Selection))
                     .item(item("script-run-from-cursor", "editor.run_from_cursor", RunSpan::FromCursor))
+                    .when(at_once, |menu| menu.item(item("script-run-at-once", "editor.run_at_once", RunSpan::Together)))
             });
         div()
             .debug_selector(|| "run-split".into())

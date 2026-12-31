@@ -99,6 +99,7 @@ fn all_the_result_sets_of_a_script_run_export_as_one_workbook(cx: &mut TestAppCo
             shown: ScriptTab::Result(0),
             tabs: vec![],
             summary: "".into(),
+            took: std::time::Duration::ZERO,
         });
         this.export_all_result_sets(tab_id, window, cx);
     });
