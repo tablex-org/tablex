@@ -1404,10 +1404,6 @@ grid:
     en: Freeze to This Column
     vi: Cố định đến cột này
     zh-CN: 冻结到此列
-  freeze_unavailable:
-    en: MongoDB and Redis results cannot freeze columns
-    vi: Kết quả MongoDB và Redis không cố định được cột
-    zh-CN: MongoDB 和 Redis 结果无法冻结列
   edit_unavailable_redis:
     en: Redis elements are edited one at a time
     vi: Phần tử Redis được sửa từng cái một

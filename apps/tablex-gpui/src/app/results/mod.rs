@@ -753,11 +753,7 @@ impl AppRoot {
             .workspace
             .tab(tab_id)
             .is_some_and(|tab| tab.query_mode.is_mongo_find());
-        let pinned_names = if is_mongo {
-            Vec::new()
-        } else {
-            self.pinned_columns(tab_id).to_vec()
-        };
+        let pinned_names = self.pinned_columns(tab_id).to_vec();
         let hidden_sql_columns = self
             .workspace
             .tab(tab_id)

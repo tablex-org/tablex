@@ -358,20 +358,16 @@ fn each_script_result_tab_keeps_its_own_pins(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn pinning_is_not_offered_on_a_mongodb_or_redis_result(cx: &mut TestAppContext) {
+fn pinning_is_offered_on_a_mongodb_and_redis_result_too(cx: &mut TestAppContext) {
     let (app, visual) = wide_grid_app(cx, 5, 4);
     app.update(visual, |this, cx| {
         let tab = this.active_id();
         assert!(this.pinning_available(tab));
-        for (mode, offered) in [
-            (QueryMode::MongoFind, false),
-            (QueryMode::RedisKey, false),
-            (QueryMode::SqlTable, true),
-        ] {
+        for mode in [QueryMode::MongoFind, QueryMode::RedisKey, QueryMode::SqlTable] {
             this.workspace.tab_mut(tab).unwrap().query_mode = Some(mode.clone());
-            assert_eq!(this.pinning_available(tab), offered, "{mode:?}");
+            assert!(this.pinning_available(tab), "{mode:?}");
             this.pin_column(tab, 1, cx);
-            assert_eq!(this.av().grid_ui.pinned > 0, offered, "{mode:?}");
+            assert_eq!(this.av().grid_ui.pinned, 1, "{mode:?}");
             this.unpin_all_columns(tab, cx);
         }
     });

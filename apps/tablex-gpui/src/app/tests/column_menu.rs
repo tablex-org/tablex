@@ -342,19 +342,86 @@ fn freeze_selected_current_and_to_this_column_map_onto_the_pin_model(cx: &mut Te
     assert_eq!(pinned_state(&app, visual).0, 0);
 }
 
+fn shown_names(app: &gpui::Entity<AppRoot>, visual: &mut gpui::VisualTestContext) -> Vec<String> {
+    app.read_with(visual, |this, _| {
+        let tab = this.active_id();
+        (0..this.display_column_count(tab)).map(|column| this.active_grid().column_name(this.source_column_for_display(tab, column).unwrap()).unwrap().to_owned()).collect()
+    })
+}
+
+/// A frozen field of a MongoDB result: edits still go to the field clicked, staged ones do not hold it back, hiding fields and a
+/// new page keep it in front.
 #[gpui::test]
-fn freezing_is_disabled_with_the_reason_on_a_mongodb_result(cx: &mut TestAppContext) {
-    let (app, visual) = context_test_app(cx, "mongo-grid", "sample");
-    visual.update(|window, _| {
-        window.activate_window();
-        window.refresh();
+fn a_mongodb_result_freezes_its_fields_and_edits_the_right_one(cx: &mut TestAppContext) {
+    let (app, visual) = mr_mongo(cx);
+    visual.update(|window, _| window.activate_window());
+    let before = shown_names(&app, visual);
+    let at = mr_column(&app, visual, "name");
+    assert!(at > 0, "{before:?}");
+    open_header_menu(visual, at);
+    assert!(!menu_entry_exists(visual, "header-menu-freeze-reason"));
+    click_menu_entry(visual, "header-menu-pin");
+    assert_eq!(pinned_state(&app, visual).2, ["name"]);
+    let mut frozen = before.clone();
+    frozen.remove(at);
+    frozen.insert(0, "name".into());
+    assert_eq!(shown_names(&app, visual), frozen);
+
+    // The first column is `name` now: Set NULL there is a change of `name`.
+    mr_select_rows(&app, visual, 1, 1);
+    mr_right_click(visual, 1, 0);
+    mr_click(visual, "grid-menu-set-null");
+    assert_eq!(mr_mutations(&app, visual), [("update".to_owned(), serde_json::json!({"$set": {"name": null}}))]);
+
+    // A second field, with the change still staged: it stays on its field.
+    open_header_menu(visual, 3);
+    assert!(!menu_entry_exists(visual, "header-menu-freeze-reason"));
+    click_menu_entry(visual, "header-menu-pin");
+    assert_eq!(pinned_state(&app, visual).2, ["name".to_owned(), frozen[3].clone()]);
+    let null_at = |visual: &mut gpui::VisualTestContext, column: usize| app.read_with(visual, |this, _| {
+        let tab = this.workspace.active_tab().unwrap();
+        this.build_cell_detail(tab, CellPosition { row: 1, column }).unwrap().is_null
+    });
+    assert!(null_at(visual, 0) && !null_at(visual, 1));
+
+    // Another page (the same rows again) and a hidden field keep the frozen ones in front.
+    app.update(visual, |this, cx| {
+        let tab = this.active_id();
+        this.reset_tab_view(tab);
+        cx.notify();
     });
     settle(visual);
-    open_header_menu(visual, 1);
-    assert!(menu_entry_exists(visual, "header-menu-freeze-reason"));
-    click_menu_entry(visual, "header-menu-pin");
-    assert_eq!(pinned_state(&app, visual).0, 0, "nothing was pinned");
-    close_menu(visual);
+    assert_eq!(shown_names(&app, visual)[..2], ["name".to_owned(), frozen[3].clone()]);
+    open_header_menu(visual, 2);
+    let hidden = shown_names(&app, visual)[2].clone();
+    click_menu_entry(visual, "header-menu-hide");
+    let shown = shown_names(&app, visual);
+    assert!(!shown.contains(&hidden), "{shown:?}");
+    assert_eq!(shown[..2], ["name".to_owned(), frozen[3].clone()]);
+    assert_eq!(app.read_with(visual, |this, _| this.av().grid_ui.pinned), 2);
+
+    open_header_menu(visual, 0);
+    click_menu_entry(visual, "header-menu-unpin-all");
+    let mut rest = before;
+    rest.retain(|name| *name != hidden);
+    assert_eq!(shown_names(&app, visual), rest);
+}
+
+/// Pin Column of the cell menu, on every kind: it is a feature of the grid, whatever filled it.
+#[gpui::test]
+fn every_kind_freezes_a_column_from_the_cell_menu(cx: &mut TestAppContext) {
+    let db = SqliteDb::new(MR_ITEMS);
+    let mut rig = mr_rig(cx, &db, "items");
+    let app = rig.app.clone();
+    for kind in ConnectionKind::ALL {
+        mr_as_kind(&mut rig, kind);
+        for (item, column, pinned) in [("grid-menu-pin", MR_NOTE, 1), ("grid-menu-unpin", 0, 0)] {
+            mr_select_rows(&app, rig.visual, 0, 0);
+            mr_right_click(rig.visual, 0, column);
+            mr_click(rig.visual, item);
+            assert_eq!(app.read_with(rig.visual, |this, _| this.av().grid_ui.pinned), pinned, "{kind:?} {item}");
+        }
+    }
 }
 
 #[gpui::test]

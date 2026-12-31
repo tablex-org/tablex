@@ -79,7 +79,6 @@ pub(in crate::app) fn column_spans(columns: &[usize]) -> Vec<(usize, usize)> {
 /// What pinning allows in this result now.
 #[derive(Clone, Copy)]
 struct FreezeState {
-    available: bool,
     locked: bool,
     /// Number of pinned leading columns.
     pinned: usize,
@@ -149,7 +148,6 @@ impl AppRoot {
             hide,
             identical,
             freeze: FreezeState {
-                available: self.pinning_available(tab_id),
                 locked: self.pinning_locked(tab_id),
                 pinned: self.view(tab_id).grid_ui.pinned,
                 first_frozen: self.first_column_frozen(tab_id),
@@ -484,7 +482,7 @@ impl ColumnMenu {
         };
         // Freeze.
         let freeze = self.freeze;
-        let off = !freeze.available || freeze.locked;
+        let off = freeze.locked;
         let menu = menu.separator();
         let menu = if count > 1 {
             let pin_columns = self.columns.clone();
@@ -536,9 +534,7 @@ impl ColumnMenu {
         } else {
             menu
         };
-        if !freeze.available {
-            menu.item(reason("header-menu-freeze-reason", t!("grid.freeze_unavailable").into_owned()))
-        } else if freeze.locked {
+        if freeze.locked {
             menu.item(reason("header-menu-freeze-reason", super::pinning::PIN_LOCKED_HINT))
         } else {
             menu

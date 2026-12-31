@@ -9,7 +9,8 @@
 //! display->source map: `pin_to_front` (in `derived_columns`) puts the pinned
 //! columns first, in pin order, and the grid draws that leading block in the
 //! sticky element. Staged edits are keyed by display column, so pinning is
-//! refused while changes are staged or a cell is being edited.
+//! refused while changes are staged or a cell is being edited. A MongoDB edit is
+//! keyed by its field, so staged documents do not hold a column back.
 
 use super::super::*;
 use crate::pinned_column::PinnedColumn;
@@ -18,18 +19,14 @@ use crate::pinned_column::PinnedColumn;
 pub(in crate::app) const PIN_LOCKED_HINT: &str = "Apply or discard staged changes first";
 
 impl AppRoot {
-    /// Whether pinning applies to the tab's result at all (a MongoDB grid and
-    /// the Redis element lists keep their own column handling).
+    /// Whether the tab's result has a column to pin.
     pub(in crate::app) fn pinning_available(&self, tab_id: u64) -> bool {
-        self.workspace
-            .tab(tab_id)
-            .is_some_and(|tab| !tab.query_mode.is_mongo() && !tab.query_mode.is_redis())
-            && self.grid(tab_id).column_count() > 0
+        self.grid(tab_id).column_count() > 0
     }
 
     /// True while a pin change would break the staged edits' display columns.
     pub(in crate::app) fn pinning_locked(&self, tab_id: u64) -> bool {
-        self.workspace.tab_has_staged_changes(tab_id)
+        self.workspace.runtime(tab_id).is_some_and(|runtime| runtime.has_staged_sql_changes())
             || self.view(tab_id).grid_ui.inline_edit.is_some()
             || self.view(tab_id).detail_ui.edit.is_some()
     }
