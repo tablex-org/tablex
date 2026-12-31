@@ -171,6 +171,22 @@
         }
       }
     },
+    "dbengine-bigquery": {
+      "targets": {
+        "linux-x86_64": {
+          "binary_max_bytes": 5340000,
+          "compressed_max_bytes": 2330000
+        }
+      },
+      "baseline": {
+        "linux-x86_64": {
+          "date": "2026-12-31",
+          "binary_bytes": 5085584,
+          "compressed_bytes": 2214211,
+          "note": "release profile (CARGO_PROFILE_RELEASE_STRIP=none, then `strip --strip-unneeded` on the Linux .so, as rust-engine/scripts/build-driver.sh does), measured with `size_report.py --package dbengine-bigquery --binary <that file> --target linux-x86_64` (rustc 1.100.1, the Linux build box). The BigQuery REST API over `ureq` and rustls with no Google SDK, the sign-in it shares with the Spanner driver, plus the driver kit and Arrow. The budget is ~5% above. macOS (arm64) and Windows are not measured yet: the release job reports the macOS size on its first run (no budget, so it does not fail) and the entry is added from that report."
+        }
+      }
+    },
     "dbengine-spanner": {
       "targets": {
         "linux-x86_64": {
