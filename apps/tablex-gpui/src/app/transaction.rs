@@ -61,7 +61,7 @@ pub(super) fn statements_text(count: u32) -> String {
 }
 
 use crate::transaction::{
-    begin_statement, elapsed_label, manual_unavailable, mentions_autocommit, same_database, session_setup,
+    begin_before, elapsed_label, manual_unavailable, mentions_autocommit, same_database, session_setup,
     CommitMode, LogResult, Outcome, TabTx, Typed,
 };
 use engine_connect::connect::LiveTunnel;
@@ -347,10 +347,10 @@ pub(super) enum TxEnd {
 }
 
 impl TxEnd {
-    fn sql(self) -> &'static str {
+    fn sql(self, kind: Option<ConnectionKind>) -> &'static str {
         match self {
-            Self::Commit => "COMMIT",
-            Self::Rollback => "ROLLBACK",
+            Self::Commit => crate::transaction::commit_statement(kind),
+            Self::Rollback => crate::transaction::rollback_statement(kind),
         }
     }
 
@@ -444,6 +444,11 @@ impl TxRun {
     }
 }
 
+/// Whether a SAVEPOINT outside a transaction opens one: on SQLite, and on Oracle, whose driver stops committing at it.
+fn savepoint_opens(kind: ConnectionKind) -> bool {
+    matches!(kind, ConnectionKind::Sqlite | ConnectionKind::Oracle)
+}
+
 /// Whether a failed `BEGIN` before a statement is the statement's failure. It is not when the
 /// transaction is already open (SQLite refuses a second `BEGIN` with an error of its own) or
 /// PostgreSQL has it aborted (it refuses everything but a rollback, and the statement says so).
@@ -456,6 +461,8 @@ pub(super) fn begin_error_matters(kind: ConnectionKind, error: &DriverQueryError
         ConnectionKind::Postgres => !is_aborted(error),
         // The driver refuses a second `SET TRANSACTION` while the one it opened is still open.
         ConnectionKind::Firebird => !text.contains("transaction is already open"),
+        // `SET TRANSACTION` must be the first statement of its transaction.
+        ConnectionKind::Oracle => !text.contains("ORA-01453"),
         _ => true,
     }
 }
@@ -497,9 +504,9 @@ fn exec_end(
     session: &engine_driver_host::SharedDriverSession,
     end: TxEnd,
     database: &str,
-    postgres: bool,
+    kind: Option<ConnectionKind>,
 ) -> Result<EndResult, DriverQueryError> {
-    if postgres && end == TxEnd::Commit {
+    if failure_aborts_transaction(kind) && end == TxEnd::Commit {
         match exec_control(session, "SELECT 1", database) {
             Err(error) if is_aborted(&error) => {
                 exec_control(session, "ROLLBACK", database)?;
@@ -509,7 +516,7 @@ fn exec_end(
             Ok(()) => {}
         }
     }
-    exec_control(session, end.sql(), database)?;
+    exec_control(session, end.sql(kind), database)?;
     Ok(EndResult::Done)
 }
 
@@ -812,7 +819,7 @@ impl AppRoot {
         // The session of a manual tab runs with autocommit off, and the app relies on it.
         if matches!(facts.kind, Some(ConnectionKind::Mysql | ConnectionKind::Mariadb))
             && mentions_autocommit(&request.sql)
-            && matches!(Typed::of(&request.sql, &self.sql_lex(tab_id)), Typed::Autocommit(_))
+            && matches!(Typed::of(facts.kind.unwrap_or(ConnectionKind::Postgres), &request.sql, &self.sql_lex(tab_id)), Typed::Autocommit(_))
         {
             return Err(match self.commit_mode(tab_id) {
                 CommitMode::Manual => "SET autocommit would change how this tab's session commits. Switch the tab to Auto-commit instead.",
@@ -1035,10 +1042,9 @@ impl AppRoot {
         // A transaction the user starts by hand on smart commit's session is the tab's transaction:
         // counted, shown, and ended by Commit / Roll Back like the one a modifying statement starts.
         if self.commit_mode(tab_id) == CommitMode::Auto && request.kind == RunKind::Sql && request.offset == 0 && self.facts(tab_id).smart_commit {
-            let opens = self.tx_kind(tab_id).is_some_and(|kind| match Typed::of(&request.sql, &self.sql_lex(tab_id)) {
+            let opens = self.tx_kind(tab_id).is_some_and(|kind| match Typed::of(kind, &request.sql, &self.sql_lex(tab_id)) {
                 Typed::Begin => true,
-                // A SAVEPOINT outside a transaction opens one on SQLite.
-                Typed::Savepoint => kind == ConnectionKind::Sqlite,
+                Typed::Savepoint => savepoint_opens(kind),
                 _ => false,
             });
             if opens {
@@ -1068,7 +1074,7 @@ impl AppRoot {
             return Some(TxRun { inflight, counted: None, begin: None });
         };
         let lex = self.sql_lex(tab_id);
-        let typed = Typed::of(&request.sql, &lex);
+        let typed = Typed::of(kind, &request.sql, &lex);
         if typed == Typed::Begin && matches!(kind, ConnectionKind::Mysql | ConnectionKind::Mariadb) {
             // START TRANSACTION commits what is pending.
             self.tab_tx_mut(tab_id).ended();
@@ -1088,7 +1094,8 @@ impl AppRoot {
         tx.log.begin(now, writes, commits, &request.sql, &lex);
         self.ensure_tx_ticker(cx);
         self.notify_pane_views(cx);
-        let mut begin = typed.takes_begin().then(|| begin_statement(kind)).flatten();
+        let held = self.tab_tx(tab_id).is_some_and(|tx| tx.held);
+        let mut begin = begin_before(kind, typed, held);
         // A MySQL / MariaDB session smart commit opened in auto-commit: autocommit is turned off before
         // every statement of the transaction, not once. A statement cancelled before it was sent, or a
         // failed `SET`, would otherwise leave the next one committing on its own. (Turning it off when
@@ -1119,7 +1126,7 @@ impl AppRoot {
             self.transactions.shared_ran.insert(tab_id);
         }
         if transactional {
-            match Typed::of(&request.sql, &self.sql_lex(tab_id)) {
+            match Typed::of(self.tx_kind(tab_id).unwrap_or(ConnectionKind::Postgres), &request.sql, &self.sql_lex(tab_id)) {
                 Typed::Other | Typed::Prepared => {}
                 typed => {
                     self.transactions.auto_sent.insert(tab_id, typed);
@@ -1210,6 +1217,9 @@ impl AppRoot {
                 self.with_ui_window(cx, |window, app| window.push_notification(PREPARED_NOTICE, app));
             }
         }
+        if let (Outcome::Failed, Some(error)) = (outcome, error) {
+            self.note_ended_by_server(tab_id, counted.kind, error);
+        }
         if undo_smart {
             self.smart_leave_transaction(tab_id, true, cx);
         }
@@ -1233,14 +1243,28 @@ impl AppRoot {
         self.notify_transaction(tab_id, cx);
     }
 
+    /// The server ended the whole transaction at the statement that failed (a deadlock): what it held is gone, and the next statement
+    /// starts another one. The tab says so instead of counting on.
+    fn note_ended_by_server(&mut self, tab_id: u64, kind: ConnectionKind, error: &DriverQueryError) {
+        if !crate::transaction::server_ended_transaction(kind, &error.to_string()) {
+            return;
+        }
+        let Some(tx) = self.transactions.tabs.get_mut(&tab_id) else { return };
+        let had_changes = tx.modifying > 1;
+        tx.lost(t!("app_dialogs.the_server_ended_the_transaction"));
+        if had_changes {
+            let connection = self.workspace.tab(tab_id).map(|tab| tab.connection_id.clone());
+            self.report_warning(Area::Query, connection.as_deref(), format!("{}: {}", self.tab_title(tab_id), t!("app_dialogs.the_server_ended_the_transaction")));
+        }
+    }
+
     /// An auto-commit tab's transaction statement ran (or was on its way when a cancel landed).
     fn note_auto_statement(&mut self, tab_id: u64, typed: Typed) {
-        let sqlite = self.tx_kind(tab_id) == Some(ConnectionKind::Sqlite);
+        let savepoint = self.tx_kind(tab_id).is_some_and(savepoint_opens);
         let open = self.transactions.auto_open.entry(tab_id).or_default();
         match typed {
             Typed::Begin => open.transaction = true,
-            // A SAVEPOINT outside a transaction opens one on SQLite.
-            Typed::Savepoint => open.transaction |= sqlite,
+            Typed::Savepoint => open.transaction |= savepoint,
             Typed::End => open.transaction = false,
             Typed::Autocommit(on) => open.autocommit_off = !on,
             Typed::Chain | Typed::Prepared | Typed::PrepareTransaction | Typed::Other => {}
@@ -1305,6 +1329,8 @@ impl AppRoot {
                     (Ok(()), Ok(())) => Ok(true),
                     // SQLite says so when a SAVEPOINT was released and nothing is open any more.
                     (Err(_), Ok(())) if sqlite => Ok(false),
+                    // SQL Server: the batch that opened it ended it too (Msg 3903, nothing to roll back).
+                    (Err(error), Ok(())) if error.to_string().contains("Msg 3903,") => Ok(false),
                     (Err(error), _) | (_, Err(error)) => Err(error),
                 }
             })
@@ -1765,12 +1791,12 @@ impl AppRoot {
             return None;
         }
         let (session, database) = (Arc::clone(&own.session), own.database.clone());
-        let postgres = failure_aborts_transaction(self.tx_kind(tab_id));
+        let kind = self.tx_kind(tab_id);
         self.watch_end(tab_id, end, cx);
         self.notify_transaction(tab_id, cx);
         Some(
             cx.background_executor()
-                .spawn(async move { smol::unblock(move || exec_end(&session, end, &database, postgres)).await }),
+                .spawn(async move { smol::unblock(move || exec_end(&session, end, &database, kind)).await }),
         )
     }
 

@@ -12,7 +12,8 @@
 //! statement is inside a transaction (a DDL statement that commits by itself just starts the next
 //! one). PostgreSQL, SQLite and DuckDB get a `BEGIN` before each statement ([`begin_statement`])
 //! whose result is ignored: the server says "already in progress" when one is open (DuckDB's
-//! driver does not run a `BEGIN` inside a transaction, as DuckDB would abort it). All the app keeps
+//! driver does not run a `BEGIN` inside a transaction, as DuckDB would abort it). Oracle, Db2 and Firebird get the statement that
+//! stops their driver from committing after each statement, and SQL Server a `BEGIN TRANSACTION` when none is open. All the app keeps
 //! is how many statements were sent since the last Commit /
 //! Rollback and how many of them modify ([`TabTx`]): the toolbar shows them, and only modifying
 //! ones are asked about before a session is closed.
@@ -42,7 +43,57 @@ pub fn begin_statement(kind: ConnectionKind) -> Option<&'static str> {
         ConnectionKind::Db2 => Some("BEGIN TRANSACTION"),
         // The same for Firebird, whose statement is `SET TRANSACTION`.
         ConnectionKind::Firebird => Some("SET TRANSACTION"),
+        // And for Oracle, which answers ORA-01453 when a transaction is open already.
+        ConnectionKind::Oracle => Some("SET TRANSACTION READ WRITE"),
+        // `BEGIN TRANSACTION` nests: only the outermost COMMIT saves anything, so there is never more than one.
+        ConnectionKind::Mssql => Some("IF @@TRANCOUNT = 0 BEGIN TRANSACTION"),
         _ => None,
+    }
+}
+
+/// What the check of [`begin_before`] says when the transaction is gone; [`server_ended_transaction`] finds it in the error.
+const MSSQL_ENDED: &str = "The transaction of this tab has ended on the server";
+
+/// What is sent before a statement of a Manual tab. `held`: a statement ran in the tab's transaction, so the server has it open unless
+/// something else ended it. SQL Server can end one without the app seeing it (`XACT_ABORT`, a deadlock, a `COMMIT` inside a batch or a
+/// procedure): a new one opened silently would let Commit report changes that are gone, so the statement is stopped there.
+pub fn begin_before(kind: ConnectionKind, typed: Typed, held: bool) -> Option<&'static str> {
+    match (kind, typed) {
+        // A `BEGIN TRANSACTION` typed inside the tab's own one: the COMMIT that is typed ends it all, as on every other database.
+        (ConnectionKind::Mssql, Typed::End) => Some("WHILE @@TRANCOUNT > 1 COMMIT TRANSACTION"),
+        (ConnectionKind::Mssql, typed) if typed.takes_begin() && held => Some(
+            "IF @@TRANCOUNT = 0 RAISERROR(N'The transaction of this tab has ended on the server: a statement ended it, or an error rolled it back. Run the statement again to start a new one.', 16, 1)",
+        ),
+        (kind, typed) if typed.takes_begin() => begin_statement(kind),
+        _ => None,
+    }
+}
+
+/// The Commit button's statement. SQL Server refuses it when nothing is open (Msg 3902), which is the answer wanted: nothing was saved.
+pub fn commit_statement(kind: Option<ConnectionKind>) -> &'static str {
+    match kind {
+        Some(ConnectionKind::Mssql) => "WHILE @@TRANCOUNT > 1 COMMIT TRANSACTION; COMMIT TRANSACTION",
+        _ => "COMMIT",
+    }
+}
+
+/// The Roll Back button's statement: on SQL Server a transaction the server rolled back already is rolled back.
+pub fn rollback_statement(kind: Option<ConnectionKind>) -> &'static str {
+    match kind {
+        Some(ConnectionKind::Mssql) => "IF @@TRANCOUNT > 0 ROLLBACK TRANSACTION",
+        _ => "ROLLBACK",
+    }
+}
+
+/// Whether `error` (a server's message) says that the server ended the whole transaction, not only the statement: the victim of a
+/// deadlock on MySQL, MariaDB, SQL Server and Db2 (Db2 also at a lock timeout), an update conflict of a SQL Server snapshot, and what
+/// [`begin_before`] found out. Oracle and Firebird undo the statement only; PostgreSQL and DuckDB keep an aborted transaction.
+pub fn server_ended_transaction(kind: ConnectionKind, error: &str) -> bool {
+    match kind {
+        ConnectionKind::Mysql | ConnectionKind::Mariadb => error.contains("(error 1213,"),
+        ConnectionKind::Mssql => ["Msg 1205,", "Msg 3960,", MSSQL_ENDED].iter().any(|text| error.contains(text)),
+        ConnectionKind::Db2 => error.contains("SQL0911N"),
+        _ => false,
     }
 }
 
@@ -72,12 +123,12 @@ pub fn start_transaction_statement(kind: ConnectionKind) -> &'static str {
 pub fn manual_unavailable(kind: ConnectionKind, read_only: bool, in_memory: bool) -> Option<&'static str> {
     match kind {
         ConnectionKind::Clickhouse => Some("ClickHouse has no transactions."),
-        ConnectionKind::Mssql => Some("SQL Server tabs run each statement on its own; open a transaction in the script with BEGIN TRANSACTION and end it with COMMIT or ROLLBACK."),
         // Whether a transaction takes more than one write is the connector's: a tab does not promise a rollback it may not have.
         ConnectionKind::Trino => Some("Trino tabs run each statement on its own; a connector decides what a transaction can hold, so start one in the script with START TRANSACTION and end it with COMMIT or ROLLBACK."),
         ConnectionKind::Cassandra => Some("CQL has no transactions: a BATCH is its only grouping, and it is not rolled back; each statement of a tab runs on its own."),
         ConnectionKind::Elasticsearch => Some("Elasticsearch and OpenSearch have no transactions: each request is one atomic call, and each statement of a tab runs on its own."),
         ConnectionKind::Kafka => Some("Kafka has no transactions here: each command of a tab runs on its own."),
+        ConnectionKind::Nats => Some("NATS has no transactions: each command of a tab runs on its own."),
         ConnectionKind::Dynamodb => Some("DynamoDB has no transactions a tab can hold open: each statement runs on its own (Apply sends staged rows as one)."),
         ConnectionKind::Spanner => Some("Spanner tabs run each statement on its own: an idle transaction loses its locks within seconds (Apply sends staged rows as one)."),
         ConnectionKind::Redis => Some("Redis commands run one at a time; there is no commit mode."),
@@ -155,11 +206,29 @@ impl Typed {
     /// What the first statement of `sql` is. Everything after its keyword is read with the lexer the
     /// session reads with (`lex`), so a comment, a string, a quoted name or a user variable that
     /// spells `autocommit` or `PREPARED` is what the server takes it for.
-    pub fn of(sql: &str, lex: &SqlLexOptions) -> Self {
+    pub fn of(kind: ConnectionKind, sql: &str, lex: &SqlLexOptions) -> Self {
         let classification = classify(sql, lex);
         let Some(first) = classification.statements.first() else {
             return Self::Other;
         };
+        match kind {
+            ConnectionKind::Mssql => {
+                if let Some(typed) = Self::of_tsql(&sql[first.range.clone()], lex) {
+                    return typed;
+                }
+            }
+            ConnectionKind::Oracle => {
+                let words = first_words(&sql[first.range.clone()], lex);
+                // A PL/SQL block, not a transaction.
+                if words[0].eq_ignore_ascii_case("begin") {
+                    return Self::Other;
+                }
+                if words[0].eq_ignore_ascii_case("set") && words[1].eq_ignore_ascii_case("transaction") {
+                    return Self::Begin;
+                }
+            }
+            _ => {}
+        }
         if first.opens_transaction {
             return Self::Begin;
         }
@@ -190,10 +259,31 @@ impl Typed {
         }
     }
 
+    /// The T-SQL statements that read differently: `BEGIN` opens a block unless `TRAN` follows, and a `ROLLBACK TRAN` with a name goes
+    /// back to a savepoint of that name (or ends the transaction of that name: the next statement finds out, see [`begin_before`]).
+    fn of_tsql(statement: &str, lex: &SqlLexOptions) -> Option<Self> {
+        let words = first_words(statement, lex);
+        let is = |at: usize, expected: &[&str]| expected.iter().any(|expected| words[at].eq_ignore_ascii_case(expected));
+        let tran = &["tran", "transaction"];
+        if is(0, &["begin"]) {
+            return Some(if is(1, tran) || (is(1, &["distributed"]) && is(2, tran)) { Self::Begin } else { Self::Other });
+        }
+        (is(0, &["rollback"]) && is(1, tran) && !words[2].is_empty()).then_some(Self::Other)
+    }
+
     /// The app's `BEGIN` goes before every statement but these.
     pub fn takes_begin(self) -> bool {
         matches!(self, Self::Other | Self::Autocommit(_) | Self::Savepoint)
     }
+}
+
+/// The first three tokens of a statement (`""` past its end).
+fn first_words<'a>(statement: &'a str, lex: &SqlLexOptions) -> [&'a str; 3] {
+    let mut words = [""; 3];
+    for (word, token) in words.iter_mut().zip(token_iter(statement, lex).filter(|token| token.kind != SqlTokenKind::Semicolon)) {
+        *word = &statement[token.range];
+    }
+    words
 }
 
 /// The value a `SET` gives the session's `autocommit` (`Some(true)`: on): `autocommit = 0`, `SESSION
@@ -619,6 +709,8 @@ pub struct TabTx {
     /// The tab runs in plain auto-commit whatever its connection type says (no `BEGIN`, no smart commit):
     /// the statements of Maintenance, which servers refuse inside a transaction.
     pub autocommit_only: bool,
+    /// A statement ran in the transaction, so the server has it open (see [`begin_before`]).
+    pub held: bool,
 }
 
 impl TabTx {
@@ -640,6 +732,7 @@ impl TabTx {
             autocommit_pending: false,
             autocommit_restore: false,
             autocommit_only: false,
+            held: false,
         }
     }
 
@@ -693,7 +786,7 @@ impl TabTx {
                 self.aborted_hint = postgres;
                 self.modifying = self.modifying.saturating_add(u32::from(!writes));
             }
-            Outcome::Done => self.aborted_hint = false,
+            Outcome::Done => (self.aborted_hint, self.held) = (false, true),
         }
         self.last_active = Some(now);
         if ends {
@@ -708,6 +801,7 @@ impl TabTx {
         self.since = None;
         self.last_active = None;
         self.aborted_hint = false;
+        self.held = false;
         self.running = false;
         self.log.clear();
     }
@@ -759,7 +853,7 @@ mod tests {
     use super::*;
 
     fn typed(sql: &str) -> Typed {
-        Typed::of(sql, &SqlLexOptions::postgres())
+        Typed::of(ConnectionKind::Postgres, sql, &SqlLexOptions::postgres())
     }
 
     #[test]
@@ -843,7 +937,58 @@ mod tests {
     #[test]
     fn only_the_first_statement_is_read_so_a_trigger_body_is_not_a_transaction_statement() {
         let trigger = "CREATE TRIGGER t AFTER INSERT ON a BEGIN UPDATE b SET x = 1; END";
-        assert_eq!(Typed::of(trigger, &SqlLexOptions::sqlite()), Typed::Other);
+        assert_eq!(Typed::of(ConnectionKind::Sqlite, trigger, &SqlLexOptions::sqlite()), Typed::Other);
+    }
+
+    /// T-SQL and PL/SQL: `BEGIN` opens a block, and only what really ends the transaction counts as its end.
+    #[test]
+    fn a_block_of_sql_server_or_oracle_is_not_a_transaction_statement() {
+        let of = |kind, sql| Typed::of(kind, sql, &if kind == ConnectionKind::Mssql { SqlLexOptions::mssql() } else { SqlLexOptions::postgres() });
+        let mssql = ConnectionKind::Mssql;
+        for sql in ["BEGIN TRANSACTION", "begin tran t1", "BEGIN /* x */ TRAN", "BEGIN DISTRIBUTED TRANSACTION"] {
+            assert_eq!(of(mssql, sql), Typed::Begin, "{sql}");
+        }
+        for sql in ["COMMIT", "COMMIT TRANSACTION", "COMMIT TRAN t1", "ROLLBACK", "ROLLBACK TRAN", "rollback transaction;", "ROLLBACK WORK"] {
+            assert_eq!(of(mssql, sql), Typed::End, "{sql}");
+            assert_eq!(begin_before(mssql, Typed::End, true), Some("WHILE @@TRANCOUNT > 1 COMMIT TRANSACTION"));
+        }
+        for sql in ["BEGIN TRY SELECT 1 END TRY BEGIN CATCH END CATCH", "BEGIN UPDATE t SET a = 1 END", "ROLLBACK TRAN sp1", "ROLLBACK TRANSACTION @name", "SAVE TRAN sp1", "UPDATE t SET a = 1"] {
+            assert_eq!(of(mssql, sql), Typed::Other, "{sql}");
+        }
+        assert_eq!(begin_before(mssql, Typed::Other, false), Some("IF @@TRANCOUNT = 0 BEGIN TRANSACTION"));
+        assert!(begin_before(mssql, Typed::Other, true).is_some_and(|sql| sql.contains(MSSQL_ENDED)));
+        assert_eq!(begin_before(mssql, Typed::Begin, false), None);
+
+        let oracle = ConnectionKind::Oracle;
+        for sql in ["BEGIN UPDATE t SET a = 1; END;", "DECLARE n number; BEGIN NULL; END;", "ALTER SESSION SET x = 1", "ROLLBACK TO sp1"] {
+            assert_eq!(of(oracle, sql), Typed::Other, "{sql}");
+            assert_eq!(begin_before(oracle, of(oracle, sql), true), Some("SET TRANSACTION READ WRITE"), "{sql}");
+        }
+        assert_eq!(of(oracle, "SET TRANSACTION ISOLATION LEVEL SERIALIZABLE"), Typed::Begin);
+        assert_eq!((of(oracle, "COMMIT"), of(oracle, "ROLLBACK"), of(oracle, "SAVEPOINT a")), (Typed::End, Typed::End, Typed::Savepoint));
+    }
+
+    /// Every kind whose tabs offer manual commit has something that holds the transaction open: without it the driver, or the server,
+    /// commits each statement and Roll Back undoes nothing.
+    #[test]
+    fn every_kind_with_a_manual_mode_opens_its_transaction() {
+        use ConnectionKind::*;
+        let kinds = [Postgres, Mysql, Mariadb, Sqlite, Clickhouse, Redis, Mongodb, Mssql, Oracle, Duckdb, Db2, Firebird, Trino, Cassandra, Elasticsearch, Kafka, Nats, Dynamodb, Spanner];
+        for kind in kinds.into_iter().filter(|&kind| manual_unavailable(kind, false, false).is_none()) {
+            assert!(begin_statement(kind).is_some() || session_setup(kind).is_some(), "{kind:?} would commit by itself");
+        }
+        assert_eq!(manual_unavailable(ConnectionKind::Mssql, false, false), None);
+    }
+
+    #[test]
+    fn a_deadlock_that_took_the_whole_transaction_is_told_from_a_failed_statement() {
+        assert!(server_ended_transaction(ConnectionKind::Mysql, "Deadlock found when trying to get lock (error 1213, SQLSTATE 40001)"));
+        assert!(!server_ended_transaction(ConnectionKind::Mysql, "Lock wait timeout exceeded (error 1205, SQLSTATE HY000)"), "only the statement is undone");
+        assert!(server_ended_transaction(ConnectionKind::Mssql, "Msg 1205, Level 13, State 51: Transaction (Process ID 5) was deadlocked"));
+        assert!(server_ended_transaction(ConnectionKind::Mssql, begin_before(ConnectionKind::Mssql, Typed::Other, true).unwrap()));
+        assert!(!server_ended_transaction(ConnectionKind::Mssql, "Msg 2627, Level 14, State 1: Violation of PRIMARY KEY"));
+        assert!(server_ended_transaction(ConnectionKind::Db2, "SQL0911N The current transaction has been rolled back"));
+        assert!(!server_ended_transaction(ConnectionKind::Oracle, "ORA-00060: deadlock detected while waiting for resource"));
     }
 
     fn run(tx: &mut TabTx, outcome: Outcome, writes: bool, ends: bool, postgres: bool) {
@@ -873,9 +1018,9 @@ mod tests {
     #[test]
     fn autocommit_settings_are_read_for_both_values() {
         for (sql, on) in [("SET autocommit = 0", false), ("set @@autocommit=OFF", false), ("SET SESSION autocommit := false", false), ("SET autocommit=1", true), ("set autocommit = ON", true)] {
-            assert_eq!(Typed::of(sql, &SqlLexOptions::mysql()), Typed::Autocommit(on), "{sql}");
+            assert_eq!(Typed::of(ConnectionKind::Mysql, sql, &SqlLexOptions::mysql()), Typed::Autocommit(on), "{sql}");
         }
-        assert_eq!(Typed::of("SET names utf8", &SqlLexOptions::mysql()), Typed::Other);
+        assert_eq!(Typed::of(ConnectionKind::Mysql, "SET names utf8", &SqlLexOptions::mysql()), Typed::Other);
     }
 
     /// The app read the text after the keyword with its own scan (the first `autocommit` found, wherever
@@ -893,7 +1038,7 @@ mod tests {
             "SET @autocommit = 0",
             "SET @a = 1, @b = 'x autocommit = 1'",
         ] {
-            assert_eq!(Typed::of(sql, &mysql), Typed::Other, "{sql}");
+            assert_eq!(Typed::of(ConnectionKind::Mysql, sql, &mysql), Typed::Other, "{sql}");
         }
         // The setting itself, after text that only spells it: the first occurrence is not the one that counts.
         for (sql, on) in [
@@ -903,28 +1048,28 @@ mod tests {
             ("SET @@autocommit = 1, @x = 2", true),
             ("SET `autocommit` = 0", false),
         ] {
-            assert_eq!(Typed::of(sql, &mysql), Typed::Autocommit(on), "{sql}");
+            assert_eq!(Typed::of(ConnectionKind::Mysql, sql, &mysql), Typed::Autocommit(on), "{sql}");
         }
         // NO_BACKSLASH_ESCAPES: `'\\'` is a whole string, so the assignment after it is real; with the
         // default it never ends and nothing in it is.
         let no_backslash = "SET @s = '\\', autocommit = 0";
-        assert_eq!(Typed::of(no_backslash, &mysql.without_backslash_escapes()), Typed::Autocommit(false));
-        assert_eq!(Typed::of(no_backslash, &mysql), Typed::Other);
+        assert_eq!(Typed::of(ConnectionKind::Mysql, no_backslash, &mysql.without_backslash_escapes()), Typed::Autocommit(false));
+        assert_eq!(Typed::of(ConnectionKind::Mysql, no_backslash, &mysql), Typed::Other);
         // ANSI_QUOTES: `"autocommit"` is a name only then.
-        assert_eq!(Typed::of("SET \"autocommit\" = 0", &mysql.with_ansi_quotes()), Typed::Autocommit(false));
-        assert_eq!(Typed::of("SET \"autocommit\" = 0", &mysql), Typed::Other);
+        assert_eq!(Typed::of(ConnectionKind::Mysql, "SET \"autocommit\" = 0", &mysql.with_ansi_quotes()), Typed::Autocommit(false));
+        assert_eq!(Typed::of(ConnectionKind::Mysql, "SET \"autocommit\" = 0", &mysql), Typed::Other);
     }
 
     /// `AND CHAIN` starts the next transaction at once; `AND NO CHAIN` and a comment that says so do not.
     #[test]
     fn a_commit_or_rollback_and_chain_is_not_the_end_of_the_transaction() {
-        for lex in [SqlLexOptions::postgres(), SqlLexOptions::mysql()] {
+        for (kind, lex) in [(ConnectionKind::Postgres, SqlLexOptions::postgres()), (ConnectionKind::Mysql, SqlLexOptions::mysql())] {
             for sql in ["COMMIT AND CHAIN", "rollback work and chain", "COMMIT /* x */ AND\n CHAIN", "ROLLBACK TRANSACTION AND CHAIN"] {
-                assert_eq!(Typed::of(sql, &lex), Typed::Chain, "{sql}");
-                assert!(!Typed::of(sql, &lex).takes_begin(), "{sql}");
+                assert_eq!(Typed::of(kind, sql, &lex), Typed::Chain, "{sql}");
+                assert!(!Typed::of(kind, sql, &lex).takes_begin(), "{sql}");
             }
             for sql in ["COMMIT AND NO CHAIN", "COMMIT", "COMMIT -- and chain", "COMMIT /* AND CHAIN */", "END"] {
-                assert_eq!(Typed::of(sql, &lex), Typed::End, "{sql}");
+                assert_eq!(Typed::of(kind, sql, &lex), Typed::End, "{sql}");
             }
         }
         let mut tx = TabTx::new(CommitMode::Manual);
@@ -939,12 +1084,12 @@ mod tests {
     fn prepared_transactions_are_told_by_words_not_by_the_text_after_the_keyword() {
         let pg = SqlLexOptions::postgres();
         // PostgreSQL nests block comments: the comment ends at the last `*/`, and the word after it counts.
-        assert_eq!(Typed::of("COMMIT /* a /* b */ c */ PREPARED 'x'", &pg), Typed::Prepared);
-        assert_eq!(Typed::of("PREPARE -- the id\n TRANSACTION 'x'", &pg), Typed::PrepareTransaction);
-        assert_eq!(Typed::of("PREPARE TRANSACTION $$x$$", &pg), Typed::PrepareTransaction);
+        assert_eq!(Typed::of(ConnectionKind::Postgres, "COMMIT /* a /* b */ c */ PREPARED 'x'", &pg), Typed::Prepared);
+        assert_eq!(Typed::of(ConnectionKind::Postgres, "PREPARE -- the id\n TRANSACTION 'x'", &pg), Typed::PrepareTransaction);
+        assert_eq!(Typed::of(ConnectionKind::Postgres, "PREPARE TRANSACTION $$x$$", &pg), Typed::PrepareTransaction);
         // Not a word of its own.
-        assert_eq!(Typed::of("COMMIT 'prepared'", &pg), Typed::End);
-        assert_eq!(Typed::of("ROLLBACK TO preparedpoint", &pg), Typed::Other);
+        assert_eq!(Typed::of(ConnectionKind::Postgres, "COMMIT 'prepared'", &pg), Typed::End);
+        assert_eq!(Typed::of(ConnectionKind::Postgres, "ROLLBACK TO preparedpoint", &pg), Typed::Other);
     }
 
     #[test]

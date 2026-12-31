@@ -664,6 +664,10 @@ app_dialogs:
     en: "Session lost during Commit: whether the server applied it is unknown. Check the data before running it again."
     vi: "Mất phiên trong lúc Commit: không biết máy chủ đã áp dụng hay chưa. Hãy kiểm tra dữ liệu trước khi chạy lại."
     zh-CN: 提交期间会话丢失：服务器是否已应用它尚不明确。再次运行前请检查数据。
+  the_server_ended_the_transaction:
+    en: "The server ended this tab's transaction and rolled back what it held. The next statement starts a new one."
+    vi: "Máy chủ đã kết thúc giao dịch của tab này và hoàn tác những gì trong đó. Câu lệnh kế tiếp sẽ mở giao dịch mới."
+    zh-CN: 服务器已结束此标签页的事务并回滚了其中的更改。下一条语句会开始新的事务。
   rollback_failed_the_session_was:
     en: "Rollback failed: %{message}. The session was closed, which rolls the transaction back."
     vi: "Roll back thất bại: %{message}. Phiên đã bị đóng, điều đó roll back giao dịch."

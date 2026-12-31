@@ -63,10 +63,21 @@ pub(super) fn comments_of(kind: ConnectionKind, lex: &SqlLexOptions) -> Option<C
     })
 }
 
-/// Whether MySQL / MariaDB commit by themselves around the statement of `sql` that starts at byte
+/// The statements Oracle commits before and after (DDL). `ALTER SESSION` and `ALTER SYSTEM` are none.
+const ORACLE_DDL: [&str; 14] = [
+    "CREATE", "DROP", "ALTER", "TRUNCATE", "GRANT", "REVOKE", "COMMENT", "RENAME", "AUDIT", "NOAUDIT", "ANALYZE", "FLASHBACK", "PURGE", "ASSOCIATE",
+];
+
+/// Whether MySQL, MariaDB and Oracle commit by themselves around the statement of `sql` that starts at byte
 /// `start` (its first token, comments and blanks before it skipped by the lexer).
 fn commits_at(sql: &str, start: usize, lex: &SqlLexOptions, kind: ConnectionKind) -> bool {
     let text = sql.as_bytes();
+    if kind == ConnectionKind::Oracle {
+        let mut words = token_iter(&sql[start..], lex).map(|token| &sql[start..][token.range]);
+        return words.next().is_some_and(|lead| {
+            any(lead, &ORACLE_DDL) && !(is(lead, "ALTER") && words.next().is_some_and(|word| any(word, &["SESSION", "SYSTEM"])))
+        });
+    }
     comments_of(kind, lex).is_some_and(|comments| commits_implicitly(&text[start..(start + 256).min(text.len())], comments))
 }
 
@@ -74,7 +85,7 @@ fn commits_at(sql: &str, start: usize, lex: &SqlLexOptions, kind: ConnectionKind
 /// sent as typed. Read from its first token, so a long comment before it does not hide it, and a
 /// versioned comment the server skips does not stand for it.
 pub(super) fn commits_by_itself(sql: &str, lex: &SqlLexOptions, kind: ConnectionKind) -> bool {
-    comments_of(kind, lex).is_some()
+    (kind == ConnectionKind::Oracle || comments_of(kind, lex).is_some())
         && token_iter(sql, lex).next().is_some_and(|first| commits_at(sql, first.range.start, lex, kind))
 }
 
@@ -108,7 +119,8 @@ impl<'a> Statement<'a> {
             }
             self.count += 1;
         }
-        if self.lead_reads && any(word, &WRITE_WORDS) {
+        // T-SQL needs no `;` between statements: `SET NOCOUNT ON UPDATE t ...` is one.
+        if (self.lead_reads || is(self.words[0], "SET")) && any(word, &WRITE_WORDS) {
             self.write_word = true;
         }
         self.concurrently |= is(word, "CONCURRENTLY");
@@ -132,6 +144,14 @@ impl<'a> Statement<'a> {
         let Some(lead) = self.lead() else { return Smart::No };
         if is(lead, "SET") && self.autocommit {
             return Smart::Veto;
+        }
+        // T-SQL's and PL/SQL's `BEGIN` opens a block, which may hold anything (`BEGIN TRAN` never gets here as a write: it is typed).
+        match kind {
+            ConnectionKind::Mssql if is(lead, "BEGIN") && !self.word(1).is_some_and(|word| any(word, &["TRAN", "TRANSACTION", "DISTRIBUTED"])) => return Smart::Modifies,
+            ConnectionKind::Mssql if is(lead, "SAVE") => return Smart::No,
+            ConnectionKind::Mssql if is(lead, "SET") && self.write_word => return Smart::Modifies,
+            ConnectionKind::Oracle if is(lead, "BEGIN") => return Smart::Modifies,
+            _ => {}
         }
         if any(lead, &TRANSACTION_LEADING) || (is(lead, "PREPARE") && self.word(1).is_some_and(|word| is(word, "TRANSACTION"))) {
             return Smart::No;
@@ -164,7 +184,13 @@ impl<'a> Statement<'a> {
                 }
             }
             ConnectionKind::Sqlite | ConnectionKind::Duckdb if any(lead, &["ATTACH", "DETACH"]) => return Smart::No,
-            ConnectionKind::Mysql | ConnectionKind::Mariadb if commits_at(sql, self.start, lex, kind) => return Smart::No,
+            ConnectionKind::Mysql | ConnectionKind::Mariadb | ConnectionKind::Oracle if commits_at(sql, self.start, lex, kind) => return Smart::No,
+            // Refused inside a transaction (Msg 226, 574, 3021).
+            ConnectionKind::Mssql
+                if any(lead, &["BACKUP", "RESTORE", "RECONFIGURE", "KILL"]) || (is(lead, "ALTER") && second.is_some_and(|word| is(word, "DATABASE"))) =>
+            {
+                return Smart::No;
+            }
             _ => {}
         }
         Smart::Modifies
@@ -288,6 +314,27 @@ mod tests {
         assert_eq!(verdict("ATTACH DATABASE 'x.db' AS x", Sqlite), Smart::No);
         assert_eq!(verdict("DETACH x", Sqlite), Smart::No);
         assert_eq!(verdict("CREATE INDEX i ON t (a)", Sqlite), Smart::Modifies);
+    }
+
+    #[test]
+    fn blocks_of_sql_server_and_oracle_switch_and_what_they_commit_or_refuse_does_not() {
+        use ConnectionKind::{Mssql, Oracle};
+        let mssql = SqlLexOptions::mssql();
+        for sql in ["BEGIN TRY UPDATE t SET a = 1 END TRY BEGIN CATCH END CATCH", "SET NOCOUNT ON UPDATE t SET a = 1", "DECLARE @a int = 1 DELETE FROM t WHERE a = @a", "CREATE TABLE t (a int)", "EXEC p"] {
+            assert_eq!(smart_verdict(sql, &mssql, Mssql), Smart::Modifies, "{sql}");
+        }
+        for sql in ["BEGIN TRAN", "SET NOCOUNT ON", "SELECT 1", "SAVE TRAN a", "ALTER DATABASE d SET RECOVERY SIMPLE", "BACKUP DATABASE d TO DISK = 'x'", "CREATE DATABASE d", "USE d"] {
+            assert_eq!(smart_verdict(sql, &mssql, Mssql), Smart::No, "{sql}");
+        }
+        let lex = SqlLexOptions::postgres();
+        for sql in ["BEGIN UPDATE t SET a = 1; END;", "DECLARE n number; BEGIN NULL; END;", "MERGE INTO t USING s ON (1 = 1) WHEN MATCHED THEN UPDATE SET a = 1"] {
+            assert_eq!(smart_verdict(sql, &lex, Oracle), Smart::Modifies, "{sql}");
+        }
+        for sql in ["CREATE TABLE t (a int)", "-- x\nDROP TABLE t", "TRUNCATE TABLE t", "GRANT SELECT ON t TO u"] {
+            assert_eq!(smart_verdict(sql, &lex, Oracle), Smart::No, "{sql}");
+            assert!(commits_by_itself(sql, &lex, Oracle), "{sql}");
+        }
+        assert!(!commits_by_itself("ALTER SESSION SET NLS_DATE_FORMAT = 'YYYY'", &lex, Oracle) && !commits_by_itself("INSERT INTO t VALUES (1)", &lex, Oracle));
     }
 
     #[test]
