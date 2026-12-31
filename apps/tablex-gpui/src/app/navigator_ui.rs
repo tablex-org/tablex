@@ -1358,6 +1358,7 @@ impl AppRoot {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let root = cx.entity().downgrade();
+        self.time_sidebar_notices(cx);
         self.mark_sidebar_drawn();
         let search_input = self.sidebar_search_input(window, cx);
         let search = self.navigator.search_options().clone();
@@ -3718,19 +3719,6 @@ impl AppRoot {
                     .iter()
                     .map(|error| (error, theme::danger()))
                     .chain(
-                        self.sidebar
-                            .locate_error
-                            .iter()
-                            .filter(|_| !self.sidebar.locate_quiet)
-                            .map(|error| (error, theme::danger())),
-                    )
-                    .chain(
-                        self.sidebar
-                            .notice
-                            .iter()
-                            .map(|notice| (notice, theme::text_muted())),
-                    )
-                    .chain(
                         self.remote_truncated_notice()
                             .iter()
                             .map(|notice| (notice, theme::text_muted())),
@@ -3749,6 +3737,27 @@ impl AppRoot {
                             .text_color(color)
                             .child(text.clone())
                     }),
+            )
+            // What an action said: it goes by itself, or with its cross.
+            .children(
+                self.sidebar.locate_error.iter().filter(|_| !self.sidebar.locate_quiet).map(|error| (error, theme::danger())).chain(self.sidebar.notice.iter().map(|notice| (notice, theme::text_muted()))).enumerate().map(|(index, (text, color))| {
+                    div()
+                        .debug_selector(|| format!("sidebar-line-{text}"))
+                        .flex()
+                        .items_start()
+                        .gap(px(6.0))
+                        .pl(px(10.0))
+                        .pr(px(6.0))
+                        .py(px(4.0))
+                        .text_size(px(11.0))
+                        .text_color(color)
+                        .child(div().flex_1().min_w_0().child(text.clone()))
+                        .child(
+                            crate::ui::close_button(("sidebar-notice-close", index), t!("sidebar.dismiss_notice"))
+                                .debug_selector(|| "sidebar-notice-close".into())
+                                .on_click(cx.listener(|this, _, _, cx| this.dismiss_sidebar_notices(cx))),
+                        )
+                }),
             )
             .child(if connected_only_empty {
                 div()

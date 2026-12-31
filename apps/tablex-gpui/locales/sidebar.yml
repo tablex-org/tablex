@@ -372,6 +372,10 @@ sidebar:
     en: "Import DataGrip"
     vi: "Nhập từ DataGrip"
     zh-CN: 导入 DataGrip
+  dismiss_notice:
+    en: Dismiss
+    vi: Bỏ qua
+    zh-CN: 关闭
   locate_no_connection:
     en: "Active tab has no saved connection"
     vi: "Tab đang mở không có kết nối đã lưu"

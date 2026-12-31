@@ -3,6 +3,9 @@ use crate::navigator::{NavigatorAction, SearchOptions};
 use crate::sidebar_preferences::{ConnectionSort, SidebarPreferences};
 use std::path::PathBuf;
 
+/// The notice and the locate error above the tree.
+type SidebarNotices = (Option<String>, Option<String>);
+
 pub(super) struct SidebarState {
     pub(super) path: Option<PathBuf>,
     /// The app database that keeps the pinned rows; none for a scenario (it never touches the
@@ -24,6 +27,8 @@ pub(super) struct SidebarState {
     pub(super) remote: super::remote_search::RemoteSearch,
     pub(super) scroll: UniformListScrollHandle,
     pub(super) focus: FocusHandle,
+    /// The lines an action left above the tree that are being timed, and the timer that takes them away.
+    notice_timer: Option<(SidebarNotices, gpui::Task<()>)>,
     colors: HashMap<String, String>,
     pub(super) color_overrides: HashMap<String, String>,
 }
@@ -50,6 +55,7 @@ impl SidebarState {
             remote: Default::default(),
             scroll: UniformListScrollHandle::new(),
             focus: cx.focus_handle(),
+            notice_timer: None,
             colors: HashMap::new(),
             color_overrides: HashMap::new(),
         };
@@ -1243,6 +1249,32 @@ impl AppRoot {
             };
             starts_with_ignore_case(&shown, prefix)
         })
+    }
+
+    /// How long a line an action left above the tree stays.
+    pub(super) const NOTICE_STAYS: std::time::Duration = std::time::Duration::from_secs(10);
+
+    /// Called while the pane draws: a line it has not timed yet goes after [`Self::NOTICE_STAYS`]. A newer line has its own time.
+    pub(super) fn time_sidebar_notices(&mut self, cx: &mut Context<Self>) {
+        let shown = (self.sidebar.notice.clone(), self.sidebar.locate_error.clone());
+        if self.sidebar.notice_timer.as_ref().map(|(timed, _)| timed) == Some(&shown) || (self.sidebar.notice_timer.is_none() && shown == (None, None)) {
+            return;
+        }
+        if shown == (None, None) {
+            self.sidebar.notice_timer = None;
+            return;
+        }
+        let task = cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(Self::NOTICE_STAYS).await;
+            let _ = this.update(cx, |this, cx| this.dismiss_sidebar_notices(cx));
+        });
+        self.sidebar.notice_timer = Some((shown, task));
+    }
+
+    pub(super) fn dismiss_sidebar_notices(&mut self, cx: &mut Context<Self>) {
+        self.sidebar.notice = None;
+        self.sidebar.locate_error = None;
+        self.notify_chrome(cx);
     }
 
     pub(super) fn new_query_for_sidebar_node(

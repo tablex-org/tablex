@@ -627,6 +627,7 @@ fn the_state_the_sidebar_draws_is_only_written_through_the_watch() {
         "is_in_read_only_project",
         "is_read_only_project",
         "mark_sidebar_drawn",
+        "time_sidebar_notices",
         "sidebar_search_input",
         "connected_in_scope",
         "object_drag_supported",
@@ -671,6 +672,7 @@ fn the_state_the_sidebar_draws_is_only_written_through_the_watch() {
     // not part of a draw, so what they read is not what the pane shows.
     const EVENT_TIME: &[&str] = &[
         "open_new_diagram_for_node",
+        "dismiss_sidebar_notices",
         "assistant_table_ask",
         "collapse_navigator",
         "confirm_delete_selected_connections",
