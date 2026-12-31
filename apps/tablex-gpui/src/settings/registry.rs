@@ -1099,6 +1099,13 @@ fn build_registry() -> Vec<SettingDescriptor> {
             d,
         )
         .overridable(),
+        number::<u32>(
+            place!("query.notify_after_secs", Query, "Notifications", "Notify when a run ends after (seconds)", "When a query, a script, an import, a backup or another job took at least this long and tablex is not in front, a system notification says that it ended. 0 never does."),
+            (0.0, 86_400.0, 1.0),
+            |s| s.query.notify_after_secs,
+            |s, v| s.query.notify_after_secs = v,
+            d,
+        ),
         toggle(
             place!("query.history_record", Query, "History", "Record query history", "Put every run in the Query History: when, how long, how many rows or the error, and the statement. Off records nothing new; what is already there stays until you delete it."),
             |s| s.query.history_record,

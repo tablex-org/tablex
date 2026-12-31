@@ -651,6 +651,9 @@ impl AppRoot {
         if let Some(message) = &failed_message {
             self.report_query_failure(tab_id, message);
         }
+        if let Some(ms) = elapsed {
+            self.note_run_ended(tab_id, std::time::Duration::from_millis(ms.max(0) as u64), super::run_notice::RunEnd::of(failed_message.is_some()), cx);
+        }
         if context.history {
             let request = SqlRun {
                 tab_id,

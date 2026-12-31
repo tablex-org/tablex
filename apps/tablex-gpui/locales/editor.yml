@@ -484,6 +484,18 @@ editor:
     en: "The cleanup of an auto-commit run did not end in %{seconds} s; the next statements are sent without waiting for it."
     vi: "Bước dọn dẹp sau lần chạy auto-commit chưa xong sau %{seconds} giây; các câu lệnh tiếp theo được gửi mà không chờ nó."
     zh-CN: 自动提交运行后的清理在 %{seconds} s 内未结束；后续语句将不再等待它而直接发送。
+  run_notice_done:
+    en: "Finished in %{took}"
+    vi: "Đã xong sau %{took}"
+    zh-CN: "已完成，用时 %{took}"
+  run_notice_done_rows:
+    en: "Finished in %{took} · rows: %{rows}"
+    vi: "Đã xong sau %{took} · số dòng: %{rows}"
+    zh-CN: "已完成，用时 %{took} · 行数：%{rows}"
+  run_notice_failed:
+    en: "Failed after %{took}"
+    vi: "Bị lỗi sau %{took}"
+    zh-CN: "运行 %{took} 后失败"
   tx_committed:
     en: "Committed %{statements} (%{elapsed})"
     vi: "Đã commit %{statements} (%{elapsed})"

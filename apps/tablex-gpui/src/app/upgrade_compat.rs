@@ -2216,6 +2216,7 @@ fn the_files_of_v0_1_9_load_with_every_value_and_the_settings_added_since_read_a
             "results.export_xlsx_sql_sheet",
             "results.export_xlsx_comment_headers",
             "results.map_osm_tiles",
+            "query.notify_after_secs",
             "query.history_record",
             "query.history_keep_days",
             "query.mongodump_path",

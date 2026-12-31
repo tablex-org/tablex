@@ -941,6 +941,10 @@ impl AppRoot {
                 self.after_redis_key_page(request.tab_id, cx);
             }
         }
+        if let (Some(ms), true) = (elapsed, applied || failure.is_some()) {
+            let end = if failure.is_some() { super::run_notice::RunEnd::Failed } else { super::run_notice::RunEnd::Done { rows: rows.map(|rows| rows.max(0) as u64) } };
+            self.note_run_ended(request.tab_id, Duration::from_millis(ms.max(0) as u64), end, cx);
+        }
         if request.kind != RunKind::RedisKey {
             match (applied, rows, failure) {
                 (true, Some(rows), _) => self.record_query_history(&request, rows, elapsed, cx),

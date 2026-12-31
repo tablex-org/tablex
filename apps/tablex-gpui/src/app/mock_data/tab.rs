@@ -1,6 +1,7 @@
 //! The app side of "Generate Test Data": opening the tab, describing the table, reading the parent keys, the gates, and the
 //! worker thread of the load (the import's own `run`, fed by the generated rows).
 
+use crate::app::run_notice::RunEnd;
 use std::sync::Arc;
 
 use engine_driver_api::Capability;
@@ -289,8 +290,17 @@ impl AppRoot {
         })
         .detach();
         cx.spawn(async move |this, cx| {
+            let started = std::time::Instant::now();
             let report = work.await;
-            let _ = this.update(cx, |this, cx| this.finish_mock(tab_id, origin, report, cx));
+            let _ = this.update(cx, |this, cx| {
+                let end = match &report.outcome {
+                    Outcome::Failed(_) | Outcome::Stopped(_) => RunEnd::Failed,
+                    Outcome::Cancelled => RunEnd::Cancelled,
+                    Outcome::Completed => RunEnd::of(false),
+                };
+                this.note_run_ended(tab_id, started.elapsed(), end, cx);
+                this.finish_mock(tab_id, origin, report, cx);
+            });
         })
         .detach();
         cx.notify();

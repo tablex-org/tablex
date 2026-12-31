@@ -5,6 +5,7 @@
 //! transaction a tab has open is neither joined nor ended) and never the shared one. The window stays free: the
 //! worker reports at most every ~120 ms through a channel, and the window reads the counters when it hears.
 
+use crate::app::run_notice::RunEnd;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -459,6 +460,12 @@ impl AppRoot {
     /// The run ended: tell the wizard, the Error Log, and bring the navigator and the open tables in line.
     fn finish_file_run(&mut self, tab_id: u64, target: &Namespace, report: Report, cx: &mut Context<Self>) {
         self.file_run_controls.remove(&tab_id);
+        let end = match &report.outcome {
+            Outcome::Failed(_) | Outcome::Stopped(_) => RunEnd::Failed,
+            Outcome::Cancelled => RunEnd::Cancelled,
+            Outcome::Completed => RunEnd::of(report.failed > 0),
+        };
+        self.note_run_ended(tab_id, report.elapsed, end, cx);
         let connection = target.connection.clone();
         match &report.outcome {
             Outcome::Failed(message) => self.report_error(Area::Query, Some(&connection), format!("Running the SQL file failed: {message}")),

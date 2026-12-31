@@ -960,6 +960,7 @@ pub(crate) fn open_with_scenario(scenario: Option<UiScenario>, cx: &mut gpui::Ap
         gpui::SharedString::from(format!("tablex UI Scenario: {}", scenario.name()))
     });
     actions::bind_keys(cx);
+    super::run_notice::init(cx);
     let opened = cx.open_window(
         gpui::WindowOptions {
             window_bounds: match &scenario {

@@ -1298,6 +1298,15 @@ settings:
           en: "Put every run in the Query History: when, how long, how many rows or the error, and the statement. Off records nothing new; what is already there stays until you delete it."
           vi: "Ghi mọi lần chạy vào Lịch sử truy vấn: thời điểm, thời gian chạy, số dòng hoặc lỗi, và câu lệnh. Tắt thì không ghi thêm; những gì đã có vẫn còn cho đến khi bạn xoá."
           zh-CN: 把每次运行记入查询历史：时间、耗时、行数或错误，以及语句。关闭后不再记录新内容；已有的内容会保留，直到你删除。
+      notify_after_secs:
+        title:
+          en: Notify when a run ends after (seconds)
+          vi: Thông báo khi chạy xong, nếu lâu hơn (giây)
+          zh-CN: 运行超过此秒数时，结束后通知
+        description:
+          en: "When a query, a script, an import, a backup or another job took at least this long and tablex is not in front, a system notification says that it ended. 0 never does."
+          vi: "Khi một truy vấn, script, lần nhập, sao lưu hay việc khác chạy ít nhất từng này giây và bạn đang ở ứng dụng khác, hệ thống sẽ báo là đã xong. 0 là không báo."
+          zh-CN: 当查询、脚本、导入、备份或其他任务至少运行了这么久，而 tablex 不在最前面时，系统通知会告诉您它已结束。0 表示从不通知。
       history_keep_days:
         title:
           en: Keep query history for (days)
@@ -1832,6 +1841,10 @@ settings:
       en: Timeouts
       vi: Thời gian chờ
       zh-CN: 超时
+    notifications:
+      en: Notifications
+      vi: Thông báo
+      zh-CN: 通知
     history:
       en: History
       vi: Lịch sử

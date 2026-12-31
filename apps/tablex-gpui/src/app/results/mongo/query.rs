@@ -326,12 +326,19 @@ impl AppRoot {
                 let elapsed = this.query_elapsed_ms(tab_id, run);
                 let outcome = result.as_ref().map(|(page, ..)| page.row_count as i64).map_err(|error| error.clone());
                 let applied = this.apply_driver_query_result(tab_id, run, connection, result);
+                let failed_here = this.workspace.runtime(tab_id).is_some_and(|runtime| matches!(runtime.query.status(), crate::query::QueryStatus::Failed(_)));
+                if let (Some(ms), true) = (elapsed, applied || (outcome.is_err() && failed_here)) {
+                    let end = match &outcome {
+                        Ok(rows) => crate::app::run_notice::RunEnd::Done { rows: Some((*rows).max(0) as u64) },
+                        Err(_) => crate::app::run_notice::RunEnd::Failed,
+                    };
+                    this.note_run_ended(tab_id, std::time::Duration::from_millis(ms.max(0) as u64), end, cx);
+                }
                 if let Some(runtime) = this.workspace.runtime_mut(tab_id).filter(|_| applied) {
                     runtime.mongo.page_is_partial = partial;
                 }
                 if let Some((connection, database, collection, statement, limit)) = history {
                     // A failure counts when it is the tab's own (a cancel leaves the run replaced).
-                    let failed_here = this.workspace.runtime(tab_id).is_some_and(|runtime| matches!(runtime.query.status(), crate::query::QueryStatus::Failed(_)));
                     let recorded = match outcome {
                         Ok(rows) if applied => Some((rows, None)),
                         Err(error) if failed_here => Some((0, Some(crate::app::history::clip_error(&error)))),

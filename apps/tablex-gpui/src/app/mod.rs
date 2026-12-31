@@ -88,6 +88,7 @@ mod explain_firebird;
 mod menus;
 mod mongo_admin;
 mod multi_run;
+mod run_notice;
 mod mongo_admin_view;
 mod mongo_index_tree;
 mod mongo_script;
@@ -902,6 +903,7 @@ impl AppRoot {
         if !scenario_enabled {
             app.start_launch_update_check(cx);
             app.start_daily_update_checks(cx);
+            app.listen_for_run_notices(cx);
         }
         if scenario_enabled {
             app.apply_scenario_theme(cx);
@@ -1178,6 +1180,7 @@ mod tests {
     include!("tests/record_view.rs");
     include!("tests/chart.rs");
     include!("tests/map.rs");
+    include!("tests/run_notice.rs");
     include!("tests/live_verify_b.rs");
     include!("tests/connection_isolation_live.rs");
     include!("tests/live_verify_c.rs");

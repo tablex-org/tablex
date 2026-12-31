@@ -84,7 +84,7 @@ fn yes_no(on: bool) -> String {
 }
 
 /// `12,840`.
-fn grouped(count: u64) -> String {
+pub(super) fn grouped(count: u64) -> String {
     let digits = count.to_string();
     let mut out = String::with_capacity(digits.len() + digits.len() / 3);
     for (at, digit) in digits.chars().enumerate() {

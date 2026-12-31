@@ -15,6 +15,7 @@ mod driver;
 pub(in crate::app) mod runner;
 mod view;
 
+use crate::app::run_notice::RunEnd;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
@@ -373,6 +374,15 @@ impl AppRoot {
             runner::Status::Failed(message) | runner::Status::Unconfirmed(message) => Some((at, message.clone())),
             _ => None,
         }).collect();
+        let took = results.iter().filter_map(runner::TargetResult::elapsed).max().unwrap_or_default();
+        let end = if !failed.is_empty() {
+            RunEnd::Failed
+        } else if results.iter().any(|result| result.status == runner::Status::Cancelled) {
+            RunEnd::Cancelled
+        } else {
+            RunEnd::of(false)
+        };
+        self.note_run_ended(tab_id, took, end, cx);
         if let Some((at, message)) = failed.first() {
             let connection = run.targets()[*at].connection.clone();
             let first = format!("{}: {message}", run.targets()[*at].label());

@@ -7,6 +7,7 @@
 //! ended) and neither is the shared one. The window stays free: the worker reports at most every ~120 ms through a
 //! channel, and the window reads the counters when it hears.
 
+use crate::app::run_notice::RunEnd;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -625,6 +626,12 @@ impl AppRoot {
 
     /// The run ended: tell the wizard, the Error Log, and bring the open tabs of the tables in line.
     fn finish_transfer(&mut self, tab_id: u64, source: &Namespace, target: Option<&Namespace>, planned: &[JobPlan], report: TransferReport, cx: &mut Context<Self>) {
+        let end = match &report.outcome {
+            TransferOutcome::Failed(_) | TransferOutcome::Stopped(_) => RunEnd::Failed,
+            TransferOutcome::Cancelled => RunEnd::Cancelled,
+            TransferOutcome::Completed => RunEnd::of(false),
+        };
+        self.note_run_ended(tab_id, report.elapsed, end, cx);
         self.transfer_finished_effects(source, target, planned, &report, cx);
         if let Some(view) = self.transfers.get(&tab_id).cloned() {
             view.update(cx, |view, cx| view.finished(report, cx));

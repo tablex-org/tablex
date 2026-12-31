@@ -813,6 +813,8 @@ pub struct QuerySettings {
     pub history_record: bool,
     /// Days a run stays in the Query History; older ones are deleted at start. 0 = forever.
     pub history_keep_days: u32,
+    /// Seconds after which the end of a run is told by a system notification while no window of tablex is in front; 0 = never.
+    pub notify_after_secs: u32,
 }
 
 impl Default for QuerySettings {
@@ -830,6 +832,7 @@ impl Default for QuerySettings {
             gbak_path: String::new(),
             history_record: true,
             history_keep_days: 90,
+            notify_after_secs: 10,
         }
     }
 }

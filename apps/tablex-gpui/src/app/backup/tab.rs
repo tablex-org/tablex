@@ -5,6 +5,7 @@
 //! window reads the counters when it hears. Backup is a read and is allowed on a read-only connection; a restore is a write: a
 //! read-only connection refuses it and a Production one asks first, and both are looked at again the moment the run starts.
 
+use crate::app::run_notice::RunEnd;
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -576,8 +577,17 @@ impl AppRoot {
         })
         .detach();
         cx.spawn(async move |this, cx| {
+            let started = std::time::Instant::now();
             let report = work.await;
-            let _ = this.update(cx, |this, cx| this.finish_backup_run(tab_id, &target, report, cx));
+            let _ = this.update(cx, |this, cx| {
+                let end = match &report.outcome {
+                    Outcome::Failed(_) => RunEnd::Failed,
+                    Outcome::Cancelled => RunEnd::Cancelled,
+                    Outcome::Completed => RunEnd::of(false),
+                };
+                this.note_run_ended(tab_id, started.elapsed(), end, cx);
+                this.finish_backup_run(tab_id, &target, report, cx);
+            });
         })
         .detach();
         cx.notify();

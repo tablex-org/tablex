@@ -6,6 +6,7 @@
 //! on the shared one. The window stays free: the worker reports at most every ~120 ms through a channel, and
 //! the window reads the counters when it hears.
 
+use crate::app::run_notice::RunEnd;
 use std::sync::Arc;
 
 use arrow_array::{ArrayRef, RecordBatch, StringArray};
@@ -330,6 +331,12 @@ impl AppRoot {
 
     /// The load ended: tell the wizard, the Error Log, and bring the open tabs of the table in line.
     fn finish_import(&mut self, tab_id: u64, origin: TableOrigin, report: Report, cx: &mut Context<Self>) {
+        let end = match &report.outcome {
+            Outcome::Failed(_) | Outcome::Stopped(_) => RunEnd::Failed,
+            Outcome::Cancelled => RunEnd::Cancelled,
+            Outcome::Completed => RunEnd::of(report.errors_total > 0),
+        };
+        self.note_run_ended(tab_id, report.elapsed, end, cx);
         let table = origin.object.clone();
         match &report.outcome {
             Outcome::Failed(message) => self.report_error(Area::Mutation, Some(&origin.connection), format!("Import into {table} failed: {message}")),

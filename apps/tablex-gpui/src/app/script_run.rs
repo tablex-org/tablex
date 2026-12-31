@@ -423,6 +423,11 @@ impl AppRoot {
         view: ScriptView,
         cx: &mut Context<Self>,
     ) {
+        if run.is_some() {
+            let took = view.reports.iter().filter_map(|report| report.duration).sum();
+            let failed = view.reports.iter().any(|report| matches!(report.status, crate::script_run::StatementStatus::Error(_) | crate::script_run::StatementStatus::Unconfirmed(_)));
+            self.note_run_ended(tab_id, took, super::run_notice::RunEnd::of(failed), cx);
+        }
         // The objects the script created, dropped or altered: the navigator lists them once, at the end.
         self.refresh_navigator_after_ddl(tab_id, cx);
         let shown = view.shown;
