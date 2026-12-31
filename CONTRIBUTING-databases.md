@@ -27,7 +27,9 @@ Start from the last database that was added. These places had to know Cloud Span
 - [ ] New Connection: picker entry and category, icon (`assets.rs`, `assets/icons/PROVENANCE.md`), form fields, TLS and tunnel tabs, URL
 - [ ] Navigator: the tree, its icons and its right-click menus (create, rename, drop, templates, generate SQL)
 - [ ] Table tab: filter, database sort, paging, value types, time zones
-- [ ] Results grid, right-click on one cell, one row, several rows and a cell block: Set NULL, Bulk Edit, Generate Value, Clone, Delete, Copy as SQL, Export, Sort. Items that can never work are not shown; items that cannot work now are disabled. Decided in `src/app/results/row_gate.rs`
+- [ ] Results grid, right-click on one cell, one row, several rows and a cell block: Set NULL, Bulk Edit, Generate Value, Clone, Delete, Copy as SQL, Export, Sort. Items that can never work are not shown; items that cannot work now are disabled. Decided in `src/app/results/row_gate.rs` (`kind_rows`, `kind_inserts_with_sql`). The submenus follow it too: Copy As, Export, Generate Value, Sort
+- [ ] Customize Menu lists only what a menu of this database can have: `src/app/menu_custom.rs` (`menu_can_have`)
+- [ ] The editor a connection opens: `editor_family` in `src/app/editor_target.rs`
 - [ ] Results grid, buttons under the grid and the keyboard: the same answers as the menu
 - [ ] Column header menu, cell details, related rows, foreign keys
 - [ ] Editing: key columns, generated and computed columns, NULL, the preview of affected rows, Commit and Rollback
