@@ -32,10 +32,20 @@ pub(in crate::app) enum TaskKind {
     CompareData,
     CompareSchema,
     RunScript,
+    /// The scheduled health checks of a saved replication group (read-only).
+    ReplicationHealth,
 }
 
 impl TaskKind {
-    pub(in crate::app) const ALL: [Self; 6] = [Self::DataTransfer, Self::Backup, Self::Restore, Self::CompareData, Self::CompareSchema, Self::RunScript];
+    pub(in crate::app) const ALL: [Self; 7] = [
+        Self::DataTransfer,
+        Self::Backup,
+        Self::Restore,
+        Self::CompareData,
+        Self::CompareSchema,
+        Self::RunScript,
+        Self::ReplicationHealth,
+    ];
 
     pub(in crate::app) fn id(self) -> &'static str {
         match self {
@@ -45,6 +55,7 @@ impl TaskKind {
             Self::CompareData => "compare_data",
             Self::CompareSchema => "compare_schema",
             Self::RunScript => "run_script",
+            Self::ReplicationHealth => "replication_health",
         }
     }
 
@@ -60,8 +71,16 @@ impl TaskKind {
             Self::CompareData => t!("tasks.kind_compare_data"),
             Self::CompareSchema => t!("tasks.kind_compare_schema"),
             Self::RunScript => t!("tasks.kind_run_script"),
+            Self::ReplicationHealth => t!("tasks.kind_replication_health"),
         }
     }
+}
+
+/// The body of a `replication_health` task: the saved group it checks.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub(in crate::app) struct ReplicationHealthBody {
+    pub(in crate::app) group_id: String,
 }
 
 /// A stored task, read.

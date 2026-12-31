@@ -48,6 +48,18 @@ tasks:
     en: SQL Script
     vi: Script SQL
     zh-CN: SQL 脚本
+  kind_replication_health:
+    en: Replication Health
+    vi: Sức khỏe sao chép
+    zh-CN: 复制健康检查
+  replication_group_gone:
+    en: "The replication group no longer exists."
+    vi: "Nhóm sao chép không còn tồn tại."
+    zh-CN: 复制组已不存在。
+  replication_group_unsupported:
+    en: "This replication group is saved in a format this build cannot run: a generalized graph that does not convert to v1 nodes, or an unknown version."
+    vi: "Nhóm sao chép được lưu ở định dạng bản này không chạy được: đồ thị tổng quát không chuyển đổi được sang các nút v1, hoặc phiên bản không xác định."
+    zh-CN: "此复制组以当前版本无法运行的格式保存：通用图无法转换为 v1 节点，或版本未知。"
   col_name:
     en: Name
     vi: Tên

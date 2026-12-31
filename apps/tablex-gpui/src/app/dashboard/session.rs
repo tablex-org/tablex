@@ -36,6 +36,18 @@ pub(in crate::app) trait DashSession: Send {
     fn mongo_command(&mut self, _database: &str, _command: serde_json::Value) -> Result<serde_json::Value, ReadError> {
         Err(ReadError::Malformed("this is not a MongoDB session".into()))
     }
+    /// The driver's `replication.health` reply value, when this session's driver
+    /// advertises the capability. `None` when it does not: the caller surfaces an
+    /// error, there is no linked read behind it.
+    fn driver_replication_health(&mut self, _database: &str) -> Option<Result<serde_json::Value, ReadError>> {
+        None
+    }
+    /// The driver's `replication.discovery` reply for the explicitly selected node.
+    /// `None` when the driver does not advertise the capability; there is no fallback
+    /// read and no peer connection is opened by this method.
+    fn driver_replication_discover(&mut self, _request: &serde_json::Value) -> Option<Result<serde_json::Value, ReadError>> {
+        None
+    }
 }
 
 /// Where the cancel of the statement in flight is kept: the tab calls it when the sample has taken too long.
@@ -104,6 +116,30 @@ impl DashSession for Driver {
         let cancel = Arc::clone(&self.cancel);
         let started = move |operation: CancelOperation| *cancel.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(operation);
         let reply = catalog.mongo_command_on(database, command, true, Some(&started));
+        self.cancel.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).take();
+        reply
+    }
+
+    fn driver_replication_health(&mut self, database: &str) -> Option<Result<serde_json::Value, ReadError>> {
+        let DriverDash::Sql(catalog) = &self.inner else { return None };
+        let cancel = Arc::clone(&self.cancel);
+        let started = move |operation: CancelOperation| -> Result<(), ReadError> {
+            *cancel.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(operation);
+            Ok(())
+        };
+        let reply = catalog.replication_health_on(database, Some(&started));
+        self.cancel.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).take();
+        reply
+    }
+
+    fn driver_replication_discover(&mut self, request: &serde_json::Value) -> Option<Result<serde_json::Value, ReadError>> {
+        let DriverDash::Sql(catalog) = &self.inner else { return None };
+        let cancel = Arc::clone(&self.cancel);
+        let started = move |operation: CancelOperation| -> Result<(), ReadError> {
+            *cancel.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(operation);
+            Ok(())
+        };
+        let reply = catalog.replication_discover(request, Some(&started));
         self.cancel.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).take();
         reply
     }

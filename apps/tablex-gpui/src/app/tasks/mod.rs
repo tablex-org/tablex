@@ -19,7 +19,7 @@ pub(in crate::app) mod schedule;
 pub(in crate::app) mod spec;
 mod view;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -37,8 +37,10 @@ pub(in crate::app) use view::TasksView;
 /// How long a task waits for the connection it needs to come up.
 const CONNECT_WAIT: Duration = Duration::from_secs(60);
 /// The longest the timer sleeps.
+#[cfg(not(test))]
 const LONGEST_SLEEP: Duration = Duration::from_secs(60);
 /// The first look at the schedules after the app starts: the drivers are loaded by then.
+#[cfg(not(test))]
 const STARTUP_DELAY: Duration = Duration::from_secs(15);
 
 /// A run in flight.
@@ -55,6 +57,10 @@ pub(in crate::app) struct TasksUi {
     pub(super) tasks: Vec<Task>,
     pub(super) last: HashMap<String, store::TaskRun>,
     pub(super) running: HashMap<String, Running>,
+    /// Tasks removed by replication cleanup as soon as their active run ends.
+    pub(super) delete_when_finished: HashSet<String>,
+    /// Replication monitors restarted from cleaned membership after their old run ends.
+    pub(super) restart_when_finished: HashSet<String>,
     /// Where the next run of each task counts from (see `schedule::start_anchor`).
     anchors: HashMap<String, i64>,
     timer: Option<gpui::Task<()>>,
@@ -69,6 +75,9 @@ pub(in crate::app) struct TasksUi {
     /// Tests: the notices that would have been shown.
     #[cfg(test)]
     pub(super) notices: Vec<String>,
+    /// Tests: every timer arm and its next wake (`None` means no scheduled task).
+    #[cfg(test)]
+    pub(super) timer_arms: Vec<Option<i64>>,
 }
 
 /// Seconds since the Unix epoch.
@@ -151,23 +160,29 @@ impl AppRoot {
     /// Sleeps until the soonest due time (never when nothing is scheduled; `startup`: not before the drivers are loaded).
     fn arm_tasks_timer(&mut self, startup: bool, cx: &mut Context<Self>) {
         self.tasks.timer = None;
-        if cfg!(test) {
-            return;
+        let wake = schedule::next_wake(&self.task_entries(), &System);
+        #[cfg(test)]
+        {
+            let _ = (startup, cx);
+            self.tasks.timer_arms.push(wake);
         }
-        let now = self.tasks_now();
-        let Some(wake) = schedule::next_wake(&self.task_entries(), &System) else { return };
-        let mut delay = Duration::from_secs((wake - now).clamp(1, LONGEST_SLEEP.as_secs() as i64) as u64);
-        if startup {
-            delay = delay.max(STARTUP_DELAY);
+        #[cfg(not(test))]
+        {
+            let now = self.tasks_now();
+            let Some(wake) = wake else { return };
+            let mut delay = Duration::from_secs((wake - now).clamp(1, LONGEST_SLEEP.as_secs() as i64) as u64);
+            if startup {
+                delay = delay.max(STARTUP_DELAY);
+            }
+            self.tasks.timer = Some(cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(delay).await;
+                let _ = this.update(cx, |this, cx| this.tasks_tick(cx));
+            }));
         }
-        self.tasks.timer = Some(cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(delay).await;
-            let _ = this.update(cx, |this, cx| this.tasks_tick(cx));
-        }));
     }
 
     /// The list changed (a save, a delete, a run): read again, set the timer to the new schedules and draw.
-    fn tasks_changed(&mut self, cx: &mut Context<Self>) {
+    pub(in crate::app) fn tasks_changed(&mut self, cx: &mut Context<Self>) {
         self.tasks_reload();
         self.arm_tasks_timer(false, cx);
         self.tasks_refresh_view(cx);
@@ -209,15 +224,21 @@ impl AppRoot {
     // ---- running ----------------------------------------------------------------------------------------------
 
     /// Why the connections a task needs are not ready, or `None` when they are. A connection that is not open is opened without a
-    /// prompt; the caller asks again until it is up.
-    fn task_connections_state(&self, connections: &[String]) -> Option<Result<(), String>> {
+    /// prompt; the caller asks again until it is up. Replication health reports a refused connection in its own per-node result,
+    /// so that refusal does not prevent the healthy members from being checked.
+    fn task_connections_state(&self, connections: &[String], per_connection_failures: bool) -> Option<Result<(), String>> {
         if self.scenario_ui.service.is_some() {
             return Some(Ok(()));
         }
         for connection in connections {
             match self.sessions.status(connection) {
                 crate::sessions::ConnectionStatus::Connected => {}
-                crate::sessions::ConnectionStatus::Failed(message) => return Some(Err(t!("tasks.connect_failed", error = message).into_owned())),
+                crate::sessions::ConnectionStatus::Failed(message) => {
+                    if per_connection_failures {
+                        continue;
+                    }
+                    return Some(Err(t!("tasks.connect_failed", error = message).into_owned()));
+                }
                 crate::sessions::ConnectionStatus::Connecting | crate::sessions::ConnectionStatus::Disconnected => return None,
             }
         }
@@ -235,7 +256,8 @@ impl AppRoot {
         let (started_at, started) = (self.tasks_now(), Instant::now());
         self.tasks.running.insert(id.to_owned(), Running { control: control.clone(), started, progress: progress.clone() });
         self.tasks_refresh_view(cx);
-        let connections = run::connections_of(&task);
+        let connections = run::connections_of(&task, &self.tasks_db());
+        let per_connection_failures = task.kind == TaskKind::ReplicationHealth;
         for connection in &connections {
             if self.scenario_ui.service.is_none() && !self.sessions.is_connected(connection) && self.saved_connections.iter().any(|saved| saved.matches_id(connection)) {
                 self.without_prompts(|this| this.ensure_connected(connection.clone(), None, cx));
@@ -259,27 +281,35 @@ impl AppRoot {
         cx.spawn(async move |this, cx| {
             let mut waited = Duration::ZERO;
             let ready = loop {
-                let state = this.update(cx, |this, _| this.task_connections_state(&connections)).ok().flatten();
+                let state = this.update(cx, |this, _| this.task_connections_state(&connections, per_connection_failures)).ok().flatten();
                 match state {
                     Some(result) => break result,
+                    None if waited >= CONNECT_WAIT && per_connection_failures => break Ok(()),
                     None if waited >= CONNECT_WAIT => break Err(t!("tasks.connect_timeout").into_owned()),
                     None => {
+                        if control.flag.load(std::sync::atomic::Ordering::Acquire) {
+                            break Ok(());
+                        }
                         cx.background_executor().timer(Duration::from_millis(250)).await;
                         waited += Duration::from_millis(250);
                     }
                 }
             };
-            let launched = match ready {
-                Ok(()) => this.update(cx, |this, cx| {
-                    *progress.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = t!("tasks.progress_running").into_owned();
-                    this.launch_task(&task, &control, &progress, notify, cx)
-                }),
-                Err(message) => Ok(Err(message)),
-            };
-            let finished = match launched {
-                Ok(Ok(work)) => work.await,
-                Ok(Err(message)) => Finished::failed(message),
-                Err(_) => return,
+            let finished = if control.flag.load(std::sync::atomic::Ordering::Acquire) {
+                Finished::cancelled()
+            } else {
+                let launched = match ready {
+                    Ok(()) => this.update(cx, |this, cx| {
+                        *progress.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = t!("tasks.progress_running").into_owned();
+                        this.launch_task(&task, by, &control, &progress, notify, cx)
+                    }),
+                    Err(message) => Ok(Err(message)),
+                };
+                match launched {
+                    Ok(Ok(work)) => work.await,
+                    Ok(Err(message)) => Finished::failed(message),
+                    Err(_) => return,
+                }
             };
             drop(tick);
             let _ = this.update(cx, |this, cx| this.task_finished(&task, by, started_at, started.elapsed(), finished, cx));
@@ -292,6 +322,7 @@ impl AppRoot {
     pub(in crate::app) fn cancel_task(&mut self, id: &str, cx: &mut Context<Self>) {
         if let Some(running) = self.tasks.running.get(id) {
             let control = running.control.clone();
+            control.flag.store(true, std::sync::atomic::Ordering::SeqCst);
             std::thread::spawn(move || control.cancel());
             if let Ok(mut text) = running.progress.lock() {
                 *text = t!("tasks.progress_cancelling").into_owned();
@@ -304,6 +335,8 @@ impl AppRoot {
     /// to the Error Log when it failed.
     fn task_finished(&mut self, task: &Task, by: &'static str, started_at: i64, elapsed: Duration, finished: Finished, cx: &mut Context<Self>) {
         self.tasks.running.remove(task.id());
+        let delete_when_finished = self.tasks.delete_when_finished.remove(task.id());
+        let restart_when_finished = self.tasks.restart_when_finished.remove(task.id());
         let outcome = match finished.outcome {
             Outcome::Ok => "ok",
             Outcome::Failed => "failed",
@@ -322,7 +355,11 @@ impl AppRoot {
             log: finished.log.clone(),
             output_path: finished.output.as_ref().map(|path| path.display().to_string()).unwrap_or_default(),
         };
-        if let Err(error) = store::add_run(&self.tasks_db(), &run) {
+        if delete_when_finished {
+            if let Err(error) = store::delete(&self.tasks_db(), task.id()) {
+                self.report_error(Area::Admin, None, format!("The deleted task \"{}\" could not be removed: {error}", task.record.name));
+            }
+        } else if let Err(error) = store::add_run(&self.tasks_db(), &run) {
             self.report_error(Area::Admin, None, format!("The run of task \"{}\" could not be saved: {error}", task.record.name));
         }
         let name = task.record.name.clone();
@@ -342,6 +379,17 @@ impl AppRoot {
             self.with_ui_window(cx, move |window, app| window.push_notification(notice, app));
         }
         self.tasks_changed(cx);
+        if task.kind == TaskKind::ReplicationHealth {
+            if let Ok(body) = task.body::<spec::ReplicationHealthBody>() {
+                self.replication_health_task_finished(&body.group_id, cx);
+            }
+        }
+        if restart_when_finished && !delete_when_finished {
+            let restart = self.task_by_id(task.id()).is_some_and(|current| current.record.enabled);
+            if restart {
+                let _ = self.start_task(task.id(), "schedule", cx);
+            }
+        }
     }
 
     /// A wizard's Save as Task: when Edit opened the wizard, the task it stands for is what the dialog replaces.
@@ -467,6 +515,7 @@ impl AppRoot {
             TaskKind::CompareSchema => task.body::<spec::CompareBody>().ok().map(|body| self.edit_schema_compare(&task, &body, window, cx)),
             TaskKind::CompareData => task.body::<spec::CompareBody>().ok().map(|body| self.edit_data_compare(&task, &body, window, cx)),
             TaskKind::Backup | TaskKind::Restore => task.body::<spec::BackupBody>().ok().map(|body| self.edit_backup(&task, &body, window, cx)),
+            TaskKind::ReplicationHealth => None,
         };
         if opened.is_none() {
             let draft = TaskDraft {

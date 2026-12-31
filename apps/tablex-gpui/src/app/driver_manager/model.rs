@@ -490,6 +490,7 @@ fn chip_for_feature(feature: &str) -> Option<&'static str> {
         feature if feature.starts_with("mutation.") => "edit",
         feature if feature.starts_with("export.") => "export",
         feature if feature.starts_with("admin.") => "admin",
+        feature if feature.starts_with("replication.") => "replication",
         _ => return None,
     })
 }

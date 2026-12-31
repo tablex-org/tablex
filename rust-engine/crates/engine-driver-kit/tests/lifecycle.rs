@@ -5,8 +5,8 @@ mod common;
 use arrow_array::ffi::{from_ffi, FFI_ArrowArray, FFI_ArrowSchema};
 use arrow_array::{Array, Int64Array, StringArray, StructArray};
 use common::*;
-use engine_driver_kit::api::{CArrowPageLease, CCellText};
-use engine_driver_kit::{Driver, ExportedSymbols};
+use engine_driver_kit::api::{CArrowPageLease, CCellText, OperationId};
+use engine_driver_kit::{BackendError, Driver, ExportedSymbols};
 use serde_json::json;
 
 fn import(lease: &CArrowPageLease) -> StructArray {
@@ -398,6 +398,41 @@ fn cancel_interrupts_the_active_operation() {
         ok_value(query(&driver, connection, 78, "rows", 1))["row_count"],
         1
     );
+}
+
+#[test]
+fn a_custom_export_registers_and_cancels_its_host_operation() {
+    let driver = driver();
+    let connection = connect_ok(&driver);
+    let driver = &driver;
+    std::thread::scope(|scope| {
+        let (started_tx, started_rx) = std::sync::mpsc::channel();
+        let running = scope.spawn(move || {
+            driver.with_operation(
+                connection,
+                OperationId(79),
+                "replication.failed",
+                "replication.not_connected",
+                "replication.cancelled",
+                |_, operation| {
+                    let active = operation.activate(())?;
+                    started_tx.send(()).unwrap();
+                    while !active.cancel_requested() {
+                        std::thread::sleep(std::time::Duration::from_millis(1));
+                    }
+                    Err::<(), _>(BackendError::with_code("replication.cancelled", "custom scan cancelled"))
+                },
+            )
+        });
+        started_rx.recv().unwrap();
+        assert_eq!(
+            ok_value(cancel(&driver, connection, 79)),
+            json!({"cancelled": true})
+        );
+        let error = running.join().unwrap().unwrap_err();
+        assert_eq!(error.code, "replication.cancelled");
+        assert_eq!(error.message, "custom scan cancelled");
+    });
 }
 
 #[test]

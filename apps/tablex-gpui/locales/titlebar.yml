@@ -56,6 +56,14 @@ titlebar:
     en: "Install, update and remove database drivers (updates available)"
     vi: "Cài đặt, cập nhật và gỡ driver cơ sở dữ liệu (có bản cập nhật)"
     zh-CN: 安装、更新和移除数据库驱动（有可用更新）
+  replication:
+    en: Replication
+    vi: Sao chép
+    zh-CN: 复制
+  replication_tooltip:
+    en: "Replication groups: set up a mesh, its status map and health"
+    vi: "Nhóm sao chép: thiết lập mesh, bản đồ trạng thái và sức khỏe"
+    zh-CN: "复制组：设置复制网格、状态地图和健康状况"
   assistant:
     en: Assistant
     vi: Trợ lý

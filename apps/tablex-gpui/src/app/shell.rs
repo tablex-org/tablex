@@ -107,9 +107,11 @@ impl AppRoot {
     /// it are never squeezed.
     const COMMANDS_LABEL_MIN_WIDTH: f32 = 1000.0;
 
-    /// Window width under which the six toolbar buttons keep only their icons (their tooltips carry
+    /// Window width under which the toolbar buttons keep only their icons (their tooltips carry
     /// the names), so that they and the Commands button after them stay inside the window.
-    const TOOLBAR_LABELS_MIN_WIDTH: f32 = 900.0;
+    /// Raised from 900 when the Replication button joined the row: the labelled row needs
+    /// the extra room in every locale (1100 fits both English and Vietnamese labels).
+    pub(super) const TOOLBAR_LABELS_MIN_WIDTH: f32 = 1100.0;
 
     /// A toolbar button's tooltip: icon-only buttons put their name in front of it.
     pub(super) fn toolbar_tip(icon_only: bool, name: &str, tip: String) -> String {
@@ -446,6 +448,21 @@ impl Render for AppRoot {
                     .when(self.driver_ui.pending_updates() > 0, |this| {
                         this.child(super::updates::center::title_bar_dot("global-driver-manager-dot"))
                     }),
+            )
+            .child(
+                Button::new("global-replication")
+                    .debug_selector(|| "global-replication".into())
+                    .icon(Icon::default().path("icons/network.svg").size(px(14.0)))
+                    .when(!icon_only, |this| this.label(t!("titlebar.replication")))
+                    .small()
+                    .compact()
+                    .ghost()
+                    .tooltip(Self::toolbar_tip(
+                        icon_only,
+                        &t!("titlebar.replication"),
+                        t!("titlebar.replication_tooltip").into_owned(),
+                    ))
+                    .on_click(cx.listener(|this, _, window, cx| this.open_replication_groups(window, cx))),
             )
             .child(
                 // A mark on the button while a statement waits for the user, dock open or not.

@@ -669,7 +669,16 @@ fn deleting_or_adding_a_connection_keeps_other_connections_expanded(cx: &mut Tes
                 | NavigatorNodeId::TableFolder { connection, .. }
                 | NavigatorNodeId::TableItem { connection, .. }
                 | NavigatorNodeId::Provider { connection, .. } => connection == postgres_id,
-                NavigatorNodeId::Group { .. } | NavigatorNodeId::Driver { .. } | NavigatorNodeId::BookmarkSection | NavigatorNodeId::Bookmark { .. } | NavigatorNodeId::ProjectSection { .. } | NavigatorNodeId::ProjectEntry { .. } => false,
+                NavigatorNodeId::Group { .. }
+                | NavigatorNodeId::Driver { .. }
+                | NavigatorNodeId::BookmarkSection
+                | NavigatorNodeId::Bookmark { .. }
+                | NavigatorNodeId::Cluster { .. }
+                | NavigatorNodeId::ClusterConnection { .. }
+                | NavigatorNodeId::ClusterPublication { .. }
+                | NavigatorNodeId::ClusterLink { .. }
+                | NavigatorNodeId::ProjectSection { .. }
+                | NavigatorNodeId::ProjectEntry { .. } => false,
             })
             .cloned()
             .collect::<Vec<_>>()

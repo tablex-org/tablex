@@ -242,6 +242,8 @@ pub mod arrow {
     }
 }
 
+pub mod replication;
+
 pub mod db {
     use arrow_array::RecordBatch;
     use async_trait::async_trait;
@@ -1566,6 +1568,9 @@ mod tests {
             .as_array()
             .unwrap()
             .contains(&serde_json::json!("sql_completion")));
+        assert!(!value["features"].as_array().unwrap().iter().any(|feature| {
+            feature.as_str().is_some_and(|feature| feature.starts_with("replication."))
+        }), "replication operations are v2-only and are not advertised by the v1 capabilities");
         let deps = value["dependencies"]
             .as_array()
             .expect("dependencies array");

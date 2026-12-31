@@ -38,9 +38,9 @@ pub(super) const CLUSTER_MASTERS: &str = "tablex_cluster_masters";
 /// A lag from here on is a warning, and from here on critical (seconds).
 pub(in crate::app) const LAG_WARN: f64 = 10.0;
 pub(in crate::app) const LAG_CRIT: f64 = 60.0;
-/// WAL a replication slot holds back from here on is a warning, and from here on critical (bytes).
-pub(in crate::app) const SLOT_WARN_BYTES: f64 = 1024.0 * 1024.0 * 1024.0;
-pub(in crate::app) const SLOT_CRIT_BYTES: f64 = 10.0 * 1024.0 * 1024.0 * 1024.0;
+pub(in crate::app) use engine_replication::{retained_level, Level};
+#[cfg(test)]
+pub(in crate::app) use engine_replication::{SLOT_CRIT_BYTES, SLOT_WARN_BYTES};
 /// The oplog's window is read at most this often (seconds): two `find`s and a `collStats`, and it moves slowly.
 const OPLOG_EVERY: f64 = 10.0;
 /// The most rows a table of the section shows.
@@ -48,29 +48,10 @@ const MAX_ROWS: usize = 50;
 
 // ---- the model ---------------------------------------------------------------------------------------------------------------
 
-/// How worrying a value is.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default)]
-pub(in crate::app) enum Level {
-    #[default]
-    Normal,
-    Warn,
-    Crit,
-}
-
 pub(in crate::app) fn lag_level(seconds: f64) -> Level {
     if seconds >= LAG_CRIT {
         Level::Crit
     } else if seconds >= LAG_WARN {
-        Level::Warn
-    } else {
-        Level::Normal
-    }
-}
-
-pub(in crate::app) fn retained_level(bytes: f64) -> Level {
-    if bytes >= SLOT_CRIT_BYTES {
-        Level::Crit
-    } else if bytes >= SLOT_WARN_BYTES {
         Level::Warn
     } else {
         Level::Normal
@@ -296,12 +277,13 @@ COALESCE(pg_wal_lsn_diff(CASE WHEN pg_is_in_recovery() THEN pg_last_wal_replay_l
 FROM pg_stat_replication ORDER BY application_name, pid";
 
 /// The slots and the WAL each holds back. `wal_status` exists since PostgreSQL 13.
+/// Physical slots have no database; logical slots are limited to the current database.
 fn pg_slots_sql(version: u32) -> String {
     let status = if version >= 130_000 { "COALESCE(wal_status, '')" } else { "''" };
     format!(
         "/* tablex dashboard */ SELECT slot_name::text, slot_type, COALESCE(database::text, ''), active::text, {status}, \
 COALESCE(pg_wal_lsn_diff(CASE WHEN pg_is_in_recovery() THEN pg_last_wal_replay_lsn() ELSE pg_current_wal_lsn() END, restart_lsn)::text, '') \
-FROM pg_replication_slots ORDER BY slot_name"
+FROM pg_replication_slots WHERE database IS NULL OR database = current_database() ORDER BY slot_name"
     )
 }
 
@@ -1027,6 +1009,7 @@ pub(super) fn lag_history() -> ChartHistory {
 fn color(level: Level) -> gpui::Rgba {
     match level {
         Level::Normal => theme::text(),
+        Level::Unknown => theme::text_muted(),
         Level::Warn => theme::warning(),
         Level::Crit => theme::danger(),
     }
@@ -1392,6 +1375,10 @@ mod tests {
         // 12 has no wal_status; 13 has.
         assert!(pg_slots_sql(120_000).contains("''") && !pg_slots_sql(120_000).contains("wal_status"));
         assert!(pg_slots_sql(130_000).contains("wal_status"));
+        assert!(
+            pg_slots_sql(160_000).contains("WHERE database IS NULL OR database = current_database()"),
+            "physical slots stay visible and logical slots are database-scoped"
+        );
         // A primary of 16 whose views the account may not read.
         let mut denied = Fake {
             answers: vec![("server_version_num", version("160004", "false")), ("pg_stat_replication", Err(ReadError::Denied("permission denied".into()))), ("pg_replication_slots", Ok(rows(&[&["s", "physical", "", "true", "reserved", "0"]])))],

@@ -38,6 +38,7 @@
 //! | `ssh_profiles` | the reusable SSH tunnel profiles connections link to ([`crate::ssh_profiles`]) |
 //! | `tasks`, `task_runs` | the saved tasks with their schedule, and the history of their runs ([`crate::tasks`]) |
 //! | `virtual_keys` | the primary, unique and foreign keys a user declared, never sent to the server ([`crate::virtual_keys`]) |
+//! | `replication_groups`, `replication_group_runs` | the saved replication groups and the history of their runs ([`crate::replication`]) |
 //! | `documents` | JSON documents of the app: workspace session, update check, diagram layouts ([`crate::documents`]) |
 //! | `assistant_conversations` | the assistant's kept conversations ([`crate::documents`]) |
 //! | `imports` | one row per store whose old file was moved in ([`crate::legacy`]) |
@@ -272,6 +273,30 @@ const MIGRATIONS: &[&str] = &[
         created_at REAL NOT NULL
     );
     CREATE INDEX idx_virtual_keys_connection ON virtual_keys(connection_id)",
+    // 12: the saved replication groups and the history of their runs (see `crate::replication`).
+    // Additive: `min_reader_version` stays at 5, an older build ignores both tables. `body_json`
+    // and `result_json` are versioned JSON that keeps the keys a newer build adds; no secret is
+    // stored (a node names a saved connection, whose own credentials a run uses).
+    "CREATE TABLE replication_groups (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        family TEXT NOT NULL,
+        body_json TEXT NOT NULL,
+        created_at REAL NOT NULL,
+        updated_at REAL NOT NULL
+    );
+    CREATE TABLE replication_group_runs (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        group_id TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        started_at REAL NOT NULL,
+        duration_ms INTEGER NOT NULL,
+        outcome TEXT NOT NULL,
+        started_by TEXT NOT NULL,
+        result_json TEXT NOT NULL,
+        message TEXT NOT NULL
+    );
+    CREATE INDEX idx_replication_group_runs_group ON replication_group_runs(group_id, started_at DESC)",
 ];
 
 /// The schema steps, for the tests of a store that start from an earlier schema.

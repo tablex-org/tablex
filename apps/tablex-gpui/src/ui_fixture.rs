@@ -905,6 +905,7 @@ impl UiFixture {
             }
         }
         match request {
+            LoadRequest::Replication { .. } => Err("replication objects load through the replication health session".into()),
             LoadRequest::Databases { connection } => match self.connection_kind(connection) {
                 Some(ConnectionKind::Postgres) => Ok(FixtureLoad::Children(vec![
                     navigator::database_child(connection, "warehouse"),

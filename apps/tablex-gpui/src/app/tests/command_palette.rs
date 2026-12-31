@@ -677,11 +677,12 @@ fn the_commands_button_follows_a_rebound_shortcut_and_the_window_width(cx: &mut 
     assert!(palette_is_open(visual));
 }
 
-const TOOLBAR_BUTTONS: [&str; 7] = [
+const TOOLBAR_BUTTONS: [&str; 8] = [
     "global-new-connection",
     "global-new-query",
     "global-transfer",
     "global-driver-manager",
+    "global-replication",
     "global-assistant",
     "open-settings",
     "open-command-palette",
@@ -701,7 +702,7 @@ fn the_toolbar_buttons_go_icon_only_so_all_of_them_stay_inside_a_narrow_window(c
     let (_app, visual) = palette_app(cx);
     for locale in [crate::i18n::Locale::En, crate::i18n::Locale::Vi] {
         crate::i18n::set(locale);
-        for width in [1400.0f32, 1100.0, 900.0, 899.0, 800.0, 640.0, 480.0, 360.0] {
+        for width in [1400.0f32, 1100.0, 1000.0, 900.0, 899.0, 800.0, 640.0, 480.0, 360.0] {
             visual.simulate_resize(gpui::size(gpui::px(width), gpui::px(850.0)));
             palette_settle(visual);
             let buttons = toolbar_bounds(visual);
@@ -720,7 +721,7 @@ fn the_toolbar_buttons_go_icon_only_so_all_of_them_stay_inside_a_narrow_window(c
             // A button with its label is wider than its icon.
             let labelled = buttons[..6].iter().all(|(_, bounds)| bounds.size.width > gpui::px(60.0));
             let icons = buttons[..6].iter().all(|(_, bounds)| bounds.size.width < gpui::px(40.0));
-            if width >= 900.0 {
+            if width >= AppRoot::TOOLBAR_LABELS_MIN_WIDTH {
                 assert!(labelled, "{locale:?} {width}: labels are shown");
             } else {
                 assert!(icons, "{locale:?} {width}: icon only, got {buttons:?}");

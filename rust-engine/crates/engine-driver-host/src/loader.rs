@@ -146,6 +146,12 @@ struct DriverSymbols {
     mongo_command: Option<unsafe extern "C" fn(u64, *const c_char) -> *mut c_char>,
     /// `dbengine_mongo_gridfs`, resolved when `mongo.gridfs` is advertised.
     mongo_gridfs: Option<unsafe extern "C" fn(u64, *const c_char) -> *mut c_char>,
+    /// `dbengine_postgres_replication_health`, resolved when `replication.health` is
+    /// advertised. Per-connection and read-only.
+    postgres_replication_health: Option<unsafe extern "C" fn(u64, *const c_char) -> *mut c_char>,
+    /// `dbengine_postgres_replication_discover`, resolved when
+    /// `replication.discovery` is advertised. One explicitly selected database.
+    postgres_replication_discover: Option<unsafe extern "C" fn(u64, *const c_char) -> *mut c_char>,
     free_string: unsafe extern "C" fn(*mut c_char),
     free_cell_text_batch: unsafe extern "C" fn(*mut CCellTextBatch),
     page_function_table: Option<PageFunctionTableFn>,
@@ -847,6 +853,36 @@ impl DriverHandle {
         )
     }
 
+    /// `dbengine_postgres_replication_health`: the read-only replication health of
+    /// one connection's database, served by the driver.
+    fn postgres_replication_health_raw(
+        &self,
+        connection_id: u64,
+        request: &serde_json::Value,
+    ) -> Result<serde_json::Value, LoaderError> {
+        self.call_optional(
+            connection_id,
+            Capability::ReplicationHealth.as_str(),
+            self.symbols.postgres_replication_health,
+            request,
+        )
+    }
+
+    /// `dbengine_postgres_replication_discover`: the read-only snapshot of the one
+    /// database the user explicitly asked to scan, served by the driver.
+    fn postgres_replication_discover_raw(
+        &self,
+        connection_id: u64,
+        request: &serde_json::Value,
+    ) -> Result<serde_json::Value, LoaderError> {
+        self.call_optional(
+            connection_id,
+            Capability::ReplicationDiscovery.as_str(),
+            self.symbols.postgres_replication_discover,
+            request,
+        )
+    }
+
     /// `dbengine_mongo_command`: returns the driver's raw envelope text (the
     /// reply document's key order must reach the caller untouched, so it is not
     /// parsed into a `Value` here).
@@ -1226,6 +1262,45 @@ impl Drop for DriverOperation {
 impl DriverSession {
     pub fn connection_id(&self) -> u64 {
         self.connection_id
+    }
+
+    /// Adds a host operation id when a replication caller did not supply one. The
+    /// returned guard stays alive until the synchronous driver call finishes. Callers
+    /// that need to cancel the read begin the operation themselves and put its id in
+    /// the request, as `DriverCatalog` does.
+    fn replication_request(
+        &self,
+        request: &serde_json::Value,
+    ) -> Result<(serde_json::Value, Option<DriverOperation>), LoaderError> {
+        if request.get("operation_id").is_some() || !request.is_object() {
+            return Ok((request.clone(), None));
+        }
+        let operation = self.begin_operation()?;
+        let mut request = request.clone();
+        request
+            .as_object_mut()
+            .expect("the object was checked above")
+            .insert("operation_id".into(), serde_json::json!(operation.id()));
+        Ok((request, Some(operation)))
+    }
+
+    /// `dbengine_postgres_replication_health` (capability `replication.health`): the
+    /// read-only replication health of this session's database, served by the driver.
+    /// The request may carry `operation_id`; one is allocated when absent. The reply
+    /// value is the `NodeHealth` wire form of `engine-replication::checks`. Without
+    /// the capability: [`LoaderError::UnsupportedFeature`].
+    pub fn postgres_replication_health(&self, request: &serde_json::Value) -> Result<serde_json::Value, LoaderError> {
+        let (request, _operation) = self.replication_request(request)?;
+        self.handle.postgres_replication_health_raw(self.connection_id, &request)
+    }
+
+    /// `dbengine_postgres_replication_discover` (capability `replication.discovery`):
+    /// the read-only snapshot of this session's own database. The request names the
+    /// explicitly selected node and may carry `operation_id`; one is allocated when
+    /// absent. No peer connection is opened or matched by this call.
+    pub fn postgres_replication_discover(&self, request: &serde_json::Value) -> Result<serde_json::Value, LoaderError> {
+        let (request, _operation) = self.replication_request(request)?;
+        self.handle.postgres_replication_discover_raw(self.connection_id, &request)
     }
 
     pub fn capabilities(&self) -> &DriverCapabilities {
@@ -1668,6 +1743,16 @@ fn resolve_symbols(
             library,
             capabilities.has(Capability::MongoGridfs),
             "dbengine_mongo_gridfs",
+        )?,
+        postgres_replication_health: load_optional_symbol(
+            library,
+            capabilities.has(Capability::ReplicationHealth),
+            "dbengine_postgres_replication_health",
+        )?,
+        postgres_replication_discover: load_optional_symbol(
+            library,
+            capabilities.has(Capability::ReplicationDiscovery),
+            "dbengine_postgres_replication_discover",
         )?,
         free_string: bootstrap.free_string,
         free_cell_text_batch: unsafe { load_symbol(library, "dbengine_free_cell_text_batch")? },

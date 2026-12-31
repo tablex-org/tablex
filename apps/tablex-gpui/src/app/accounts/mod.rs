@@ -119,7 +119,10 @@ impl AppRoot {
             return Some(tab.connection_id.clone());
         }
         match self.navigator.selected()? {
+            NavigatorNodeId::ClusterPublication { root_connection, .. } => Some(root_connection.clone()),
             NavigatorNodeId::Connection { connection }
+            | NavigatorNodeId::ClusterConnection { connection, .. }
+            | NavigatorNodeId::ClusterLink { connection, .. }
             | NavigatorNodeId::Database { connection, .. }
             | NavigatorNodeId::Schema { connection, .. }
             | NavigatorNodeId::ObjectGroup { connection, .. }
@@ -129,7 +132,13 @@ impl AppRoot {
             | NavigatorNodeId::TableFolder { connection, .. }
             | NavigatorNodeId::TableItem { connection, .. }
             | NavigatorNodeId::Provider { connection, .. } => Some(connection.clone()),
-            NavigatorNodeId::Group { .. } | NavigatorNodeId::Driver { .. } | NavigatorNodeId::BookmarkSection | NavigatorNodeId::Bookmark { .. } | NavigatorNodeId::ProjectSection { .. } | NavigatorNodeId::ProjectEntry { .. } => None,
+            NavigatorNodeId::Group { .. }
+            | NavigatorNodeId::Driver { .. }
+            | NavigatorNodeId::BookmarkSection
+            | NavigatorNodeId::Bookmark { .. }
+            | NavigatorNodeId::Cluster { .. }
+            | NavigatorNodeId::ProjectSection { .. }
+            | NavigatorNodeId::ProjectEntry { .. } => None,
         }
     }
 

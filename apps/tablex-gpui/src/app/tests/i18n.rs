@@ -75,6 +75,13 @@ fn the_test_suite_runs_in_english_whatever_the_machine_speaks() {
 }
 
 #[test]
+fn the_disconnect_menu_key_is_top_level_in_every_language() {
+    for (locale, expected) in [("en", "Disconnect"), ("vi", "Ngắt kết nối"), ("zh-CN", "断开连接")] {
+        assert_eq!(rust_i18n::t!("menu.disconnect", locale = locale), expected);
+    }
+}
+
+#[test]
 fn a_text_with_a_count_has_a_form_for_one_and_for_other() {
     assert_eq!(t!("grid.rows_one"), "1 row");
     assert_eq!(t!("grid.rows_other", count = 1234), "1234 rows");

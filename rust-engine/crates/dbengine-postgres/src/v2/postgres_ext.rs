@@ -578,3 +578,34 @@ mod open_gauss_tests {
         assert!(og.adapt(POSTGRES_V2_PROPS_COLUMNS_SQL).contains("COALESCE(ad.adgencol = 's', false) AS is_generated"));
     }
 }
+
+// ---- replication health (capability `replication.health`) ------------------------------
+
+/// Runs one constant read-only SELECT on the selected database client and returns
+/// its rows as text cells. The simple query protocol renders every value as the
+/// server writes it (booleans `t`/`f`, numbers as text), which is what the
+/// replication health parsers in `crate::replication::checks` read. Keeping the
+/// client explicit ensures the read and its cancel token use the same database.
+pub(crate) async fn replication_text_rows(
+    client: &tokio_postgres::Client,
+    sql: &str,
+) -> Result<Vec<Vec<Option<String>>>, String> {
+    let messages = client.simple_query(sql).await.map_err(|error| {
+        // The server's own words, not tokio's generic "db error": the health
+        // notes quote them (a denied read says permission denied, for whom).
+        let mut text = error.to_string();
+        let mut source = std::error::Error::source(&error);
+        while let Some(cause) = source {
+            text.push_str(&format!(": {cause}"));
+            source = cause.source();
+        }
+        text
+    })?;
+    let mut rows = Vec::new();
+    for message in messages {
+        if let tokio_postgres::SimpleQueryMessage::Row(row) = message {
+            rows.push((0..row.columns().len()).map(|index| row.get(index).map(str::to_owned)).collect());
+        }
+    }
+    Ok(rows)
+}

@@ -136,6 +136,70 @@ impl DriverCatalog {
         &mut self.session
     }
 
+    /// Adds the host operation id to a replication request and optionally publishes
+    /// its thread-safe canceller. The returned operation keeps the driver pinned until
+    /// the caller's request finishes.
+    fn replication_request(
+        &self,
+        mut request: serde_json::Value,
+        started: Option<&dyn Fn(CancelOperation) -> Result<(), ReadError>>,
+    ) -> Result<(serde_json::Value, engine_driver_host::DriverOperation), ReadError> {
+        let operation = self.session.begin_operation().map_err(|error| failure(&error))?;
+        let object = request
+            .as_object_mut()
+            .ok_or_else(|| ReadError::Malformed("a replication request must be a JSON object".into()))?;
+        object.insert("operation_id".into(), serde_json::json!(operation.id()));
+        if let (Some(started), Some(handle)) = (started, &self.handle) {
+            let (handle, connection_id, operation_id) = (
+                std::sync::Arc::clone(handle),
+                self.session.connection_id(),
+                operation.id(),
+            );
+            started(std::sync::Arc::new(move || {
+                let _ = handle.cancel_operation(
+                    connection_id,
+                    &engine_driver_api::CancelRequest { operation_id },
+                );
+            }))?;
+        }
+        Ok((request, operation))
+    }
+
+    /// The driver's `replication.health` reply for the explicitly requested database,
+    /// with the same operation cancel path as a SQL read.
+    pub(in crate::app) fn replication_health_on(
+        &self,
+        database: &str,
+        started: Option<&dyn Fn(CancelOperation) -> Result<(), ReadError>>,
+    ) -> Option<Result<serde_json::Value, ReadError>> {
+        let handle = self.handle.as_ref()?;
+        if !handle.capabilities().has(engine_driver_api::Capability::ReplicationHealth) {
+            return None;
+        }
+        Some((|| {
+            let (request, _operation) = self.replication_request(serde_json::json!({ "database": database }), started)?;
+            self.session.postgres_replication_health(&request).map_err(|error| failure(&error))
+        })())
+    }
+
+    /// The driver's snapshot of this session's own database, when it advertises
+    /// `replication.discovery`. Read-only and cancellable like health; this call
+    /// neither opens nor matches any peer connection.
+    pub(in crate::app) fn replication_discover(
+        &self,
+        request: &serde_json::Value,
+        started: Option<&dyn Fn(CancelOperation) -> Result<(), ReadError>>,
+    ) -> Option<Result<serde_json::Value, ReadError>> {
+        let handle = self.handle.as_ref()?;
+        if !handle.capabilities().has(engine_driver_api::Capability::ReplicationDiscovery) {
+            return None;
+        }
+        Some((|| {
+            let (request, _operation) = self.replication_request(request.clone(), started)?;
+            self.session.postgres_replication_discover(&request).map_err(|error| failure(&error))
+        })())
+    }
+
     fn send(&mut self, sql: &str) -> Result<engine_driver_api::QueryPage, ReadError> {
         self.send_with(sql, None)
     }

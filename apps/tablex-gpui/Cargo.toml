@@ -54,6 +54,7 @@ engine-export = { path = "../../rust-engine/crates/engine-export", features = ["
 engine-net = { path = "../../rust-engine/crates/engine-net" }
 # Explain plan viewer: the per-dialect EXPLAIN statement builder and plan parser (pure, no I/O).
 engine-plan = { path = "../../rust-engine/crates/engine-plan" }
+engine-replication = { path = "../../rust-engine/crates/engine-replication" }
 # The dialect-aware SQL classifier (`sql::classify`) the drivers decide "pure read" with: Explain Analyze is
 # offered on the same answer (already linked through engine-driver-host's tree and engine-plan).
 engine-driver-kit = { path = "../../rust-engine/crates/engine-driver-kit" }
@@ -153,6 +154,12 @@ rusqlite = { version = "0.41", features = ["bundled"] }
 ed25519-dalek = { version = "3", default-features = false }
 # The credential, tunnel and record test doubles of the connect crate.
 engine-connect = { path = "../../rust-engine/crates/engine-connect", features = ["testing"] }
+# The PostgreSQL replication health and discovery parsing, linked into the test builds only:
+# the scripted-session mocks run their row fixtures through the same parsers
+# the driver serves (replication_group::checks re-exports them under cfg(test)).
+# Default features: the dialect module is feature-independent; the abi-v1 cdylib
+# symbols it also defines are not referenced by the test binary.
+dbengine-postgres = { path = "../../rust-engine/crates/dbengine-postgres" }
 
 # The Windows exe's icon and version info (build.rs); already in the tree through gpui, and not built on other systems.
 [target.'cfg(windows)'.build-dependencies]

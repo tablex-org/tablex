@@ -808,6 +808,7 @@ impl AppRoot {
                             .connection_ids
                             .insert(connection_key_task.clone(), connection_id);
                         this.resume_pending_runs(&connection_key_task, cx);
+                        this.replication_connection_came_up(&connection_key_task, cx);
                         this.ensure_auto_refresh_for_connection(&connection_key_task, cx);
                         this.navigator.enable_provider(&connection_key_task);
                         this.sync_sidebar_connections(cx);
@@ -1958,6 +1959,12 @@ impl AppRoot {
             self.close_tab_unremembered(tab_id, cx);
         }
         self.refresh_saved_connections(cx);
+        let deleted = HashSet::from([connection_id.to_owned()]);
+        if let Err(error) = self.cleanup_deleted_replication_connections(&deleted, cx) {
+            let message = format!("Connection deleted, but its replication clusters could not be updated: {error}");
+            self.sidebar.notice = Some(message.clone());
+            self.report_warning(Area::Connect, None, &message);
+        }
         if self.sidebar.error.is_none() {
             if let Err(error) = self.change_sidebar_preferences(
                 |prefs| {

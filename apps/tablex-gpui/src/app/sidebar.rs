@@ -21,6 +21,7 @@ pub(super) struct SidebarState {
     linked_tab: Option<u64>,
     typeahead: super::sidebar_typeahead::TypeAhead,
     pending_locate: Option<PendingLocate>,
+    pending_replication_link: Option<crate::navigator::ReplicationLinkTarget>,
     pub(super) remote: super::remote_search::RemoteSearch,
     pub(super) scroll: UniformListScrollHandle,
     pub(super) focus: FocusHandle,
@@ -47,6 +48,7 @@ impl SidebarState {
             linked_tab: None,
             typeahead: Default::default(),
             pending_locate: None,
+            pending_replication_link: None,
             remote: Default::default(),
             scroll: UniformListScrollHandle::new(),
             focus: cx.focus_handle(),
@@ -431,6 +433,7 @@ impl AppRoot {
     /// itself, selects it and scrolls it into view.
     pub(super) fn reveal_node_in_sidebar(&mut self, id: &NavigatorNodeId, cx: &mut Context<Self>) {
         self.sidebar.pending_locate = None;
+        self.sidebar.pending_replication_link = None;
         self.sidebar.locate_error = None;
         self.sidebar.locate_quiet = false;
         let (connection, path, mongo) = match id {
@@ -496,6 +499,7 @@ impl AppRoot {
     /// locate error in the sidebar.
     pub(super) fn reveal_path_in_sidebar(&mut self, path: Vec<NavigatorNodeId>, cx: &mut Context<Self>) {
         self.sidebar.pending_locate = None;
+        self.sidebar.pending_replication_link = None;
         self.sidebar.locate_error = None;
         if path.is_empty() {
             return;
@@ -509,6 +513,119 @@ impl AppRoot {
             open_target: false,
         });
         self.continue_sidebar_locate(cx);
+    }
+
+    /// Reveals the sidebar row for a map arrow, waiting for the cluster's outgoing-flow
+    /// scan when its publication and subscription rows are not cached yet.
+    pub(super) fn reveal_replication_link_in_sidebar(
+        &mut self,
+        target: crate::navigator::ReplicationLinkTarget,
+        cx: &mut Context<Self>,
+    ) {
+        self.shell.sidebar_collapsed = false;
+        self.sidebar.pending_locate = None;
+        self.sidebar.locate_error = None;
+        self.sidebar.pending_replication_link = Some(target);
+        self.continue_replication_link_locate(cx);
+    }
+
+    fn replication_link_locate_failed(&mut self, message: String, cx: &mut Context<Self>) {
+        self.sidebar.pending_replication_link = None;
+        self.sidebar.locate_error = Some(message);
+        self.notify_chrome(cx);
+    }
+
+    fn reveal_replication_link_path(&mut self, path: Vec<NavigatorNodeId>, cx: &mut Context<Self>) {
+        let Some(target) = path.last().cloned() else {
+            return;
+        };
+        if !self.navigator.reveal_cluster_path(&path) {
+            self.replication_link_locate_failed(t!("sidebar.locate_clear_search").into_owned(), cx);
+            return;
+        }
+        if let Some(index) = self.navigator.visible_index(&target) {
+            self.sidebar.scroll.scroll_to_item(index, gpui::ScrollStrategy::Nearest);
+        }
+        self.navigator_ui.generation = self.navigator.generation();
+        self.notify_chrome(cx);
+    }
+
+    /// Continues an arrow reveal after a replication flow or connection load lands.
+    pub(super) fn continue_replication_link_locate(&mut self, cx: &mut Context<Self>) {
+        let Some(target) = self.sidebar.pending_replication_link.clone() else {
+            return;
+        };
+        if let Some(path) = self.navigator.replication_link_path(&target) {
+            self.sidebar.pending_replication_link = None;
+            self.reveal_replication_link_path(path, cx);
+            return;
+        }
+
+        let cluster_id = NavigatorNodeId::cluster(&target.cluster);
+        let Some(cluster_row) = self
+            .navigator
+            .visible_index(&cluster_id)
+            .and_then(|index| self.navigator.visible_row_at(index))
+        else {
+            self.replication_link_locate_failed(t!("sidebar.locate_clear_search").into_owned(), cx);
+            return;
+        };
+        if !cluster_row.expanded {
+            self.navigator.expand_cluster_branch(&cluster_id);
+            self.navigator_ui.generation = self.navigator.generation();
+            self.continue_replication_link_locate(cx);
+            return;
+        }
+
+        let member_id = NavigatorNodeId::cluster_member(
+            &target.cluster,
+            &target.publisher.connection_id,
+            &target.publisher.database,
+        );
+        let Some(member_row) = self
+            .navigator
+            .visible_index(&member_id)
+            .and_then(|index| self.navigator.visible_row_at(index))
+        else {
+            self.replication_link_locate_failed(t!("sidebar.locate_not_in_catalog").into_owned(), cx);
+            return;
+        };
+        if matches!(member_row.load, Some(crate::navigator::NodeLoadState::Loading)) {
+            return;
+        }
+        if let Some(crate::navigator::NodeLoadState::Failed(error)) = &member_row.load {
+            let error = error.clone();
+            self.replication_link_locate_failed(error, cx);
+            return;
+        }
+        if !member_row.expanded {
+            let outcome = self.navigator.toggle_expansion(&member_id);
+            self.navigator_ui.generation = self.navigator.generation();
+            if let Some(request) = outcome.request {
+                self.dispatch_replication_load(request, cx);
+                return;
+            }
+            let expanded = self
+                .navigator
+                .visible_index(&member_id)
+                .and_then(|index| self.navigator.visible_row_at(index))
+                .is_some_and(|row| row.expanded);
+            if !expanded {
+                self.replication_link_locate_failed(t!("sidebar.locate_not_in_catalog").into_owned(), cx);
+                return;
+            }
+            self.continue_replication_link_locate(cx);
+            return;
+        }
+        if !matches!(member_row.load, Some(crate::navigator::NodeLoadState::Loaded)) {
+            if let Some(request) = self.navigator.refresh_replication_cluster(&target.cluster) {
+                self.dispatch_replication_load(request, cx);
+            } else {
+                self.replication_link_locate_failed(t!("sidebar.locate_not_in_catalog").into_owned(), cx);
+            }
+            return;
+        }
+        self.replication_link_locate_failed(t!("sidebar.locate_not_in_catalog").into_owned(), cx);
     }
 
     pub(super) fn continue_sidebar_locate(&mut self, cx: &mut Context<Self>) {

@@ -6,15 +6,16 @@
 //!
 //! [`export_driver!`]: crate::export_driver
 
-use crate::backend::{ConnectRequest, DriverBackend, Page, QueryOutput};
+use crate::backend::{BackendError, ConnectRequest, DriverBackend, Page, QueryOutput};
 use crate::ffi::{
     build_cell_batch, empty_lease, export_arrow_lease, failure, free_cell_batch, guarded,
     guarded_or, parse_request, reply,
 };
+use crate::operation::OperationGuard;
 use crate::session::{ConnectionEntry, Session};
 use engine_driver_api::{
     CArrowPageLease, CCellTextBatch, CancelRequest, Capability, DriverCapabilities, DriverError,
-    ExportRequest, MutationRequest, MutationResult, NavigatorRequest, QueryPage, QueryRequest,
+    ExportRequest, MutationRequest, MutationResult, NavigatorRequest, OperationId, QueryPage, QueryRequest,
 };
 use engine_ffi_util::string_to_c_ptr;
 use serde::Serialize;
@@ -142,6 +143,45 @@ impl<B: DriverBackend> Driver<B> {
             .get(&connection_id)
             .cloned()
             .ok_or_else(|| failure(code, format!("unknown connection {connection_id}")))
+    }
+
+    /// Runs `work` with the live connection of `connection_id`, for a driver's own
+    /// optional exports (the manual symbols the kit does not emit, like
+    /// `dbengine_mongo_command`). The registry lock is not held while backend code
+    /// runs; the entry is shared by every in-flight call, as the kit's own
+    /// operations share it. An unknown id fails with `code`, and a backend error
+    /// keeps its own code or takes `code` as the default. Operation registration
+    /// and cancellation stay the manual export's own job.
+    pub fn with_connection<R>(
+        &self,
+        connection_id: u64,
+        code: &'static str,
+        work: impl FnOnce(&B::Connection) -> Result<R, BackendError>,
+    ) -> Result<R, DriverError> {
+        let entry = self.connection(connection_id, code)?;
+        work(&entry.connection).map_err(|error| error.into_failure(code))
+    }
+
+    /// Runs a driver's own optional export as a registered, cancellable operation.
+    /// The host-allocated `operation_id` is the same id `cancel_operation` carries;
+    /// the backend receives the guard so it can activate and arm its cancel token.
+    pub fn with_operation<R>(
+        &self,
+        connection_id: u64,
+        operation_id: OperationId,
+        failed_code: &'static str,
+        closed_code: &'static str,
+        cancelled_code: &'static str,
+        work: impl FnOnce(&B::Connection, &mut OperationGuard<'_>) -> Result<R, BackendError>,
+    ) -> Result<R, DriverError> {
+        let entry = self.connection(connection_id, closed_code)?;
+        let mut operation = entry.register_operation(
+            operation_id,
+            failed_code,
+            closed_code,
+            cancelled_code,
+        )?;
+        work(&entry.connection, &mut operation).map_err(|error| error.into_failure(failed_code))
     }
 
     fn page(

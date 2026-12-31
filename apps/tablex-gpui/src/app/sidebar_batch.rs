@@ -531,6 +531,10 @@ impl AppRoot {
                 warnings.push(t!("app_text.sidebar_placement_was_not_saved", error = error).into_owned());
             }
         }
+        let deleted_replication: HashSet<String> = snapshot.iter().cloned().collect();
+        if let Err(error) = self.cleanup_deleted_replication_connections(&deleted_replication, cx) {
+            warnings.push(format!("Deleted connections could not be removed from their replication clusters: {error}"));
+        }
         if clear_selection {
             self.navigator.clear_multi_selection();
         }

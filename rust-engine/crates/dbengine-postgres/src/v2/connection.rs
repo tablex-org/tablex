@@ -325,7 +325,7 @@ impl ArmedCancel {
         self.watch_within(CANCEL_GRACE, work).await
     }
 
-    async fn watch_within<T>(
+    pub(crate) async fn watch_within<T>(
         &self,
         grace: Duration,
         work: impl Future<Output = T>,
@@ -636,9 +636,25 @@ impl PgConnection {
     where
         Fut: Future<Output = Result<T, String>>,
     {
+        self.with_metadata_within(CATALOG_TIMEOUT, area, what, keep_on, call)
+    }
+
+    /// [`Self::with_metadata`] with an explicit budget, for focused offline tests of
+    /// the same metadata path. Production callers use [`CATALOG_TIMEOUT`].
+    pub(crate) fn with_metadata_within<T, Fut>(
+        &self,
+        limit: Duration,
+        area: &str,
+        what: &str,
+        keep_on: impl Fn(&str) -> bool,
+        call: impl FnOnce(Arc<PostgresConn>) -> Fut,
+    ) -> Result<T, BackendError>
+    where
+        Fut: Future<Output = Result<T, String>>,
+    {
         self.ensure_usable(area)?;
         let outcome = runtime::block_on(async {
-            let attempt = tokio::time::timeout(CATALOG_TIMEOUT, async {
+            let attempt = tokio::time::timeout(limit, async {
                 let connection = self.metadata().await?;
                 call(connection).await
             })

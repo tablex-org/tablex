@@ -1044,6 +1044,7 @@ impl AppRoot {
             | TabKind::ErrorLog
             | TabKind::History
             | TabKind::Tasks
+            | TabKind::ReplicationGroups
             | TabKind::QueryBuilder => utility(None, String::new()),
         })
     }
@@ -1056,6 +1057,7 @@ impl AppRoot {
         self.error_log_tab_closing(tab_id, cx);
         self.history_tab_closing(tab_id, cx);
         self.tasks_tab_closing(tab_id);
+        self.replication_groups_tab_closing(tab_id);
         self.auto_refresh.tasks.remove(&tab_id);
         self.connection_ui.load_on_connect.remove(&tab_id);
         self.query_tasks.started_at.remove(&tab_id);
@@ -1176,7 +1178,7 @@ impl AppRoot {
     #[allow(clippy::too_many_arguments)]
     fn reopen_utility_tab(&mut self, kind: TabKind, connection: &str, database: &str, schema: Option<&str>, object: &str, window: &mut Window, cx: &mut Context<Self>) -> Reopened {
         use super::{backup::{BackupInit, Mode}, data_transfer::TransferInit, file_run::FileRunInit, structure_edit::apply::TableOrigin};
-        let singleton = matches!(kind, TabKind::Settings | TabKind::DriverManager | TabKind::History | TabKind::Tasks | TabKind::ErrorLog);
+        let singleton = matches!(kind, TabKind::Settings | TabKind::DriverManager | TabKind::History | TabKind::Tasks | TabKind::ReplicationGroups | TabKind::ErrorLog);
         let per_connection = matches!(kind, TabKind::Accounts | TabKind::ProcessList | TabKind::Dashboard | TabKind::RedisSlowlog | TabKind::RedisPubSub);
         if let Some(open) = self.workspace.tabs().iter().find(|tab| tab.kind == kind && (singleton || (per_connection && tab.connection_id == connection))).map(|tab| tab.id) {
             self.activate_tab_ui(open, cx);
@@ -1191,6 +1193,7 @@ impl AppRoot {
             TabKind::DriverManager => self.open_driver_manager(cx),
             TabKind::History => self.open_query_history(None, window, cx),
             TabKind::Tasks => self.open_tasks(window, cx),
+            TabKind::ReplicationGroups => self.open_replication_groups(window, cx),
             // The place decides: its tab, or its window.
             TabKind::ErrorLog => self.open_error_log(None, window, cx),
             _ if singleton => {}

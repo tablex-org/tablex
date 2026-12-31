@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex};
 
 use gpui::Context;
 
-use super::spec::{BackupBody, CompareBody, ScriptBody, Task, TaskKind, TransferBody};
+use super::spec::{BackupBody, CompareBody, ReplicationHealthBody, ScriptBody, Task, TaskKind, TransferBody};
 use crate::app::backup::Work;
 use crate::app::data_compare::core::Tally;
 use crate::app::data_compare::{TaskCompare, TaskWhat};
@@ -15,6 +15,8 @@ use crate::app::data_import::run::Outcome as LoadOutcome;
 use crate::app::data_transfer::job::{JobPlan, TransferOutcome, TransferProgress, TransferReport};
 use crate::app::data_transfer::Namespace;
 use crate::app::file_run::run::{Outcome as FileOutcome, Progress as FileProgress, Settings, Transactions};
+use crate::app::replication_group::model::NodeId;
+use crate::app::replication_group::monitor;
 use crate::app::file_run::ScriptSource;
 use crate::app::structure_edit::apply::ApplyControl;
 use crate::app::*;
@@ -47,7 +49,7 @@ impl Finished {
         Self { outcome: Outcome::Failed, message, log: String::new(), rows: None, bytes: None, output: None }
     }
 
-    fn cancelled() -> Self {
+    pub(super) fn cancelled() -> Self {
         Self { outcome: Outcome::Cancelled, message: t!("tasks.was_cancelled").into_owned(), log: String::new(), rows: None, bytes: None, output: None }
     }
 }
@@ -58,6 +60,8 @@ pub(in crate::app) struct Control {
     pub(super) apply: Arc<ApplyControl>,
     pub(super) token: Arc<CancelToken>,
     pub(super) flag: Arc<AtomicBool>,
+    /// The driver operation in flight for a replication health read.
+    pub(super) replication: crate::app::dashboard::Cancel,
 }
 
 impl Control {
@@ -66,18 +70,37 @@ impl Control {
         self.flag.store(true, Ordering::SeqCst);
         self.token.cancel();
         self.apply.cancel();
+        crate::app::dashboard::cancel_off_thread(&self.replication);
     }
 }
 
 /// The connections a task needs open.
-pub(super) fn connections_of(task: &Task) -> Vec<String> {
-    let mut connections = vec![task.record.connection_id.clone()];
+pub(super) fn connections_of(task: &Task, db: &std::path::Path) -> Vec<String> {
+    // Replication health follows the group's current membership, not the connection
+    // that happened to be first when the task was saved (it may since be deleted).
+    let mut connections = if task.kind == TaskKind::ReplicationHealth {
+        Vec::new()
+    } else {
+        vec![task.record.connection_id.clone()]
+    };
     if let Ok(body) = task.body::<TransferBody>() {
         connections.extend(body.target.map(|target| target.connection));
     }
     if matches!(task.kind, TaskKind::CompareData | TaskKind::CompareSchema) {
         if let Ok(body) = task.body::<CompareBody>() {
             connections.extend([body.source.connection, body.target.connection]);
+        }
+    }
+    if task.kind == TaskKind::ReplicationHealth {
+        if let Ok(body) = task.body::<ReplicationHealthBody>() {
+            if let Ok(Some(record)) = engine_storage::replication::get(db, &body.group_id) {
+                // The nodes a run needs: the v1 body of the saved group. A group this
+                // build cannot read opens nothing; the run itself reports why it
+                // cannot start.
+                if let Some(group) = engine_replication::model::Group::from_record(record) {
+                    connections.extend(group.body.nodes.iter().map(|node| node.connection_id.clone()));
+                }
+            }
         }
     }
     connections.retain(|connection| !connection.is_empty());
@@ -138,6 +161,7 @@ impl AppRoot {
     pub(super) fn launch_task(
         &mut self,
         task: &Task,
+        by: &'static str,
         control: &Arc<Control>,
         progress: &Arc<Mutex<String>>,
         tick: impl Fn() + Send + Sync + 'static,
@@ -149,7 +173,53 @@ impl AppRoot {
             TaskKind::Backup | TaskKind::Restore => self.launch_backup(task, control, progress, tick, cx),
             TaskKind::CompareSchema => self.launch_schema_compare(task, control, tick, cx),
             TaskKind::CompareData => self.launch_data_compare(task, control, progress, tick, cx),
+            TaskKind::ReplicationHealth => self.launch_replication_health(task, by, control, cx),
         }
+    }
+
+    /// The health run of a saved replication group: the monitor's work off the UI thread;
+    /// the work itself records the run in the group's history. Read-only, like the tab.
+    fn launch_replication_health(&mut self, task: &Task, by: &'static str, control: &Arc<Control>, cx: &mut Context<Self>) -> Result<gpui::Task<Finished>, String> {
+        let body: ReplicationHealthBody = task.body()?;
+        let db = self.tasks_db();
+        let record = engine_storage::replication::get(&db, &body.group_id)
+            .map_err(|error| error.to_string())?
+            .ok_or_else(|| t!("tasks.replication_group_gone").into_owned())?;
+        // A group this build cannot read is not "gone": the message says what is
+        // wrong. The sources are built on the UI thread; the scheduler has opened
+        // the connections.
+        let group = engine_replication::model::Group::from_record(record).ok_or_else(|| t!("tasks.replication_group_unsupported").into_owned())?;
+        let group_body = group.body;
+        // The sources are built on the UI thread; the scheduler has opened the connections.
+        let nodes: Vec<(NodeId, Result<crate::app::dashboard::SessionSource, String>)> =
+            group_body.nodes.iter().map(|node| (node.id(), self.dashboard_source(&node.connection_id))).collect();
+        let group_id = body.group_id.clone();
+        let started_at = self.tasks_now() as f64;
+        let cancelled = Arc::clone(&control.flag);
+        let operations = control.replication.clone();
+        Ok(cx.spawn(async move |_this, cx| {
+            let work = cx.background_executor().spawn(async move {
+                smol::unblock(move || monitor::run_health_work(&db, &group_id, by, started_at, nodes, cancelled, operations)).await
+            });
+            match work.await {
+                Ok(result) => {
+                    let outcome = match result.outcome {
+                        "ok" => Outcome::Ok,
+                        "cancelled" => Outcome::Cancelled,
+                        _ => Outcome::Failed,
+                    };
+                    Finished {
+                        outcome,
+                        message: result.message,
+                        log: result.notes.join("\n"),
+                        rows: Some(result.health.len() as u64),
+                        bytes: None,
+                        output: None,
+                    }
+                }
+                Err(message) => Finished::failed(message),
+            }
+        }))
     }
 
     fn launch_transfer(&mut self, task: &Task, control: &Arc<Control>, progress: &Arc<Mutex<String>>, tick: impl Fn() + Send + Sync + 'static, cx: &mut Context<Self>) -> Result<gpui::Task<Finished>, String> {
@@ -428,5 +498,61 @@ mod tests {
         let name = path.file_name().unwrap().to_string_lossy().into_owned();
         assert!(name.starts_with("Nightly--shop---people-") && name.ends_with(".sql"), "{name}");
         assert_eq!(path.parent().unwrap(), std::path::Path::new("/out"));
+    }
+
+    fn health_task(group_id: &str) -> Task {
+        Task::from_record(engine_storage::tasks::TaskRecord {
+            id: "t".into(),
+            name: "t".into(),
+            kind: "replication_health".into(),
+            connection_id: "own".into(),
+            settings_json: format!(r#"{{"group_id":"{group_id}"}}"#),
+            schedule_json: "{}".into(),
+            enabled: true,
+            run_missed: false,
+            notify_success: false,
+            created_at: 0.0,
+            updated_at: 0.0,
+        })
+        .expect("a known task kind")
+    }
+
+    #[test]
+    fn a_health_task_opens_the_nodes_of_a_saved_group_only() {
+        use crate::app::replication_group::model::{body_json, GroupBody, NodeRef, Topology};
+
+        let dir = std::env::temp_dir().join(format!("tablex-task-test-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let db = dir.join("app.db");
+        let mesh = GroupBody {
+            nodes: vec![
+                NodeRef { connection_id: "a".into(), database: "db".into(), ..Default::default() },
+                NodeRef { connection_id: "b".into(), database: "db".into(), ..Default::default() },
+            ],
+            topology: Topology::FullMesh,
+            pairs: Vec::new(),
+        };
+        engine_storage::replication::save(
+            &db,
+            &engine_storage::replication::GroupRecord {
+                id: "v1".into(),
+                name: "v1".into(),
+                family: "postgresql".into(),
+                body_json: body_json(None, &mesh),
+                created_at: 1.0,
+                updated_at: 1.0,
+            },
+        )
+        .expect("the group saves");
+
+        assert_eq!(connections_of(&health_task("v1"), &db), ["a", "b"], "only the group's current nodes open");
+        assert!(connections_of(&health_task("missing"), &db).is_empty(), "a missing group opens nothing; the launch reports it");
+        let mut current = mesh.clone();
+        current.nodes.retain(|node| node.connection_id != "a");
+        let mut record = engine_storage::replication::get(&db, "v1").unwrap().unwrap();
+        record.body_json = body_json(Some(&record.body_json), &current);
+        engine_storage::replication::save(&db, &record).unwrap();
+        assert_eq!(connections_of(&health_task("v1"), &db), ["b"], "membership edits and deletions are followed");
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

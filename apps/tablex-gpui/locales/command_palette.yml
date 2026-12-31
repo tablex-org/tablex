@@ -378,6 +378,15 @@ command_palette:
       en: "Saved transfers, backups, comparisons and SQL scripts with a schedule: run them now, see their history"
       vi: "Các tác vụ đã lưu (chuyển dữ liệu, sao lưu, so sánh, script SQL) kèm lịch chạy: chạy ngay, xem lịch sử"
       zh-CN: 带计划的已保存传输、备份、对比和 SQL 脚本：立即运行，查看其历史
+  replication_groups:
+    title:
+      en: "Replication"
+      vi: "Sao chép"
+      zh-CN: 复制
+    detail:
+      en: "The central replication page: saved groups, their status map and health"
+      vi: "Trang sao chép trung tâm: các nhóm đã lưu, bản đồ trạng thái và sức khỏe"
+      zh-CN: 集中复制页面：已保存的组、状态地图和健康状况
   assistant:
     title:
       en: "AI Assistant"
