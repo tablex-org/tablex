@@ -115,7 +115,8 @@ impl ColumnInfo {
             data_type: self.data_type.clone(),
             nullable: self.nullable,
             primary_key: self.primary_key,
-            is_generated: Some(self.computed),
+            // A `rowversion` (`timestamp`) is written by the server on every change, and an insert that gives one is refused.
+            is_generated: Some(self.computed || self.base_type.eq_ignore_ascii_case("timestamp")),
             default_expression: self.default.clone(),
             auto_increment: Some(self.identity),
             comment: self.comment.clone(),
