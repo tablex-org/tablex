@@ -1009,9 +1009,9 @@ connection_dialog:
     vi: "Location"
     zh-CN: "位置"
   bigquery_location_placeholder:
-    en: "Optional, such as EU or us-central1: without it, where the data is"
-    vi: "Không bắt buộc, ví dụ EU hoặc us-central1: để trống thì theo nơi đặt dữ liệu"
-    zh-CN: "可选，例如 EU 或 us-central1：留空则跟随数据所在位置"
+    en: "Optional, such as EU or us-central1"
+    vi: "Không bắt buộc, ví dụ EU hoặc us-central1"
+    zh-CN: "可选，例如 EU 或 us-central1"
   bigquery_max_bytes:
     en: "Maximum bytes billed"
     vi: "Byte tính phí tối đa"
