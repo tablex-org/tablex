@@ -142,16 +142,16 @@
     "dbengine-kafka": {
       "targets": {
         "linux-x86_64": {
-          "binary_max_bytes": 4830000,
-          "compressed_max_bytes": 2048000
+          "binary_max_bytes": 7480000,
+          "compressed_max_bytes": 3128000
         }
       },
       "baseline": {
         "linux-x86_64": {
-          "date": "2026-12-21",
-          "binary_bytes": 4560720,
-          "compressed_bytes": 1941418,
-          "note": "release profile (CARGO_PROFILE_RELEASE_STRIP=none, then `strip --strip-unneeded` on the Linux .so, as rust-engine/scripts/build-driver.sh does), measured with `size_report.py --package dbengine-kafka --binary <that file> --target linux-x86_64` (rustc 1.100, the Linux build box). The Kafka wire protocol: the codecs of `kafka-protocol` (pure Rust, no librdkafka), our own client over rustls on `ring`, bounded decompression by `flate2`, `snap`, `lz4_flex` and `ruzstd`, and SCRAM, plus the driver kit and Arrow. The budget is ~5% above. macOS (arm64) and Windows are not measured yet: the release job reports the macOS size on its first run (no budget, so it does not fail) and the entry is added from that report."
+          "date": "2026-12-31",
+          "binary_bytes": 7125344,
+          "compressed_bytes": 2979005,
+          "note": "release profile (CARGO_PROFILE_RELEASE_STRIP=none, then `strip --strip-unneeded` on the Linux .so, as rust-engine/scripts/build-driver.sh does), measured with `size_report.py --package dbengine-kafka --binary <that file> --target linux-x86_64` (rustc 1.100, the Linux build box). The Kafka wire protocol: the codecs of `kafka-protocol` (pure Rust, no librdkafka), our own client over rustls on `ring`, bounded decompression by `flate2`, `snap`, `lz4_flex` and `ruzstd`, and SCRAM, plus the driver kit and Arrow. Since 0.1.1 also the schema registry: its REST API over `ureq`, and `protox` with `prost-reflect` to compile the Protobuf schemas a registry keeps and read messages by them (about 1.5 MB of the 2.6 MB it adds; Avro is read by the driver itself). The budget is ~5% above. macOS (arm64) and Windows are not measured yet: the release job reports the macOS size on its first run (no budget, so it does not fail) and the entry is added from that report."
         }
       }
     },
