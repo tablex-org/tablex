@@ -32,6 +32,9 @@
 //! with one fixed format (`YYYY-MM-DD hh:mm:ss[.fff][ +hh:mm]`, a `T` between date and time is
 //! read as a space), and object, collection and `BFILE` columns cannot be written through text
 //! (`mutation.value_not_editable`).
+//!
+//! A batch that asks for `report_inserted_keys` gets, per insert, the primary key columns the insert left to the
+//! server and whose value can be read as text (numbers, text, `RAW`).
 
 use crate::catalog::{self, ColumnInfo};
 use crate::conn::{Area, Failure, OraConnection};
@@ -182,6 +185,8 @@ pub(crate) struct Statement {
     pub sql: String,
     pub params: Vec<Param>,
     pub op: SqlRowOp,
+    /// The key columns an insert returns, in the order of its `RETURNING`; their OUT binds follow `params`.
+    pub returning: Vec<String>,
 }
 
 /// The table's column called `name`: exactly, else the only one called so in upper case. `None`
@@ -242,9 +247,23 @@ fn push_where(
     Ok(())
 }
 
-pub(crate) fn statement(change: &SqlRowChange, table: &str, columns: &[ColumnInfo]) -> Result<Statement, BackendError> {
+/// How a key column of an insert is returned as the text a key is given in; `None` for a type whose text would depend on the
+/// session's formats.
+fn returned(column: &ColumnInfo) -> Option<String> {
+    let mut name = String::new();
+    push_ident(&mut name, &column.name);
+    match column.base_type.as_str() {
+        "NUMBER" => Some(format!("TO_CHAR({name})")),
+        "VARCHAR2" | "NVARCHAR2" | "CHAR" | "NCHAR" => Some(name),
+        "RAW" => Some(format!("'0x' || RAWTOHEX({name})")),
+        _ => None,
+    }
+}
+
+pub(crate) fn statement(change: &SqlRowChange, table: &str, columns: &[ColumnInfo], wants_keys: bool) -> Result<Statement, BackendError> {
     let mut sql = String::new();
     let mut params = Vec::new();
+    let mut returning = Vec::new();
     match change.op {
         SqlRowOp::Insert => {
             sql.push_str("INSERT INTO ");
@@ -275,6 +294,22 @@ pub(crate) fn statement(change: &SqlRowChange, table: &str, columns: &[ColumnInf
                     }
                 }
                 let _ = write!(sql, ") VALUES ({values})");
+            }
+            if wants_keys {
+                let mut list = Vec::new();
+                for column in columns.iter().filter(|column| column.primary_key) {
+                    if change.values.keys().any(|name| name.eq_ignore_ascii_case(&column.name)) {
+                        continue;
+                    }
+                    if let Some(text) = returned(column) {
+                        list.push(text);
+                        returning.push(column.name.clone());
+                    }
+                }
+                if !list.is_empty() {
+                    let into: Vec<String> = (1..=list.len()).map(|index| format!(":{}", params.len() + index)).collect();
+                    let _ = write!(sql, " RETURNING {} INTO {}", list.join(", "), into.join(", "));
+                }
             }
         }
         SqlRowOp::Update => {
@@ -311,7 +346,7 @@ pub(crate) fn statement(change: &SqlRowChange, table: &str, columns: &[ColumnInf
             push_where(&mut sql, &mut params, &change.key, columns)?;
         }
     }
-    Ok(Statement { sql, params, op: change.op })
+    Ok(Statement { sql, params, op: change.op, returning })
 }
 
 /// How one change's row count is judged: `None` when it is as the contract wants.
@@ -424,11 +459,24 @@ pub(crate) fn mutate(
     let in_user_txn = active.user_txn;
     let mut tx = Tx::None;
     let mut commit_sent = false;
-    let result = run(&conn, schema.as_deref(), &table, &changes, in_user_txn, &mut tx, &mut commit_sent);
+    let wants_keys = request.wants_inserted_keys();
+    let mut inserted_keys = Vec::new();
+    let result = run(
+        &conn,
+        schema.as_deref(),
+        &table,
+        &changes,
+        in_user_txn,
+        &mut tx,
+        &mut commit_sent,
+        wants_keys,
+        &mut inserted_keys,
+    );
     match result {
         Ok(affected) => {
             active.conn = Some(conn);
-            Ok(MutationOutcome::new(affected))
+            let outcome = MutationOutcome::new(affected);
+            Ok(if wants_keys { outcome.with_inserted_keys(inserted_keys) } else { outcome })
         }
         Err(RunError::Other(error)) => {
             let undone = undo(&conn, tx);
@@ -487,6 +535,7 @@ fn undo(conn: &Connection, tx: Tx) -> bool {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn run(
     conn: &Connection,
     schema: Option<&str>,
@@ -495,6 +544,8 @@ fn run(
     in_user_txn: bool,
     tx: &mut Tx,
     commit_sent: &mut bool,
+    wants_keys: bool,
+    inserted_keys: &mut Vec<serde_json::Map<String, Json>>,
 ) -> Result<u64, RunError> {
     let Some((owner, name, _)) = catalog::resolve(conn, Area::Mutation, schema, table)? else {
         return Err(RunError::Other(BackendError::with_code(
@@ -507,7 +558,7 @@ fn run(
     crate::sql::push_qualified(&mut qualified, Some(&owner), &name);
     let statements = changes
         .iter()
-        .map(|change| statement(change, &qualified, &columns))
+        .map(|change| statement(change, &qualified, &columns, wants_keys))
         .collect::<Result<Vec<_>, _>>()?;
 
     let started = if in_user_txn {
@@ -520,7 +571,7 @@ fn run(
 
     let mut affected_total = 0_u64;
     for statement in statements {
-        let binds: Vec<Box<dyn ToDbValue>> = statement
+        let mut binds: Vec<Box<dyn ToDbValue>> = statement
             .params
             .into_iter()
             .map(|param| -> Box<dyn ToDbValue> {
@@ -532,10 +583,25 @@ fn run(
                 }
             })
             .collect();
+        binds.extend(statement.returning.iter().map(|_| -> Box<dyn ToDbValue> { Box::new(oracledb::DB_TYPE_VARCHAR) }));
         let refs: Vec<&dyn ToDbValue> = binds.iter().map(|bind| bind.as_ref()).collect();
-        let affected = conn.execute(&statement.sql, &refs)?.rows_affected();
+        let mut result = conn.execute(&statement.sql, &refs)?;
+        let affected = result.rows_affected();
         if let Some((code, message)) = refusal(statement.op, affected) {
             return Err(RunError::Other(BackendError::with_code(code, message)));
+        }
+        if statement.op == SqlRowOp::Insert {
+            let mut key = serde_json::Map::new();
+            if !statement.returning.is_empty() {
+                if let Some(row) = result.returned_data().into_iter().next() {
+                    for (index, name) in statement.returning.into_iter().enumerate() {
+                        if let Some(text) = row.get::<Option<String>>(index)? {
+                            key.insert(name, Json::String(text));
+                        }
+                    }
+                }
+            }
+            inserted_keys.push(key);
         }
         affected_total += affected;
     }
@@ -579,12 +645,24 @@ mod tests {
             &change(json!({"op": "insert", "values": {"a": 1, "b": null}})),
             "\"S\".\"T\"",
             &columns,
+            false,
         )
         .unwrap();
         assert_eq!(built.sql, "INSERT INTO \"S\".\"T\" (\"A\", \"B\") VALUES (:1, NULL)");
         assert_eq!(built.params, [Param::Int(1)]);
-        let empty = statement(&change(json!({"op": "insert"})), "\"S\".\"T\"", &columns).unwrap();
+        let empty = statement(&change(json!({"op": "insert"})), "\"S\".\"T\"", &columns, false).unwrap();
         assert_eq!(empty.sql, "INSERT INTO \"S\".\"T\" (\"A\") VALUES (DEFAULT)");
+    }
+
+    #[test]
+    fn an_insert_returns_the_key_it_leaves_to_the_server_as_text() {
+        let keyed = |name: &str, base: &str| ColumnInfo { primary_key: true, ..column(name, base) };
+        let columns = [keyed("ID", "NUMBER"), keyed("CODE", "RAW"), keyed("AT", "DATE"), column("B", "VARCHAR2")];
+        let built = statement(&change(json!({"op": "insert", "values": {"b": "x"}})), "T", &columns, true).unwrap();
+        assert_eq!(built.sql, "INSERT INTO T (\"B\") VALUES (:1) RETURNING TO_CHAR(\"ID\"), '0x' || RAWTOHEX(\"CODE\") INTO :2, :3");
+        assert_eq!(built.returning, ["ID", "CODE"]);
+        let given = statement(&change(json!({"op": "insert", "values": {"id": 1, "code": "0x01"}})), "T", &columns, true).unwrap();
+        assert!(!given.sql.contains("RETURNING") && given.returning.is_empty());
     }
 
     #[test]
@@ -594,14 +672,15 @@ mod tests {
             &change(json!({"op": "update", "key": {"id": 7, "qty": null}, "values": {"qty": 5}})),
             "T",
             &columns,
+            false,
         )
         .unwrap();
         assert_eq!(update.sql, "UPDATE T SET \"QTY\" = :1 WHERE \"ID\" = :2 AND \"QTY\" IS NULL");
         assert_eq!(update.params, [Param::Int(5), Param::Int(7)]);
-        let delete = statement(&change(json!({"op": "delete", "key": {"ROWID": "AAAbbbAAAAAAAAAAAA"}})), "T", &columns).unwrap();
+        let delete = statement(&change(json!({"op": "delete", "key": {"ROWID": "AAAbbbAAAAAAAAAAAA"}})), "T", &columns, false).unwrap();
         assert_eq!(delete.sql, "DELETE FROM T WHERE ROWID = CHARTOROWID(:1)");
-        assert!(statement(&change(json!({"op": "update", "key": {}, "values": {"qty": 1}})), "T", &columns).is_err());
-        assert!(statement(&change(json!({"op": "delete", "key": {"nope": 1}})), "T", &columns).is_err());
+        assert!(statement(&change(json!({"op": "update", "key": {}, "values": {"qty": 1}})), "T", &columns, false).is_err());
+        assert!(statement(&change(json!({"op": "delete", "key": {"nope": 1}})), "T", &columns, false).is_err());
     }
 
     #[test]
