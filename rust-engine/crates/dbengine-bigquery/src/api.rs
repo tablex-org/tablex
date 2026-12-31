@@ -113,7 +113,8 @@ impl ServerError {
             "ACCESS_TOKEN_SCOPE_INSUFFICIENT" => {
                 format!("the sign-in does not carry a BigQuery scope; run `gcloud auth application-default login` again ({message})")
             }
-            "bytesBilledLimitExceeded" => format!("{message} (the connection's `max_bytes_billed` refused it: nothing was billed)"),
+            // A script's earlier statements have run and were billed: only the refused one was not.
+            "bytesBilledLimitExceeded" => format!("{message} (the connection's `max_bytes_billed` refused this statement, which was not billed)"),
             "accessDenied" => format!("permission denied: {message}"),
             reason if message.is_empty() => {
                 format!("the server refused the request (HTTP {}{}{reason}) and sent no message", self.http, if reason.is_empty() { "" } else { ", " })
@@ -142,7 +143,17 @@ impl ApiError {
     }
 
     pub(crate) fn not_found(&self) -> bool {
-        self.server().is_some_and(|error| error.http == 404)
+        self.server().is_some_and(|error| error.http == 404 || error.reason == "notFound")
+    }
+
+    /// `jobs.insert` found a job under the id it was given.
+    pub(crate) fn duplicate(&self) -> bool {
+        self.server().is_some_and(|error| error.http == 409)
+    }
+
+    /// The result is larger than one query may answer with.
+    pub(crate) fn too_large(&self) -> bool {
+        self.server().is_some_and(|error| matches!(error.reason.as_str(), "responseTooLarge" | "resourcesExceeded"))
     }
 
     /// The server says to try again (a read only: a write may have been taken).
@@ -306,7 +317,8 @@ impl Api {
             all.push(("maxResults", Some("1000")));
             all.push(("pageToken", token.as_deref()));
             let mut reply = self.read(&with_query(path, &all), SHORT, cancelled)?;
-            if let Value::Array(page) = reply[items].take() {
+            // A reply that is not an object has no items: indexing it to take them would panic.
+            if let Some(Value::Array(page)) = reply.get_mut(items).map(Value::take) {
                 found.extend(page);
             }
             let next = reply["nextPageToken"].as_str().filter(|next| !next.is_empty()).map(str::to_owned);

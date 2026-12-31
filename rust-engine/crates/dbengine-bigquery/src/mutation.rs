@@ -1,11 +1,14 @@
 //! Row changes by the declared primary key (`engine_driver_api::sql`), as one job.
 //!
-//! * BigQuery does not enforce a primary key, so an `update` or `delete` is checked as it runs: the changes are a script in
-//!   a transaction, and a change that touched no row or more than one (`@@row_count`) rolls all of it back.
+//! * BigQuery does not enforce a primary key, so the changes are checked as they run: they are a script in a transaction,
+//!   in which an `update` or `delete` that touched no row or more than one (`@@row_count`) rolls all of it back, and so does
+//!   an `insert`, or an `update` of a key, whose new key a row already has. A concurrent insert is not seen by that check.
 //! * Values are query parameters of the column's own type; a value the type cannot hold is refused before anything is sent.
 //! * `update` and `delete` name every primary key column in `key`; any other key column is compared too (`null` is
-//!   `IS NULL`). A table without a primary key is not edited, and a generated column is not written.
-//! * A batch is one request: all of it or nothing. A write that got no answer is `mutation.commit_unknown`.
+//!   `IS NULL`). A table without a primary key takes inserts only, and a generated column is not written. A view, an external
+//!   table or a snapshot takes no change.
+//! * A batch is one request: all of it or nothing. A write that got no answer, or whose job was stopped by someone else
+//!   after it may have committed, is `mutation.commit_unknown`.
 
 use crate::api::{job_error, Area};
 use crate::catalog;
@@ -24,9 +27,11 @@ use std::collections::HashMap;
 const MAX_SQL: usize = 1_000_000;
 const MAX_PARAMETERS: usize = 10_000;
 const MAX_REQUEST: usize = 10_000_000;
-/// What the script raises, with the number of the change behind it.
-const NO_ROW: &str = "tablex:none:";
-const MANY_ROWS: &str = "tablex:many:";
+/// The script's own variable. No column has this name: a column and a variable must not be taken for each other.
+const COUNT: &str = "tablex_rows";
+/// What the script raises: the change's number behind it, and for `ROWS` the rows it touched.
+const ROWS: &str = "tablex:rows:";
+const DUPLICATE: &str = "tablex:duplicate:";
 
 fn bad_request(message: impl Into<String>) -> BackendError {
     BackendError::with_code(codes::MUTATION_BAD_REQUEST, message)
@@ -43,21 +48,32 @@ pub(crate) struct Table {
     name: String,
     qualified: String,
     columns: HashMap<String, Target>,
+    /// Empty: rows are added only.
     key: Vec<String>,
 }
 
+/// Whether a row can be added to the `Table` resource, and whether one can be changed or deleted (else why not).
+pub(crate) fn rows_allowed(resource: &Value) -> (bool, Result<(), &'static str>) {
+    if resource["type"].as_str().is_some_and(|kind| kind != "TABLE") {
+        return (false, Err("is not a table of its own (a view, an external table or a snapshot), so its rows cannot be edited"));
+    }
+    match catalog::primary_key(resource).is_empty() {
+        true => (true, Err(NO_KEY)),
+        false => (true, Ok(())),
+    }
+}
+
+const NO_KEY: &str = "has no primary key, so an existing row cannot be named: rows can be added, not changed or deleted";
+
+fn unsupported(name: &str, why: &str) -> BackendError {
+    BackendError::with_code(codes::MUTATION_UNSUPPORTED, format!("`{name}` {why}: use a statement for that"))
+}
+
 impl Table {
-    /// From the `Table` resource; only a table with a primary key is edited.
+    /// From the `Table` resource of a table of its own.
     fn of(qualified: String, name: &str, resource: &Value) -> Result<Self, BackendError> {
-        let unsupported = |why: &str| {
-            Err(BackendError::with_code(codes::MUTATION_UNSUPPORTED, format!("`{name}` {why}: change it with a statement")))
-        };
-        if resource["type"].as_str().is_some_and(|kind| kind != "TABLE") {
-            return unsupported("is not a table of its own (a view, an external table or a snapshot), so a row cannot be edited");
-        }
-        let key = catalog::primary_key(resource);
-        if key.is_empty() {
-            return unsupported("has no primary key, so a row cannot be named");
+        if let (false, Err(why)) = rows_allowed(resource) {
+            return Err(unsupported(name, why));
         }
         let columns = catalog::fields(resource)
             .iter()
@@ -66,7 +82,7 @@ impl Table {
                 (column, Target { ty: Ty::of(field), generated: field["generatedColumn"].is_object() })
             })
             .collect();
-        Ok(Self { name: name.to_owned(), qualified, columns, key })
+        Ok(Self { name: name.to_owned(), qualified, columns, key: catalog::primary_key(resource) })
     }
 
     fn column(&self, name: &str) -> Result<&Target, BackendError> {
@@ -115,21 +131,22 @@ impl Script {
         Ok(())
     }
 
-    /// ` WHERE k = .. AND ..`: every primary key column, and whatever else the key names.
-    fn predicate(&mut self, table: &Table, key: &Map<String, Value>) -> Result<(), BackendError> {
-        if let Some(missing) = table.key.iter().find(|column| !key.contains_key(*column)) {
-            return Err(bad_request(format!("the key does not name the primary key column `{missing}`")));
-        }
-        // The primary key first, in its own order, so that one change always makes one statement.
-        let mut names: Vec<&String> = key.keys().filter(|name| !table.key.contains(name)).collect();
-        names.sort();
-        for (index, name) in table.key.iter().chain(names).enumerate() {
-            self.sql.push_str(if index == 0 { " WHERE " } else { " AND " });
+    /// `a = .. AND b IS NULL ..` for the columns `names` with their values in `key` (absent is null).
+    fn condition<'a>(
+        &mut self,
+        table: &Table,
+        names: impl IntoIterator<Item = &'a String>,
+        key: &Map<String, Value>,
+    ) -> Result<(), BackendError> {
+        for (index, name) in names.into_iter().enumerate() {
+            if index > 0 {
+                self.sql.push_str(" AND ");
+            }
             let column = table.column(name)?;
             if matches!(column.ty, Ty::Json | Ty::Geography | Ty::Array(_) | Ty::Struct(_) | Ty::Other(_)) {
                 return Err(bad_request(format!("column `{name}` cannot be compared, so it cannot be part of a key")));
             }
-            let value = &key[name.as_str()];
+            let value = key.get(name).unwrap_or(&Value::Null);
             let nan = column.ty == Ty::Float64
                 && !value.is_null()
                 && column.ty.encode(value).is_ok_and(|encoded| encoded["value"] == "NaN");
@@ -147,6 +164,41 @@ impl Script {
                 self.bind(name, column, value)?;
             }
         }
+        Ok(())
+    }
+
+    /// ` WHERE ..`: every primary key column, and whatever else the key names.
+    fn predicate(&mut self, table: &Table, key: &Map<String, Value>) -> Result<(), BackendError> {
+        if table.key.is_empty() {
+            return Err(unsupported(&table.name, NO_KEY));
+        }
+        if let Some(missing) = table.key.iter().find(|column| !key.contains_key(*column)) {
+            return Err(bad_request(format!("the key does not name the primary key column `{missing}`")));
+        }
+        // The primary key first, in its own order, so that one change always makes one statement.
+        let mut names: Vec<&String> = key.keys().filter(|name| !table.key.contains(name)).collect();
+        names.sort();
+        self.sql.push_str(" WHERE ");
+        self.condition(table, table.key.iter().chain(names), key)
+    }
+
+    /// Before change `index`: stop if a row already has the key `new` (other than the row `old` names).
+    fn refuse_duplicate(
+        &mut self,
+        table: &Table,
+        index: usize,
+        new: &Map<String, Value>,
+        old: Option<&Map<String, Value>>,
+    ) -> Result<(), BackendError> {
+        self.sql.push_str(&format!("IF EXISTS(SELECT 1 FROM {} WHERE ", table.qualified));
+        self.condition(table, &table.key, new)?;
+        if let Some(old) = old {
+            // `IS NOT TRUE`: a row with a NULL in its key is not the one `old` names.
+            self.sql.push_str(" AND (");
+            self.condition(table, &table.key, old)?;
+            self.sql.push_str(") IS NOT TRUE");
+        }
+        self.sql.push_str(&format!(") THEN ROLLBACK TRANSACTION; RAISE USING MESSAGE = '{DUPLICATE}{index}';\nEND IF;\n"));
         Ok(())
     }
 
@@ -210,24 +262,51 @@ fn too_large() -> BackendError {
     bad_request("these changes are more than one BigQuery request holds: apply fewer at a time")
 }
 
-/// The script that makes `changes`, all or nothing. A lone insert is atomic as it is.
+/// The primary key a change gives its row, when it sets any of its columns to a value.
+fn new_key(table: &Table, change: &SqlRowChange) -> Option<Map<String, Value>> {
+    if change.op == SqlRowOp::Delete || !table.key.iter().any(|column| change.values.contains_key(column)) {
+        return None;
+    }
+    let key: Map<String, Value> = table
+        .key
+        .iter()
+        .map(|column| {
+            // An update keeps the columns of the key it does not set.
+            let value = change.values.get(column).or_else(|| change.key.get(column));
+            (column.clone(), value.cloned().unwrap_or(Value::Null))
+        })
+        .collect();
+    key.values().any(|value| !value.is_null()).then_some(key)
+}
+
+/// The script that makes `changes`, all or nothing. A lone insert that sets no key is atomic as it is.
 pub(crate) fn script(table: &Table, changes: &[SqlRowChange], batch: bool) -> Result<Script, BackendError> {
-    let transaction = !matches!(changes, [only] if only.op == SqlRowOp::Insert);
+    let counted = changes.iter().any(|change| change.op != SqlRowOp::Insert);
+    let transaction = changes.len() > 1 || counted || changes.iter().any(|change| new_key(table, change).is_some());
     let mut script = Script::default();
+    if counted {
+        script.sql.push_str(&format!("DECLARE {COUNT} INT64;\n"));
+    }
     if transaction {
         script.sql.push_str("BEGIN TRANSACTION;\n");
     }
     for (index, change) in changes.iter().enumerate() {
-        script.statement(table, change).map_err(|mut error| {
+        let at = |mut error: BackendError| {
             if batch {
                 error.message = format!("change {index}: {}", error.message);
             }
             error
-        })?;
+        };
+        if let Some(new) = new_key(table, change) {
+            let old = (change.op == SqlRowOp::Update).then_some(&change.key);
+            script.refuse_duplicate(table, index, &new, old).map_err(at)?;
+        }
+        script.statement(table, change).map_err(at)?;
         if change.op != SqlRowOp::Insert {
+            // Only one row is the good case: none, several, or no count at all undo everything.
             script.sql.push_str(&format!(
-                "\nIF IFNULL(@@row_count, 0) = 0 THEN ROLLBACK TRANSACTION; RAISE USING MESSAGE = '{NO_ROW}{index}';\n\
-                 ELSEIF @@row_count != 1 THEN ROLLBACK TRANSACTION; RAISE USING MESSAGE = '{MANY_ROWS}{index}';\n\
+                "\nSET {COUNT} = @@row_count;\n\
+                 IF {COUNT} IS NULL OR {COUNT} != 1 THEN ROLLBACK TRANSACTION; RAISE USING MESSAGE = CONCAT('{ROWS}{index}:', IFNULL(CAST({COUNT} AS STRING), '?'));\n\
                  END IF;"
             ));
         }
@@ -268,25 +347,32 @@ fn changes(request: &MutationRequest) -> Result<Vec<SqlRowChange>, BackendError>
 /// Why the job of the changes failed, from its `errorResult`.
 fn failure(error: &Value, batch: bool) -> BackendError {
     let error = job_error(error);
+    // The text behind `marker`, and the words that name the change.
     let raised = |marker: &str| {
         let after = &error.message[error.message.find(marker)? + marker.len()..];
         let index: String = after.chars().take_while(char::is_ascii_digit).collect();
-        Some(if batch { format!("change {index}: ") } else { String::new() })
+        let at = if batch { format!("change {index}: ") } else { String::new() };
+        Some((at, &after[index.len()..]))
     };
-    if let Some(at) = raised(NO_ROW) {
-        return BackendError::with_code(
-            codes::MUTATION_NO_ROWS_AFFECTED,
-            format!("{at}no row has this key any more: reload the table. Nothing was changed"),
-        );
+    if let Some((at, rows)) = raised(ROWS) {
+        let rows: String = rows.trim_start_matches(':').chars().take_while(char::is_ascii_digit).collect();
+        return match rows.parse::<u64>() {
+            Ok(0) => BackendError::with_code(
+                codes::MUTATION_NO_ROWS_AFFECTED,
+                format!("{at}no row has this key any more: reload the table. Nothing was changed"),
+            ),
+            Ok(rows) => BackendError::with_code(
+                codes::MUTATION_IDENTITY_NOT_UNIQUE,
+                format!("{at}the key matches {rows} rows (BigQuery does not enforce a primary key). Nothing was changed"),
+            ),
+            Err(_) => Area::Mutation.error("failed", format!("{at}the server did not say how many rows changed. Nothing was changed")),
+        };
     }
-    if let Some(at) = raised(MANY_ROWS) {
-        return BackendError::with_code(
-            codes::MUTATION_IDENTITY_NOT_UNIQUE,
-            format!("{at}the key matches more than one row (BigQuery does not enforce a primary key). Nothing was changed"),
+    if let Some((at, _)) = raised(DUPLICATE) {
+        return Area::Mutation.error(
+            "failed",
+            format!("{at}a row with this primary key already exists (BigQuery does not enforce the key, so tablex checks it). Nothing was changed"),
         );
-    }
-    if error.reason == "stopped" {
-        return Area::Mutation.error("interrupted", format!("the job was stopped; nothing was changed: {}", error.message)).retryable();
     }
     let failed = Area::Mutation.error("failed", format!("{}; nothing was changed", error.sentence()));
     // Another transaction was changing the table.
@@ -294,6 +380,31 @@ fn failure(error: &Value, batch: bool) -> BackendError {
         true => failed.retryable(),
         false => failed,
     }
+}
+
+/// What a job stopped by someone else left behind: it may have committed, unless its statements' jobs say otherwise.
+/// `Ok` when the `COMMIT` ran.
+fn stopped(connection: &Connection, done: &Value) -> Result<(), BackendError> {
+    let message = job_error(&done["status"]["errorResult"]).message;
+    let nothing = || Area::Mutation.error("interrupted", format!("the job was stopped; nothing was changed: {message}")).retryable();
+    if done["statistics"]["startTime"].is_null() {
+        return Err(nothing());
+    }
+    // A listing that fails proves nothing.
+    let children = catalog::bounded(connection, |cancelled| job::children(&connection.api, done, cancelled)).unwrap_or_default();
+    let failed = |child: &Value| !child["status"]["errorResult"].is_null() || !child["errorResult"].is_null();
+    let ran = |child: &Value, kind: &str| child["statistics"]["query"]["statementType"] == kind && !failed(child);
+    if children.iter().any(|child| ran(child, "COMMIT_TRANSACTION")) {
+        return Ok(());
+    }
+    // A script ends at the statement that failed, so no `COMMIT` came after it.
+    if children.iter().any(|child| failed(child) || ran(child, "ROLLBACK_TRANSACTION")) {
+        return Err(nothing());
+    }
+    Err(BackendError::with_code(
+        codes::MUTATION_COMMIT_UNKNOWN,
+        format!("the job was stopped after it started and may or may not have committed the changes: {message}"),
+    ))
 }
 
 pub(crate) fn mutate(
@@ -342,7 +453,9 @@ pub(crate) fn mutate(
     if cancelled() {
         return Err(nothing_sent());
     }
-    let done = job::write(&connection.api, query, &cancelled).map_err(|error| match error {
+    connection.forget_results();
+    let location = resource["location"].as_str().map(str::to_owned);
+    let done = job::write(&connection.api, query, location, &cancelled).map_err(|error| match error {
         WriteError::NotRun(error) if error.cancelled() => nothing_sent(),
         WriteError::NotRun(error) => error.into_backend(Area::Mutation),
         WriteError::Unknown { job, reason } => BackendError::with_code(
@@ -350,10 +463,13 @@ pub(crate) fn mutate(
             format!("the changes were sent and may or may not have been applied (job {job}): {reason}"),
         ),
     })?;
-    match &done["status"]["errorResult"] {
-        Value::Null => Ok(MutationOutcome::new(changes.len() as u64)),
-        error => Err(failure(error, batch)),
+    let error = &done["status"]["errorResult"];
+    if error["reason"] == "stopped" {
+        stopped(connection, &done)?;
+    } else if !error.is_null() {
+        return Err(failure(error, batch));
     }
+    Ok(MutationOutcome::new(changes.len() as u64))
 }
 
 #[cfg(test)]
@@ -374,7 +490,7 @@ mod tests {
     const COLUMNS: [(&str, &str); 4] = [("id", "INTEGER"), ("part", "STRING"), ("score", "FLOAT"), ("doc", "JSON")];
 
     #[test]
-    fn changes_are_a_transaction_that_checks_every_row_count() {
+    fn changes_are_a_transaction_that_checks_every_row() {
         let table = table(&COLUMNS, &["id", "part"]);
         let changes = changes_of(json!([
             {"op": "update", "key": {"part": "a", "id": 7, "score": "NaN"}, "values": {"score": "1.5", "doc": "{\"a\":1}"}},
@@ -384,17 +500,19 @@ mod tests {
         let built = script(&table, &changes, true).unwrap();
         let check = |index: u8| {
             format!(
-                "IF IFNULL(@@row_count, 0) = 0 THEN ROLLBACK TRANSACTION; RAISE USING MESSAGE = 'tablex:none:{index}';\n\
-                 ELSEIF @@row_count != 1 THEN ROLLBACK TRANSACTION; RAISE USING MESSAGE = 'tablex:many:{index}';\nEND IF;\n"
+                "SET tablex_rows = @@row_count;\n\
+                 IF tablex_rows IS NULL OR tablex_rows != 1 THEN ROLLBACK TRANSACTION; RAISE USING MESSAGE = CONCAT('tablex:rows:{index}:', IFNULL(CAST(tablex_rows AS STRING), '?'));\n\
+                 END IF;\n"
             )
         };
         assert_eq!(
             built.sql,
             format!(
-                "BEGIN TRANSACTION;\n\
+                "DECLARE tablex_rows INT64;\nBEGIN TRANSACTION;\n\
                  UPDATE `p`.`d`.`t` SET `doc` = PARSE_JSON(@p1), `score` = @p2 WHERE `id` = @p3 AND `part` = @p4 AND IS_NAN(`score`);\n{}\
-                 INSERT INTO `p`.`d`.`t` (`id`, `part`, `score`) VALUES (@p5, @p6, NULL);\n\
-                 DELETE FROM `p`.`d`.`t` WHERE `id` = @p7 AND `part` IS NULL;\n{}COMMIT TRANSACTION;",
+                 IF EXISTS(SELECT 1 FROM `p`.`d`.`t` WHERE `id` = @p5 AND `part` = @p6) THEN ROLLBACK TRANSACTION; RAISE USING MESSAGE = 'tablex:duplicate:1';\nEND IF;\n\
+                 INSERT INTO `p`.`d`.`t` (`id`, `part`, `score`) VALUES (@p7, @p8, NULL);\n\
+                 DELETE FROM `p`.`d`.`t` WHERE `id` = @p9 AND `part` IS NULL;\n{}COMMIT TRANSACTION;",
                 check(0),
                 check(2)
             )
@@ -404,10 +522,41 @@ mod tests {
             json!({"name": "p3", "parameterType": {"type": "INT64"}, "parameterValue": {"value": "7"}})
         );
         assert_eq!(built.params[0]["parameterType"]["type"], "STRING");
-        assert_eq!(built.params.len(), 7);
-        // Atomic without a transaction.
+        assert_eq!(built.params.len(), 9);
+    }
+
+    #[test]
+    fn a_new_key_is_looked_for_before_it_is_written() {
+        let table = table(&COLUMNS, &["id", "part"]);
+        let text = |change: Value| script(&table, &changes_of(json!([change])), false).unwrap().sql;
+        // Atomic without a transaction: nothing of the key is set, so there is nothing to look for.
+        assert_eq!(text(json!({"op": "insert", "values": {"score": 1}})), "INSERT INTO `p`.`d`.`t` (`score`) VALUES (@p1);\n");
+        assert_eq!(text(json!({"op": "insert", "values": {"id": null, "score": 1}})), "INSERT INTO `p`.`d`.`t` (`id`, `score`) VALUES (NULL, @p1);\n");
+        let insert = text(json!({"op": "insert", "values": {"id": 1}}));
+        assert!(insert.starts_with("BEGIN TRANSACTION;\nIF EXISTS(SELECT 1 FROM `p`.`d`.`t` WHERE `id` = @p1 AND `part` IS NULL) THEN ROLLBACK"), "{insert}");
+        assert!(!insert.contains("DECLARE") && insert.ends_with("COMMIT TRANSACTION;"), "{insert}");
+        // An update of a key looks for the new one, its own row left out.
+        let update = text(json!({"op": "update", "key": {"id": 1, "part": "a"}, "values": {"id": 2}}));
+        assert!(
+            update.contains("IF EXISTS(SELECT 1 FROM `p`.`d`.`t` WHERE `id` = @p1 AND `part` = @p2 AND (`id` = @p3 AND `part` = @p4) IS NOT TRUE)"),
+            "{update}"
+        );
+        assert!(!text(json!({"op": "update", "key": {"id": 1, "part": "a"}, "values": {"score": 2}})).contains("EXISTS"));
+    }
+
+    #[test]
+    fn a_table_without_a_key_takes_inserts_only() {
+        let keyless = table(&COLUMNS, &[]);
         let insert = changes_of(json!([{"op": "insert", "values": {"id": 1}}]));
-        assert_eq!(script(&table, &insert, false).unwrap().sql, "INSERT INTO `p`.`d`.`t` (`id`) VALUES (@p1);\n");
+        assert_eq!(script(&keyless, &insert, false).unwrap().sql, "INSERT INTO `p`.`d`.`t` (`id`) VALUES (@p1);\n");
+        for change in [json!({"op": "delete", "key": {"id": 1}}), json!({"op": "update", "key": {"id": 1}, "values": {"part": "a"}})] {
+            let error = script(&keyless, &changes_of(json!([change])), false).err().expect("refused");
+            assert_eq!(error.code.as_deref(), Some("mutation.unsupported"));
+            assert!(error.message.contains("no primary key") && error.message.contains("added"), "{}", error.message);
+        }
+        assert_eq!(rows_allowed(&json!({"type": "TABLE"})), (true, Err(NO_KEY)));
+        assert!(matches!(rows_allowed(&json!({"type": "VIEW"})), (false, Err(_))));
+        assert_eq!(rows_allowed(&json!({"type": "TABLE", "tableConstraints": {"primaryKey": {"columns": ["id"]}}})), (true, Ok(())));
     }
 
     #[test]
@@ -433,7 +582,6 @@ mod tests {
         assert_eq!(code(json!({"op": "insert", "values": {}})), "mutation.unsupported");
         assert_eq!(code(json!({"op": "update", "key": {"id": 1, "part": "a"}, "values": {}})), "mutation.bad_request");
         let refused = |resource: Value| Table::of("`t`".into(), "t", &resource).err().expect("refused").code.unwrap().into_owned();
-        assert_eq!(refused(json!({"type": "TABLE"})), "mutation.unsupported");
         assert_eq!(refused(json!({"type": "VIEW", "tableConstraints": {"primaryKey": {"columns": ["id"]}}})), "mutation.unsupported");
         let generated = Table::of("`t`".into(), "t", &json!({"type": "TABLE",
             "schema": {"fields": [{"name": "id", "type": "INTEGER", "generatedColumn": {}}]},
@@ -443,11 +591,12 @@ mod tests {
         assert_eq!(error.code.as_deref(), Some("mutation.value_not_editable"));
     }
 
-    /// The emulator's `tables.get` keeps no primary key, so no change reaches it through the driver: the script itself is
-    /// sent to it here. (It ignores the `IF`s, so the row checks are not tried there.)
+    /// The emulator's `tables.get` keeps no primary key, so no update or delete reaches it through the driver: the script
+    /// itself is sent to it here. It ignores the `IF`s, so the checks are not tried there, and it keeps a script's variables
+    /// for the jobs after it.
     #[test]
     #[ignore = "needs TABLEX_BIGQUERY_ENDPOINT (the emulator)"]
-    fn the_emulator_takes_the_script_of_changes() {
+    fn the_emulator_takes_the_script_of_inserts() {
         let endpoint = std::env::var("TABLEX_BIGQUERY_ENDPOINT").expect("set TABLEX_BIGQUERY_ENDPOINT");
         let kit = crate::testing::Kit::connect(&format!("bigquery://tablex-test/demo?endpoint={endpoint}")).expect("connect");
         let name = format!("tx_script_{}", std::process::id() % 100_000);
@@ -456,18 +605,18 @@ mod tests {
         let resource = json!({"type": "TABLE", "schema": {"fields": fields}, "tableConstraints": {"primaryKey": {"columns": ["id"]}}});
         let table = Table::of(qualified(&["tablex-test", "demo", &name]), &name, &resource).unwrap();
         let api = std::sync::Arc::new(crate::api::Api::new(&endpoint, "tablex-test".into(), None, None));
-        for changes in [
-            json!([{"op": "insert", "values": {"id": 1, "part": "a", "score": "1.5", "doc": "{\"a\":1}"}}]),
-            json!([{"op": "insert", "values": {"id": 2, "part": "b"}}, {"op": "update", "key": {"id": 1}, "values": {"part": "z"}},
-                {"op": "delete", "key": {"id": 2}}]),
-        ] {
+        let send = |changes: Value| {
             let built = script(&table, &changes_of(changes), true).unwrap();
             let query = json!({"query": built.sql, "useLegacySql": false, "parameterMode": "NAMED", "queryParameters": built.params});
-            let done = job::write(&api, query, &|| false).unwrap_or_else(|error| panic!("{error:?}"));
-            assert_eq!(done["status"]["errorResult"], Value::Null, "{done}");
-        }
-        let grid = kit.query(&format!("SELECT id, part, score FROM demo.{name} ORDER BY id")).expect("read");
-        assert_eq!(grid.rows, [[Some("1".to_owned()), Some("z".into()), Some("1.5".into())]]);
+            job::write(&api, query, None, &|| false).unwrap_or_else(|error| panic!("{error:?}"))
+        };
+        let done = send(json!([{"op": "insert", "values": {"id": 1, "part": "a", "score": "1.5", "doc": "{\"a\":1}"}}]));
+        assert_eq!(done["status"]["errorResult"], Value::Null, "{done}");
+        let counted = send(json!([{"op": "update", "key": {"id": 1}, "values": {"score": "2.5"}}]));
+        eprintln!("the emulator says of a counted change: {}", counted["status"]["errorResult"]);
+        let grid = kit.query(&format!("SELECT id, score FROM demo.{name} ORDER BY id")).expect("read");
+        eprintln!("and keeps: {:?}", grid.rows);
+        assert_eq!(grid.rows.len(), 1);
         let drop = json!({"payload": {"sql": format!("DROP TABLE demo.{name}"), "confirmed": true}});
         kit.request(kit.operation(), drop).expect("dropped");
     }

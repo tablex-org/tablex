@@ -5,6 +5,7 @@ mod catalog;
 #[cfg(test)]
 mod catalog_tests;
 mod config;
+mod ddl;
 mod describe;
 mod dialect;
 mod job;
@@ -24,6 +25,8 @@ use engine_driver_kit::api::{
 };
 use engine_driver_kit::{BackendError, ConnectRequest, DriverBackend, MutationOutcome, OperationGuard, QueryOutput};
 use engine_gcloud::{SignIn, TokenSource};
+use job::JobRef;
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, TryLockError};
 use std::time::{Duration, Instant};
@@ -31,6 +34,11 @@ use std::time::{Duration, Instant};
 const DRIVER: &str = "bigquery";
 /// How long a call waits for the connection while another call still holds it.
 const GATE_WAIT: Duration = Duration::from_secs(30);
+/// Results whose later pages can be read without running their query again.
+const KEPT_RESULTS: usize = 8;
+
+/// What makes two requests pages of one result: the text and its default dataset.
+pub(crate) type PageKey = (String, Option<String>);
 
 /// One kit connection: one project.
 pub struct Connection {
@@ -41,6 +49,10 @@ pub struct Connection {
     /// Held for the whole of a query or a mutation, so those of one connection never interleave.
     gate: Mutex<()>,
     closed: AtomicBool,
+    /// The job of each query paged last, the newest at the end.
+    results: Mutex<Vec<(PageKey, JobRef)>>,
+    /// Where each dataset asked about lives (`None`: the server did not say).
+    locations: Mutex<HashMap<String, Option<String>>>,
 }
 
 impl Connection {
@@ -57,7 +69,7 @@ impl Connection {
             Some(dataset) => format!("datasets/{}", segment(dataset)),
             None => with_query("datasets", &[("maxResults", Some("1"))]),
         };
-        api.read(&path, SHORT, &|| false).map_err(|error| {
+        let reply = api.read(&path, SHORT, &|| false).map_err(|error| {
             let account = account.map(|account| format!(" (signed in as {account})")).unwrap_or_default();
             let what = match (&config.dataset, error.not_found()) {
                 (Some(dataset), true) => format!("no such dataset: {}.{dataset}. {}", api.project, error.message()),
@@ -65,13 +77,59 @@ impl Connection {
             };
             failed(format!("{what}{account}"))
         })?;
+        let location = |dataset: &String| (dataset.clone(), reply["location"].as_str().map(str::to_owned));
+        let locations = config.dataset.iter().map(location).collect();
         Ok(Self {
             api: Arc::new(api),
+            results: Mutex::default(),
+            locations: Mutex::new(locations),
             dataset: config.dataset,
             max_bytes_billed: config.max_bytes_billed,
             gate: Mutex::new(()),
             closed: AtomicBool::new(false),
         })
+    }
+
+    fn results(&self) -> MutexGuard<'_, Vec<(PageKey, JobRef)>> {
+        self.results.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The job that holds the result `key` names, when it was paged lately.
+    pub(crate) fn kept(&self, key: &PageKey) -> Option<JobRef> {
+        self.results().iter().find(|(kept, _)| kept == key).map(|(_, job)| job.clone())
+    }
+
+    pub(crate) fn keep(&self, key: PageKey, job: JobRef) {
+        let mut results = self.results();
+        results.retain(|(kept, _)| *kept != key);
+        if results.len() == KEPT_RESULTS {
+            results.remove(0);
+        }
+        results.push((key, job));
+    }
+
+    pub(crate) fn forget(&self, key: &PageKey) {
+        self.results().retain(|(kept, _)| kept != key);
+    }
+
+    /// Something was written: every page is read afresh.
+    pub(crate) fn forget_results(&self) {
+        self.results().clear();
+    }
+
+    /// Where jobs on `dataset` run: what the address says, else where the dataset is, asked once.
+    pub(crate) fn location(&self, dataset: &str, cancelled: &dyn Fn() -> bool) -> Option<String> {
+        if let Some(location) = &self.api.location {
+            return Some(location.clone());
+        }
+        let locations = || self.locations.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(location) = locations().get(dataset) {
+            return location.clone();
+        }
+        let reply = self.api.read(&format!("datasets/{}", segment(dataset)), SHORT, cancelled).ok()?;
+        let location = reply["location"].as_str().map(str::to_owned);
+        locations().insert(dataset.to_owned(), location.clone());
+        location
     }
 
     pub(crate) fn is_closed(&self) -> bool {

@@ -41,7 +41,10 @@ fn a_change_is_one_job_of_bound_values() {
     assert_eq!(result["affected_rows"], 1);
     let query = sent(&calls, "insert", 0).body["configuration"]["query"].clone();
     let sql = query["query"].as_str().unwrap();
-    assert!(sql.starts_with("BEGIN TRANSACTION;\nUPDATE `tablex-test`.`demo`.`items` SET `name` = @p1 WHERE `tenant` = @p2 AND `id` = @p3;\nIF"), "{sql}");
+    assert!(
+        sql.starts_with("DECLARE tablex_rows INT64;\nBEGIN TRANSACTION;\nUPDATE `tablex-test`.`demo`.`items` SET `name` = @p1 WHERE `tenant` = @p2 AND `id` = @p3;\nSET tablex_rows = @@row_count;\nIF"),
+        "{sql}"
+    );
     assert!(sql.ends_with("COMMIT TRANSACTION;") && !sql.contains("DROP TABLE"), "{sql}");
     assert_eq!(query["parameterMode"], "NAMED");
     assert_eq!(query["queryParameters"][0], json!({"name": "p1", "parameterType": {"type": "STRING"}, "parameterValue": {"value": "x'; DROP TABLE t"}}));
@@ -51,11 +54,14 @@ fn a_change_is_one_job_of_bound_values() {
 }
 
 #[test]
-fn a_change_that_does_not_change_one_row_is_told_apart() {
-    for (message, batch, code) in [
-        ("tablex:none:0 at [3:1]", false, "mutation.no_rows_affected"),
-        ("tablex:many:1 at [9:1]", true, "mutation.identity_not_unique"),
-        ("Transaction is aborted due to concurrent update against table d.t.", false, "mutation.failed"),
+fn a_change_the_script_refused_is_told_apart() {
+    for (message, batch, code, said) in [
+        ("tablex:rows:0:0 at [3:1]", false, "mutation.no_rows_affected", "no row has this key"),
+        ("tablex:rows:1:2 at [9:1]", true, "mutation.identity_not_unique", "matches 2 rows"),
+        ("tablex:rows:0:? at [9:1]", false, "mutation.failed", "did not say how many"),
+        ("tablex:duplicate:0 at [2:1]", false, "mutation.failed", "a row with this primary key already exists"),
+        ("tablex:duplicate:1 at [2:1]", true, "mutation.failed", "a row with this primary key already exists"),
+        ("Transaction is aborted due to concurrent update against table d.t.", false, "mutation.failed", "concurrent update"),
     ] {
         let (kit, _, _server) = editable(failed("invalidQuery", message));
         let delete = change("delete", json!({"tenant": 1, "id": 2}), json!({}));
@@ -66,9 +72,44 @@ fn a_change_that_does_not_change_one_row_is_told_apart() {
         .expect_err(code);
         assert_eq!(error["code"], code, "{error}");
         let text = error["message"].as_str().unwrap();
-        assert!(text.to_lowercase().contains("nothing was changed") && !text.contains("tablex:"), "{text}");
+        assert!(text.contains(said) && text.to_lowercase().contains("nothing was changed") && !text.contains("tablex:"), "{text}");
         assert_eq!(text.starts_with("change 1: "), batch, "{text}");
         assert_eq!(error["retryable"].as_bool(), Some(message.contains("concurrent")), "{error}");
+    }
+}
+
+#[test]
+fn a_stopped_job_is_not_said_to_have_changed_nothing_unless_its_statements_show_it() {
+    let child = |kind: &str, error: Value| json!({"jobReference": job_reference(kind), "status": {"errorResult": error}, "statistics": {"query": {"statementType": kind}}});
+    let fine = |kind: &str| child(kind, Value::Null);
+    let broken = |kind: &str| child(kind, json!({"reason": "stopped"}));
+    for (started, children, code) in [
+        (true, vec![fine("BEGIN_TRANSACTION"), fine("DELETE"), fine("COMMIT_TRANSACTION")], None),
+        (true, vec![fine("BEGIN_TRANSACTION"), broken("DELETE")], Some("mutation.interrupted")),
+        (true, vec![fine("BEGIN_TRANSACTION"), fine("DELETE"), broken("COMMIT_TRANSACTION")], Some("mutation.interrupted")),
+        (true, vec![fine("BEGIN_TRANSACTION"), fine("DELETE")], Some("mutation.commit_unknown")),
+        (true, vec![], Some("mutation.commit_unknown")),
+        (false, vec![], Some("mutation.interrupted")),
+    ] {
+        let count = children.len();
+        let (kit, calls, _server) = connect(move |call, _| match call.verb {
+            "GET" => ok(items()),
+            "insert" => {
+                let mut job = failed("stopped", "Job execution was cancelled");
+                if started {
+                    job["statistics"] = json!({"startTime": "5", "numChildJobs": count.to_string()});
+                }
+                ok(job)
+            }
+            "children" => ok(json!({ "jobs": children })),
+            other => panic!("{other}"),
+        });
+        let result = kit.mutate("delete", "items", None, change("delete", json!({"tenant": 1, "id": 2}), json!({})));
+        match code {
+            None => assert_eq!(result.expect("committed")["affected_rows"], 1),
+            Some(code) => assert_eq!(result.expect_err(code)["code"], code, "{:?}", verbs(&calls)),
+        }
+        assert_eq!(verbs(&calls).iter().filter(|verb| **verb == "insert").count(), 1);
     }
 }
 
@@ -86,6 +127,25 @@ fn a_change_without_an_answer_is_unknown_and_sent_once() {
 }
 
 #[test]
+fn a_row_is_added_to_a_table_without_a_key() {
+    let (kit, calls, _server) = connect(|call, _| match call.verb {
+        "GET" => ok(json!({"type": "TABLE", "location": "EU", "schema": {"fields": [{"name": "a", "type": "STRING"}]}})),
+        "insert" => lost(),
+        "job" => ok(done(json!({"statementType": "INSERT"}))),
+        other => panic!("{other}"),
+    });
+    let added = kit.mutate("insert", "keyless", None, change("insert", json!({}), json!({"a": "b"}))).expect("added");
+    assert_eq!(added["affected_rows"], 1);
+    let sql = sent(&calls, "insert", 0).body["configuration"]["query"]["query"].as_str().unwrap().to_owned();
+    assert_eq!(sql, "INSERT INTO `tablex-test`.`demo`.`keyless` (`a`) VALUES (@p1);\n");
+    // The table says where it is, for the job whose reply was lost.
+    assert!(sent(&calls, "job", 0).path.ends_with("?location=EU"), "{}", sent(&calls, "job", 0).path);
+    let described = kit.describe(json!({"schema": "demo", "object": "keyless"})).expect("described");
+    assert_eq!((described["insert_rows"].as_bool(), described["change_rows"].as_bool()), (Some(true), Some(false)));
+    assert!(described["change_rows_reason"].as_str().unwrap().starts_with("`keyless` has no primary key"), "{described}");
+}
+
+#[test]
 fn a_change_is_checked_before_anything_is_written() {
     let (kit, calls, _server) = connect(|call, _| match call.path.as_str() {
         "datasets/demo/tables/items" => ok(items()),
@@ -95,7 +155,7 @@ fn a_change_is_checked_before_anything_is_written() {
     for (table, kind, payload, code) in [
         ("items", "delete", change("delete", json!({"id": 2}), json!({})), "mutation.bad_request"),
         ("items", "insert", change("insert", json!({}), json!({"made": null, "id": "x"})), "mutation.invalid_value"),
-        ("keyless", "insert", change("insert", json!({}), json!({"a": "b"})), "mutation.unsupported"),
+        ("keyless", "delete", change("delete", json!({"a": "b"}), json!({})), "mutation.unsupported"),
         ("gone", "insert", change("insert", json!({}), json!({"a": "b"})), "mutation.failed"),
         ("items", "truncate", json!({}), "mutation.unsupported"),
     ] {
@@ -104,7 +164,7 @@ fn a_change_is_checked_before_anything_is_written() {
         assert!(error["code"] == code, "{table} {kind}: {error}");
     }
     // One request holds only so much.
-    let many: Vec<Value> = (0..4000).map(|id| change("delete", json!({"tenant": 1, "id": id}), json!({}))).collect();
+    let many: Vec<Value> = (0..5000).map(|id| change("delete", json!({"tenant": 1, "id": id}), json!({}))).collect();
     let error = kit.mutate("batch", "items", None, json!({ "changes": many })).expect_err("too large");
     assert!(error["message"].as_str().unwrap().contains("fewer at a time"), "{error}");
     assert!(!verbs(&calls).contains(&"insert"), "{:?}", verbs(&calls));
@@ -117,6 +177,13 @@ fn navigate(kit: &Kit, payload: Value) -> Value {
 
 fn shown(page: &Value) -> Vec<String> {
     page["nodes"].as_array().unwrap().iter().map(|node| format!("{} {}", node["kind"].as_str().unwrap(), node["label"].as_str().unwrap())).collect()
+}
+
+#[test]
+fn a_list_that_is_not_an_object_is_empty_and_no_panic() {
+    let (kit, _, _server) = connect(|_, _| ok(json!(["not an object"])));
+    let datasets = navigate(&kit, json!({"database": "tablex-test"}));
+    assert!(shown(&datasets).is_empty());
 }
 
 fn listing() -> (Kit, Calls, Server) {
@@ -170,44 +237,42 @@ fn the_navigator_lists_every_page_of_a_project() {
 }
 
 #[test]
-fn a_table_is_described_from_its_resource_and_its_ddl() {
-    let written = "CREATE TABLE `tablex-test.demo.items` (tenant INT64)";
-    for ddl in [Some(written), None] {
-        let (kit, calls, _server) = connect(move |call, _| match (call.verb, ddl) {
-            ("GET", _) if call.path == "datasets/demo/tables/items" => ok(items()),
-            ("query", Some(ddl)) => ok(json!({"jobComplete": true, "jobReference": job_reference("d"), "schema": schema(&[("ddl", "STRING")]), "rows": [row(&[json!(ddl)])]})),
-            ("query", None) => refused(400, "invalidQuery", "Unrecognized name: ddl"),
-            _ => refused(404, "notFound", "Not found: Table"),
-        });
-        let table = kit.describe(json!({"database": "tablex-test", "schema": "demo", "object": "items"})).expect("described");
-        assert_eq!(table["columns"][2], json!({"name": "name", "data_type": "STRING", "nullable": true, "primary_key": false,
-            "is_generated": false, "auto_increment": false, "comment": "its name"}));
-        let keys: Vec<(&str, &str)> = table["keys"].as_array().unwrap().iter().map(|key| (key["name"].as_str().unwrap(), key["definition"].as_str().unwrap())).collect();
-        assert_eq!(keys, [("PRIMARY KEY", "PRIMARY KEY (tenant, id) NOT ENFORCED"), ("PARTITION BY", "PARTITION BY made"), ("CLUSTER BY", "CLUSTER BY name")]);
-        assert_eq!(table["ddl"].as_str(), ddl);
-        assert_eq!((table["row_count"].as_u64(), table["size_bytes"].as_u64()), (Some(42), Some(4096)));
-        let query = sent(&calls, "query", 0).body;
-        assert_eq!(query["query"], "SELECT ddl FROM `tablex-test`.`demo`.INFORMATION_SCHEMA.TABLES WHERE table_name = @p1");
-        assert_eq!(query["queryParameters"][0]["parameterValue"]["value"], "items");
-        let missing = kit.describe(json!({"schema": "demo", "object": "gone"})).expect_err("gone");
-        assert_eq!(missing["code"], "describe.not_found");
-    }
+fn a_table_is_described_from_its_resource_without_a_query() {
+    let (kit, calls, _server) = connect(|call, _| match call.path.as_str() {
+        "datasets/demo/tables/items" => ok(items()),
+        _ => refused(404, "notFound", "Not found: Table"),
+    });
+    let table = kit.describe(json!({"database": "tablex-test", "schema": "demo", "object": "items"})).expect("described");
+    assert_eq!(table["columns"][2], json!({"name": "name", "data_type": "STRING", "nullable": true, "primary_key": false,
+        "is_generated": false, "auto_increment": false, "comment": "its name"}));
+    let keys: Vec<(&str, &str)> = table["keys"].as_array().unwrap().iter().map(|key| (key["name"].as_str().unwrap(), key["definition"].as_str().unwrap())).collect();
+    assert_eq!(keys, [("PRIMARY KEY", "PRIMARY KEY (tenant, id) NOT ENFORCED"), ("PARTITION BY", "PARTITION BY `made`"), ("CLUSTER BY", "CLUSTER BY `name`")]);
+    let ddl = table["ddl"].as_str().unwrap();
+    assert!(ddl.starts_with("CREATE TABLE `tablex-test`.`demo`.`items`\n(\n  `tenant` INT64 NOT NULL,"), "{ddl}");
+    assert!(ddl.contains("`name` STRING OPTIONS(description=\"its name\")") && ddl.ends_with("PARTITION BY `made`\nCLUSTER BY `name`;"), "{ddl}");
+    assert_eq!((table["row_count"].as_u64(), table["size_bytes"].as_u64()), (Some(42), Some(4096)));
+    assert_eq!((table["insert_rows"].as_bool(), table["change_rows"].as_bool()), (Some(true), Some(true)));
+    assert!(table.get("change_rows_reason").is_none());
+    let missing = kit.describe(json!({"schema": "demo", "object": "gone"})).expect_err("gone");
+    assert_eq!(missing["code"], "describe.not_found");
+    assert_eq!(verbs(&calls), ["GET", "GET"]);
 }
 
 #[test]
 fn a_view_and_a_routine_show_their_source() {
-    let (kit, _, _server) = connect(|call, _| match (call.verb, call.path.as_str()) {
-        ("GET", "datasets/demo/tables/open") => ok(json!({"type": "VIEW", "view": {"query": "SELECT 1"}, "schema": {"fields": [{"name": "a", "type": "INTEGER"}]}})),
-        ("GET", "datasets/demo/routines/add") => ok(json!({"routineType": "SCALAR_FUNCTION", "definitionBody": "x + 1"})),
-        ("query", _) => refused(403, "accessDenied", "no"),
+    let (kit, calls, _server) = connect(|call, _| match call.path.as_str() {
+        "datasets/demo/tables/open" => ok(json!({"type": "VIEW", "view": {"query": "SELECT 1"}, "schema": {"fields": [{"name": "a", "type": "INTEGER"}]}})),
+        "datasets/demo/routines/add" => ok(json!({"routineType": "SCALAR_FUNCTION", "definitionBody": "x + 1", "arguments": [{"name": "x", "dataType": {"typeKind": "INT64"}}]})),
         _ => refused(404, "notFound", "Not found"),
     });
     let view = kit.describe(json!({"schema": "demo", "object": "open"})).expect("view");
-    assert_eq!(view["ddl"], "CREATE VIEW `tablex-test`.`demo`.`open` AS\nSELECT 1;");
+    assert_eq!(view["ddl"], "CREATE VIEW `tablex-test`.`demo`.`open`\nAS\nSELECT 1;");
     assert!(view.get("foreign_keys").is_none() && view.get("keys").is_none(), "{view}");
+    assert_eq!((view["insert_rows"].as_bool(), view["change_rows"].as_bool()), (Some(false), Some(false)));
     let routine = |name: &str| kit.describe(json!({"schema": "demo", "kind": "function", "name": name}));
-    assert_eq!(routine("add").expect("source")["source"], "x + 1");
+    assert_eq!(routine("add").expect("source")["source"], "CREATE FUNCTION `tablex-test`.`demo`.`add`(`x` INT64)\nAS (\nx + 1\n);");
     assert_eq!(routine("gone").expect_err("gone")["code"], "describe.not_found");
+    assert!(verbs(&calls).iter().all(|verb| *verb == "GET"), "{:?}", verbs(&calls));
 }
 
 const SCOPE: &str = "https://www.googleapis.com/auth/bigquery";

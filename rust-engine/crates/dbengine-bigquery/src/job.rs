@@ -4,7 +4,9 @@
 //! * What may write goes through `jobs.insert` with a job id chosen here and is never sent again: when its reply is lost
 //!   the job is looked up by that id, and only a job that cannot be found or read is "may or may not have run".
 //! * A request that starts a job runs on a thread of its own: a cancelled caller returns at once, and that thread cancels
-//!   the job once the server has said which it is.
+//!   the job once the server has said which it is. A shutdown of the driver ends those threads.
+//! * A look at a job whose id is known is made again, for [`STATUS_PATIENCE`], when its reply is lost. A read that is then
+//!   given up on has its job cancelled.
 
 use crate::api::{pause, retried, segment, with_query, Api, ApiError, LONG, SHORT};
 use engine_gcloud::{Failure, POLL};
@@ -19,6 +21,8 @@ const WAIT_MS: u64 = 10_000;
 const CANCEL_WAIT: Duration = Duration::from_secs(10);
 const FIRST_POLL: Duration = Duration::from_millis(100);
 const MAX_POLL: Duration = Duration::from_secs(2);
+/// How long a look at a job is tried again after replies that did not arrive.
+const STATUS_PATIENCE: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 30 });
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct JobRef {
@@ -34,6 +38,12 @@ impl JobRef {
         Some(Self { id: id.to_owned(), location: reference["location"].as_str().map(str::to_owned) })
     }
 
+    /// This job, placed where `other` says when it does not say itself.
+    fn or_at(mut self, other: Option<&JobRef>) -> Self {
+        self.location = self.location.or_else(|| other.and_then(|other| other.location.clone()));
+        self
+    }
+
     fn path(&self, collection: &str, more: &[(&str, Option<&str>)]) -> String {
         let mut parameters = vec![("location", self.location.as_deref())];
         parameters.extend_from_slice(more);
@@ -44,8 +54,9 @@ impl JobRef {
 /// Asks the server to stop `job`, and does not care what it says.
 fn stop(api: &Api, job: &JobRef) {
     let started = Instant::now();
+    let shut_down = engine_gcloud::shutdown_flag();
     let path = with_query(&format!("jobs/{}/cancel", segment(&job.id)), &[("location", job.location.as_deref())]);
-    let _ = api.send("POST", &path, None, CANCEL_WAIT, &|| started.elapsed() > CANCEL_WAIT);
+    let _ = api.send("POST", &path, None, CANCEL_WAIT, &|| shut_down() || started.elapsed() > CANCEL_WAIT);
 }
 
 /// [`stop`] on a thread of its own: a cancel does not wait for the server.
@@ -66,14 +77,16 @@ fn submit(api: &Arc<Api>, path: &'static str, body: Value, known: Option<JobRef>
     // No buffer: a reply nobody takes is given back, and its job is then stopped.
     let (sender, receiver) = sync_channel(0);
     let worker_api = Arc::clone(api);
+    // Taken here: a shutdown before the thread runs stops it too.
+    let shut_down = engine_gcloud::shutdown_flag();
     let worker = std::thread::Builder::new()
         .name("dbengine-bigquery-job".into())
         .spawn(move || {
-            let result = worker_api.send("POST", path, Some(&body), LONG, &|| false);
+            let result = worker_api.send("POST", path, Some(&body), LONG, &shut_down);
             if let Err(SendError(result)) = sender.send(result) {
                 let running = result.ok().filter(|reply| reply["jobComplete"] != true && reply["status"]["state"] != "DONE");
-                // The server's name for it says where it runs.
-                if let Some(job) = running.as_ref().and_then(JobRef::of).or(known) {
+                let named = running.as_ref().and_then(JobRef::of).map(|job| job.or_at(known.as_ref()));
+                if let Some(job) = named.or(known) {
                     stop(&worker_api, &job);
                 }
             }
@@ -81,28 +94,64 @@ fn submit(api: &Arc<Api>, path: &'static str, body: Value, known: Option<JobRef>
         .map_err(|error| ApiError::Transport(Failure::NotSent(format!("cannot start a request thread: {error}"))))?;
     engine_gcloud::track(worker);
     loop {
-        if cancelled() {
-            return Err(ApiError::Transport(Failure::Cancelled { sent: true }));
-        }
         match receiver.recv_timeout(POLL) {
+            // A reply that is here is taken, cancelled or not: it says what happened.
             Ok(result) => return result,
+            Err(RecvTimeoutError::Timeout) if cancelled() => return Err(ApiError::Transport(Failure::Cancelled { sent: true })),
             Err(RecvTimeoutError::Timeout) => {}
             Err(RecvTimeoutError::Disconnected) => return Err(ApiError::Transport(Failure::NoReply("the request failed".into()))),
         }
     }
 }
 
-/// The page of `job`'s result that `token` names (the first without one), waiting a while for the job to end.
-fn page(api: &Api, job: &JobRef, token: Option<&str>, max: u64, cancelled: &dyn Fn() -> bool) -> Result<Value, ApiError> {
-    let (max, wait) = (max.to_string(), WAIT_MS.to_string());
-    let path = job.path(
-        "queries",
-        &[("timeoutMs", Some(&wait)), ("maxResults", Some(&max)), ("formatOptions.useInt64Timestamp", Some("true")), ("pageToken", token)],
-    );
-    api.read(&path, LONG, cancelled)
+/// A GET about a job whose id is known.
+fn status(api: &Api, path: &str, idle: Duration, cancelled: &dyn Fn() -> bool) -> Result<Value, ApiError> {
+    let started = Instant::now();
+    let mut wait = FIRST_POLL;
+    loop {
+        match api.read(path, idle, cancelled) {
+            Err(ApiError::Transport(Failure::NoReply(_) | Failure::NotSent(_))) if started.elapsed() < STATUS_PATIENCE => {
+                pause(wait, cancelled)?;
+                wait = MAX_POLL.min(wait * 2);
+            }
+            result => return result,
+        }
+    }
 }
 
-/// The first page of `job`'s result once it has one; `reply` is what is known so far. A cancel stops the job.
+/// Where in a result a page starts.
+#[derive(Clone, Copy)]
+enum At<'a> {
+    Start,
+    /// The row of this number, from 0.
+    Row(u64),
+    /// The `pageToken` of the page before.
+    Token(&'a str),
+}
+
+/// A page of `job`'s result, waiting a while for the job to end.
+fn page(api: &Api, job: &JobRef, from: At<'_>, max: u64, cancelled: &dyn Fn() -> bool) -> Result<Value, ApiError> {
+    let (max, wait) = (max.to_string(), WAIT_MS.to_string());
+    let (row, token) = match from {
+        At::Start => (None, None),
+        At::Row(row) => (Some(row.to_string()), None),
+        At::Token(token) => (None, Some(token)),
+    };
+    let path = job.path(
+        "queries",
+        &[
+            ("timeoutMs", Some(&wait)),
+            ("maxResults", Some(&max)),
+            ("formatOptions.useInt64Timestamp", Some("true")),
+            ("startIndex", row.as_deref()),
+            ("pageToken", token),
+        ],
+    );
+    status(api, &path, LONG, cancelled)
+}
+
+/// The first page of `job`'s result once it has one; `reply` is what is known so far. A read given up on, by a cancel or
+/// because the server cannot be asked any more, has its job cancelled.
 pub(crate) fn finished(
     api: &Arc<Api>,
     job: &JobRef,
@@ -112,7 +161,7 @@ pub(crate) fn finished(
 ) -> Result<Value, ApiError> {
     let mut wait = FIRST_POLL;
     while reply["jobComplete"] != true {
-        let next = page(api, job, None, max, cancelled).and_then(|next| {
+        let next = page(api, job, At::Start, max, cancelled).and_then(|next| {
             // The server held the request; a server that does not is not asked without a pause.
             if next["jobComplete"] != true {
                 pause(wait, cancelled)?;
@@ -121,7 +170,9 @@ pub(crate) fn finished(
             Ok(next)
         });
         reply = next.inspect_err(|error| {
-            if error.cancelled() {
+            // An answer about the job itself (it failed) is not one to stop it for.
+            let answered = error.server().is_some_and(|server| server.http < 500 && server.http != 429);
+            if !answered {
                 cancel(api, job.clone());
             }
         })?;
@@ -129,13 +180,21 @@ pub(crate) fn finished(
     Ok(reply)
 }
 
-/// The page after the one that gave `token`.
-pub(crate) fn next_page(api: &Api, job: &JobRef, token: &str, max: u64, cancelled: &dyn Fn() -> bool) -> Result<Value, ApiError> {
-    let reply = page(api, job, Some(token), max, cancelled)?;
+fn whole(reply: Value) -> Result<Value, ApiError> {
     match reply["jobComplete"] == true {
         true => Ok(reply),
         false => Err(ApiError::Protocol("a finished job's result is no longer there".into())),
     }
+}
+
+/// The page after the one that gave `token`.
+pub(crate) fn next_page(api: &Api, job: &JobRef, token: &str, max: u64, cancelled: &dyn Fn() -> bool) -> Result<Value, ApiError> {
+    page(api, job, At::Token(token), max, cancelled).and_then(whole)
+}
+
+/// The page of a finished job's result that starts at row `row`: nothing before it is sent.
+pub(crate) fn page_at(api: &Api, job: &JobRef, row: u64, max: u64, cancelled: &dyn Fn() -> bool) -> Result<Value, ApiError> {
+    page(api, job, At::Row(row), max, cancelled).and_then(whole)
 }
 
 /// Starts the read `query` (the fields of a `QueryRequest` that say what runs) and returns its job and first page.
@@ -191,8 +250,17 @@ pub(crate) enum WriteError {
 
 /// Runs `query` (a `JobConfigurationQuery`), which may write, once, and returns its `Job` when it has ended
 /// (successfully or not: see `status.errorResult`).
-pub(crate) fn write(api: &Arc<Api>, query: Value, cancelled: &dyn Fn() -> bool) -> Result<Value, WriteError> {
+///
+/// `location` is where the data it names lives, for the lookups when the address names no place and no reply does.
+pub(crate) fn write(
+    api: &Arc<Api>,
+    query: Value,
+    location: Option<String>,
+    cancelled: &dyn Fn() -> bool,
+) -> Result<Value, WriteError> {
     let (mut job, body) = new_job(api, json!({ "query": query }));
+    // Not in the request: the server places a job by what it names.
+    job.location = job.location.or(location);
     let unknown = |job: &JobRef, error: ApiError| WriteError::Unknown {
         job: job.id.clone(),
         reason: match error.cancelled() {
@@ -200,17 +268,18 @@ pub(crate) fn write(api: &Arc<Api>, query: Value, cancelled: &dyn Fn() -> bool) 
             false => error.message(),
         },
     };
-    let look = |job: &JobRef| api.read(&job.path("jobs", &[]), SHORT, cancelled);
+    let look = |job: &JobRef| status(api, &job.path("jobs", &[]), SHORT, cancelled);
     let mut state = match submit(api, "jobs", body, Some(job.clone()), cancelled) {
         Ok(state) => state,
-        Err(error) if !error.outcome_unknown() => return Err(WriteError::NotRun(error)),
+        // A job of this id is there already (something on the way sent the request twice): it is looked up.
+        Err(error) if !error.outcome_unknown() && !error.duplicate() => return Err(WriteError::NotRun(error)),
         // A cancel stops the job from the thread that sent it.
         Err(error) if error.cancelled() => return Err(unknown(&job, error)),
         // No answer: the job is there under its id, or nothing can be said.
         Err(error) => look(&job).map_err(|_| unknown(&job, error))?,
     };
     if let Some(named) = JobRef::of(&state) {
-        job = named;
+        job = named.or_at(Some(&job));
     }
     let mut wait = FIRST_POLL;
     while state["status"]["state"] != "DONE" {
@@ -225,7 +294,7 @@ pub(crate) fn write(api: &Arc<Api>, query: Value, cancelled: &dyn Fn() -> bool) 
     Ok(state)
 }
 
-/// The jobs of the statements of the script `parent`, when it has any.
+/// The jobs of the statements of the script `parent`, when it has any, in the order they ran.
 pub(crate) fn children(api: &Api, parent: &Value, cancelled: &dyn Fn() -> bool) -> Result<Vec<Value>, ApiError> {
     let statistics = &parent["statistics"];
     let any = statistics["numChildJobs"].as_str().and_then(|count| count.parse::<u64>().ok()).is_some_and(|count| count > 0);
@@ -234,10 +303,16 @@ pub(crate) fn children(api: &Api, parent: &Value, cancelled: &dyn Fn() -> bool) 
     };
     let mut jobs = api.list("jobs", &[("parentJobId", Some(&job.id)), ("projection", Some("full"))], "jobs", cancelled)?;
     jobs.retain(|child| child["statistics"]["parentJobId"].as_str().is_none_or(|parent| parent == job.id));
+    // Statements of one millisecond are told apart by the number their job's id ends in.
+    let number = |text: &Value| text.as_str().and_then(|text| text.parse::<u64>().ok()).unwrap_or(0);
+    jobs.sort_by_key(|child| {
+        let index = child["jobReference"]["jobId"].as_str().and_then(|id| id.rsplit('_').next());
+        (number(&child["statistics"]["creationTime"]), index.and_then(|index| index.parse::<u64>().ok()))
+    });
     Ok(jobs)
 }
 
 /// The job of `job` itself.
 pub(crate) fn get(api: &Api, job: &JobRef, cancelled: &dyn Fn() -> bool) -> Result<Value, ApiError> {
-    api.read(&job.path("jobs", &[]), SHORT, cancelled)
+    status(api, &job.path("jobs", &[]), SHORT, cancelled)
 }

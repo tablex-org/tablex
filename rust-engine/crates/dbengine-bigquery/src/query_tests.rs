@@ -22,17 +22,17 @@ fn wait_for(calls: &Calls, verb: &str) -> Sent {
 }
 
 #[test]
-fn a_query_is_a_jobs_query_that_pages_on_the_server() {
-    let (kit, calls, _server) = connect_with("&location=EU&max_bytes_billed=5000", |_, _| ok(numbers(&[3, 4, 5])));
+fn a_query_is_a_jobs_query_sent_as_written() {
+    let (kit, calls, _server) = connect_with("&location=EU&max_bytes_billed=5000", |_, _| ok(numbers(&[1, 2, 3])));
     let grid = kit
-        .request(kit.operation(), json!({"offset": 2, "limit": 2, "database": "tablex-test",
+        .request(kit.operation(), json!({"limit": 2, "database": "tablex-test",
             "payload": {"sql": "SELECT n FROM t ORDER BY n -- all;", "schema": "other"}}))
         .expect("page");
-    assert_eq!(grid.rows, vec![vec![Some("3".into())], vec![Some("4".into())]]);
+    assert_eq!(grid.rows, vec![vec![Some("1".into())], vec![Some("2".into())]]);
     assert_eq!(grid.page["flags"]["truncated"], true);
     assert_eq!((grid.names(), grid.types()), (vec!["n"], vec!["INT64"]));
     let body = sent(&calls, "query", 0).body;
-    assert_eq!(body["query"], "SELECT n FROM t ORDER BY n -- all;\nLIMIT 3 OFFSET 2");
+    assert_eq!(body["query"], "SELECT n FROM t ORDER BY n -- all;");
     assert_eq!(body["useLegacySql"], false);
     assert_eq!(body["requestId"].as_str().map(str::len), Some(32));
     assert_eq!(body["defaultDataset"], json!({"projectId": "tablex-test", "datasetId": "other"}));
@@ -40,6 +40,79 @@ fn a_query_is_a_jobs_query_that_pages_on_the_server() {
     assert_eq!(body["formatOptions"], json!({"useInt64Timestamp": true}));
     assert_eq!(body["maxResults"], 3);
     assert_eq!(verbs(&calls), ["query"]);
+}
+
+/// `rows` rows from the one numbered `from`, as a page of job `j1`.
+fn window(from: u64, rows: u64) -> Value {
+    let found: Vec<u64> = (from..from + rows).collect();
+    numbers(&found)
+}
+
+#[test]
+fn later_pages_are_read_from_the_result_and_the_query_runs_once() {
+    let (kit, calls, _server) = connect(|call, _| match call.verb {
+        "query" => ok(window(0, 3)),
+        "results" => {
+            let from = call.path.split("startIndex=").nth(1).and_then(|rest| rest.split('&').next()).unwrap().parse().unwrap();
+            ok(window(from, 3))
+        }
+        "insert" => ok(done(json!({"statementType": "INSERT", "numDmlAffectedRows": "1"}))),
+        other => panic!("{other}"),
+    });
+    let sql = "SELECT n FROM t ORDER BY n";
+    let first = |grid: Grid| (grid.first().to_owned(), grid.page["flags"]["truncated"].as_bool());
+    assert_eq!(first(kit.page(sql, 0, 2).expect("0")), ("0".into(), Some(true)));
+    assert_eq!(first(kit.page(sql, 2, 2).expect("2")), ("2".into(), Some(true)));
+    assert_eq!(first(kit.page(sql, 40, 2).expect("40")), ("40".into(), Some(true)));
+    assert_eq!(verbs(&calls), ["query", "results", "results"]);
+    assert_eq!(
+        sent(&calls, "results", 1).path,
+        "queries/j1?location=EU&timeoutMs=10000&maxResults=3&formatOptions.useInt64Timestamp=true&startIndex=40"
+    );
+    // A page at offset 0 is a refresh.
+    kit.page(sql, 0, 2).expect("again");
+    assert_eq!(verbs(&calls).len(), 4);
+    assert_eq!(verbs(&calls)[3], "query");
+    // A write on the connection: what was read is stale, and the next page runs the query again, its skipped rows unsent.
+    kit.query("INSERT t (n) VALUES (9)").expect("write");
+    assert_eq!(first(kit.page(sql, 2, 2).expect("after a write")), ("2".into(), Some(true)));
+    assert_eq!(verbs(&calls)[4..], ["insert", "query", "results"]);
+    assert_eq!(sent(&calls, "query", 2).body["maxResults"], 0);
+    // Another default dataset makes it another query.
+    kit.request(kit.operation(), json!({"offset": 2, "limit": 2, "payload": {"sql": sql, "schema": "other"}})).expect("other");
+    assert_eq!(verbs(&calls)[7..], ["query", "results"]);
+}
+
+#[test]
+fn a_result_that_is_gone_is_run_again_once() {
+    let (kit, calls, _server) = connect(|call, n| match (call.verb, n) {
+        ("query", _) => ok(window(0, 3)),
+        ("results", 0) => refused(404, "notFound", "Not found: job j1"),
+        ("results", _) => ok(window(2, 2)),
+        (other, _) => panic!("{other}"),
+    });
+    kit.page("SELECT n FROM t", 0, 2).expect("0");
+    assert_eq!(kit.page("SELECT n FROM t", 2, 2).expect("2").first(), "2");
+    assert_eq!(verbs(&calls), ["query", "results", "query", "results"]);
+    // Any other refusal is the page's error: the query is not run for it.
+    let (kit, calls, _server) = connect(|call, _| match call.verb {
+        "query" => ok(window(0, 3)),
+        _ => refused(403, "accessDenied", "no"),
+    });
+    kit.page("SELECT n FROM t", 0, 2).expect("0");
+    assert_eq!(kit.page("SELECT n FROM t", 2, 2).expect_err("refused")["code"], "query.failed");
+    assert_eq!(verbs(&calls), ["query", "results"]);
+}
+
+#[test]
+fn a_result_too_large_to_answer_with_is_asked_for_a_page_at_a_time() {
+    let (kit, calls, _server) = connect(|_, n| match n {
+        0 => refused(400, "responseTooLarge", "Response too large to return"),
+        _ => ok(window(2, 3)),
+    });
+    let grid = kit.page("SELECT n FROM t ORDER BY n", 2, 2).expect("page");
+    assert_eq!((grid.first(), grid.page["flags"]["truncated"].as_bool()), ("2", Some(true)));
+    assert_eq!(sent(&calls, "query", 1).body["query"], "SELECT n FROM t ORDER BY n\nLIMIT 3 OFFSET 2");
 }
 
 #[test]
@@ -100,18 +173,19 @@ fn a_job_still_running_is_waited_for_and_its_pages_followed() {
         "query" => ok(json!({"jobComplete": false, "jobReference": job_reference("j 1")})),
         "results" => ok(match n {
             0 => json!({"jobComplete": false, "jobReference": job_reference("j 1")}),
-            1 => json!({"jobComplete": true, "schema": schema(&[("n", "INTEGER")]), "rows": [row(&[json!("1")]), row(&[json!("2")])], "pageToken": "a+b"}),
+            1 => json!({"jobComplete": true, "schema": schema(&[("n", "INTEGER")]), "rows": []}),
+            2 => json!({"jobComplete": true, "schema": schema(&[("n", "INTEGER")]), "rows": [row(&[json!("2")])], "pageToken": "a+b"}),
             _ => json!({"jobComplete": true, "schema": schema(&[("n", "INTEGER")]), "rows": [row(&[json!("3")])]}),
         }),
         other => panic!("{other}"),
     });
-    // A `LIMIT` of its own: paged here.
     let grid = kit.page("SELECT n FROM t LIMIT 100", 1, 10).expect("page");
     assert_eq!(grid.rows, vec![vec![Some("2".into())], vec![Some("3".into())]]);
     assert_eq!(grid.page["flags"]["truncated"], false);
     assert_eq!(sent(&calls, "query", 0).body["query"], "SELECT n FROM t LIMIT 100");
-    let results = sent(&calls, "results", 2).path;
-    assert_eq!(results, "queries/j%201?location=EU&timeoutMs=10000&maxResults=12&formatOptions.useInt64Timestamp=true&pageToken=a%2Bb");
+    let asked = "queries/j%201?location=EU&timeoutMs=10000&maxResults=11&formatOptions.useInt64Timestamp=true";
+    assert_eq!(sent(&calls, "results", 2).path, format!("{asked}&startIndex=1"));
+    assert_eq!(sent(&calls, "results", 3).path, format!("{asked}&pageToken=a%2Bb"));
 }
 
 #[test]
@@ -388,6 +462,13 @@ fn what_is_refused_is_refused_before_anything_is_sent() {
         ("DELETE FROM t WHERE true", json!({}), "query.confirmation_required"),
         ("BEGIN TRUNCATE TABLE t; END", json!({}), "query.confirmation_required"),
         ("SELECT 'a", json!({}), "query.failed"),
+        ("BEGIN", json!({}), "query.unsupported"),
+        ("BEGIN TRANSACTION;", json!({}), "query.unsupported"),
+        ("COMMIT TRANSACTION", json!({}), "query.unsupported"),
+        ("ROLLBACK", json!({}), "query.unsupported"),
+        ("BEGIN TRANSACTION; UPDATE t SET a = 1 WHERE b = 2", json!({}), "query.unsupported"),
+        ("CALL d.p()", json!({}), "query.confirmation_required"),
+        ("CREATE OR REPLACE TABLE d.t AS SELECT 1", json!({}), "query.confirmation_required"),
         ("  ;  ", json!({}), "query.bad_request"),
     ] {
         assert_eq!(run(&kit, sql, payload).expect_err(sql)["code"], code, "{sql}");
@@ -415,6 +496,15 @@ fn a_read_only_run_needs_bigquery_to_call_the_text_a_select() {
     });
     assert_eq!(run(&kit, "SELECT n FROM t", json!({"read_only": true})).expect("a read").first(), "1");
     assert_eq!(verbs(&calls), ["dry", "query"]);
+    // Several `SELECT`s: each is dry-run.
+    let (scripts, seen, _script_server) = connect(|call, _| match call.verb {
+        "dry" => ok(done(json!({"statementType": "SELECT"}))),
+        "query" => ok(numbers(&[2])),
+        _ => ok(done(json!({"statementType": "SCRIPT"}))),
+    });
+    assert_eq!(run(&scripts, "SELECT 1; SELECT 2", json!({"read_only": true})).expect("reads").first(), "2");
+    assert_eq!(verbs(&seen), ["dry", "dry", "query", "job"]);
+    assert_eq!(sent(&seen, "dry", 1).body["configuration"]["query"]["query"], "SELECT 2");
     // What is judged is what is sent.
     let dry = sent(&calls, "dry", 0).body;
     assert_eq!(dry["configuration"]["dryRun"], true);
@@ -467,4 +557,161 @@ fn a_dry_run_carries_no_limit_on_billed_bytes() {
     let grid = kit.request(kit.operation(), json!({"kind": "sql_estimate", "payload": {"sql": "SELECT * FROM t"}})).expect("estimate");
     assert_eq!(grid.first(), "99");
     assert!(sent(&calls, "dry", 0).body["configuration"]["query"].get("maximumBytesBilled").is_none());
+}
+
+#[test]
+fn rows_of_a_rolled_back_transaction_are_not_counted() {
+    let child = |id: &str, kind: &str, rows: &str| {
+        json!({"jobReference": job_reference(id), "statistics": {"query": {"statementType": kind, "numDmlAffectedRows": rows}}})
+    };
+    let children = json!([
+        child("s_0", "INSERT", "1"),
+        child("s_1", "BEGIN_TRANSACTION", "0"), child("s_2", "UPDATE", "7"), child("s_3", "ROLLBACK_TRANSACTION", "0"),
+        child("s_4", "BEGIN_TRANSACTION", "0"), child("s_5", "DELETE", "2"), child("s_6", "COMMIT_TRANSACTION", "0"),
+        child("s_10", "BEGIN_TRANSACTION", "0"), child("s_11", "DELETE", "40"),
+    ]);
+    let (kit, _, _server) = connect(move |call, _| match call.verb {
+        "insert" => {
+            let mut job = done(json!({"statementType": "SCRIPT"}));
+            job["statistics"]["numChildJobs"] = "9".into();
+            ok(job)
+        }
+        _ => ok(json!({ "jobs": children })),
+    });
+    let sql = "BEGIN TRANSACTION; UPDATE t SET a = 1 WHERE b = 2; ROLLBACK; BEGIN TRANSACTION; DELETE t WHERE a = 1; COMMIT";
+    assert_eq!(kit.query(sql).expect("script").page["total_count"], 3);
+}
+
+#[test]
+fn a_select_that_worked_out_an_expression_is_not_the_scripts_result() {
+    let child = |id: &str, at: &str, evaluation: &str| {
+        json!({"jobReference": job_reference(id), "statistics": {"creationTime": at,
+            "scriptStatistics": {"evaluationKind": evaluation}, "query": {"statementType": "SELECT"}}})
+    };
+    let children = json!([child("s_1", "1", "STATEMENT"), child("s_2", "2", "EXPRESSION")]);
+    let (kit, calls, _server) = connect(move |call, _| match call.verb {
+        "insert" => {
+            let mut job = done(json!({"statementType": "SCRIPT"}));
+            job["statistics"]["numChildJobs"] = "2".into();
+            ok(job)
+        }
+        "children" => ok(json!({ "jobs": children })),
+        _ => ok(numbers(&[5])),
+    });
+    assert_eq!(kit.query("SELECT 5; IF x THEN SET y = 1; END IF").expect("script").first(), "5");
+    assert!(sent(&calls, "results", 0).path.starts_with("queries/s_1?"));
+}
+
+#[test]
+fn a_write_job_stopped_from_outside_may_have_committed() {
+    let stopped = |started: bool| {
+        let mut job = failed("stopped", "Job execution was cancelled");
+        if started {
+            job["statistics"]["startTime"] = "5".into();
+        }
+        job
+    };
+    for (started, code) in [(true, "query.commit_unknown"), (false, "query.interrupted")] {
+        let job = stopped(started);
+        let (kit, calls, _server) = connect(move |_, _| ok(job.clone()));
+        let error = kit.query("UPDATE t SET a = 1 WHERE b").expect_err("stopped");
+        assert_eq!(error["code"], code, "{error}");
+        assert_eq!(verbs(&calls), ["insert"]);
+    }
+}
+
+#[test]
+fn a_status_look_whose_reply_is_lost_is_made_again_and_a_read_given_up_is_cancelled() {
+    // A write: the job is known, so the look is repeated.
+    let (kit, calls, _server) = connect(|call, n| match (call.verb, n) {
+        ("insert", _) => ok(json!({"jobReference": call.body["jobReference"], "status": {"state": "RUNNING"}})),
+        ("job", 0 | 1) => lost(),
+        ("job", _) => ok(done(json!({"statementType": "UPDATE", "numDmlAffectedRows": "2"}))),
+        (other, _) => panic!("{other}"),
+    });
+    assert_eq!(kit.query("UPDATE t SET a = 1 WHERE b").expect("found").page["total_count"], 2);
+    assert_eq!(verbs(&calls), ["insert", "job", "job", "job"]);
+    // A read: the same, and past the time for it the job is told to stop.
+    let (kit, calls, _server) = connect(|call, _| match call.verb {
+        "query" => ok(json!({"jobComplete": false, "jobReference": job_reference("j1")})),
+        "results" => lost(),
+        _ => ok(json!({})),
+    });
+    let error = kit.query("SELECT 1").expect_err("given up");
+    assert_eq!(error["code"], "query.interrupted", "{error}");
+    assert_eq!(wait_for(&calls, "cancel").path, "jobs/j1/cancel?location=EU");
+    let looks = verbs(&calls).iter().filter(|verb| **verb == "results").count();
+    assert!(looks > 1, "{looks}");
+}
+
+#[test]
+fn a_job_that_is_there_under_the_id_is_looked_up() {
+    let (kit, calls, _server) = connect(|call, _| match call.verb {
+        "insert" => refused(409, "duplicate", "Already Exists: Job"),
+        "job" => ok(done(json!({"statementType": "INSERT", "numDmlAffectedRows": "1"}))),
+        other => panic!("{other}"),
+    });
+    assert_eq!(kit.query("INSERT t (a) VALUES (1)").expect("found").page["total_count"], 1);
+    assert_eq!(verbs(&calls), ["insert", "job"]);
+    assert_eq!(sent(&calls, "job", 0).path.split('?').next().unwrap(), format!("jobs/{}", sent(&calls, "insert", 0).body["jobReference"]["jobId"].as_str().unwrap()));
+}
+
+#[test]
+fn a_lookup_without_a_place_in_the_address_uses_the_datasets() {
+    let server = serve(|request| match (request.method.as_str(), request.path.strip_prefix(PROJECT).unwrap_or_default()) {
+        ("GET", "/datasets/demo") => ok(json!({"location": "europe-west4"})),
+        ("GET", "/datasets/other") => ok(json!({"location": "asia-east1"})),
+        ("POST", "/jobs") => lost(),
+        ("GET", path) if path.ends_with("?location=europe-west4") => ok(done(json!({"statementType": "INSERT", "numDmlAffectedRows": "1"}))),
+        ("GET", path) if path.ends_with("?location=asia-east1") => ok(done(json!({"statementType": "INSERT", "numDmlAffectedRows": "2"}))),
+        _ => refused(404, "notFound", "no job there"),
+    });
+    let kit = Kit::connect(&format!("bigquery://tablex-test/demo?endpoint={}", server.url)).expect("connect");
+    assert_eq!(kit.query("INSERT t (a) VALUES (1)").expect("found").page["total_count"], 1);
+    let other = kit.request(kit.operation(), json!({"payload": {"sql": "INSERT t (a) VALUES (1)", "schema": "other"}})).expect("found");
+    assert_eq!(other.page["total_count"], 2);
+}
+
+#[test]
+fn a_cancel_after_a_write_has_finished_reports_the_rows_and_drops_the_result() {
+    // While the script's jobs are listed, and while its result is fetched.
+    for slow in ["children", "results"] {
+        let (kit, calls, _server) = connect(move |call, _| {
+            if call.verb == slow && slow == "children" {
+                std::thread::sleep(Duration::from_millis(1000));
+            }
+            match call.verb {
+                "results" => silent(),
+                "cancel" => ok(json!({})),
+                _ => scripted(call),
+            }
+        });
+        let operation = kit.operation();
+        let grid = std::thread::scope(|scope| {
+            let (kit, calls) = (&kit, &calls);
+            scope.spawn(move || {
+                wait_for(calls, slow);
+                std::thread::sleep(Duration::from_millis(200));
+                kit.cancel(operation);
+            });
+            kit.request(operation, json!({"payload": {"sql": "INSERT t (a) VALUES (1); UPDATE t SET a = 2 WHERE b; SELECT 1"}}))
+        })
+        .unwrap_or_else(|error| panic!("{slow}: {error}"));
+        assert_eq!((grid.page["total_count"].as_u64(), grid.rows.len()), (Some(3), 0), "{slow}");
+    }
+}
+
+#[test]
+fn a_shutdown_ends_a_request_that_waits_for_the_server() {
+    let (kit, _, _server) = connect(|_, _| silent());
+    let started = Instant::now();
+    let error = std::thread::scope(|scope| {
+        scope.spawn(|| {
+            std::thread::sleep(Duration::from_millis(300));
+            engine_gcloud::join_workers();
+        });
+        kit.query("SELECT 1").expect_err("ended")
+    });
+    assert_eq!(error["code"], "query.cancelled", "{error}");
+    assert!(started.elapsed() < Duration::from_secs(5), "{:?}", started.elapsed());
 }

@@ -1,14 +1,17 @@
 //! Query execution under the shared SQL contract (`engine_driver_api::sql`).
 //!
-//! * A statement that only reads runs through `jobs.query`, and its result pages are decoded as they are fetched. A single
-//!   read is pageable: a `SELECT`/`WITH` without a `LIMIT`, `OFFSET` or `FOR` of its own gets `LIMIT n+1 OFFSET m`
-//!   appended, anything else is paged here. At most one page (+1 lookahead row) is held, and never more than
-//!   [`MAX_PAGE_BYTES`].
+//! * A statement that only reads runs through `jobs.query`, and its result pages are decoded as they are fetched. At most
+//!   one page (+1 lookahead row) is held, and never more than [`MAX_PAGE_BYTES`].
+//! * A single read is pageable, and runs once: it is sent as written, its job is kept (a few of them), and a later page of
+//!   the same text is read from that job's result by `startIndex`. A page at offset 0 runs the query afresh, and so does
+//!   a write on the connection, or a result that is gone. A result too large for one query is asked for a page at a time,
+//!   with `LIMIT n+1 OFFSET m` appended.
 //! * Anything that may write runs once, as a job of a known id (`job::write`). A write that was sent and got no answer is
 //!   `query.commit_unknown`.
 //! * A script is one job: its statements run as BigQuery runs them (with its variables and transactions), and the page is
-//!   that of its last `SELECT`.
-//! * `payload.read_only` takes reads only, and BigQuery's dry run must also call the text a `SELECT`.
+//!   that of its last `SELECT`. A transaction starts and ends inside one script: a lone `BEGIN`, `COMMIT` or `ROLLBACK`,
+//!   and a script that leaves one open, are refused.
+//! * `payload.read_only` takes reads only, and BigQuery's dry run must also call each of them a `SELECT`.
 //! * `payload.run_to_end` sends the statement as written: the job runs it whole; the rows past `limit` are not fetched.
 //! * `kind: "sql_estimate"` (capability `query.sql_estimate`) is a dry run alone: one row `bytes`, `accuracy`,
 //!   `statement_type`. Nothing runs.
@@ -17,7 +20,7 @@ use crate::api::{ApiError, Area};
 use crate::dialect::{split, Script, Statement};
 use crate::job::{self, JobRef, WriteError};
 use crate::types::{Column, Ty};
-use crate::Connection;
+use crate::{Connection, PageKey};
 use arrow_array::RecordBatch;
 use arrow_schema::{Field, Schema};
 use engine_driver_kit::api::sql::codes;
@@ -26,12 +29,15 @@ use engine_driver_kit::{batch_with_row_count, BackendError, OperationGuard, Quer
 use engine_gcloud::Failure;
 use serde_json::{json, Value};
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 /// Rows of a page when the request says `limit: 0`.
 const DEFAULT_PAGE_ROWS: u64 = 200;
 const MAX_PAGE_ROWS: u64 = 100_000;
 /// What a page may weigh before the query is stopped with `query.reply_too_large`.
 pub(crate) const MAX_PAGE_BYTES: usize = 256 * 1024 * 1024;
+/// How long the jobs of a finished script are asked about, cancelled or not: its changes are applied.
+const AFTER_WRITE: Duration = Duration::from_secs(10);
 
 pub(crate) fn page_rows(limit: u64) -> usize {
     match limit {
@@ -45,8 +51,6 @@ pub(crate) struct Rows {
     names: Vec<String>,
     types: Vec<Ty>,
     columns: Vec<Column>,
-    /// Rows to drop first, and to keep after them.
-    skip: usize,
     keep: usize,
     kept: usize,
     bytes: usize,
@@ -54,11 +58,11 @@ pub(crate) struct Rows {
 
 impl Rows {
     /// From the `fields` of the result's schema.
-    pub(crate) fn new(fields: &[Value], skip: usize, keep: usize) -> Self {
+    pub(crate) fn new(fields: &[Value], keep: usize) -> Self {
         let names = fields.iter().map(|field| field["name"].as_str().unwrap_or_default().to_owned()).collect();
         let types: Vec<Ty> = fields.iter().map(Ty::of).collect();
         let columns = types.iter().map(Column::new).collect();
-        Self { names, types, columns, skip, keep, kept: 0, bytes: 0 }
+        Self { names, types, columns, keep, kept: 0, bytes: 0 }
     }
 
     /// Whether nothing after what is in is needed.
@@ -68,10 +72,6 @@ impl Rows {
 
     /// One row as the API writes it: `{"f":[{"v":..}, ..]}`.
     pub(crate) fn push(&mut self, row: &Value) -> Result<(), BackendError> {
-        if self.skip > 0 {
-            self.skip -= 1;
-            return Ok(());
-        }
         let cells = row["f"].as_array().filter(|cells| cells.len() == self.types.len());
         let cells = cells.ok_or_else(|| Area::Query.error("failed", "the server sent a row that is not whole"))?;
         for (at, cell) in cells.iter().enumerate() {
@@ -109,7 +109,6 @@ impl Rows {
 /// How the rows of a result are cut.
 #[derive(Clone, Copy)]
 struct Window {
-    skip: usize,
     take: usize,
     /// One row past the page is looked for.
     lookahead: bool,
@@ -122,7 +121,7 @@ impl Window {
 
     /// What one reply of the server may hold of it.
     fn max_results(self) -> u64 {
-        self.skip.saturating_add(self.keep()).min(MAX_PAGE_ROWS as usize + 1) as u64
+        self.keep() as u64
     }
 }
 
@@ -161,7 +160,7 @@ fn collect(
     let Some(fields) = reply["schema"]["fields"].as_array().filter(|fields| !fields.is_empty()) else {
         return Ok(None);
     };
-    let mut rows = Rows::new(fields, window.skip, window.keep());
+    let mut rows = Rows::new(fields, window.keep());
     let mut before: Option<String> = None;
     loop {
         for row in reply["rows"].as_array().into_iter().flatten() {
@@ -195,18 +194,37 @@ fn count(job: &Value) -> u64 {
     job["statistics"]["query"]["numDmlAffectedRows"].as_str().and_then(|count| count.parse().ok()).unwrap_or(0)
 }
 
-/// The job of the last `SELECT` among a script's statements.
+/// The job of the last `SELECT` among a script's statements (`children` in the order they ran). The `SELECT`s BigQuery
+/// runs to work out an expression (`IF EXISTS(..)`, `SET x = (..)`) are not statements of the script.
 fn last_select(children: &[Value]) -> Option<JobRef> {
-    let number = |text: &Value| text.as_str().and_then(|text| text.parse::<u64>().ok()).unwrap_or(0);
     children
         .iter()
-        .filter(|child| child["statistics"]["query"]["statementType"] == "SELECT")
-        // Statements of one millisecond are told apart by the number their job's id ends in.
-        .max_by_key(|child| {
-            let index = child["jobReference"]["jobId"].as_str().and_then(|id| id.rsplit('_').next());
-            (number(&child["statistics"]["creationTime"]), index.and_then(|index| index.parse::<u64>().ok()))
+        .rev()
+        .find(|child| {
+            child["statistics"]["query"]["statementType"] == "SELECT"
+                && child["statistics"]["scriptStatistics"]["evaluationKind"] != "EXPRESSION"
         })
         .and_then(JobRef::of)
+}
+
+/// The rows a script changed for good: what ran in a transaction that was rolled back, or never committed, is not counted.
+fn changed_rows(children: &[Value]) -> u64 {
+    let mut total = 0;
+    // The rows of the open transaction.
+    let mut open: Option<u64> = None;
+    for child in children {
+        let failed = !child["status"]["errorResult"].is_null() || !child["errorResult"].is_null();
+        match child["statistics"]["query"]["statementType"].as_str() {
+            Some("BEGIN_TRANSACTION") => open = Some(0),
+            Some("COMMIT_TRANSACTION") => {
+                let rows = open.take().unwrap_or(0);
+                total += if failed { 0 } else { rows };
+            }
+            Some("ROLLBACK_TRANSACTION") => open = None,
+            _ => *open.as_mut().unwrap_or(&mut total) += count(child),
+        }
+    }
+    total
 }
 
 /// The rows of a finished job, fetched from its start.
@@ -228,7 +246,7 @@ pub(crate) fn query_fields(connection: &Connection, sql: &str, dataset: Option<&
     fields
 }
 
-/// Runs a text that only reads.
+/// Runs a text that only reads, for its first rows.
 fn read(
     connection: &Connection,
     query: &Value,
@@ -250,35 +268,104 @@ fn read(
     Ok(collect(connection, &job, reply, window, cancelled)?.map_or(Outcome::Changed(0), Outcome::Rows))
 }
 
+/// A later page of a query paged lately, from its job's result: nothing runs. `None` when there is none to read.
+fn later_page(
+    connection: &Connection,
+    key: &PageKey,
+    offset: u64,
+    window: Window,
+    cancelled: &dyn Fn() -> bool,
+) -> Result<Option<Rows>, BackendError> {
+    let Some(job) = connection.kept(key) else {
+        return Ok(None);
+    };
+    match job::page_at(&connection.api, &job, offset, window.max_results(), cancelled) {
+        Ok(reply) => collect(connection, &job, reply, window, cancelled),
+        // Results are kept for about a day, and not beyond their job.
+        Err(error) if error.not_found() => {
+            connection.forget(key);
+            Ok(None)
+        }
+        Err(error) => Err(read_error(error, cancelled())),
+    }
+}
+
+/// Runs a pageable read and keeps its job, then reads the page at `offset` from its result.
+fn run_paged(
+    connection: &Connection,
+    key: PageKey,
+    statement: &Statement,
+    query: &Value,
+    offset: u64,
+    window: Window,
+    cancelled: &dyn Fn() -> bool,
+) -> Result<Outcome, BackendError> {
+    let api = &connection.api;
+    let failed = |error| read_error(error, cancelled());
+    // Past the first page nothing of the first reply is wanted.
+    let first = if offset == 0 { window.max_results() } else { 0 };
+    let (job, reply) = match job::read(api, query, first, cancelled) {
+        Ok(read) => read,
+        // The whole result is more than BigQuery answers with: the page alone is asked for.
+        Err(error) if error.too_large() && statement.takes_limit => {
+            let mut query = query.clone();
+            query["query"] = statement.limited(window.keep() as u64, offset).into();
+            return read(connection, &query, false, window, cancelled);
+        }
+        Err(error) => return Err(failed(error)),
+    };
+    connection.keep(key, job.clone());
+    let reply = match offset {
+        0 => reply,
+        offset => job::page_at(api, &job, offset, window.max_results(), cancelled).map_err(failed)?,
+    };
+    Ok(collect(connection, &job, reply, window, cancelled)?.map_or(Outcome::Changed(0), Outcome::Rows))
+}
+
 /// Runs a text that may write, once.
 fn write(
     connection: &Connection,
     query: Value,
     script: bool,
+    dataset: Option<&str>,
     window: Window,
     cancelled: &dyn Fn() -> bool,
 ) -> Result<Outcome, BackendError> {
     let api = &connection.api;
-    let done = job::write(api, query, cancelled).map_err(write_error)?;
+    let location = dataset.and_then(|dataset| connection.location(dataset, cancelled));
+    connection.forget_results();
+    let done = job::write(api, query, location, cancelled).map_err(write_error)?;
     let error = &done["status"]["errorResult"];
     if !error.is_null() {
         let error = crate::api::job_error(error);
         let earlier = if script { "; the statements of the script before the failing one may have been applied" } else { "" };
-        if error.reason == "stopped" {
-            return Err(Area::Query.error("interrupted", format!("the job was stopped: {}{earlier}", error.message)));
+        if error.reason != "stopped" {
+            return Err(Area::Query.error("failed", format!("{}{earlier}", error.sentence())));
         }
-        return Err(Area::Query.error("failed", format!("{}{earlier}", error.sentence())));
+        // Stopped by someone else: once it had started, it may have committed first.
+        return Err(match done["statistics"]["startTime"].is_null() {
+            true => Area::Query.error("interrupted", format!("the job was stopped before it started: {}", error.message)),
+            false => Area::Query.error(
+                "commit_unknown",
+                format!("the job was stopped after it started and may or may not have run ({}); check the data before running it again", error.message),
+            ),
+        });
     }
-    // From here on the statement has run: a failure to read its result must say so.
+    // From here on the statement has run: a failure to read its result must say so, and a cancel only drops the rows.
     let applied = |mut error: BackendError| {
         error.message = format!("the statement ran and its changes are applied, but its result could not be read: {}", error.message);
         error.retryable = false;
         error
     };
-    let children = job::children(api, &done, cancelled).map_err(|error| applied(read_error(error, cancelled())))?;
+    let asked = Instant::now();
+    let children = match job::children(api, &done, &|| asked.elapsed() > AFTER_WRITE) {
+        Ok(children) => children,
+        Err(_) if cancelled() => return Ok(Outcome::Changed(count(&done))),
+        Err(error) => return Err(applied(read_error(error, false))),
+    };
     let changed = match children.is_empty() {
         true => count(&done),
-        false => children.iter().map(count).sum(),
+        false => changed_rows(&children),
     };
     let shown = match last_select(&children) {
         Some(child) => Some(child),
@@ -286,7 +373,11 @@ fn write(
         None => None,
     };
     let rows = match shown {
-        Some(job) => results(connection, &job, window, cancelled).map_err(applied)?,
+        Some(job) => match results(connection, &job, window, cancelled) {
+            Ok(rows) => rows,
+            Err(_) if cancelled() => None,
+            Err(error) => return Err(applied(error)),
+        },
         None => None,
     };
     Ok(rows.map_or(Outcome::Changed(changed), Outcome::Rows))
@@ -321,6 +412,20 @@ fn plan(project: &str, request: &QueryRequest) -> Result<(Script, bool), Backend
     }
     if flag(request, "read_only") && !script.statements.iter().all(|statement| statement.reads) {
         return Err(refused(codes::QUERY_READ_ONLY_VIOLATION, "a read-only execution takes queries only"));
+    }
+    if script.lone_control {
+        return Err(refused(
+            "query.unsupported",
+            "tablex runs each query as a job of its own, so a transaction cannot span two of them: BEGIN, COMMIT, ROLLBACK \
+             and SET TRANSACTION are not available on their own. Write the whole transaction in one script",
+        ));
+    }
+    if script.unclosed {
+        return Err(refused(
+            "query.unsupported",
+            "the script opens a transaction and never closes it, so BigQuery would roll it back at its end: end it with COMMIT \
+             TRANSACTION or ROLLBACK TRANSACTION",
+        ));
     }
     if let (Some(reason), false) = (script.danger, flag(request, "confirmed")) {
         return Err(refused(codes::QUERY_CONFIRMATION_REQUIRED, reason));
@@ -360,7 +465,7 @@ fn estimate_rows(job: &Value) -> Result<Rows, BackendError> {
         json!({ "name": "accuracy", "type": "STRING" }),
         json!({ "name": "statement_type", "type": "STRING" }),
     ];
-    let mut rows = Rows::new(&fields, 0, 1);
+    let mut rows = Rows::new(&fields, 1);
     rows.push(&json!({"f": [{"v": bytes}, {"v": accuracy.unwrap_or("UNKNOWN")}, {"v": statistics["statementType"]}]}))?;
     Ok(rows)
 }
@@ -396,19 +501,13 @@ pub(crate) fn open_query(
     let (script, pageable) = plan(&connection.api.project, request)?;
     connection.check_open(Area::Query)?;
     let take = page_rows(request.limit);
-    let offset = usize::try_from(request.offset).unwrap_or(usize::MAX);
-    let mut window = Window { skip: offset, take, lookahead: pageable };
-    let reads = script.statements.iter().all(|statement| statement.reads);
+    let window = Window { take, lookahead: pageable };
     let single: Option<&Statement> = match script.statements.as_slice() {
         [only] => Some(only),
         _ => None,
     };
     // A script goes as it was written; one statement goes without its `;`.
     let sql = match single {
-        Some(statement) if pageable && statement.takes_limit => {
-            window.skip = 0;
-            statement.limited(window.keep() as u64, request.offset)
-        }
         Some(statement) => statement.sql.clone(),
         None => sql_of(&connection.api.project, request)?.to_owned(),
     };
@@ -418,22 +517,42 @@ pub(crate) fn open_query(
     if cancelled() {
         return Err(Area::Query.error("cancelled", "operation cancelled"));
     }
-    let query = query_fields(connection, &sql, dataset(connection, request));
-    if flag(request, "read_only") {
-        // The server's own word on what the text is, beside the lexer's.
-        let job = job::dry_run(&connection.api, &query, &cancelled).map_err(|error| read_error(error, cancelled()))?;
-        let kind = job["statistics"]["query"]["statementType"].as_str().unwrap_or_default();
-        if kind != "SELECT" {
-            let kind = if kind.is_empty() { "of no stated type" } else { kind };
-            return Err(refused(
-                codes::QUERY_READ_ONLY_VIOLATION,
-                format!("a read-only execution takes one SELECT: BigQuery calls this text {kind}"),
-            ));
+    let dataset = dataset(connection, request);
+    let key: PageKey = (sql.clone(), dataset.map(str::to_owned));
+    let paged = single.filter(|_| pageable);
+    if paged.is_some() {
+        match request.offset {
+            // A refresh: the query runs afresh.
+            0 => connection.forget(&key),
+            offset => {
+                if let Some(rows) = later_page(connection, &key, offset, window, &cancelled)? {
+                    return page(rows, take, true);
+                }
+            }
         }
     }
-    let outcome = match reads {
-        true => read(connection, &query, single.is_none(), window, &cancelled)?,
-        false => write(connection, query, single.is_none(), window, &cancelled)?,
+    let query = query_fields(connection, &sql, dataset);
+    if flag(request, "read_only") {
+        // The server's own word on what each statement is, beside the lexer's.
+        for statement in &script.statements {
+            let asked = query_fields(connection, &statement.sql, dataset);
+            let job = job::dry_run(&connection.api, &asked, &cancelled).map_err(|error| read_error(error, cancelled()))?;
+            let kind = job["statistics"]["query"]["statementType"].as_str().unwrap_or_default();
+            if kind != "SELECT" {
+                let kind = if kind.is_empty() { "of no stated type" } else { kind };
+                return Err(refused(
+                    codes::QUERY_READ_ONLY_VIOLATION,
+                    format!("a read-only execution takes SELECT statements only: BigQuery calls one {kind}"),
+                ));
+            }
+        }
+    }
+    let outcome = match paged {
+        Some(statement) => run_paged(connection, key, statement, &query, request.offset, window, &cancelled)?,
+        None if script.statements.iter().all(|statement| statement.reads) => {
+            read(connection, &query, single.is_none(), window, &cancelled)?
+        }
+        None => write(connection, query, single.is_none(), dataset, window, &cancelled)?,
     };
     match outcome {
         Outcome::Rows(rows) => page(rows, take, pageable),
