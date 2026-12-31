@@ -572,6 +572,11 @@ fn writes_are_conditional_and_a_batch_is_all_or_nothing() {
     let fresh = json!({"op": "update", "key": {"pk": "a", "sk": 1}, "values": {"note": "mine"}, "original": {"note": "theirs"}});
     mutate(&mut conn, name, "update", fresh).unwrap();
     assert_eq!(table.get(key(1))["note"], json!({"S": "mine"}));
+    // An attribute that was added is taken off again, only while it holds what was added.
+    let off = |loaded: &str| json!({"op": "update", "key": {"pk": "a", "sk": 1}, "original": {"note": loaded}, "remove": ["note"]});
+    assert_eq!(rejected(mutate(&mut conn, name, "update", off("theirs"))).0, "mutation.no_rows_affected");
+    mutate(&mut conn, name, "update", off("mine")).unwrap();
+    assert!(table.get(key(1)).get("note").is_none());
     // An edit that does not say what it replaces is never written.
     let blind = json!({"op": "update", "key": {"pk": "a", "sk": 1}, "values": {"qty": "0"}});
     assert_eq!(rejected(mutate(&mut conn, name, "update", blind)).0, "mutation.bad_request");

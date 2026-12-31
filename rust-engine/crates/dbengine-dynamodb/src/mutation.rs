@@ -19,7 +19,8 @@
 //!   in `types`. A text with neither (a `null` or `mixed` column, or no `types`) takes the one type a
 //!   sample of the table has the attribute in; without one it is a string only when it can be nothing
 //!   else (not a number, `true`/`false`, `0x..` or JSON), and is refused otherwise. No type is
-//!   guessed. A key attribute cannot be changed.
+//!   guessed. A key attribute cannot be changed. `remove` takes attributes off the item, under the same check
+//!   of what they were.
 //! * One change is one `PutItem`, `UpdateItem` or `DeleteItem`. A `batch` of several is one
 //!   `TransactWriteItems`: all of it or none, at most [`MAX_TRANSACTION`] changes, one per item.
 //!   More is refused before anything is sent.
@@ -103,7 +104,7 @@ impl Request {
             .ok_or_else(|| bad_request("missing table (object)"))?;
         for change in &changes {
             match change.op {
-                SqlRowOp::Update if change.values.is_empty() => {
+                SqlRowOp::Update if change.values.is_empty() && change.remove.is_empty() => {
                     return Err(bad_request("nothing to update: values is empty"));
                 }
                 SqlRowOp::Update | SqlRowOp::Delete if change.key.is_empty() => return Err(bad_request("key is empty")),
@@ -122,6 +123,13 @@ impl Request {
                                 "an update says what it replaces: `{name}` is in neither `original` nor `original_missing`; nothing was sent"
                             )))
                         }
+                    }
+                }
+                for name in &change.remove {
+                    if change.values.contains_key(name) || !change.original.contains_key(name) {
+                        return Err(bad_request(format!(
+                            "an attribute to remove is in `original` and not in `values`: `{name}` is not; nothing was sent"
+                        )));
                     }
                 }
             }
@@ -324,7 +332,9 @@ pub(crate) fn prepare(
             let partition = expression.name(&table.keys.partition.name);
             let mut conditions = vec![format!("attribute_exists({partition})")];
             let mut sets = Vec::with_capacity(change.values.len());
-            for (name, value) in &change.values {
+            let mut removes = Vec::with_capacity(change.remove.len());
+            let changed = change.values.iter().map(|(name, value)| (name, Some(value))).chain(change.remove.iter().map(|name| (name, None)));
+            for (name, value) in changed {
                 if table.keys.contains(name) {
                     return Err(invalid(format!(
                         "`{name}` is part of the key and cannot be changed: delete the item and insert it again"
@@ -352,9 +362,12 @@ pub(crate) fn prepare(
                         format!("`{name}` holds binary values or sets, which JSON text cannot write back: change it with PartiQL"),
                     ));
                 }
-                let new = typed(table, change, name, value, held, sample)?;
+                let new = value.map(|value| typed(table, change, name, value, held, sample)).transpose()?;
                 let attribute = expression.name(name);
-                sets.push(format!("{attribute} = {}", expression.value(new)));
+                match new {
+                    Some(new) => sets.push(format!("{attribute} = {}", expression.value(new))),
+                    None => removes.push(attribute.clone()),
+                }
                 conditions.push(match held {
                     None => format!("attribute_not_exists({attribute})"),
                     Some(held) if matches!(parts(held), Some((Tag::Null, _))) => {
@@ -363,7 +376,12 @@ pub(crate) fn prepare(
                     Some(held) => format!("{attribute} = {}", expression.value(held.clone())),
                 });
             }
-            body.insert("UpdateExpression".into(), json!(format!("SET {}", sets.join(", "))));
+            let parts: Vec<String> = [("SET", sets), ("REMOVE", removes)]
+                .into_iter()
+                .filter(|(_, list)| !list.is_empty())
+                .map(|(verb, list)| format!("{verb} {}", list.join(", ")))
+                .collect();
+            body.insert("UpdateExpression".into(), json!(parts.join(" ")));
             body.insert("ConditionExpression".into(), json!(conditions.join(" AND ")));
             body.insert("Key".into(), Value::Object(key.clone()));
         }
@@ -523,7 +541,7 @@ pub(crate) fn mutate(
         Vec::new()
     } else {
         let attributes = updates()
-            .flat_map(|(change, _)| change.values.keys().map(String::as_str))
+            .flat_map(|(change, _)| change.values.keys().chain(&change.remove).map(String::as_str))
             .chain(table.keys.attrs().map(|attr| attr.name.as_str()))
             .collect();
         read_current(client, &table, &edited, &attributes, &cancelled).map_err(|error| error.into_backend(Area::Mutation))?
@@ -606,6 +624,15 @@ mod tests {
 
     fn code(result: Result<Write, BackendError>) -> String {
         result.expect_err("a refusal").code.unwrap().into_owned()
+    }
+
+    #[test]
+    fn an_attribute_is_taken_off_only_as_it_was_loaded() {
+        let write = prepared(json!({"op": "update", "key": {"pk": "a", "sk": "1"}, "original": {"total": "5"}, "remove": ["total"]})).unwrap();
+        assert_eq!(write.body["UpdateExpression"], json!("REMOVE #a1"));
+        assert!(write.body["ConditionExpression"].as_str().unwrap().contains("#a1 = :v0"), "{:?}", write.body);
+        let moved = prepared(json!({"op": "update", "key": {"pk": "a", "sk": "1"}, "original": {"total": "6"}, "remove": ["total"]}));
+        assert_eq!(code(moved), codes::MUTATION_NO_ROWS_AFFECTED);
     }
 
     #[test]
