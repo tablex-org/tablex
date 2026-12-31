@@ -413,6 +413,24 @@ fn cancelling_mid_download_leaves_no_partial_file_and_the_row_returns_to_install
 }
 
 #[gpui::test]
+fn the_check_button_keeps_its_width_while_it_checks(cx: &mut TestAppContext) {
+    let mut rig = DmRig::new(cx, TrustPolicy::Developer);
+    rig.publish("1.0.0");
+    rig.open_manager();
+    rig.wait("the first check", |this| this.driver_ui.catalog_task.is_none());
+    let width = |rig: &mut DmRig| {
+        settle(rig.visual);
+        rig.visual.debug_bounds("driver-check-updates").unwrap().size.width
+    };
+    let idle = width(&mut rig);
+    rig.app.update(rig.visual, |this, cx| {
+        this.driver_ui.catalog_task = Some(cx.spawn(async move |_, _| std::future::pending().await));
+        cx.notify();
+    });
+    assert_eq!(width(&mut rig), idle);
+}
+
+#[gpui::test]
 fn update_keeps_an_open_session_on_the_old_version_until_reconnect_them(cx: &mut TestAppContext) {
     let db = SqliteDb::new(ITEMS_SEED);
     let mut rig = DmRig::new(cx, TrustPolicy::Developer);

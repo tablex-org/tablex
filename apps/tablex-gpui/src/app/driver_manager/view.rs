@@ -449,6 +449,8 @@ impl AppRoot {
             .child(
                 Button::new("driver-check-updates")
                     .debug_selector(|| "driver-check-updates".into())
+                    // The spinner takes the icon's place, so the button keeps its width.
+                    .icon(Icon::empty().path("icons/refresh-cw.svg"))
                     .label(t!("driver_manager.check_updates"))
                     .compact()
                     .loading(ui.catalog_task.is_some())

@@ -406,6 +406,7 @@ impl AppRoot {
                                 let id = tool_id.clone();
                                 move || format!("tool-allow-keychain:{id}")
                             })
+                            .icon(Icon::empty().path("icons/key-round.svg"))
                             .label(t!("driver_manager.allow_keychain"))
                             .compact()
                             .loading(self.driver_ui.tools.keychain_running())
