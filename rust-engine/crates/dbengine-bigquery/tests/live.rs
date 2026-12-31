@@ -7,16 +7,17 @@
 //! TABLEX_BIGQUERY_ENDPOINT=http://localhost:9050 cargo test -p dbengine-bigquery -- --ignored --nocapture conformance
 //! ```
 //!
-//! `conformance` goes last and by itself: its slow query runs the emulator out of memory, and it answers nothing but
-//! errors until it is started again.
+//! `conformance` leaves out the scenarios whose slow query (a huge cross join) runs the emulator out of memory, after
+//! which it answers nothing but errors until it is started again: do not send one to an emulator by hand either.
 //!
 //! The emulator is not BigQuery. What it lacks is said where it matters, and the driver is not bent to it:
 //! * it runs a statement that `jobs.query` sends with `dryRun` and calls every statement a `SELECT` (the driver dry-runs
 //!   through `jobs.insert`, which it does not run), with no byte count for most and no accuracy;
 //! * it ignores `IF` in a script, so a change that matches no row, or two, is not refused there;
 //! * it reports no `numDmlAffectedRows`, no child jobs, ignores `maxResults` and `maximumBytesBilled`;
-//! * it has no `INFORMATION_SCHEMA.TABLES.ddl`, no `routines.list`, no `FOREIGN KEY`, its `CREATE SCHEMA` makes no
-//!   dataset, and its `tables.get` keeps no primary key (so the driver edits no row there);
+//! * it has no `routines.list`, no `FOREIGN KEY`, its `CREATE SCHEMA` makes no dataset, and its `tables.get` keeps no
+//!   primary key (so the driver updates and deletes no row there);
+//! * it keeps a script's `DECLARE`d variables for the jobs after it, which then fail wherever that name is used;
 //! * it cannot format a query with `CAST('NaN' AS FLOAT64)`, and sends a `TIMESTAMP` inside an `ARRAY` or `STRUCT` as
 //!   text although microseconds were asked for.
 //!
@@ -150,7 +151,7 @@ fn some(text: &str) -> Option<String> {
 }
 
 fn fixture() -> BigQueryFixture {
-    BigQueryFixture { project: PROJECT.into(), foreign_keys: false }
+    BigQueryFixture { project: PROJECT.into(), emulator: true }
 }
 
 #[test]
@@ -209,6 +210,10 @@ fn a_read_pages_and_a_bad_one_says_why() {
     let page = read_page(&mut conn, &sql, 2, 2, json!({}));
     assert_eq!(page.cells, [[some("3")], [some("4")]]);
     assert!(page.truncated);
+    // From the same result, by `startIndex`.
+    let last = read_page(&mut conn, &sql, 4, 2, json!({}));
+    assert_eq!(last.cells, [[some("5")]]);
+    assert!(!last.truncated);
     let (code, _, message) = rejected(conn.open_page("SELECT n FROM demo.tx_none", 0, 10, false));
     assert_eq!(code, "query.failed", "{message}");
     let estimate = {
@@ -231,20 +236,24 @@ fn rows_are_written_by_their_key_and_described() {
     let ctx = Ctx::load_bare(&dylib(), &uri(), &fixture).expect("load the driver");
     let mut conn = ok(ctx.connect());
     // The emulator keeps no key in `tables.get`: rows can be named there only where it does.
-    let described = conn.describe(&json!({"database": PROJECT, "schema": "demo", "object": table.0}));
-    let properties: TableProperties = serde_json::from_value(described.expect("described")).expect("properties");
-    eprintln!("{properties:?}");
+    let described = conn.describe(&json!({"database": PROJECT, "schema": "demo", "object": table.0})).expect("described");
+    let properties: TableProperties = serde_json::from_value(described.clone()).expect("properties");
+    eprintln!("{}", properties.ddl.as_deref().unwrap_or("no ddl"));
     assert_eq!(properties.columns.len(), 5);
+    assert_eq!(described["insert_rows"], true);
     let key_kept = properties.columns[0].primary_key;
     let values = json!({"id": 1, "name": "a", "score": "1.5", "made": "2024-01-02T03:04:05.123456Z", "doc": "{\"a\":1}"});
     let inserted = mutate(&mut conn, &table.0, "insert", json!({"op": "insert", "values": values}));
+    // A table without a key takes inserts, so this runs whatever the emulator keeps.
+    assert_eq!(inserted.expect("insert").affected_rows, 1);
+    let rows = read(&mut conn, &format!("SELECT id, name, score, made FROM demo.{}", table.0));
+    assert_eq!(rows.cells, [[some("1"), some("a"), some("1.5"), some("2024-01-02T03:04:05.123456Z")]]);
     if !key_kept {
-        let (code, _, message) = rejected(inserted);
+        let (code, _, message) = rejected(mutate(&mut conn, &table.0, "delete", json!({"op": "delete", "key": {"id": 1}})));
         assert_eq!(code, "mutation.unsupported", "{message}");
-        eprintln!("the emulator reports no primary key in tables.get: mutations could not be checked against it");
+        eprintln!("the emulator reports no primary key in tables.get: updates and deletes could not be checked against it");
         return;
     }
-    assert_eq!(inserted.expect("insert").affected_rows, 1);
     mutate(&mut conn, &table.0, "update", json!({"op": "update", "key": {"id": 1}, "values": {"name": "b"}})).expect("update");
     let rows = read(&mut conn, &format!("SELECT id, name, score, made FROM demo.{}", table.0));
     assert_eq!(rows.cells, [[some("1"), some("b"), some("1.5"), some("2024-01-02T03:04:05.123456Z")]]);

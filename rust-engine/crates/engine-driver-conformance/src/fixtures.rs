@@ -2340,8 +2340,9 @@ pub(crate) const BIGQUERY_SKIPPED: [(&str, &str); 2] = [
 pub struct BigQueryFixture {
     /// The project of the connection URI.
     pub project: String,
-    /// `false` for an emulator that refuses `FOREIGN KEY`.
-    pub foreign_keys: bool,
+    /// An emulator: it refuses `FOREIGN KEY`, and the slow query runs it out of memory for good, so the two scenarios
+    /// that send one are skipped (the driver's own tests cover its cancel).
+    pub emulator: bool,
 }
 
 impl SqlFixture for BigQueryFixture {
@@ -2370,9 +2371,12 @@ impl SqlFixture for BigQueryFixture {
         false
     }
     fn supports_foreign_keys(&self) -> bool {
-        self.foreign_keys
+        !self.emulator
     }
     fn skip_scenario(&self, scenario: &str) -> Option<&'static str> {
+        if self.emulator && matches!(scenario, "query_cancelled" | "metadata_not_blocked") {
+            return Some("its slow query runs the emulator out of memory");
+        }
         BIGQUERY_SKIPPED.iter().find(|(name, _)| *name == scenario).map(|(_, why)| *why)
     }
     fn delete_all(&self, table: &str) -> String {
@@ -2389,9 +2393,9 @@ impl SqlFixture for BigQueryFixture {
     }
     fn create_tables(&self, scratch: &Scratch) -> Vec<String> {
         let s = &scratch.name;
-        let foreign_key = match self.foreign_keys {
-            true => format!(", FOREIGN KEY (tenant, item_id) REFERENCES {s}.items (tenant, id) NOT ENFORCED"),
-            false => String::new(),
+        let foreign_key = match self.emulator {
+            false => format!(", FOREIGN KEY (tenant, item_id) REFERENCES {s}.items (tenant, id) NOT ENFORCED"),
+            true => String::new(),
         };
         vec![
             format!("CREATE TABLE {s}.items (tenant INT64 NOT NULL, id INT64 NOT NULL, name STRING(100), qty INT64, PRIMARY KEY (tenant, id) NOT ENFORCED)"),
