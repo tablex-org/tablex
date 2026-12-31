@@ -856,7 +856,7 @@ impl AppRoot {
                 }
                 (Some(Ok(Found::Documents(documents))), Steps::Mongo(steps)) => Checked::Changed(documents_changed_since(steps, &documents)),
                 (None, _) => {
-                    let _ = cx.update(|cx| cancel_driver_operation(operation, cx));
+                    cx.update(|cx| cancel_driver_operation(operation, cx));
                     Checked::Not
                 }
                 _ => Checked::Not,

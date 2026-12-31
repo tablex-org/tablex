@@ -1209,6 +1209,7 @@ impl AppRoot {
     }
 
     /// [`Self::finish_sql_apply_with`] for a driver that reports no keys.
+    #[cfg(test)]
     pub(in crate::app) fn finish_sql_apply(
         &mut self,
         tab_id: u64,

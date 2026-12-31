@@ -280,6 +280,7 @@ impl PaginationState {
     /// A page served by a SQL driver: its own `truncated` flag (an exact
     /// lookahead) says whether a next page exists. A statement the driver
     /// cannot page reports `false`, however many rows it returned.
+    #[cfg(test)]
     pub fn set_driver_page(
         &mut self,
         total_count: Option<u64>,

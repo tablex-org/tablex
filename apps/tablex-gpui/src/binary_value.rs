@@ -99,7 +99,6 @@ pub fn hex_row(bytes: &[u8], row: usize, per_row: usize) -> Option<HexRow> {
     })
 }
 
-#[cfg(test)]
 /// `0x` + lower-case hex: the form the SQL drivers accept back for a binary
 /// column, and what Copy puts on the clipboard.
 pub fn to_hex_literal(bytes: &[u8]) -> String {
