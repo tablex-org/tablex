@@ -543,6 +543,17 @@ fn keywords_follow_the_dialect() {
     assert!(!run(&google, "select '''a ' ; sel|", &EmptyCatalog).has("SELECT"));
     assert!(run(&google, "select '''a ' ;'''; sel|", &EmptyCatalog).has("SELECT"));
     assert!(!run(&google, "select \"a ; sel|", &EmptyCatalog).has("SELECT"));
+    // BigQuery: GoogleSQL as Spanner's reads it, with its own statements, types and functions and none of Spanner's alone.
+    let bigquery = sql_editor(SqlFlavor::Bigquery);
+    for (typed, offered) in [("sel|", "SELECT"), ("mer|", "MERGE"), ("trun|", "TRUNCATE TABLE"), ("select safe_d|", "SAFE_DIVIDE"), ("select approx_c|", "APPROX_COUNT_DISTINCT"), ("select * from t qual|", "QUALIFY"), ("create table t (a bignu|", "BIGNUMERIC")] {
+        assert!(run(&bigquery, typed, &EmptyCatalog).has(offered), "{offered}");
+    }
+    for (typed, refused) in [("insert or|", "INSERT OR UPDATE INTO"), ("expl|", "EXPLAIN"), ("select pending|", "PENDING_COMMIT_TIMESTAMP"), ("select * from t where a ilik|", "ILIKE"), ("create table t (a float3|", "FLOAT32")] {
+        assert!(!run(&bigquery, typed, &EmptyCatalog).has(refused), "{refused}");
+    }
+    assert!(!run(&bigquery, "select 1 # sel|", &EmptyCatalog).has("SELECT"));
+    assert!(run(&bigquery, "select '''a ' ;'''; sel|", &EmptyCatalog).has("SELECT"));
+    assert!(!run(&google, "mer|", &EmptyCatalog).has("MERGE") && !run(&google, "select approx_c|", &EmptyCatalog).has("APPROX_COUNT_DISTINCT"));
     // What DuckDB does not have is not offered from PostgreSQL's list, and none of it leaks the other way.
     assert!(!run(&duckdb, "create table t (a jsonb|", &EmptyCatalog).has("JSONB"));
     assert!(!run(&duckdb, "create table t (a bigser|", &EmptyCatalog).has("BIGSERIAL"));

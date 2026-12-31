@@ -310,7 +310,7 @@ impl<'a, 't> Reader<'a, 't> {
 
     /// `count(o)`, `row_to_json(o)`: the row of a table, where the language has that.
     fn is_whole_row(&self, index: usize) -> bool {
-        if !matches!(self.flavor, SqlFlavor::Postgres | SqlFlavor::Duckdb | SqlFlavor::Spanner) || index < 2 {
+        if !matches!(self.flavor, SqlFlavor::Postgres | SqlFlavor::Duckdb | SqlFlavor::Spanner | SqlFlavor::Bigquery) || index < 2 {
             return false;
         }
         let called = self.source.kind(index - 1) == Some(Tok::Open) && self.source.kind(index + 1) == Some(Tok::Close);

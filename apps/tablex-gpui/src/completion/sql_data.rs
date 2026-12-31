@@ -31,10 +31,12 @@ pub(super) const DDB: u16 = 4096;
 /// Spanner's GoogleSQL and its PostgreSQL dialect: their own list, `sql_data_spanner`; `ANY` leaves them out.
 pub(super) const SPN: u16 = 8192;
 pub(super) const SPG: u16 = 16384;
+/// BigQuery's GoogleSQL: what Spanner's list shares with it and its own entries, in `sql_data_spanner`; `ANY` leaves it out.
+pub(super) const BQ: u16 = 32768;
 const MY: u16 = MYSQL | MARIADB;
 /// Function takes no arguments: inserted as `NAME()`.
 pub(super) const NOARG: u16 = 16;
-const DIALECT_BITS: u16 = ANY | CQL | ES | DDB | SPN | SPG;
+const DIALECT_BITS: u16 = ANY | CQL | ES | DDB | SPN | SPG | BQ;
 
 impl SqlFlavor {
     pub(super) const fn bit(self) -> u16 {
@@ -53,6 +55,7 @@ impl SqlFlavor {
             Self::Dynamodb => DDB,
             Self::Spanner => SPN,
             Self::SpannerPostgres => SPG,
+            Self::Bigquery => BQ,
         }
     }
 }
@@ -703,7 +706,7 @@ pub(super) fn functions_for(flavor: SqlFlavor) -> impl Iterator<Item = &'static 
         SqlFlavor::Cassandra => sql_data_cassandra::FUNCTIONS,
         SqlFlavor::Elasticsearch => sql_data_elasticsearch::FUNCTIONS,
         SqlFlavor::Dynamodb => sql_data_dynamodb::FUNCTIONS,
-        SqlFlavor::Spanner | SqlFlavor::SpannerPostgres => sql_data_spanner::FUNCTIONS,
+        SqlFlavor::Spanner | SqlFlavor::SpannerPostgres | SqlFlavor::Bigquery => sql_data_spanner::FUNCTIONS,
         _ => &[],
     };
     FUNCTIONS
@@ -742,7 +745,7 @@ pub(super) fn keywords_for(
         SqlFlavor::Cassandra => sql_data_cassandra::KEYWORDS,
         SqlFlavor::Elasticsearch => sql_data_elasticsearch::KEYWORDS,
         SqlFlavor::Dynamodb => sql_data_dynamodb::KEYWORDS,
-        SqlFlavor::Spanner | SqlFlavor::SpannerPostgres => sql_data_spanner::KEYWORDS,
+        SqlFlavor::Spanner | SqlFlavor::SpannerPostgres | SqlFlavor::Bigquery => sql_data_spanner::KEYWORDS,
         _ => &[],
     };
     KEYWORDS

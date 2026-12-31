@@ -74,6 +74,8 @@ pub enum SqlFlavor {
     Spanner,
     /// Cloud Spanner's PostgreSQL dialect: `"…"` names that fold to lower case, its own list of clauses and functions.
     SpannerPostgres,
+    /// Google BigQuery: GoogleSQL, read as Spanner's, with statements, types and functions of its own.
+    Bigquery,
 }
 
 /// What a candidate is, for the icon / ordering the menu shows.

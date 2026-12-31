@@ -398,6 +398,7 @@ pub(super) fn flavor_of(kind: Option<ConnectionKind>) -> SqlFlavor {
         Some(ConnectionKind::Dynamodb) => SqlFlavor::Dynamodb,
         // Until a connection says its database's dialect (see [`tab_flavor`]).
         Some(ConnectionKind::Spanner) => SqlFlavor::Spanner,
+        Some(ConnectionKind::Bigquery) => SqlFlavor::Bigquery,
         _ => SqlFlavor::Postgres,
     }
 }
@@ -1034,8 +1035,8 @@ fn default_namespace<'a>(kind: Option<ConnectionKind>, spanner_postgres: bool, s
         Some(ConnectionKind::Firebird) => Some(""),
         // GoogleSQL's default schema has no name; the PostgreSQL dialect's is `public`.
         Some(ConnectionKind::Spanner) => schema.or(Some(if spanner_postgres { "public" } else { "" })),
-        // Trino: the schema the tab is in; the session's own (`USE`, or the one of the URL) is not known here.
-        Some(ConnectionKind::Trino) => schema,
+        // Trino and BigQuery: the schema the tab is in; the session's own (`USE`, or the one of the URL) is not known here.
+        Some(ConnectionKind::Trino | ConnectionKind::Bigquery) => schema,
         _ => schema.or(Some("public")),
     }
 }

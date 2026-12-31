@@ -71,9 +71,14 @@ impl<'a> Scanner<'a> {
         matches!(self.flavor, SqlFlavor::Mysql | SqlFlavor::Mariadb)
     }
 
+    /// GoogleSQL: Spanner's and BigQuery's.
+    fn googlesql(&self) -> bool {
+        matches!(self.flavor, SqlFlavor::Spanner | SqlFlavor::Bigquery)
+    }
+
     /// `\` escapes inside `'…'`, and `#` starts a line comment.
     fn backslash_strings(&self) -> bool {
-        self.mysql() || matches!(self.flavor, SqlFlavor::Clickhouse | SqlFlavor::Spanner)
+        self.mysql() || self.googlesql() || self.flavor == SqlFlavor::Clickhouse
     }
 
     /// GoogleSQL's `'''…'''` and `"""…"""`: a backslash escapes, a lone quote does not close it.
@@ -175,7 +180,7 @@ impl<'a> Scanner<'a> {
                 terminated = self.block_comment();
                 Tok::Comment
             }
-            '\'' | '"' if self.flavor == SqlFlavor::Spanner && rest.chars().take(3).filter(|next| *next == c).count() == 3 => {
+            '\'' | '"' if self.googlesql() && rest.chars().take(3).filter(|next| *next == c).count() == 3 => {
                 terminated = self.triple_quoted(c);
                 Tok::Str
             }
@@ -183,7 +188,7 @@ impl<'a> Scanner<'a> {
                 terminated = self.quoted('\'', self.backslash_strings());
                 Tok::Str
             }
-            '"' if self.mysql() || self.flavor == SqlFlavor::Spanner => {
+            '"' if self.mysql() || self.googlesql() => {
                 terminated = self.quoted('"', true);
                 Tok::Str
             }
@@ -192,7 +197,7 @@ impl<'a> Scanner<'a> {
                 Tok::Quoted
             }
             '`' => {
-                terminated = self.quoted('`', self.flavor == SqlFlavor::Spanner);
+                terminated = self.quoted('`', self.googlesql());
                 Tok::Quoted
             }
             // `[name]`: `]]` is a `]`, which `quoted` reads as a doubled close.
