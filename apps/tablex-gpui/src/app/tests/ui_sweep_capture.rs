@@ -517,6 +517,7 @@ const SWEEP_SCRIPTS: &[(&str, &str, &str, SweepScript)] = &[
     ("spanner-plan", "result-grid", "sample", sweep_spanner_plan),
     ("connection-bigquery", "new-connection", "sample", sweep_connection_bigquery),
     ("bigquery-grid", "result-grid", "populated", sweep_bigquery_grid),
+    ("bigquery-estimate", "result-grid", "populated", sweep_bigquery_estimate),
     ("v024-elasticsearch-picker", "new-connection", "sample", |c| sweep_v024_search_dialog(c, "elasticsearch", false)),
     ("v024-opensearch-picker", "new-connection", "sample", |c| sweep_v024_search_dialog(c, "opensearch", false)),
     ("v024-elasticsearch-form", "new-connection", "sample", |c| sweep_v024_search_dialog(c, "elasticsearch", true)),
@@ -7573,6 +7574,46 @@ fn sweep_connection_bigquery(c: &mut SweepCapture) -> Result<(), String> {
     c.settle();
     c.type_text("bigquery://shop-example/sales?credentials=%2Fhome%2Fdev%2Fkeys%2Fbigquery-example.json&endpoint=http%3A%2F%2Flocalhost%3A9050&location=EU&max_bytes_billed=1000000000");
     c.shot_all(&format!("{name}-key-file"))
+}
+
+/// What a query will read, in the editor's status line: a small one, and one in the colour of a warning.
+fn sweep_bigquery_estimate(c: &mut SweepCapture) -> Result<(), String> {
+    use crate::app::sql_estimate::{Accuracy, Estimate};
+    c.settle();
+    let editor = c
+        .with_app(|this, _, cx| {
+            let saved = this.saved_connections.iter_mut().find(|saved| saved.matches_id(crate::ui_fixture::POSTGRES_ID)).expect("the fixture connection");
+            saved.kind = crate::connections::ConnectionKind::Bigquery;
+            saved.name = "BigQuery shop".into();
+            this.navigator.set_connections(this.saved_connections.clone());
+            this.sync_sidebar_connections(cx);
+            let capability = engine_driver_api::Capability::QuerySqlEstimate.as_str().to_owned();
+            let capabilities = engine_driver_api::DriverCapabilities::new("bigquery", "BigQuery", vec![capability]);
+            this.driver_runtime.capabilities.insert(crate::ui_fixture::POSTGRES_ID.to_owned(), Arc::new(capabilities));
+            this.sql_estimates.injected = Some(Arc::new(|sql: &str| {
+                let large = sql.contains("events");
+                Some(Estimate { bytes: if large { 1_400 << 30 } else { 48 << 20 }, accuracy: if large { Accuracy::AtMost } else { Accuracy::Exact }, query: true })
+            }));
+            let tab = this.workspace.active_tab()?.id;
+            this.query_editors.by_tab.get(&tab).cloned()
+        })
+        .ok_or("the fixture tab has no editor")?;
+    let name = c.name.clone();
+    for (suffix, sql) in [("", "SELECT customer, SUM(total) FROM sales.orders GROUP BY customer"), ("-much", "SELECT * FROM sales.events")] {
+        c.with_app(|_, window, cx| {
+            editor.update(cx, |state, cx| {
+                state.set_value(sql, window, cx);
+                state.focus(window, cx);
+            })
+        });
+        for _ in 0..12 {
+            c.settle();
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+        c.settle();
+        c.shot(&format!("{name}{suffix}"), c.handle)?;
+    }
+    Ok(())
 }
 
 /// A BigQuery table's page: exact numbers, a timestamp and a datetime, bytes, an array, a struct (read-only), a geography, and
