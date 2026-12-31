@@ -229,7 +229,9 @@ fn bigquery_itself() {
             std::thread::sleep(std::time::Duration::from_secs(2));
             let _ = handle.cancel_operation(connection_id, &cancel);
         });
-        let sql = "SELECT COUNT(*) FROM UNNEST(GENERATE_ARRAY(1, 300000)) AS a, UNNEST(GENERATE_ARRAY(1, 300000)) AS b WHERE MOD(a * b, 7) = 3";
+        // A number of this run: the answer of an earlier one would come from BigQuery's cache at once.
+        let run = std::process::id();
+        let sql = format!("SELECT COUNT(*) + {run} FROM UNNEST(GENERATE_ARRAY(1, 300000)) AS a, UNNEST(GENERATE_ARRAY(1, 300000)) AS b WHERE MOD(a * b, 7) = 3");
         let request = json!({"kind": "sql_query", "operation_id": operation.id(), "database": null, "object": null, "offset": 0, "limit": 10, "payload": {"sql": sql}});
         let started = std::time::Instant::now();
         let answer = r.conn.session.open_query(&request.to_string()).map_err(said);

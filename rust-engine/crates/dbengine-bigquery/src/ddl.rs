@@ -187,6 +187,11 @@ pub(crate) fn clustering(table: &Value) -> Option<(Vec<String>, String)> {
     (!columns.is_empty()).then_some((columns, definition))
 }
 
+/// Whether a statement may give a constraint this name: BigQuery makes names such as `fk$1` itself and refuses them from others.
+fn may_be_given(name: &str) -> bool {
+    !name.starts_with(|first: char| first.is_ascii_digit()) && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+}
+
 /// The declared keys, neither of which BigQuery enforces.
 fn constraints(table: &Value) -> Vec<String> {
     let declared = &table["tableConstraints"];
@@ -198,7 +203,7 @@ fn constraints(table: &Value) -> Vec<String> {
     }
     for foreign in items(&declared["foreignKeys"]) {
         let side = |name: &str| names(items(&foreign["columnReferences"]).filter_map(|pair| pair[name].as_str()).collect());
-        let constraint = text(&foreign["name"]).map(|name| format!("CONSTRAINT {} ", identifier(name))).unwrap_or_default();
+        let constraint = text(&foreign["name"]).filter(|name| may_be_given(name)).map(|name| format!("CONSTRAINT {} ", identifier(name))).unwrap_or_default();
         out.push(format!(
             "{constraint}FOREIGN KEY ({}) REFERENCES {} ({}) NOT ENFORCED",
             side("referencingColumn"),
@@ -559,6 +564,18 @@ pub(crate) fn routine(routine: &Value, name: &str) -> String {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn a_foreign_key_bigquery_named_itself_is_written_without_its_name() {
+        let key = |name: &str| {
+            constraints(&json!({"tableConstraints": {"foreignKeys": [{"name": name,
+                "referencedTable": {"projectId": "p", "datasetId": "d", "tableId": "o"},
+                "columnReferences": [{"referencingColumn": "code", "referencedColumn": "id"}]}]}}))
+        };
+        let unnamed = "FOREIGN KEY (`code`) REFERENCES `p`.`d`.`o` (`id`) NOT ENFORCED";
+        assert_eq!(key("fk$1"), [unnamed]);
+        assert_eq!(key("to_orders"), [format!("CONSTRAINT `to_orders` {unnamed}")]);
+    }
 
     #[test]
     fn a_table_is_written_with_all_the_resource_says() {
