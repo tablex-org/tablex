@@ -208,24 +208,20 @@ fn later_hides_the_notice_and_the_next_launch_check_shows_it_again(cx: &mut Test
     assert_eq!(rig.state().skipped, None);
     assert!(rig.opened.borrow().is_empty());
 
-    // The same day: the throttle keeps the second launch quiet. A day later it shows again.
-    rig.launch_check();
-    assert_eq!(rig.releases.calls(), 1);
-    rig.forget_last_check();
     rig.launch_check();
     assert_eq!(rig.releases.calls(), 2);
     assert_eq!(rig.shown().len(), 2);
     assert_eq!(rig.notifications(), 1);
 }
 
-/// An app that stays open asks once a day by itself: a release that came out since the launch is a dot on the button, no notice.
+/// An app that stays open asks every 6 hours by itself: a release that came out since the launch is a dot on the button, no notice.
 #[gpui::test]
-fn an_app_that_stays_open_checks_every_day_and_shows_a_dot_without_a_notice(cx: &mut TestAppContext) {
+fn an_app_that_stays_open_checks_every_6_hours_and_shows_a_dot_without_a_notice(cx: &mut TestAppContext) {
     let releases = FakeReleases::tag("v0.1.0");
     let mut rig = UpdateRig::new(cx, releases.clone(), "0.1.0");
     rig.launch_check();
     assert_eq!(releases.calls(), 1);
-    rig.app.update(rig.visual, |this, cx| this.start_daily_update_checks(cx));
+    rig.app.update(rig.visual, |this, cx| this.start_update_checks_while_open(cx));
     settle(rig.visual);
     let hour = |rig: &mut UpdateRig| {
         rig.visual.cx.executor().advance_clock(Duration::from_secs(3600));
@@ -233,7 +229,7 @@ fn an_app_that_stays_open_checks_every_day_and_shows_a_dot_without_a_notice(cx: 
     };
     releases.set_tag("v0.2.0");
     hour(&mut rig);
-    assert_eq!(releases.calls(), 1, "not a day yet");
+    assert_eq!(releases.calls(), 1, "not 6 hours yet");
     assert!(rig.visual.debug_bounds("title-updates-dot").is_none());
 
     rig.forget_last_check();
@@ -260,8 +256,7 @@ fn skip_this_version_is_remembered_and_silences_later_checks(cx: &mut TestAppCon
     assert_eq!(rig.state().skipped.as_deref(), Some("0.2.0"));
     assert!(rig.opened.borrow().is_empty());
 
-    // Next launch, a day later: asked again, not announced.
-    rig.forget_last_check();
+    // Next launch: asked again, not announced.
     rig.launch_check();
     assert_eq!(rig.releases.calls(), 2);
     assert_eq!(rig.shown().len(), 1, "no second notice for the skipped version");
@@ -282,7 +277,7 @@ fn the_palette_check_with_an_equal_version_says_up_to_date_even_when_not_due(cx:
     assert!(rig.shown().is_empty(), "an automatic check says nothing when there is nothing new");
     assert_eq!(rig.releases.calls(), 1);
 
-    // Checked a moment ago: the command ignores the throttle, and the Update Center says the result.
+    // Checked a moment ago: the command asks again, and the Update Center says the result.
     rig.palette_check();
     assert_eq!(rig.releases.calls(), 2);
     assert!(rig.center_open() && rig.shows("update-status"));
@@ -506,7 +501,7 @@ fn skipping_a_ready_update_deletes_its_download(cx: &mut TestAppContext) {
 
 #[cfg(unix)]
 #[gpui::test]
-fn a_launch_within_a_day_or_with_checks_off_still_offers_a_download_that_waits(cx: &mut TestAppContext) {
+fn a_launch_with_checks_on_or_off_offers_a_download_that_waits(cx: &mut TestAppContext) {
     let mut rig = UpdateRig::new(cx, FakeReleases::tag("v0.2.0"), "0.1.0");
     let scratch = fixtures::Scratch::new();
     let (restarts, file) = unix_download(&mut rig, &scratch);
@@ -516,9 +511,9 @@ fn a_launch_within_a_day_or_with_checks_off_still_offers_a_download_that_waits(c
     rig.click("update-restart-later");
     assert_eq!(rig.releases.calls(), 1);
 
-    // The same day: the throttle keeps the launch quiet when nothing waits; a finished download is offered.
+    // The next launch offers the finished download.
     rig.launch_check();
-    assert_eq!(rig.releases.calls(), 2, "the check is not throttled while a download waits");
+    assert_eq!(rig.releases.calls(), 2);
     assert_eq!(rig.shown().last().map(String::as_str), Some(DOWNLOADED));
     assert!(rig.shows("update-restart") && !rig.shows("update-install") && file.is_file());
     rig.click("update-restart-later");
@@ -534,7 +529,7 @@ fn a_launch_within_a_day_or_with_checks_off_still_offers_a_download_that_waits(c
     assert!(rig.shows("update-restart"));
     assert!(restarts.armed.borrow().is_empty() && restarts.quits.get() == 0, "still nothing installed");
 
-    // A file that is not the signed one: deleted by that check, and with nothing waiting the throttle is back.
+    // A file that is not the signed one: deleted by that check, and with nothing waiting the preference counts again.
     std::fs::write(&file, b"zap").unwrap();
     rig.launch_check();
     assert!(!file.exists() && rig.shows("update-install") && !rig.shows("update-restart"));

@@ -17,8 +17,8 @@ pub use engine_connect::drivers::*;
 const MAX_MANIFEST_BYTES: u64 = 2 * 1024 * 1024;
 static DOWNLOAD_SEQUENCE: AtomicU64 = AtomicU64::new(1);
 
-/// Minimum time between two background manifest checks.
-pub const UPDATE_CHECK_INTERVAL: Duration = Duration::from_secs(24 * 60 * 60);
+/// Time between two update checks (the app, the drivers) of an app that stays open; every launch checks.
+pub const UPDATE_CHECK_INTERVAL: Duration = Duration::from_secs(6 * 60 * 60);
 
 pub fn catalog_generation_is_current(current: u64, result: u64) -> bool {
     current == result

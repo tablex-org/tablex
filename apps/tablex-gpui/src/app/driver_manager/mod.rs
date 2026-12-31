@@ -109,8 +109,8 @@ async fn load_snapshot(
     load_snapshot_with(trust, store, tools, source, offline).await
 }
 
-/// Fetches the catalog and shows what it has: the second half of the startup check, and the daily check of an app that stays
-/// open (`quiet`: no notice, nothing in the Error Log when the server cannot be reached; it is asked again an hour later).
+/// Fetches the catalog and shows what it has: the second half of the startup check, and the check of an app that stays
+/// open (`quiet`: no notice, nothing in the Error Log when the server cannot be reached; it is asked again soon).
 async fn check_driver_updates(
     this: gpui::WeakEntity<AppRoot>,
     store: Arc<InstalledDriverStore>,
@@ -1053,15 +1053,11 @@ impl AppRoot {
                     migrating.migrate_flat_installs()
                 })
                 .await;
-                let due = crate::drivers::update_check_due(
-                    crate::drivers::read_last_update_check(&store),
-                    SystemTime::now(),
-                );
-                (migration, load_snapshot(store, source, tools, first_trust, true).await, due)
+                (migration, load_snapshot(store, source, tools, first_trust, true).await)
             })
         };
         self.driver_ui.catalog_task = Some(cx.spawn(async move |this, cx| {
-            let (migration, cached, due) = first.await;
+            let (migration, cached) = first.await;
             let _ = this.update(cx, |this, cx| {
                 if let Err(error) = migration {
                     this.report_error(Area::Driver, None, format!("Driver store migration: {error}"));
@@ -1077,19 +1073,14 @@ impl AppRoot {
                         }
                     }
                 }
-                if !due {
-                    this.driver_ui.catalog_task = None;
-                }
                 this.on_driver_catalog_settled(cx);
                 cx.notify();
             });
-            if due {
-                check_driver_updates(this, store, source, tools, check_trust, false, cx).await;
-            }
+            check_driver_updates(this, store, source, tools, check_trust, false, cx).await;
         }));
     }
 
-    /// The daily driver check of an app that stays open (see `start_daily_update_checks`): what it finds is the dot on the
+    /// The driver check of an app that stays open (see `start_update_checks_while_open`): what it finds is the dot on the
     /// Driver Manager button, without a notice.
     pub(in crate::app) fn check_drivers_while_open(&mut self, cx: &mut Context<Self>) {
         if self.scenario_ui.service.is_some() || self.driver_ui.catalog_task.is_some() {

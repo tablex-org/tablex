@@ -327,11 +327,11 @@ pub(in crate::app) fn skip_version(path: &Path, version: &Version) -> std::io::R
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::app) enum Mode {
-    /// On launch: throttled, honours the skipped version, silent about everything but news.
+    /// On launch: honours the skipped version, silent about everything but news.
     Auto,
-    /// While the app stays open: throttled like `Auto`, and news is only the dot on the title bar button.
-    Daily,
-    /// On launch, when a downloaded update waits in the updates folder: like `Auto`, without the throttle
+    /// While the app stays open: once in `UPDATE_CHECK_INTERVAL`, and news is only the dot on the title bar button.
+    WhileOpen,
+    /// On launch, when a downloaded update waits in the updates folder: like `Auto`, whatever the preference
     /// (the signed manifest is fetched again to verify the file).
     Resume,
     /// On demand: always checks and always reports.
@@ -340,7 +340,7 @@ pub(in crate::app) enum Mode {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(in crate::app) enum Outcome {
-    /// Auto and Daily only: the last check was less than a day ago, nothing was fetched.
+    /// While open only: the last check was a short time ago, nothing was fetched.
     NotDue,
     UpToDate,
     Available(Release),
@@ -369,10 +369,10 @@ pub(in crate::app) fn run(
     let state = {
         let _guard = STATE_LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         let mut state = state_path.map(State::load).unwrap_or_default();
-        if matches!(mode, Mode::Auto | Mode::Daily) && !crate::drivers::update_check_due(state.last_check_time(), now) {
+        if mode == Mode::WhileOpen && !crate::drivers::update_check_due(state.last_check_time(), now) {
             return Outcome::NotDue;
         }
-        // The attempt counts, whether or not it succeeds: at most one automatic fetch a day.
+        // The attempt counts, whether or not it succeeds.
         state.last_check = Some(now.duration_since(SystemTime::UNIX_EPOCH).map_or(0, |d| d.as_secs()));
         if let Some(path) = state_path {
             let _ = state.save(path);
@@ -590,7 +590,7 @@ mod tests {
         assert_eq!(state.last_check, Some(u64::MAX));
         assert_eq!(state.last_check_time(), None);
         let fetcher = Canned::tag("v0.2.0");
-        let outcome = run(&fetcher, Some(&path), "0.1.0", Mode::Auto, at(DAY));
+        let outcome = run(&fetcher, Some(&path), "0.1.0", Mode::WhileOpen, at(DAY));
         assert!(matches!(outcome, Outcome::Available(_)), "{outcome:?}");
         assert_eq!(fetcher.calls.load(SeqCst), 1);
         assert_eq!(State::load(&path).last_check, Some(DAY), "and the state is whole again");
@@ -644,22 +644,23 @@ mod tests {
     }
 
     #[test]
-    fn an_automatic_check_runs_once_in_24_hours_a_manual_one_always() {
+    fn a_launch_and_the_command_always_check_an_open_app_every_6_hours() {
         let path = temp_state();
         let fetcher = Canned::tag("v0.2.0");
         let check = |mode, now| run(&fetcher, Some(&path), "0.1.0", mode, at(now));
         assert!(matches!(check(Mode::Auto, 5 * DAY), Outcome::Available(_)), "never checked: due");
         assert_eq!(State::load(&path).last_check, Some(5 * DAY), "the time is persisted");
-        assert_eq!(check(Mode::Auto, 5 * DAY + DAY - 1), Outcome::NotDue);
+        assert_eq!(check(Mode::WhileOpen, 5 * DAY + DAY / 4 - 1), Outcome::NotDue);
         assert_eq!(fetcher.calls.load(SeqCst), 1, "not due: nothing fetched");
-        assert!(matches!(check(Mode::Manual, 5 * DAY + 60), Outcome::Available(_)), "manual ignores the throttle");
+        assert!(matches!(check(Mode::Manual, 5 * DAY + 60), Outcome::Available(_)), "the command");
         assert_eq!(fetcher.calls.load(SeqCst), 2);
-        assert!(matches!(check(Mode::Auto, 6 * DAY + 60), Outcome::Available(_)), "a day after the last attempt");
-        assert_eq!(fetcher.calls.load(SeqCst), 3);
+        assert!(matches!(check(Mode::Auto, 5 * DAY + 61), Outcome::Available(_)), "a launch right after");
+        assert!(matches!(check(Mode::WhileOpen, 5 * DAY + 61 + DAY / 4), Outcome::Available(_)), "6 hours after the last attempt");
+        assert_eq!(fetcher.calls.load(SeqCst), 4);
         // A failed attempt counts too.
         let failing = Canned::new(Err("offline".into()));
         assert!(matches!(run(&failing, Some(&path), "0.1.0", Mode::Auto, at(8 * DAY)), Outcome::Failed(_)));
-        assert_eq!(run(&failing, Some(&path), "0.1.0", Mode::Auto, at(8 * DAY + 1)), Outcome::NotDue);
+        assert_eq!(run(&failing, Some(&path), "0.1.0", Mode::WhileOpen, at(8 * DAY + 1)), Outcome::NotDue);
         assert_eq!(failing.calls.load(SeqCst), 1);
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
     }
@@ -683,9 +684,9 @@ mod tests {
         std::fs::write(&old, r#"{"last_check":777,"skipped":"0.9.0"}"#).unwrap();
         let state = State::load(&path);
         assert_eq!((state.last_check, state.skipped.as_deref()), (Some(777), Some("0.9.0")));
-        // The throttle sees the old time, and what the check writes afterwards stays.
+        // The next check sees the old time, and what the check writes afterwards stays.
         let fetcher = Canned::tag("v0.1.0");
-        assert_eq!(run(&fetcher, Some(&path), "0.1.0", Mode::Auto, at(777 + 60)), Outcome::NotDue);
+        assert_eq!(run(&fetcher, Some(&path), "0.1.0", Mode::WhileOpen, at(777 + 60)), Outcome::NotDue);
         assert!(matches!(run(&fetcher, Some(&path), "0.1.0", Mode::Manual, at(5 * DAY)), Outcome::UpToDate));
         assert_eq!(State::load(&path).last_check, Some(5 * DAY));
         assert_eq!(std::fs::read_to_string(&old).unwrap(), r#"{"last_check":777,"skipped":"0.9.0"}"#);

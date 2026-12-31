@@ -1194,7 +1194,7 @@ impl AiSettings {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Updates {
-    /// Ask GitHub once a day, on launch, whether a newer tablex exists.
+    /// Ask GitHub on launch, and every 6 hours while open, whether a newer tablex exists.
     pub check_automatically: bool,
 }
 

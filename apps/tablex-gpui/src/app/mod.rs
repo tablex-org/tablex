@@ -902,7 +902,7 @@ impl AppRoot {
         #[cfg(not(test))]
         if !scenario_enabled {
             app.start_launch_update_check(cx);
-            app.start_daily_update_checks(cx);
+            app.start_update_checks_while_open(cx);
             app.listen_for_run_notices(cx);
         }
         if scenario_enabled {

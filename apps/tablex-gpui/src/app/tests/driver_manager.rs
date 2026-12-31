@@ -881,7 +881,7 @@ fn startup_reads_the_driver_store_off_the_ui_thread(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn the_startup_check_runs_once_a_day_flags_updates_and_stays_silent_offline(cx: &mut TestAppContext) {
+fn the_startup_check_runs_on_every_start_flags_updates_and_stays_silent_offline(cx: &mut TestAppContext) {
     let mut rig = DmRig::new(cx, TrustPolicy::Developer);
     rig.publish("1.0.0");
     rig.open_manager();
@@ -890,7 +890,7 @@ fn the_startup_check_runs_once_a_day_flags_updates_and_stays_silent_offline(cx: 
     let marker = rig.store_dir.join("Drivers/v2/last-update-check");
     let _ = std::fs::remove_file(&marker);
 
-    // First start: due. The update is found and remembered.
+    // First start. The update is found and remembered.
     rig.update(|this, cx| {
         this.driver_ui.model = Default::default();
         this.driver_ui.updates_available = 0;
@@ -900,14 +900,8 @@ fn the_startup_check_runs_once_a_day_flags_updates_and_stays_silent_offline(cx: 
     assert!(marker.exists(), "the check time is persisted");
     assert!(rig.read(|this| this.driver_ui.updates_announced), "the one-time info toast was issued");
 
-    // Second start the same day: not due. The manifest is gone, yet nothing is logged.
+    // The next start asks again; with no reachable manifest it is silent, with one Info entry.
     std::fs::remove_file(rig.root.join("manifest.json")).unwrap();
-    rig.update(|this, cx| this.start_driver_startup(cx));
-    rig.wait("the second start", |this| this.driver_ui.catalog_task.is_none());
-    assert_eq!(rig.read(|this| this.error_log.log.len()), 0, "no network attempt, no log entry");
-
-    // A due check with no reachable manifest: silent, one Info entry.
-    let _ = std::fs::remove_file(&marker);
     rig.update(|this, cx| this.start_driver_startup(cx));
     rig.wait("the failed check", |this| this.driver_ui.catalog_task.is_none());
     settle(rig.visual);
@@ -920,9 +914,9 @@ fn the_startup_check_runs_once_a_day_flags_updates_and_stays_silent_offline(cx: 
     assert_eq!(infos, 1, "an Info entry, not an error");
 }
 
-/// The daily check of an app that stays open: a new driver is counted (the dot) without a notice, and a server that cannot be reached is not logged.
+/// The check of an app that stays open: a new driver is counted (the dot) without a notice, and a server that cannot be reached is not logged.
 #[gpui::test]
-fn the_daily_driver_check_counts_updates_without_a_notice_and_logs_no_failure(cx: &mut TestAppContext) {
+fn the_driver_check_while_open_counts_updates_without_a_notice_and_logs_no_failure(cx: &mut TestAppContext) {
     let mut rig = DmRig::new(cx, TrustPolicy::Developer);
     rig.publish("1.0.0");
     rig.open_manager();
@@ -936,7 +930,7 @@ fn the_daily_driver_check_counts_updates_without_a_notice_and_logs_no_failure(cx
         this.driver_ui.updates_announced = false;
     });
     rig.update(|this, cx| this.check_drivers_while_open(cx));
-    rig.wait("the daily check", |this| this.driver_ui.updates_available == 1);
+    rig.wait("the check", |this| this.driver_ui.updates_available == 1);
     assert!(marker.exists());
     assert!(!rig.read(|this| this.driver_ui.updates_announced), "no notice");
 
@@ -948,7 +942,7 @@ fn the_daily_driver_check_counts_updates_without_a_notice_and_logs_no_failure(cx
         settle(rig.visual);
     }
     assert_eq!(rig.read(|this| this.error_log.log.len()), 0);
-    assert!(!marker.exists(), "asked again an hour later");
+    assert!(!marker.exists(), "asked again soon");
 }
 
 #[test]
