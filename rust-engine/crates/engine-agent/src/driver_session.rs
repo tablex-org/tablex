@@ -424,7 +424,7 @@ impl DriverSessionAdapter {
             operation_id,
             database,
             object,
-            offset: 0,
+            offset: limits.row_offset,
             limit: row_limit as u64,
             payload,
         })

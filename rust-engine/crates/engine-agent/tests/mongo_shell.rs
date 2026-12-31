@@ -451,6 +451,29 @@ fn an_aggregate_gets_a_final_limit_unless_it_writes() {
 }
 
 #[test]
+fn a_shell_read_goes_on_at_a_row_offset() {
+    let rig = rig(Some(AgentAccess::ReadWrite), approving());
+    rig.open();
+    let result = match rig.query_with("db.orders.find({})", json!({"row_limit": 1})) {
+        ToolOutcome::Success(value) => value,
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(result["next_row_offset"], 1);
+    assert!(result["notes"][0].as_str().unwrap().contains("ORDER BY"), "an unsorted find: {result}");
+    rig.query_with("db.orders.find({}).sort({_id: 1}).skip(2).limit(30)", json!({"row_offset": 10}));
+    rig.query_with("db.orders.aggregate([{$match: {}}])", json!({"row_offset": 10}));
+    let sent = rig.sent();
+    assert_eq!((&sent[1].1["skip"], &sent[1].1["limit"]), (&json!(12), &json!(20)), "the command's own limit still ends it");
+    assert_eq!(sent[2].1["pipeline"].to_string(), r#"[{"$match":{}},{"$skip":10},{"$limit":201}]"#);
+    // Past the command's own limit, and a command that has no pages: refused, not sent.
+    for (command, offset) in [("db.orders.find({}).limit(5)", 5), ("db.orders.countDocuments({})", 1), ("db.orders.insertOne({a: 1})", 1)] {
+        let outcome = rig.query_with(command, json!({"row_offset": offset}));
+        assert!(outcome.to_text().contains("row_offset"), "{command}: {}", outcome.to_text());
+    }
+    assert_eq!(rig.sent().len(), 3);
+}
+
+#[test]
 fn a_rename_runs_in_admin_with_full_namespaces() {
     let rig = rig(Some(AgentAccess::ReadWrite), approving_dangerous());
     rig.open();

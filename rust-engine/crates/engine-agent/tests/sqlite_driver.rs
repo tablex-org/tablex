@@ -1334,3 +1334,49 @@ fn search_schema_reads_the_sqlite_catalog() {
     assert_eq!(partial["matches"][0]["column"], "total");
     assert!(partial["notes"].to_string().contains("could not be read: broken"), "{partial}");
 }
+
+// ------------------------------------------------------------------- pages
+
+#[test]
+fn a_cut_result_is_read_to_its_end_page_by_page() {
+    let rig = rig(AgentAccess::ReadWrite);
+    rig.ok("open_session", json!({"connection_id": ID}));
+    let page = |statement: &str, offset: u64| rig.ok("execute_query", json!({"connection_id": ID, "statement": statement, "row_limit": 60, "row_offset": offset}));
+    let numbers = |statement: &str| {
+        let (mut offset, mut seen, mut pages) = (0, Vec::new(), 0);
+        loop {
+            let result = page(statement, offset);
+            seen.extend(result["rows"].as_array().unwrap().iter().map(|row| row[0].as_str().unwrap().parse::<u64>().unwrap()));
+            pages += 1;
+            match result.get("next_row_offset") {
+                Some(next) => offset = next.as_u64().unwrap(),
+                None => return (seen, pages, result),
+            }
+        }
+    };
+    let total = rig.query("SELECT count(*) FROM nums")["rows"][0][0].as_str().unwrap().parse::<u64>().unwrap();
+    let (seen, pages, last) = numbers("SELECT n FROM nums ORDER BY n");
+    assert_eq!((seen.len() as u64, pages), (total, total.div_ceil(60)));
+    assert!(seen.windows(2).all(|pair| pair[0] < pair[1]), "every row once, in order");
+    assert_eq!(last["truncated"], false);
+    // The size limit cuts wherever it falls, and the next page starts there.
+    let wide = "WITH RECURSIVE c(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM c WHERE n < 300) SELECT n, hex(zeroblob(1500)) FROM c ORDER BY n";
+    let (seen, pages, _) = numbers(wide);
+    assert_eq!(seen, (1..=300).collect::<Vec<u64>>());
+    assert!(pages > 1);
+    // The statement's own LIMIT is the end, and a page past it is empty.
+    assert_eq!(numbers("SELECT n FROM nums ORDER BY n LIMIT 100").0.len(), 100);
+    assert_eq!(page("SELECT n FROM nums ORDER BY n", total + 5)["row_count"], 0);
+    // Rows in no fixed order are read on with a warning; ordered ones have none.
+    let note = |statement: &str| page(statement, 0).get("notes").is_some();
+    assert!(note("SELECT n FROM nums") && !note("SELECT n FROM nums ORDER BY n") && !note("SELECT 1"));
+}
+
+#[test]
+fn a_change_is_never_run_again_for_its_next_rows() {
+    let rig = rig(AgentAccess::ReadWrite);
+    rig.ok("open_session", json!({"connection_id": ID}));
+    let outcome = rig.call("execute_query", json!({"connection_id": ID, "statement": "DELETE FROM nums WHERE n = 1 RETURNING n", "row_offset": 1}));
+    assert!(outcome.is_error() && outcome.to_text().contains("row_offset"), "{}", outcome.to_text());
+    assert_eq!(rig.query("SELECT count(*) FROM nums WHERE n = 1")["rows"][0][0], "1");
+}

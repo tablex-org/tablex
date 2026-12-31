@@ -693,3 +693,74 @@ fn replication_redis_replica() {
 fn replication_mongodb_replica_set() {
     replication_case(ConnectionKind::MongoDb, "dbengine-mongo", "abi-v2", "TABLEX_TEST_REPL_MONGO_URI", &[("replication_members", 3.0), ("replication_members_down", 0.0), ("replication_has_primary", 1.0)]);
 }
+
+/// Reads `statement` to its end in pages of 7 rows, over `row_offset`; the first cell of every row.
+fn read_in_pages(live: &Live, tool: &str, argument: &str, statement: &str, database: Option<&str>) -> Vec<String> {
+    let (mut offset, mut seen) = (0, Vec::new());
+    for _ in 0..20 {
+        let mut arguments = json!({"connection_id": ID, argument: statement, "row_limit": 7, "row_offset": offset});
+        if let Some(database) = database {
+            arguments["database"] = json!(database);
+        }
+        let result = match live.layer.call(tool, arguments) {
+            ToolOutcome::Success(result) => result,
+            other => panic!("{:?} at {offset}: {other:?}", live.kind),
+        };
+        seen.extend(result["rows"].as_array().unwrap().iter().map(|row| row[0].as_str().unwrap().to_owned()));
+        match result.get("next_row_offset") {
+            Some(next) => offset = next.as_u64().unwrap(),
+            None => return seen,
+        }
+    }
+    panic!("{:?}: the pages do not end", live.kind)
+}
+
+/// Thirty numbers, read in pages of seven from each server the environment names: each once and in order.
+#[test]
+#[ignore = "needs the URI of at least one server"]
+fn a_result_is_read_in_pages_on_every_server() {
+    let numbers: Vec<String> = (1..=30).map(|n| n.to_string()).collect();
+    let generated = "SELECT n FROM (WITH RECURSIVE c(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM c WHERE n < 30) SELECT n FROM c) x ORDER BY n";
+    let mut tried = 0;
+    for (kind, package, features, env, statement) in [
+        (ConnectionKind::PostgreSql, "dbengine-postgres", "abi-v2", "TABLEX_TEST_PG_URI", "SELECT n FROM generate_series(1, 30) n ORDER BY n"),
+        (ConnectionKind::MySql, "dbengine-mysql", "abi-v2", "TABLEX_TEST_MYSQL_URI", generated),
+        (ConnectionKind::MariaDb, "dbengine-mariadb", "abi-v2", "TABLEX_TEST_MARIADB_URI", generated),
+        (ConnectionKind::ClickHouse, "dbengine-clickhouse", "", "TABLEX_TEST_CLICKHOUSE_URI", "SELECT number + 1 AS n FROM numbers(30) ORDER BY n"),
+        (ConnectionKind::Mssql, "dbengine-mssql", "", "TABLEX_TEST_MSSQL_URI", "SELECT TOP 30 n FROM (SELECT ROW_NUMBER() OVER (ORDER BY object_id, column_id) AS n FROM sys.all_columns) x ORDER BY n"),
+        (ConnectionKind::Oracle, "dbengine-oracle", "", "TABLEX_TEST_ORACLE_URI", "SELECT LEVEL AS n FROM dual CONNECT BY LEVEL <= 30 ORDER BY n"),
+        (ConnectionKind::Firebird, "dbengine-firebird", "", "TABLEX_TEST_FIREBIRD_URI", "WITH RECURSIVE c(n) AS (SELECT 1 FROM RDB$DATABASE UNION ALL SELECT n + 1 FROM c WHERE n < 30) SELECT n FROM c ORDER BY n"),
+    ] {
+        let Some(uri) = uri(env) else { continue };
+        let live = Live::new(kind, package, features, &uri, ApprovalDecision::Approve);
+        assert_eq!(read_in_pages(&live, "execute_query", "statement", statement, None), numbers, "{kind:?}");
+        tried += 1;
+    }
+    if let Some(uri) = uri("TABLEX_TEST_MONGO_URI") {
+        let live = Live::new(ConnectionKind::MongoDb, "dbengine-mongo", "abi-v2", &uri, ApprovalDecision::Approve);
+        let run = |statement: &str, dangerous: bool| live.layer.call("execute_query", json!({"connection_id": ID, "database": "tx_live_mcp_pages", "statement": statement, "dangerous": dangerous}));
+        let documents: Vec<String> = (1..=30).map(|n| format!("{{_id: {n}}}")).collect();
+        let inserted = run(&format!("db.pages.insertMany([{}])", documents.join(", ")), false);
+        let found = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            ["db.pages.find({}).sort({_id: 1})", "db.pages.aggregate([{$sort: {_id: 1}}])"].map(|statement| read_in_pages(&live, "execute_query", "statement", statement, Some("tx_live_mcp_pages")))
+        }));
+        let _ = run("db.pages.drop()", true);
+        assert_eq!(code(&inserted), "ok", "{inserted:?}");
+        let expected: Vec<String> = numbers.iter().map(|n| format!("{{\"_id\":{n}}}")).collect();
+        for pages in found.unwrap() {
+            assert_eq!(pages, expected);
+        }
+        tried += 1;
+    }
+    if let Some(uri) = uri("TABLEX_TEST_REDIS_URI") {
+        let live = Live::new(ConnectionKind::Redis, "dbengine-redis", "abi-v2", &uri, ApprovalDecision::Approve);
+        let run = |command: String| live.layer.call("execute_redis_command", json!({"connection_id": ID, "command": command, "database": "0", "dangerous": true}));
+        let filled = run(format!("RPUSH tx:live:mcp:pages {}", numbers.join(" ")));
+        let found = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| read_in_pages(&live, "execute_redis_command", "command", "LRANGE tx:live:mcp:pages 0 -1", Some("0"))));
+        let _ = run("DEL tx:live:mcp:pages".into());
+        assert_eq!(code(&filled), "ok", "{filled:?}");
+        assert_eq!(found.unwrap().len(), 30);
+        tried += 1;
+    }
+    assert!(tried > 0, "no server is named in the environment");
+}

@@ -198,6 +198,7 @@ fn statement_output() -> Value {
                 boolean("The database ran the statement read-only, so a hidden write would have failed. False for writes, Redis and drivers without that support."),
             ),
             ("elapsed_ms", integer("Time the statement took.")),
+            ("next_row_offset", integer("The result was cut: send this as `row_offset` with the same statement to read on.")),
             ("next_token", string("DynamoDB: send it as `next_token` with the same statement to read on.")),
             (
                 "read",
@@ -213,7 +214,7 @@ fn statement_output() -> Value {
                     &["operation", "filtered", "scanned", "returned", "stopped_early"],
                 ),
             ),
-            ("notes", names("DynamoDB: what the rows alone do not tell (a scan, a read that stopped early, MISSING cells).")),
+            ("notes", names("What the rows alone do not tell (rows in no fixed order; on DynamoDB a scan, a read that stopped early, MISSING cells).")),
         ],
         &["columns", "rows", "row_count", "truncated", "cells_truncated", "row_limit", "read_only_enforced", "elapsed_ms"],
     )
@@ -237,6 +238,7 @@ fn documents_output() -> Value {
             ),
             ("cells_truncated", integer("Strings that were cut, and documents too large to show.")),
             ("limit", integer("The document limit that applied.")),
+            ("next_skip", integer("The result was cut: send this as `skip` with the same request to read on.")),
             ("elapsed_ms", integer("Time the query took.")),
         ],
         &["documents", "document_count", "truncated", "cells_truncated", "limit", "elapsed_ms"],
@@ -396,6 +398,9 @@ fn with_pinned(tool: ToolName, mut spec: ToolSpec) -> ToolSpec {
     spec
 }
 
+/// The page of a result `execute_query` and `execute_redis_command` start at.
+const ROW_OFFSET: &str = "Rows to pass over (default 0): send the `next_row_offset` of a cut result with the same statement to read on. The statement runs again, so give it an ORDER BY on a unique key, and prefer a narrower query to reading everything. Not with a change.";
+
 /// The cell window of `execute_query` and `execute_batch`.
 const CELL_OFFSET: &str = "Characters to skip at the start of every string cell (default 0, at most 1000000): read a long value in pieces, following the `next cell_char_offset` its marker names; narrow the query to the one row and column first.";
 const CELL_LIMIT: &str = "Characters of every string cell to return (default 2048 when only the offset is given, at most 4000). Larger or smaller values are clamped.";
@@ -406,7 +411,8 @@ macro_rules! execute_query_text {
         needs `read_write` and may be put to the user for approval when the connection allows it. \
         A refusal or a decline is final for this request: do not retry the statement or reword it to get \
         around it, tell the user instead. Multi-statement scripts are refused. At most 1000 rows (default \
-        200) and a total size limit are returned; check `truncated`. Adding structure (CREATE TABLE, INDEX, \
+        200) and a total size limit are returned; a result that was cut is `truncated` and has `next_row_offset`, the \
+        `row_offset` to go on at. Adding structure (CREATE TABLE, INDEX, \
         VIEW, SEQUENCE, SCHEMA, TYPE; ALTER TABLE ... ADD COLUMN, CONSTRAINT or INDEX; COMMENT ON) is an \
         ordinary change, approved like an INSERT. Dangerous statements (DROP, TRUNCATE, ALTER TABLE ... \
         DROP, ALTER or MODIFY COLUMN, RENAME, DELETE or UPDATE without WHERE, ...) are refused unless \
@@ -747,6 +753,7 @@ fn spec_for(tool: ToolName, transactions: bool) -> ToolSpec {
                 ("statement", string("One SQL statement, or one MongoDB shell command on a MongoDB connection.")),
                 database("Database to run in."),
                 ("row_limit", integer("Rows to return (default 200, at most 1000).")),
+                ("row_offset", integer(ROW_OFFSET)),
                 ("next_token", string("DynamoDB only: the `next_token` of the result before, with the same statement, reads on.")),
                 ("dangerous", boolean("Ask the user to approve a dangerous statement.")),
                 ("lock_timeout_secs", integer(LOCK_TIMEOUT_TEXT)),
@@ -1948,6 +1955,7 @@ fn spec_for(tool: ToolName, transactions: bool) -> ToolSpec {
                     ("command", string("One command, e.g. `GET user:1`.")),
                     database("Redis database index, e.g. 0."),
                     ("row_limit", integer("Rows to return (default 200, at most 1000).")),
+                    ("row_offset", integer(ROW_OFFSET)),
                     ("dangerous", boolean("Ask the user to approve a dangerous command.")),
                 ],
                 &["connection_id", "command"],
@@ -1994,6 +2002,7 @@ fn spec_for(tool: ToolName, transactions: bool) -> ToolSpec {
                     database("Database name."),
                     ("collection", string("Collection name.")),
                     ("pipeline", array(document("One stage, e.g. {\"$match\": {\"status\": \"paid\"}}."), "The pipeline stages, in order.")),
+                    ("skip", integer("Documents of the result to pass over (default 0).")),
                     ("limit", integer("Documents to return (at least 1; default 200, at most 1000).")),
                 ],
                 &["connection_id", "database", "collection", "pipeline"],
@@ -2567,6 +2576,7 @@ mod tests {
                     statement: "s".into(),
                     database: Some("d".into()),
                     row_limit: Some(1),
+                    row_offset: Some(4),
                     next_token: Some("t".into()),
                     dangerous: Some(true),
                     transaction_id: Some("tx-1".into()),
@@ -2646,6 +2656,7 @@ mod tests {
                     command: "x".into(),
                     database: Some("0".into()),
                     row_limit: Some(1),
+                    row_offset: Some(4),
                     dangerous: Some(true),
                 })
                 .unwrap(),
@@ -2667,6 +2678,7 @@ mod tests {
             (
                 ToolName::MongoAggregate,
                 serde_json::to_value(MongoAggregateRequest {
+                    skip: Some(3),
                     connection_id: "c".into(),
                     database: "shop".into(),
                     collection: "orders".into(),

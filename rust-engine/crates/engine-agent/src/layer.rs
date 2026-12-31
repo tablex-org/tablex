@@ -568,6 +568,8 @@ struct Trace {
     window: Option<crate::limits::CellWindow>,
     /// The `next_token` of the call (DynamoDB).
     page_token: Option<String>,
+    /// The `row_offset` of the call.
+    row_offset: u64,
     /// The caller (see [`ToolLayer::call_as`]).
     owner: String,
     /// The pinned session the call runs in: its id (for the audit line), and that session-state
@@ -2722,6 +2724,13 @@ impl ToolLayer {
             self.check_length(token)?;
             trace.page_token = Some(token.clone());
         }
+        if let Some(offset) = request.row_offset.filter(|offset| *offset > 0) {
+            if slot.info.kind == ConnectionKind::Dynamodb {
+                return Err(AgentError::invalid("DynamoDB reads on with the `next_token` of the result before, not with `row_offset`"));
+            }
+            Self::check_offset_of_read(&classified)?;
+            trace.row_offset = offset;
+        }
         self.run_policy_checked(
             ToolName::ExecuteQuery,
             &info,
@@ -3411,6 +3420,14 @@ impl ToolLayer {
         )
     }
 
+    /// `row_offset` sends the statement again: only a read may run twice.
+    fn check_offset_of_read(classified: &Classified) -> Result<(), AgentError> {
+        if classified.class == StatementClass::Read {
+            return Ok(());
+        }
+        Err(AgentError::invalid("`row_offset` goes with a read: it runs the statement again, which a change must not"))
+    }
+
     fn execute_redis(
         &self,
         request: ExecuteRedisCommandRequest,
@@ -3434,6 +3451,10 @@ impl ToolLayer {
             return Err(AgentError::MultiStatement);
         }
         let classified = classify_redis_agent(command);
+        if let Some(offset) = request.row_offset.filter(|offset| *offset > 0) {
+            Self::check_offset_of_read(&classified)?;
+            trace.row_offset = offset;
+        }
         self.run_policy_checked(
             ToolName::ExecuteRedisCommand,
             &info,
@@ -3471,9 +3492,10 @@ impl ToolLayer {
             dangerous: None,
             schema: false,
         };
-        let result = self.run_mongo(&call, cancel, trace, |target| {
+        let mut result = self.run_mongo(&call, cancel, trace, |target| {
             mongo::documents(target, &command, rows)
         })?;
+        result.mark_next(request.skip);
         trace.rows = Some(result.document_count as u64);
         Ok(result)
     }
@@ -3517,9 +3539,10 @@ impl ToolLayer {
             dangerous: None,
             schema: false,
         };
-        let result = self.run_mongo(&call, cancel, trace, |target| {
+        let mut result = self.run_mongo(&call, cancel, trace, |target| {
             mongo::documents(target, &command, rows)
         })?;
+        result.mark_next(request.skip);
         trace.rows = Some(result.document_count as u64);
         Ok(result)
     }
@@ -4297,12 +4320,13 @@ impl ToolLayer {
             && !mysql_transaction
             && !cql_list;
         let windowed;
-        let limits = match (trace.window, &trace.page_token) {
-            (None, None) => limits,
-            (window, token) => {
+        let limits = match (trace.window, &trace.page_token, trace.row_offset) {
+            (None, None, 0) => limits,
+            (window, token, row_offset) => {
                 windowed = Limits {
                     cell_window: window,
                     page_token: token.clone(),
+                    row_offset,
                     ..limits.clone()
                 };
                 &windowed
@@ -4370,6 +4394,11 @@ impl ToolLayer {
                 result.elapsed_ms =
                     u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
                 result.read_only_enforced &= read_only;
+                // A read that can be sent again goes on where this result was cut (DynamoDB has said so with its token).
+                if classified.class == StatementClass::Read && !is_write && slot.info.kind != ConnectionKind::Dynamodb {
+                    let ordered = language != Language::Sql || text.to_ascii_lowercase().contains("order by");
+                    result.mark_next_rows(limits.row_offset, ordered);
+                }
                 for column in &mut result.columns {
                     column.name = clean_name(&column.name, MAX_NAME_CHARS);
                     column.data_type = clean(&column.data_type, MAX_NAME_CHARS);

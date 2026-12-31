@@ -37,6 +37,8 @@ pub struct Limits {
     pub cell_window: Option<CellWindow>,
     /// DynamoDB: where the read of this call goes on (`next_token` of `execute_query`); set for one call, like the window.
     pub page_token: Option<String>,
+    /// Rows of the result to pass over (`row_offset` of a statement tool); set for one call, like the window.
+    pub row_offset: u64,
 }
 
 /// Which characters of a cell a call asks for, to read one long value in pieces.
@@ -100,6 +102,7 @@ impl Default for Limits {
             max_ddl_bytes: 8 * 1024,
             cell_window: None,
             page_token: None,
+            row_offset: 0,
         }
     }
 }

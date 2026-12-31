@@ -258,7 +258,7 @@ pub(crate) fn annotate(result: &mut QueryResult, text: &str, resumed: bool, mark
     if cut || marks.byte_bound {
         result.truncation = Some(Truncation::ByteLimit);
     }
-    result.paging = Paging { next_token, read: marks.read, notes };
+    result.paging = Paging { next_row_offset: None, next_token, read: marks.read, notes };
 }
 
 #[cfg(test)]

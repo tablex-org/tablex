@@ -311,6 +311,21 @@ fn aggregate_appends_a_limit_stage_and_sets_the_batch_size() {
 }
 
 #[test]
+fn a_cut_result_names_the_skip_of_the_next_one() {
+    let rig = rig(Some(AgentAccess::Read), Limits::default(), vec![]);
+    rig.open();
+    rig.serve(&Server::new(orders(30)));
+    let first = rig.ok("mongo_find", find(json!({"limit": 4})));
+    assert_eq!(first["next_skip"], 4);
+    let next = rig.ok("mongo_find", find(json!({"limit": 4, "skip": 4})));
+    assert_eq!(next["next_skip"], 8);
+    assert!(rig.ok("mongo_find", find(json!({"limit": 100}))).get("next_skip").is_none(), "nothing was cut");
+    let aggregated = rig.ok("mongo_aggregate", find(json!({"pipeline": [{"$sort": {"_id": 1}}], "limit": 4, "skip": 8})));
+    assert_eq!(aggregated["next_skip"], 12);
+    assert!(rig.commands().last().unwrap().contains(r#"{"$sort":{"_id":1}},{"$skip":8},{"$limit":5}]"#), "{:?}", rig.commands());
+}
+
+#[test]
 fn count_sends_the_filter_as_the_query() {
     let rig = rig(Some(AgentAccess::Read), Limits::default(), vec![]);
     rig.open();

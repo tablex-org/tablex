@@ -47,23 +47,38 @@ pub struct QueryResult {
     #[serde(default)]
     pub read_only_enforced: bool,
     pub elapsed_ms: u64,
-    /// DynamoDB only; nothing elsewhere.
     #[serde(flatten)]
     pub paging: Paging,
 }
 
-/// What a paged read of DynamoDB says beside its rows.
+/// How a result goes on, and what a read of DynamoDB says beside its rows.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Paging {
-    /// Sent back as `next_token` with the same statement, reads on.
+    /// Sent back as `row_offset` with the same statement, reads on. Every kind of connection but DynamoDB.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next_row_offset: Option<u64>,
+    /// DynamoDB: sent back as `next_token` with the same statement, reads on.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub next_token: Option<String>,
     /// How the rows were read, when the driver says.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub read: Option<ReadSummary>,
-    /// What the rows alone do not tell (a scan, a read that stopped early, `MISSING` cells).
+    /// What the rows alone do not tell (rows in no fixed order; on DynamoDB a scan, a read that stopped early, `MISSING` cells).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub notes: Vec<String>,
+}
+
+impl QueryResult {
+    /// Says where a cut result goes on, after the `offset` rows this one passed over. `ordered`: the statement fixes the order of its rows.
+    pub(crate) fn mark_next_rows(&mut self, offset: u64, ordered: bool) {
+        if !self.truncated || self.columns.is_empty() {
+            return;
+        }
+        self.paging.next_row_offset = Some(offset.saturating_add(self.row_count as u64));
+        if !ordered {
+            self.paging.notes.push("the statement has no ORDER BY, so the next page may repeat or miss rows: order by a unique key before reading on".to_owned());
+        }
+    }
 }
 
 /// The driver's account of one read (`engine_driver_api::READ_SUMMARY_METADATA`).

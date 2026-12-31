@@ -74,7 +74,7 @@ pub(crate) fn find_command(request: &MongoFindRequest, rows: usize) -> Value {
     Value::Object(command)
 }
 
-/// The `aggregate` command: the pipeline, then a `$limit` of one more than `rows`, so the server
+/// The `aggregate` command: the pipeline, a `$skip` when documents are passed over, then a `$limit` of one more than `rows`, so the server
 /// stops there.
 pub(crate) fn aggregate_command(request: &MongoAggregateRequest, rows: usize) -> Value {
     let mut pipeline: Vec<Value> = request
@@ -82,6 +82,9 @@ pub(crate) fn aggregate_command(request: &MongoAggregateRequest, rows: usize) ->
         .iter()
         .map(|stage| Value::Object(stage.clone()))
         .collect();
+    if let Some(skip) = request.skip.filter(|skip| *skip > 0) {
+        pipeline.push(json!({"$skip": skip}));
+    }
     pipeline.push(json!({"$limit": rows + 1}));
     json!({
         "aggregate": request.collection,
@@ -384,6 +387,7 @@ pub(crate) fn from_values(
         truncation: collector.stopped,
         cells_truncated: collector.cells_truncated,
         limit: rows,
+        next_skip: None,
         elapsed_ms: u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
     }
 }
@@ -410,6 +414,7 @@ pub(crate) fn documents(
         truncation: collector.stopped,
         cells_truncated: collector.cells_truncated,
         limit: rows,
+        next_skip: None,
         elapsed_ms: u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
     })
 }

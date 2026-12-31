@@ -71,6 +71,37 @@ fn find_document(spec: &FindSpec, limit: Option<u64>, batch: Option<u64>) -> Doc
     command
 }
 
+/// Whether `row_offset` can go on in the result of `command`, and then whether it fixes the order of its documents.
+fn pages_with_offset(command: &Command) -> Option<bool> {
+    match command {
+        Command::Find { spec, explain: None, .. } => Some(spec.sort.is_some()),
+        Command::Aggregate { pipeline, .. } if !mongo_shell::pipeline_writes(pipeline) => Some(pipeline.iter().any(|stage| stage.contains_key("$sort"))),
+        _ => None,
+    }
+}
+
+/// `command` with the first `offset` documents of its result passed over.
+fn pass_over(command: &Command, offset: u64) -> Result<Command, AgentError> {
+    if pages_with_offset(command).is_none() {
+        return Err(AgentError::invalid("`row_offset` goes with find and with aggregate that writes nothing"));
+    }
+    let mut command = command.clone();
+    match &mut command {
+        Command::Find { spec, .. } => {
+            spec.skip = spec.skip.saturating_add(offset);
+            if let Some(limit) = &mut spec.limit {
+                // (A limit of 0 would mean no limit to the server.)
+                *limit = limit.checked_sub(offset).filter(|left| *left > 0).ok_or_else(|| {
+                    AgentError::invalid(format!("nothing is left at `row_offset` {offset}: the command asks for {limit} documents"))
+                })?;
+            }
+        }
+        Command::Aggregate { pipeline, .. } => pipeline.push(doc! { "$skip": i64::try_from(offset).unwrap_or(i64::MAX) }),
+        _ => {}
+    }
+    Ok(command)
+}
+
 /// The commands of `command` in `database`, for at most `rows` documents.
 fn prepare(command: &Command, database: &str, rows: usize) -> Prepared {
     let in_database = |collection: &str, steps: Vec<Value>, kind: Kind, rows: usize, write: bool| Prepared {
@@ -461,6 +492,14 @@ impl ToolLayer {
             Self::check_collection(new_name)?;
         }
         let rows = self.limits.rows_for(request.row_limit);
+        let offset = request.row_offset.unwrap_or(0);
+        let passed;
+        let command = if offset > 0 {
+            passed = pass_over(command, offset)?;
+            &passed
+        } else {
+            command
+        };
         let prepared = prepare(command, &database, rows);
         let shown = match prepared.steps.as_slice() {
             [only] => only.clone(),
@@ -475,9 +514,12 @@ impl ToolLayer {
             dangerous: dangerous.as_deref(),
             schema: command.is_schema(),
         };
-        let result = self.run_mongo_slot(&call, prepared.write, info, slot, cancel, trace, |target| {
+        let mut result = self.run_mongo_slot(&call, prepared.write, info, slot, cancel, trace, |target| {
             execute(target, &prepared)
         })?;
+        if let Some(sorted) = pages_with_offset(command) {
+            result.mark_next_rows(offset, sorted);
+        }
         trace.rows = Some(result.affected_rows.unwrap_or(result.row_count as u64));
         Ok(result)
     }

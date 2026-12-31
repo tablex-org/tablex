@@ -908,6 +908,9 @@ pub struct ExecuteQueryRequest {
     pub database: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub row_limit: Option<usize>,
+    /// Rows of the result to pass over: the `next_row_offset` of the result before, with the same statement, reads on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub row_offset: Option<u64>,
     /// DynamoDB: the `next_token` of the result before, with the same statement, reads on.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub next_token: Option<String>,
@@ -997,6 +1000,9 @@ pub struct ExecuteRedisCommandRequest {
     pub database: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub row_limit: Option<usize>,
+    /// See [`ExecuteQueryRequest::row_offset`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub row_offset: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dangerous: Option<bool>,
 }
@@ -1029,6 +1035,9 @@ pub struct MongoAggregateRequest {
     pub database: String,
     pub collection: String,
     pub pipeline: Vec<Map<String, Value>>,
+    /// Documents of the result to pass over.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub skip: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub limit: Option<usize>,
 }
@@ -1468,7 +1477,17 @@ pub struct MongoDocumentsResult {
     pub cells_truncated: usize,
     /// The document limit that applied.
     pub limit: usize,
+    /// Sent back as `skip` with the same request, reads on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next_skip: Option<u64>,
     pub elapsed_ms: u64,
+}
+
+impl MongoDocumentsResult {
+    /// Says where a cut result goes on, after the `skipped` documents this one passed over.
+    pub(crate) fn mark_next(&mut self, skipped: Option<u64>) {
+        self.next_skip = self.truncated.then(|| skipped.unwrap_or(0).saturating_add(self.document_count as u64));
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
