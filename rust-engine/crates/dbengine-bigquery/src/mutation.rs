@@ -3,6 +3,8 @@
 //! * BigQuery does not enforce a primary key, so the changes are checked as they run: they are a script in a transaction,
 //!   in which an `update` or `delete` that touched no row or more than one (`@@row_count`) rolls all of it back, and so does
 //!   an `insert`, or an `update` of a key, whose new key a row already has. A concurrent insert is not seen by that check.
+//! * Every statement of a script is a job of its own, which takes a second or so and is billed by what it reads: inserts of
+//!   the same columns that follow each other are one statement, and their keys are looked for together.
 //! * Values are query parameters of the column's own type; a value the type cannot hold is refused before anything is sent.
 //! * `update` and `delete` name every primary key column in `key`; any other key column is compared too (`null` is
 //!   `IS NULL`). A table without a primary key takes inserts only, and a generated column is not written. A view, an external
@@ -27,7 +29,8 @@ use std::collections::HashMap;
 const MAX_SQL: usize = 1_000_000;
 const MAX_PARAMETERS: usize = 10_000;
 const MAX_REQUEST: usize = 10_000_000;
-/// The script's own variable. No column has this name: a column and a variable must not be taken for each other.
+/// The script's own variable: the rows a change touched, or the insert of a group whose key is taken. No column has this
+/// name: a column and a variable must not be taken for each other.
 const COUNT: &str = "tablex_rows";
 /// What the script raises: the change's number behind it, and for `ROWS` the rows it touched.
 const ROWS: &str = "tablex:rows:";
@@ -202,6 +205,91 @@ impl Script {
         Ok(())
     }
 
+    /// `changes`, inserts of the same columns (`first` is the number of the first one), as one statement ending in `;`. The
+    /// keys of several are looked for before it, by one read of the key columns.
+    fn inserts(
+        &mut self,
+        table: &Table,
+        changes: &[SqlRowChange],
+        first: usize,
+        at: impl Fn(usize, BackendError) -> BackendError,
+    ) -> Result<(), BackendError> {
+        let mut names: Vec<&String> = changes[0].values.keys().collect();
+        if names.is_empty() {
+            return Err(at(first, BackendError::with_code(codes::MUTATION_UNSUPPORTED, "an insert needs at least one value")));
+        }
+        // In name order: the same change gives the same statement.
+        names.sort();
+        let keyed = changes.len() > 1 && whole_key(table, &changes[0]);
+        // The rows, and their numbers with their keys, written aside: both name the same parameters.
+        let before = std::mem::take(&mut self.sql);
+        let (mut rows, mut keys, mut firsts) = (String::new(), String::new(), String::new());
+        for (offset, change) in changes.iter().enumerate() {
+            let index = first + offset;
+            let mut cells: HashMap<&str, String> = HashMap::new();
+            rows.push_str(if offset > 0 { ",\n(" } else { "(" });
+            for (column, name) in names.iter().enumerate() {
+                self.sql.clear();
+                table.writable(name).and_then(|target| self.bind(name, target, &change.values[*name])).map_err(|error| at(index, error))?;
+                if column > 0 {
+                    rows.push_str(", ");
+                }
+                rows.push_str(&self.sql);
+                if keyed && table.key.contains(*name) {
+                    cells.insert(name.as_str(), self.sql.clone());
+                }
+            }
+            rows.push(')');
+            if keyed {
+                let separator = if offset > 0 { ", " } else { "" };
+                keys.push_str(&if offset > 0 { format!("{separator}({index}") } else { format!("STRUCT({index} AS n") });
+                for (part, name) in table.key.iter().enumerate() {
+                    keys.push_str(", ");
+                    keys.push_str(&cells[name.as_str()]);
+                    if offset == 0 {
+                        keys.push_str(&format!(" AS k{part}"));
+                    }
+                }
+                keys.push(')');
+                firsts.push_str(separator);
+                firsts.push_str(&cells[table.key[0].as_str()]);
+            }
+        }
+        self.sql = before;
+        if keyed {
+            let ident = |name: &String| {
+                let mut ident = String::new();
+                push_ident(&mut ident, name);
+                ident
+            };
+            let same: Vec<String> = table.key.iter().enumerate().map(|(part, name)| format!("stored.{} = added.k{part}", ident(name))).collect();
+            let parts: Vec<String> = (0..table.key.len()).map(|part| format!("k{part}")).collect();
+            // The list of the first key column lets BigQuery leave out the partitions and blocks that hold none of them.
+            self.sql.push_str(&format!(
+                "SET {COUNT} = (WITH added AS (SELECT * FROM UNNEST([{keys}]))\n\
+                 SELECT MIN(n) FROM (\n\
+                 SELECT added.n FROM {} AS stored JOIN added ON {} WHERE stored.{} IN ({firsts})\n\
+                 UNION ALL SELECT MAX(n) FROM added GROUP BY {} HAVING COUNT(*) > 1));\n\
+                 IF {COUNT} IS NOT NULL THEN ROLLBACK TRANSACTION; RAISE USING MESSAGE = CONCAT('{DUPLICATE}', CAST({COUNT} AS STRING));\nEND IF;\n",
+                table.qualified,
+                same.join(" AND "),
+                ident(&table.key[0]),
+                parts.join(", "),
+            ));
+        }
+        self.sql.push_str(&format!("INSERT INTO {} (", table.qualified));
+        for (index, name) in names.iter().enumerate() {
+            if index > 0 {
+                self.sql.push_str(", ");
+            }
+            push_ident(&mut self.sql, name);
+        }
+        self.sql.push_str(") VALUES ");
+        self.sql.push_str(&rows);
+        self.sql.push(';');
+        Ok(())
+    }
+
     /// One change as a statement ending in `;`.
     fn statement(&mut self, table: &Table, change: &SqlRowChange) -> Result<(), BackendError> {
         // In name order: the same change gives the same statement.
@@ -211,27 +299,7 @@ impl Script {
             entries
         };
         match change.op {
-            SqlRowOp::Insert => {
-                if change.values.is_empty() {
-                    return Err(BackendError::with_code(codes::MUTATION_UNSUPPORTED, "an insert needs at least one value"));
-                }
-                let values = by_name(&change.values);
-                self.sql.push_str(&format!("INSERT INTO {} (", table.qualified));
-                for (index, (name, _)) in values.iter().enumerate() {
-                    if index > 0 {
-                        self.sql.push_str(", ");
-                    }
-                    push_ident(&mut self.sql, name);
-                }
-                self.sql.push_str(") VALUES (");
-                for (index, (name, value)) in values.iter().enumerate() {
-                    if index > 0 {
-                        self.sql.push_str(", ");
-                    }
-                    self.bind(name, table.writable(name)?, value)?;
-                }
-                self.sql.push(')');
-            }
+            SqlRowOp::Insert => return self.inserts(table, std::slice::from_ref(change), 0, |_, error| error),
             SqlRowOp::Update => {
                 if change.values.is_empty() {
                     return Err(bad_request("nothing to update: values is empty"));
@@ -279,10 +347,40 @@ fn new_key(table: &Table, change: &SqlRowChange) -> Option<Map<String, Value>> {
     key.values().any(|value| !value.is_null()).then_some(key)
 }
 
-/// The script that makes `changes`, all or nothing. A lone insert that sets no key is atomic as it is.
+/// Whether an insert gives its row a value for every column of the primary key.
+fn whole_key(table: &Table, change: &SqlRowChange) -> bool {
+    !table.key.is_empty() && table.key.iter().all(|column| change.values.get(column).is_some_and(|value| !value.is_null()))
+}
+
+/// How many of `changes`, from the first, are inserts that one statement makes: of the same columns, and all with their
+/// whole key or all with none of it (a key that is partly `NULL` is looked for by itself).
+fn alike(table: &Table, changes: &[SqlRowChange]) -> usize {
+    let first = &changes[0];
+    let kind = |change: &SqlRowChange| (whole_key(table, change), new_key(table, change).is_some());
+    let of = kind(first);
+    if first.op != SqlRowOp::Insert || of == (false, true) {
+        return 1;
+    }
+    let same = |change: &&SqlRowChange| {
+        change.op == SqlRowOp::Insert
+            && change.values.len() == first.values.len()
+            && change.values.keys().all(|name| first.values.contains_key(name))
+            && kind(change) == of
+    };
+    1 + changes[1..].iter().take_while(same).count()
+}
+
+/// The script that makes `changes`, all or nothing. One statement that looks for no key is atomic as it is.
 pub(crate) fn script(table: &Table, changes: &[SqlRowChange], batch: bool) -> Result<Script, BackendError> {
-    let counted = changes.iter().any(|change| change.op != SqlRowOp::Insert);
-    let transaction = changes.len() > 1 || counted || changes.iter().any(|change| new_key(table, change).is_some());
+    let mut groups = Vec::new();
+    let mut from = 0;
+    while from < changes.len() {
+        let count = alike(table, &changes[from..]);
+        groups.push(from..from + count);
+        from += count;
+    }
+    let counted = groups.iter().any(|group| changes[group.start].op != SqlRowOp::Insert || (group.len() > 1 && whole_key(table, &changes[group.start])));
+    let transaction = groups.len() > 1 || counted || changes.iter().any(|change| new_key(table, change).is_some());
     let mut script = Script::default();
     if counted {
         script.sql.push_str(&format!("DECLARE {COUNT} INT64;\n"));
@@ -290,18 +388,23 @@ pub(crate) fn script(table: &Table, changes: &[SqlRowChange], batch: bool) -> Re
     if transaction {
         script.sql.push_str("BEGIN TRANSACTION;\n");
     }
-    for (index, change) in changes.iter().enumerate() {
-        let at = |mut error: BackendError| {
-            if batch {
-                error.message = format!("change {index}: {}", error.message);
-            }
-            error
-        };
-        if let Some(new) = new_key(table, change) {
-            let old = (change.op == SqlRowOp::Update).then_some(&change.key);
-            script.refuse_duplicate(table, index, &new, old).map_err(at)?;
+    let at = |index: usize, mut error: BackendError| {
+        if batch {
+            error.message = format!("change {index}: {}", error.message);
         }
-        script.statement(table, change).map_err(at)?;
+        error
+    };
+    for group in groups {
+        let (index, change) = (group.start, &changes[group.start]);
+        if group.len() > 1 {
+            script.inserts(table, &changes[group], index, at)?;
+        } else {
+            if let Some(new) = new_key(table, change) {
+                let old = (change.op == SqlRowOp::Update).then_some(&change.key);
+                script.refuse_duplicate(table, index, &new, old).map_err(|error| at(index, error))?;
+            }
+            script.statement(table, change).map_err(|error| at(index, error))?;
+        }
         if change.op != SqlRowOp::Insert {
             // Only one row is the good case: none, several, or no count at all undo everything.
             script.sql.push_str(&format!(
@@ -545,6 +648,53 @@ mod tests {
     }
 
     #[test]
+    fn inserts_that_follow_each_other_are_one_statement_and_one_look_for_their_keys() {
+        let keyed = table(&COLUMNS, &["id", "part"]);
+        let built = script(&keyed, &changes_of(json!([
+            {"op": "insert", "values": {"id": 1, "part": "a", "score": 1}},
+            {"op": "insert", "values": {"part": "b", "id": 2, "score": null}},
+        ])), true).unwrap();
+        assert_eq!(
+            built.sql,
+            "DECLARE tablex_rows INT64;\nBEGIN TRANSACTION;\n\
+             SET tablex_rows = (WITH added AS (SELECT * FROM UNNEST([STRUCT(0 AS n, @p1 AS k0, @p2 AS k1), (1, @p4, @p5)]))\n\
+             SELECT MIN(n) FROM (\n\
+             SELECT added.n FROM `p`.`d`.`t` AS stored JOIN added ON stored.`id` = added.k0 AND stored.`part` = added.k1 WHERE stored.`id` IN (@p1, @p4)\n\
+             UNION ALL SELECT MAX(n) FROM added GROUP BY k0, k1 HAVING COUNT(*) > 1));\n\
+             IF tablex_rows IS NOT NULL THEN ROLLBACK TRANSACTION; RAISE USING MESSAGE = CONCAT('tablex:duplicate:', CAST(tablex_rows AS STRING));\nEND IF;\n\
+             INSERT INTO `p`.`d`.`t` (`id`, `part`, `score`) VALUES (@p1, @p2, @p3),\n(@p4, @p5, NULL);\n\
+             COMMIT TRANSACTION;"
+        );
+        assert_eq!(built.params.len(), 5);
+
+        // Without a key: one statement, atomic as it is.
+        let rows: Vec<Value> = (0..500).map(|id| json!({"op": "insert", "values": {"id": id}})).collect();
+        let built = script(&table(&COLUMNS, &[]), &changes_of(Value::Array(rows)), true).unwrap();
+        assert!(built.sql.starts_with("INSERT INTO") && built.sql.matches("INSERT").count() == 1 && !built.sql.contains("TRANSACTION"));
+        assert_eq!(built.params.len(), 500);
+
+        // Other columns, a key that is partly NULL and another kind of change end a group; the numbers go on.
+        let built = script(&keyed, &changes_of(json!([
+            {"op": "insert", "values": {"id": 1, "part": "a"}},
+            {"op": "insert", "values": {"id": 2, "part": null}},
+            {"op": "insert", "values": {"id": 3, "part": null}},
+            {"op": "insert", "values": {"id": 4, "part": "b"}},
+            {"op": "insert", "values": {"id": 5, "part": "c"}},
+            {"op": "insert", "values": {"id": 6, "part": "d", "score": 1}},
+            {"op": "delete", "key": {"id": 7, "part": "e"}},
+        ])), true).unwrap();
+        assert_eq!(built.sql.matches("INSERT INTO").count(), 5, "{}", built.sql);
+        assert!(built.sql.contains("STRUCT(3 AS n,") && built.sql.contains("tablex:duplicate:5'") && built.sql.contains("tablex:rows:6:"), "{}", built.sql);
+
+        // The row a value is refused in is named.
+        let error = script(&keyed, &changes_of(json!([
+            {"op": "insert", "values": {"id": 1, "part": "a"}},
+            {"op": "insert", "values": {"id": "x", "part": "b"}},
+        ])), true).err().expect("refused");
+        assert!(error.message.starts_with("change 1: column `id`"), "{}", error.message);
+    }
+
+    #[test]
     fn a_table_without_a_key_takes_inserts_only() {
         let keyless = table(&COLUMNS, &[]);
         let insert = changes_of(json!([{"op": "insert", "values": {"id": 1}}]));
@@ -612,11 +762,29 @@ mod tests {
         };
         let done = send(json!([{"op": "insert", "values": {"id": 1, "part": "a", "score": "1.5", "doc": "{\"a\":1}"}}]));
         assert_eq!(done["status"]["errorResult"], Value::Null, "{done}");
+        let two = send(json!([
+            {"op": "insert", "values": {"id": 2, "part": "b", "score": null, "doc": "[]"}},
+            {"op": "insert", "values": {"id": 3, "part": "c", "score": "3", "doc": null}},
+        ]));
+        assert_eq!(two["status"]["errorResult"], Value::Null, "{two}");
+        // The look for taken keys, which the emulator works out but whose `IF` it ignores: asked by itself.
+        let taken = |changes: Value| {
+            let built = script(&table, &changes_of(changes), true).unwrap();
+            let look = built.sql.split_once("SET tablex_rows = (").and_then(|(_, rest)| rest.split_once(");\nIF ")).expect("a look").0;
+            let used: Vec<&Value> = built.params.iter().filter(|param| look.contains(&format!("@{}", param["name"].as_str().unwrap()))).collect();
+            let query = json!({"query": look, "useLegacySql": false, "parameterMode": "NAMED", "queryParameters": used});
+            let answer = api.send("POST", "queries", Some(&query), std::time::Duration::from_secs(20), &|| false).unwrap_or_else(|error| panic!("{error:?}"));
+            answer["rows"][0]["f"][0]["v"].as_str().map(str::to_owned)
+        };
+        let insert = |id: i64| json!({"op": "insert", "values": {"id": id, "part": "z"}});
+        assert_eq!(taken(json!([insert(8), insert(9)])), None);
+        assert_eq!(taken(json!([insert(8), insert(3), insert(9)])).as_deref(), Some("1"), "a row has it");
+        assert_eq!(taken(json!([insert(8), insert(9), insert(8)])).as_deref(), Some("2"), "two of the new rows have it");
         let counted = send(json!([{"op": "update", "key": {"id": 1}, "values": {"score": "2.5"}}]));
         eprintln!("the emulator says of a counted change: {}", counted["status"]["errorResult"]);
         let grid = kit.query(&format!("SELECT id, score FROM demo.{name} ORDER BY id")).expect("read");
         eprintln!("and keeps: {:?}", grid.rows);
-        assert_eq!(grid.rows.len(), 1);
+        assert_eq!(grid.rows.len(), 3);
         let drop = json!({"payload": {"sql": format!("DROP TABLE demo.{name}"), "confirmed": true}});
         kit.request(kit.operation(), drop).expect("dropped");
     }
