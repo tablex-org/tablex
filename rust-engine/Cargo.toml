@@ -37,6 +37,7 @@ members = [
     "crates/dbengine-elasticsearch",
     "crates/dbengine-dynamodb",
     "crates/dbengine-spanner",
+    "crates/dbengine-bigquery",
     "crates/dbengine-kafka",
     "crates/dbengine-nats",
     "crates/dbengine",

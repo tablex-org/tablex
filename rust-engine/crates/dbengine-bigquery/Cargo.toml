@@ -1,0 +1,37 @@
+[package]
+name = "dbengine-bigquery"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+
+# The oldest tablex this driver works with (read by scripts/package-driver.sh into the catalog's
+# minAppVersion): the BigQuery driver is new in 0.1.29.
+[package.metadata.tablex]
+min-app-version = "0.1.29"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+name = "dbengine_bigquery"
+
+[dependencies]
+arrow-array = { version = "60", features = ["ffi"] }
+arrow-schema = "60"
+# BYTES travel as base64.
+base64 = "0.22"
+# A TIMESTAMP travels as microseconds since 1970 (arrow already depends on it).
+chrono = { version = "0.4", default-features = false, features = ["std"] }
+engine-driver-kit = { path = "../engine-driver-kit" }
+engine-gcloud = { path = "../engine-gcloud" }
+percent-encoding = "2"
+serde = { version = "1.0", features = ["derive"] }
+# `float_roundtrip`: without it a double is off in its last digit for about one in ten, and a key that holds one finds no row.
+serde_json = { version = "1.0", features = ["float_roundtrip", "raw_value"] }
+url = "2"
+
+[dev-dependencies]
+engine-gcloud = { path = "../engine-gcloud", features = ["testing"] }
+# The live tests set their tables up through the API itself.
+ureq = { version = "3", default-features = false, features = ["rustls"] }
+engine-driver-conformance = { path = "../engine-driver-conformance" }
+engine-driver-api = { path = "../engine-driver-api" }
+engine-driver-host = { path = "../engine-driver-host" }

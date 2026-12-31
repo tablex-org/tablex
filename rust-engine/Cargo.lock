@@ -1599,6 +1599,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "dbengine-bigquery"
+version = "0.1.0"
+dependencies = [
+ "arrow-array",
+ "arrow-schema",
+ "base64 0.22.1",
+ "chrono",
+ "engine-driver-api",
+ "engine-driver-conformance",
+ "engine-driver-host",
+ "engine-driver-kit",
+ "engine-gcloud",
+ "percent-encoding",
+ "serde",
+ "serde_json",
+ "ureq",
+ "url",
+]
+
+[[package]]
 name = "dbengine-cassandra"
 version = "0.1.0"
 dependencies = [
