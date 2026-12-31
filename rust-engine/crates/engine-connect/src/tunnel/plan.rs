@@ -235,6 +235,7 @@ impl TunnelPlan {
                 if let (Some(remote), [only]) = (remote, targets.as_mut_slice()) {
                     *only = remote.clone();
                 }
+                targets.extend(schema_registry_target(&parts)?);
                 return Ok(Self { kind, uri: uri.to_owned(), targets });
             }
         };
@@ -1065,18 +1066,32 @@ fn kafka_targets(parts: &Parts<'_>) -> Result<Vec<Endpoint>, PlanError> {
         .collect()
 }
 
-/// The URI the Kafka driver connects with: the local forwards as bootstrap servers, and one `route=real>local` for each.
+/// The schema registry of a `kafka://` URI, forwarded after the brokers: the driver sends the dial of its address through
+/// `route=` too, and checks its certificate for the name in the address.
+fn schema_registry_target(parts: &Parts<'_>) -> Result<Option<Endpoint>, PlanError> {
+    let Some(address) = parts.param("schema_registry").filter(|address| !address.trim().is_empty()) else {
+        return Ok(None);
+    };
+    let bad = PlanError::InvalidUri("`schema_registry` is not an address like http://host:8081");
+    let url = url::Url::parse(address.trim()).ok().filter(|url| matches!(url.scheme(), "http" | "https"));
+    let endpoint = url.as_ref().and_then(|url| Some((url.host_str()?.trim_start_matches('[').trim_end_matches(']').to_owned(), url.port_or_known_default()?)));
+    endpoint.map(|(host, port)| Some(Endpoint::new(host, port))).ok_or(bad)
+}
+
+/// The URI the Kafka driver connects with: the local forwards of the brokers as bootstrap servers, and one `route=real>local` for
+/// each, the schema registry's included.
 fn rewrite_kafka(parts: &Parts<'_>, targets: &[Endpoint], local: &[SocketAddr]) -> Result<String, PlanError> {
     if local.len() != targets.len() {
         return Err(PlanError::InvalidUri("one local address per forwarded endpoint"));
     }
     let mut rebuilt = parts.editable().without(&["route"]);
-    rebuilt.hosts = Some(local.iter().map(address_text).collect::<Vec<_>>().join(","));
+    let own = kafka_targets(parts)?;
+    let brokers = local.get(..own.len()).ok_or(PlanError::RewriteMismatch)?;
+    rebuilt.hosts = Some(brokers.iter().map(address_text).collect::<Vec<_>>().join(","));
     // The one server may be forwarded under another name or port (`remote`): it still advertises itself as the URI names it, so
     // that address is routed to the forward too, and first: it is the name a bootstrap connection checks the certificate against.
-    let own = kafka_targets(parts)?;
     let aliased = match (own.as_slice(), targets, local) {
-        ([own], [target], [address]) if own != target => Some((own, address)),
+        ([own], [target, ..], [address, ..]) if own != target => Some((own, address)),
         _ => None,
     };
     for (target, address) in aliased.into_iter().chain(targets.iter().zip(local)) {
@@ -1086,8 +1101,8 @@ fn rewrite_kafka(parts: &Parts<'_>, targets: &[Endpoint], local: &[SocketAddr]) 
     let rewritten = rebuilt.build();
     // Read back: the bootstrap list is the local forwards and nothing else.
     let read = Parts::parse(&rewritten)?.host_entries()?;
-    let forwards = local.iter().all(|address| read.iter().any(|entry| entry.name == address.ip().to_string() && entry.port == Some(address.port())));
-    if read.len() != local.len() || !forwards {
+    let forwards = brokers.iter().all(|address| read.iter().any(|entry| entry.name == address.ip().to_string() && entry.port == Some(address.port())));
+    if read.len() != brokers.len() || !forwards {
         return Err(PlanError::RewriteMismatch);
     }
     Ok(rewritten)
@@ -1817,6 +1832,25 @@ mod tests {
         assert!(matches!(refusal(ConnectionKind::Kafka, "redis://h"), PlanError::InvalidUri(_)));
         assert!(matches!(refusal(ConnectionKind::Kafka, "kafka://h?route=a%3A1%3Eb%3A2"), PlanError::UnsafeUri(_)));
         assert_eq!(refusal(ConnectionKind::Kafka, "kafka://"), PlanError::NoHost);
+    }
+
+    #[test]
+    fn a_kafka_schema_registry_is_forwarded_after_the_brokers_and_routed_like_them() {
+        let uri = "kafka://b1.example.com,b2.example.com/?schema_registry=https%3A%2F%2Freg.example.com%2Fapi";
+        let two = plan(ConnectionKind::Kafka, uri);
+        assert_eq!(two.targets(), [Endpoint::new("b1.example.com", 9092), Endpoint::new("b2.example.com", 9092), Endpoint::new("reg.example.com", 443)]);
+        assert_eq!(
+            two.rewrite(&[local(40001), local(40002), local(40003)]).unwrap(),
+            "kafka://127.0.0.1:40001,127.0.0.1:40002/?schema_registry=https%3A%2F%2Freg.example.com%2Fapi&route=b1.example.com%3A9092%3E127.0.0.1%3A40001&route=b2.example.com%3A9092%3E127.0.0.1%3A40002&route=reg.example.com%3A443%3E127.0.0.1%3A40003"
+        );
+        assert!(two.rewrite(&[local(40001), local(40002)]).is_err());
+        // One broker known to the bastion under another name: the registry stays as it is.
+        let remote = Endpoint::new("kafka.internal", 19092);
+        let one = TunnelPlan::new(ConnectionKind::Kafka, "kafka://b1?schema_registry=http://[::1]:8081", Some(&remote)).unwrap();
+        assert_eq!(one.targets(), [remote, Endpoint::new("::1", 8081)]);
+        let rewritten = one.rewrite(&[local(40001), local(40002)]).unwrap();
+        assert!(rewritten.starts_with("kafka://127.0.0.1:40001?") && rewritten.matches("route=").count() == 3, "{rewritten}");
+        assert!(matches!(refusal(ConnectionKind::Kafka, "kafka://h?schema_registry=reg:8081"), PlanError::InvalidUri(_)));
     }
 
     // --- Elasticsearch ----------------------------------------------------------------------

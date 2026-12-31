@@ -199,6 +199,10 @@ pub struct ConnectionDialogInputs {
     kafka_client_cert: Entity<InputState>,
     kafka_client_key: Entity<InputState>,
     pub kafka_show_internal: Rc<Cell<bool>>,
+    /// Kafka: the schema registry's address and login.
+    kafka_registry: Entity<InputState>,
+    kafka_registry_user: Entity<InputState>,
+    kafka_registry_password: Entity<InputState>,
     /// NATS: how the connection logs in (and the `Select` that picks it), the credentials file, the other servers of the cluster, whether the
     /// certificate is not checked, and the client certificate and key. TLS is `secure`, the CA file `ca_cert`.
     pub nats_auth: Rc<Cell<NatsAuth>>,
@@ -598,6 +602,9 @@ impl ConnectionDialogInputs {
         });
         let kafka_client_cert = redis_input(window, cx, &form.kafka_client_cert, t!("connection_dialog.optional_pem_file").into_owned(), false);
         let kafka_client_key = redis_input(window, cx, &form.kafka_client_key, t!("connection_dialog.optional_pem_file").into_owned(), false);
+        let kafka_registry = redis_input(window, cx, &form.kafka_registry, t!("connection_dialog.kafka_registry_placeholder").into_owned(), false);
+        let kafka_registry_user = redis_input(window, cx, &form.kafka_registry_user, t!("connection_dialog.kafka_registry_user_placeholder").into_owned(), false);
+        let kafka_registry_password = redis_input(window, cx, &form.kafka_registry_password, t!("connection_dialog.redis_sentinel_password_placeholder").into_owned(), true);
         let cassandra_datacenter = redis_input(window, cx, &form.cassandra_datacenter, t!("connection_dialog.cassandra_datacenter_placeholder").into_owned(), false);
         let cassandra_request_timeout = redis_input(window, cx, &form.cassandra_request_timeout, t!("connection_dialog.cassandra_request_timeout_placeholder").into_owned(), false);
         let nats_auth_select = cx.new(|cx| {
@@ -657,6 +664,9 @@ impl ConnectionDialogInputs {
             kafka_client_cert,
             kafka_client_key,
             kafka_show_internal: Rc::new(Cell::new(form.kafka_show_internal)),
+            kafka_registry,
+            kafka_registry_user,
+            kafka_registry_password,
             firebird_wire_crypt: Rc::new(Cell::new(form.firebird_wire_crypt)),
             firebird_wire_crypt_select,
             firebird_charset,
@@ -1011,6 +1021,9 @@ impl ConnectionDialogInputs {
         form.kafka_client_cert = self.kafka_client_cert.read(cx).value().trim().to_string();
         form.kafka_client_key = self.kafka_client_key.read(cx).value().trim().to_string();
         form.kafka_show_internal = self.kafka_show_internal.get();
+        form.kafka_registry = self.kafka_registry.read(cx).value().trim().to_string();
+        form.kafka_registry_user = self.kafka_registry_user.read(cx).value().trim().to_string();
+        form.kafka_registry_password = self.kafka_registry_password.read(cx).value().to_string();
         form.nats_auth = self.nats_auth.get();
         form.nats_creds = self.nats_creds.read(cx).value().trim().to_string();
         form.nats_servers = self.nats_servers.read(cx).value().trim().to_string();
@@ -1891,7 +1904,15 @@ impl ConnectionDialogInputs {
                 .child(config_row(t!("connection_dialog.kafka_client_cert"), "connection-config-kafka-client-cert", Input::new(&self.kafka_client_cert).appearance(true)))
                 .child(config_row(t!("connection_dialog.kafka_client_key"), "connection-config-kafka-client-key", Input::new(&self.kafka_client_key).appearance(true)));
         }
-        rows.child(config_row(t!("connection_dialog.kafka_internal_topics"), "connection-config-kafka-internal", internal))
+        rows.child(config_row(t!("connection_dialog.kafka_registry"), "connection-config-kafka-registry", Input::new(&self.kafka_registry).appearance(true)))
+            .child(note("connection-config-kafka-registry-hint", t!("connection_dialog.kafka_registry_hint").into_owned()))
+            .child(config_row(t!("connection_dialog.kafka_registry_user"), "connection-config-kafka-registry-user", Input::new(&self.kafka_registry_user).appearance(true)))
+            .child(config_row(
+                t!("connection_dialog.kafka_registry_password"),
+                "connection-config-kafka-registry-password",
+                Input::new(&self.kafka_registry_password).mask_toggle().appearance(true),
+            ))
+            .child(config_row(t!("connection_dialog.kafka_internal_topics"), "connection-config-kafka-internal", internal))
             .child(config_row(
                 t!("connection_dialog.cassandra_request_timeout"),
                 "connection-config-kafka-request-timeout",
@@ -2800,6 +2821,8 @@ impl ConnectionDialogInputs {
             &self.cassandra_request_timeout,
             &self.kafka_client_cert,
             &self.kafka_client_key,
+            &self.kafka_registry,
+            &self.kafka_registry_user,
             &self.nats_creds,
             &self.nats_servers,
             &self.nats_client_cert,
@@ -3052,6 +3075,12 @@ impl ConnectionDialogInputs {
             .update(cx, |select, cx| select.set_selected_index(Some(gpui_component::IndexPath::default().row(at)), window, cx));
         replace_input(&self.kafka_client_cert, &form.kafka_client_cert, window, cx);
         replace_input(&self.kafka_client_key, &form.kafka_client_key, window, cx);
+        replace_input(&self.kafka_registry, &form.kafka_registry, window, cx);
+        replace_input(&self.kafka_registry_user, &form.kafka_registry_user, window, cx);
+        // The URL box never shows the password: one that names none leaves the one typed.
+        if !form.kafka_registry_password.is_empty() {
+            replace_input(&self.kafka_registry_password, &form.kafka_registry_password, window, cx);
+        }
         replace_input(&self.cassandra_request_timeout, &form.cassandra_request_timeout, window, cx);
     }
 
@@ -3273,6 +3302,9 @@ impl ConnectionDialogInputs {
             kafka_client_cert: self.kafka_client_cert.read(cx).value().trim().to_string(),
             kafka_client_key: self.kafka_client_key.read(cx).value().trim().to_string(),
             kafka_show_internal: self.kafka_show_internal.get(),
+            // Not the registry's password, as for the Sentinels.
+            kafka_registry: self.kafka_registry.read(cx).value().trim().to_string(),
+            kafka_registry_user: self.kafka_registry_user.read(cx).value().trim().to_string(),
             nats_auth: self.nats_auth.get(),
             nats_creds: self.nats_creds.read(cx).value().trim().to_string(),
             nats_servers: self.nats_servers.read(cx).value().trim().to_string(),
@@ -7365,6 +7397,14 @@ mod tests {
         cx.update(|window, app| inputs.apply_uri_to_fields(window, app).unwrap());
         settle_dialog(cx);
         assert_eq!(inputs.kafka_sasl.get(), KafkaSasl::Plain);
+        // The schema registry: the URL box shows its address and user, never its password, which Save takes from the field.
+        type_in(cx, &inputs.kafka_registry, "http://reg.example.test:8081");
+        type_in(cx, &inputs.kafka_registry_user, "key");
+        type_in(cx, &inputs.kafka_registry_password, "hunter2");
+        let shown = text_of(cx, &inputs.uri);
+        assert!(shown.contains("schema_registry=http%3A%2F%2Freg.example.test%3A8081&schema_registry_user=key") && !shown.contains("hunter2"), "{shown}");
+        assert_eq!(form(cx).schema_registry_password_from_uri().as_deref(), Some("hunter2"));
+        assert!(!form(cx).persisted_uri().unwrap().contains("hunter2"));
         assert!(inputs.kafka_show_internal.get() && !inputs.secure.get());
         assert_eq!((text_of(cx, &inputs.host).as_str(), text_of(cx, &inputs.port).as_str(), text_of(cx, &inputs.username).as_str()), ("k1", "9094", "alice"));
     }

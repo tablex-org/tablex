@@ -370,10 +370,15 @@ const SENTINEL_PASSWORD_OPTION: &str = "sentinel_password";
 /// The query option of the session token of temporary DynamoDB keys.
 const SESSION_TOKEN_OPTION: &str = "session_token";
 
-/// Whether `key` is the query option of a secret of its own (an Oracle wallet's password, the Sentinels',
+/// The query option of a Kafka connection's schema registry, and the one of its password, which is not the brokers'.
+const SCHEMA_REGISTRY_OPTION: &str = "schema_registry";
+const SCHEMA_REGISTRY_PASSWORD_OPTION: &str = "schema_registry_password";
+
+/// Whether `key` is the query option of a secret of its own (an Oracle wallet's password, the Sentinels', a schema registry's,
 /// a DynamoDB session token): a saved URI never keeps it.
 fn is_extra_password_key(key: &str) -> bool {
-    is_wallet_password_key(key) || key.eq_ignore_ascii_case(SENTINEL_PASSWORD_OPTION) || key.eq_ignore_ascii_case(SESSION_TOKEN_OPTION)
+    is_wallet_password_key(key)
+        || [SENTINEL_PASSWORD_OPTION, SESSION_TOKEN_OPTION, SCHEMA_REGISTRY_PASSWORD_OPTION].iter().any(|option| key.eq_ignore_ascii_case(option))
 }
 
 /// The query option `name` of the URI, decoded (`None` when it is absent or empty).
@@ -426,6 +431,39 @@ pub fn sentinel_password_option_of_uri(uri: &str) -> Option<String> {
 /// `uri` with `password` as its Sentinel password option, replacing the one it has.
 pub fn with_sentinel_password(uri: &str, password: &str) -> String {
     with_option(uri, SENTINEL_PASSWORD_OPTION, password)
+}
+
+/// Whether the URI is a Kafka one that names a schema registry: only then a password for it means anything.
+pub fn uri_has_schema_registry(uri: &str) -> bool {
+    is_kafka_uri(uri) && uri_option(uri, SCHEMA_REGISTRY_OPTION).is_some()
+}
+
+fn schema_registry_holds_a_login(uri: &str) -> bool {
+    is_kafka_uri(uri) && uri_option(uri, SCHEMA_REGISTRY_OPTION).is_some_and(|registry| registry.contains('@'))
+}
+
+/// Whether two Kafka URIs name the same schema registry and the same user of it: a password saved for one is not sent to
+/// another.
+pub fn same_schema_registry(one: &str, other: &str) -> bool {
+    let named = |uri: &str| {
+        let address = uri_option(uri, SCHEMA_REGISTRY_OPTION).unwrap_or_default().trim().trim_end_matches('/').to_ascii_lowercase();
+        (address, uri_option(uri, "schema_registry_user"))
+    };
+    named(one) == named(other)
+}
+
+/// The password of the schema registry a Kafka URI carries as the query option `schema_registry_password`, if any: the form
+/// moves it into the credential store, and a saved URI never keeps it (see [`sanitized_uri`]).
+pub fn schema_registry_password_option_of_uri(uri: &str) -> Option<String> {
+    is_kafka_uri(uri).then(|| uri_option(uri, SCHEMA_REGISTRY_PASSWORD_OPTION)).flatten()
+}
+
+/// `uri` with `password` as the password of its schema registry, replacing the one it has. The Kafka driver reads a `+` as a plus.
+pub fn with_schema_registry_password(uri: &str, password: &str) -> String {
+    let marked = with_option(uri, SCHEMA_REGISTRY_PASSWORD_OPTION, "");
+    let encoded: String = url::form_urlencoded::byte_serialize(password.as_bytes()).collect::<String>().replace('+', "%20");
+    let (before, fragment) = marked.split_once('#').map_or((marked.as_str(), None), |(before, fragment)| (before, Some(fragment)));
+    format!("{before}{encoded}{}", fragment.map(|fragment| format!("#{fragment}")).unwrap_or_default())
 }
 
 /// Whether the DynamoDB URI says its keys are temporary (`session_token=`, with or without a value: a saved URI keeps the
@@ -742,6 +780,10 @@ pub const NATS_SHAREABLE_OPTIONS: [&str; 8] = ["auth", "creds", "credentials", "
 /// credential.
 const DYNAMODB_SHAREABLE_OPTIONS: [&str; 2] = ["profile", "endpoint"];
 
+/// The options of a `kafka://` URI kept beside [`SHAREABLE_OPTIONS`]: the address of the schema registry (one with a login in it is
+/// refused, see [`unencoded_password_error`]) and the user name for it, never the password.
+const KAFKA_SHAREABLE_OPTIONS: [&str; 2] = [SCHEMA_REGISTRY_OPTION, "schema_registry_user"];
+
 /// The options of a `spanner://` URI kept beside [`SHAREABLE_OPTIONS`]: the path of the credential file (never its content) and
 /// the endpoint, and that one only when [`is_spanner_endpoint_shareable`].
 const SPANNER_SHAREABLE_OPTIONS: [&str; 2] = ["credentials", "endpoint"];
@@ -764,6 +806,7 @@ pub fn is_shareable_option(uri: &str, key: &str) -> bool {
     SHAREABLE_OPTIONS.contains(&key)
         || (is("nats://") && NATS_SHAREABLE_OPTIONS.contains(&key))
         || (is("dynamodb://") && DYNAMODB_SHAREABLE_OPTIONS.contains(&key))
+        || (is("kafka://") && KAFKA_SHAREABLE_OPTIONS.contains(&key))
         || (is("spanner://") && SPANNER_SHAREABLE_OPTIONS.contains(&key))
 }
 
@@ -1405,6 +1448,9 @@ pub fn validate_uri(kind: ConnectionKind, uri: &str) -> Result<(), String> {
         if has_unencoded_kafka_password(uri) {
             return Err(KAFKA_PASSWORD_ENCODING.to_string());
         }
+        if schema_registry_holds_a_login(uri) {
+            return Err(SCHEMA_REGISTRY_LOGIN.to_string());
+        }
         return mongodb_authority_bounds(uri).map(|_| ());
     }
     if kind == ConnectionKind::Nats && has_unencoded_nats_password(uri) {
@@ -1567,6 +1613,10 @@ pub fn has_unencoded_cassandra_password(uri: &str) -> bool {
     is_cassandra_uri(uri) && (password_ended_the_authority(uri, true) || at_in_the_path(uri))
 }
 
+/// What a schema registry address with a login in it is refused with: the address is saved, the password must not be.
+pub const SCHEMA_REGISTRY_LOGIN: &str =
+    "The schema registry's address must not hold a login: give the user and password in their own fields (schema_registry_user, schema_registry_password)";
+
 /// The same for a `kafka://` URI, whose path names nothing.
 pub fn has_unencoded_kafka_password(uri: &str) -> bool {
     is_kafka_uri(uri) && (password_ended_the_authority(uri, true) || at_in_the_path(uri))
@@ -1598,6 +1648,8 @@ pub fn unencoded_password_error(uri: &str) -> Option<&'static str> {
         Some(CASSANDRA_PASSWORD_ENCODING)
     } else if has_unencoded_kafka_password(uri) {
         Some(KAFKA_PASSWORD_ENCODING)
+    } else if schema_registry_holds_a_login(uri) {
+        Some(SCHEMA_REGISTRY_LOGIN)
     } else if has_unencoded_nats_password(uri) {
         Some(NATS_PASSWORD_ENCODING)
     } else {
@@ -1702,6 +1754,12 @@ impl RuntimeUri {
         Self::new(with_sentinel_password(&self.0, password))
     }
 
+    /// This address with `password` as the password of its schema registry (see [`with_schema_registry_password`]).
+    #[must_use]
+    pub fn with_schema_registry_password(&self, password: &str) -> Self {
+        Self::new(with_schema_registry_password(&self.0, password))
+    }
+
     /// This address with `token` as its DynamoDB session token (see [`with_session_token`]).
     #[must_use]
     pub fn with_session_token(&self, token: &str) -> Self {
@@ -1789,6 +1847,10 @@ pub(crate) fn resolve_runtime_uri_with(
         Some(sentinel) => with_sentinel_password(&uri, &sentinel),
         None => uri,
     };
+    let uri = match load_schema_registry_password(conn, store)? {
+        Some(registry) => with_schema_registry_password(&uri, &registry),
+        None => uri,
+    };
     Ok(match load_session_token(conn, store)? {
         Some(token) => with_session_token(&uri, &token),
         None => uri,
@@ -1833,6 +1895,30 @@ fn load_sentinel_password(conn: &SavedConnection, store: &dyn CredentialStore) -
     }
     let account = conn.id.to_string();
     let load = |account: &str| match store.load(SecretKind::SentinelPassword, account) {
+        Ok(password) => Ok(password),
+        Err(credentials::CredentialError::NoKeyring) => Ok(None),
+        Err(error) => Err(RuntimeUriError::Store(error.to_string())),
+    };
+    let found = match load(&account.to_uppercase())? {
+        Some(password) => Some(password),
+        None => load(&account)?,
+    };
+    Ok(found.filter(|password| !password.is_empty()))
+}
+
+/// [`load_schema_registry_password`] for a front end (the dialog's Test button).
+pub fn saved_schema_registry_password(conn: &SavedConnection, store: &dyn CredentialStore) -> Result<Option<String>, String> {
+    load_schema_registry_password(conn, store).map_err(|error| error.to_string())
+}
+
+/// The password saved for the schema registry of a Kafka connection that names one (read the way [`load_sentinel_password`]
+/// is). Any other connection reads nothing.
+fn load_schema_registry_password(conn: &SavedConnection, store: &dyn CredentialStore) -> Result<Option<String>, RuntimeUriError> {
+    if conn.kind != ConnectionKind::Kafka || !uri_has_schema_registry(&conn.uri) {
+        return Ok(None);
+    }
+    let account = conn.id.to_string();
+    let load = |account: &str| match store.load(SecretKind::SchemaRegistryPassword, account) {
         Ok(password) => Ok(password),
         Err(credentials::CredentialError::NoKeyring) => Ok(None),
         Err(error) => Err(RuntimeUriError::Store(error.to_string())),
@@ -2562,6 +2648,26 @@ mod tests {
         assert_eq!(redis_mode_of_uri("duckdb:///x.db?mode=ro"), None);
         // A shared URL keeps the deployment and the Sentinels' user name, never the password.
         assert_eq!(public_connection_uri(typed).unwrap(), "redis://app@s1.example.com:26379?mode=sentinel&master=main&sentinel_user=watch");
+    }
+
+    #[test]
+    fn the_password_of_a_schema_registry_is_an_option_of_its_own_that_a_saved_uri_never_keeps() {
+        let typed = "kafka://app:pw@b1:9092,b2:9092/?sasl=plain&schema_registry=https%3A%2F%2Freg.example.com%3A8081&schema_registry_user=key&schema_registry_password=s%26c+r";
+        let kept = "kafka://app@b1:9092,b2:9092/?sasl=plain&schema_registry=https%3A%2F%2Freg.example.com%3A8081&schema_registry_user=key";
+        assert!(uri_has_schema_registry(typed) && !uri_has_schema_registry("kafka://b1") && !uri_has_schema_registry("redis://h?schema_registry=x"));
+        assert!(schema_registry_password_option_of_uri(typed).is_some() && schema_registry_password_option_of_uri(kept).is_none());
+        assert_eq!(sanitized_uri(typed).unwrap(), kept);
+        assert_eq!(public_connection_uri(typed).unwrap(), kept);
+        // The driver takes a `+` for a plus: a space goes as %20.
+        assert_eq!(with_schema_registry_password(kept, "a b+c&d"), format!("{kept}&schema_registry_password=a%20b%2Bc%26d"));
+        assert_eq!(with_schema_registry_password("kafka://b?schema_registry_password=old&tls=true#x", "n"), "kafka://b?tls=true&schema_registry_password=n#x");
+        assert!(same_schema_registry(kept, &typed.replace("tls=", "x=")) && same_schema_registry("kafka://a?schema_registry=http://R/", "kafka://b?tls=true&schema_registry=http://r"));
+        assert!(!same_schema_registry(kept, "kafka://b1") && !same_schema_registry(kept, &kept.replace("=key", "=other")));
+        // A login in the address would be saved with it.
+        for refused in ["kafka://b1/?schema_registry=http://u:hunter2@reg", "kafka://b1/?schema_registry=http%3A%2F%2Fu%3Ahunter2%40reg"] {
+            assert_eq!(sanitized_uri(refused), Err(SCHEMA_REGISTRY_LOGIN.to_string()));
+            assert_eq!(validate_uri(ConnectionKind::Kafka, refused), Err(SCHEMA_REGISTRY_LOGIN.to_string()));
+        }
     }
 
     #[test]

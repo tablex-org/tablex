@@ -859,6 +859,39 @@ fn save_wallet_form(
 }
 
 #[test]
+fn the_password_of_a_kafka_schema_registry_is_saved_as_a_secret_and_only_sent_to_that_registry() {
+    use crate::credentials::{CredentialStore as _, SecretKind};
+    let keys = std::sync::Arc::new(connection_ui::MemoryCredentials::default());
+    let mut form = ConnectionFormState::new(ConnectionKind::Kafka);
+    (form.name, form.host) = ("events".into(), "b1.example.com".into());
+    (form.kafka_registry, form.kafka_registry_user, form.kafka_registry_password) = ("http://reg.example.com:8081".into(), "key".into(), "s&c+r t".into());
+    let stored = save_wallet_form(&mut form, None, &keys, true);
+    assert!(stored.uri.contains("schema_registry_user=key") && !stored.uri.contains("password"), "{}", stored.uri);
+    let kept = |id: &str| keys.load(SecretKind::SchemaRegistryPassword, id).unwrap();
+    assert_eq!(kept(&stored.id).as_deref(), Some("s&c+r t"));
+
+    // Edited without typing it: it stays, also when something else of the connection changes, and Test signs in with it.
+    let mut again = ConnectionFormState::from_saved(&SavedConnection::from_record(&stored));
+    assert_eq!(again.schema_registry_password_from_uri(), None);
+    let test_uri = |form: &ConnectionFormState, record: &engine_storage::connection::SavedConnectionRecord| {
+        let uri = engine_connect::records::RuntimeUri::new(form.runtime_uri().unwrap());
+        connection_ui::with_saved_registry_password(uri, form, Some(record), || std::sync::Arc::clone(&keys)).expose_for_test().to_owned()
+    };
+    again.kafka_show_internal = true;
+    assert!(test_uri(&again, &stored).ends_with("schema_registry_password=s%26c%2Br%20t"), "{}", test_uri(&again, &stored));
+    let stored = save_wallet_form(&mut again, Some(&stored), &keys, true);
+    assert_eq!(kept(&stored.id).as_deref(), Some("s&c+r t"));
+    let opened = crate::connections::saved_schema_registry_password(&SavedConnection::from_record(&stored), keys.as_ref()).unwrap();
+    assert_eq!(opened.as_deref(), Some("s&c+r t"), "a connect reads it");
+
+    // Another registry is not sent it, and it is forgotten with the old one.
+    again.kafka_registry = "http://other.example.com:8081".into();
+    assert!(!test_uri(&again, &stored).contains("schema_registry_password"));
+    let stored = save_wallet_form(&mut again, Some(&stored), &keys, true);
+    assert_eq!(kept(&stored.id), None);
+}
+
+#[test]
 fn a_dynamodb_session_token_is_saved_as_a_secret_and_never_in_the_saved_connection() {
     use crate::credentials::{CredentialStore as _, SecretKind};
     let keys = std::sync::Arc::new(connection_ui::MemoryCredentials::default());

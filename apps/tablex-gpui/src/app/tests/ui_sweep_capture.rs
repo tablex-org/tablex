@@ -331,6 +331,7 @@ const SWEEP_SCRIPTS: &[(&str, &str, &str, SweepScript)] = &[
     ("v129-decoded", "result-grid", "populated", |c| sweep_v129_decoded(c, 0)),
     ("v129-decoded-protobuf", "result-grid", "populated", |c| sweep_v129_decoded(c, 1)),
     ("v129-redis-copy", "redis", "sample", sweep_v129_redis_copy),
+    ("v129-kafka-registry", "new-connection", "sample", sweep_v129_kafka_registry),
     ("v129-rename-alias", "connection-tree", "sample", sweep_v129_rename_alias),
     ("v129-refresh-staged", "result-grid", "populated", sweep_v129_refresh_staged),
     ("v129-settings-scroll", "settings-ai", "sample", |c| sweep_settings_jump(c, "results.load_on_scroll")),
@@ -6622,22 +6623,36 @@ fn sweep_v024_search_console(c: &mut SweepCapture) -> Result<(), String> {
 /// The New Connection picker with the Apache Kafka tile chosen (Message queues), or its form with a URL pasted (bootstrap servers, SASL,
 /// TLS with a CA file and a client certificate, the internal topics).
 fn sweep_v025_kafka_dialog(c: &mut SweepCapture, form: bool) -> Result<(), String> {
+    if form {
+        return sweep_kafka_form(c, "kafka://ops:s3cret@broker1.example.com:9092,broker2.example.com:9092/?sasl=scram-sha-512&tls=true&ca_cert=%2Fetc%2Fssl%2Fkafka-ca.pem&client_cert=%2Fetc%2Fssl%2Fclient.pem&client_key=%2Fetc%2Fssl%2Fclient.key&show_internal=true");
+    }
     let inputs = c.with_app(|this, _, _| this.connection_ui.last_inputs.clone()).ok_or("the connection dialog is not open")?;
     c.with_app(|_, window, cx| inputs.pick_tile("kafka", window, cx));
     c.settle();
     let name = c.name.clone();
-    if !form {
-        return c.shot_all(&name);
-    }
+    c.shot_all(&name)
+}
+
+/// The Kafka form of the New Connection dialog with `url` typed in its URL box.
+fn sweep_kafka_form(c: &mut SweepCapture, url: &str) -> Result<(), String> {
+    let inputs = c.with_app(|this, _, _| this.connection_ui.last_inputs.clone()).ok_or("the connection dialog is not open")?;
+    c.with_app(|_, window, cx| inputs.pick_tile("kafka", window, cx));
+    c.settle();
     c.with_app(|_, window, cx| inputs.set_step(crate::connection_dialog::ConnectionDialogStep::Config, window, cx));
     c.settle();
     c.with_app(|_, window, cx| inputs.uri.update(cx, |state, cx| state.focus(window, cx)));
     c.settle();
-    c.type_text("kafka://ops:s3cret@broker1.example.com:9092,broker2.example.com:9092/?sasl=scram-sha-512&tls=true&ca_cert=%2Fetc%2Fssl%2Fkafka-ca.pem&client_cert=%2Fetc%2Fssl%2Fclient.pem&client_key=%2Fetc%2Fssl%2Fclient.key&show_internal=true");
+    c.type_text(url);
+    let name = c.name.clone();
     c.shot_all(&name)
 }
 
 /// A Kafka cluster in the sidebar: the cluster is the one database, its schemas are the topics, the consumer groups and the brokers.
+/// v0.1.29: the schema registry of a Kafka connection's form.
+fn sweep_v129_kafka_registry(c: &mut SweepCapture) -> Result<(), String> {
+    sweep_kafka_form(c, "kafka://broker1.example.com:9092,broker2.example.com:9092/?schema_registry=https%3A%2F%2Fregistry.example.com%3A8081&schema_registry_user=reader&schema_registry_password=s3cret")
+}
+
 fn sweep_v025_kafka_sidebar(c: &mut SweepCapture) -> Result<(), String> {
     use crate::connections::ConnectionKind;
     use crate::navigator::{database_child, object_child, schema_child, KindOfObject, LoadedChild, NavigatorState};

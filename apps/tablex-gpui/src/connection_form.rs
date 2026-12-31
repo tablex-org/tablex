@@ -372,6 +372,11 @@ pub struct ConnectionFormState {
     pub kafka_client_cert: String,
     pub kafka_client_key: String,
     pub kafka_show_internal: bool,
+    /// Kafka: the address of the schema registry and its login (`schema_registry=`, `schema_registry_user=`,
+    /// `schema_registry_password=`; the password goes to the credential store, never into the saved URI).
+    pub kafka_registry: String,
+    pub kafka_registry_user: String,
+    pub kafka_registry_password: String,
     /// NATS: how the connection logs in, the credentials file of [`NatsAuth::Credentials`], the other servers of the cluster
     /// (`servers=`, `host:port` each), a certificate that is not checked (`tls_verify=false`) and the client certificate and key.
     /// TLS itself is `secure` and `ca_cert`.
@@ -445,6 +450,9 @@ impl Default for ConnectionFormState {
             kafka_client_cert: String::new(),
             kafka_client_key: String::new(),
             kafka_show_internal: false,
+            kafka_registry: String::new(),
+            kafka_registry_user: String::new(),
+            kafka_registry_password: String::new(),
             nats_auth: NatsAuth::default(),
             nats_creds: String::new(),
             nats_servers: String::new(),
@@ -1353,6 +1361,8 @@ impl ConnectionFormState {
         }
         if self.secure {
             options.push("tls=true".into());
+        }
+        if self.secure || self.kafka_registry_https() {
             if self.cassandra_verify != CassandraVerify::default() {
                 options.push(format!("tls_verify={}", self.cassandra_verify.as_str()));
             }
@@ -1360,6 +1370,15 @@ impl ConnectionFormState {
                 if !value.trim().is_empty() {
                     options.push(format!("{key}={}", cassandra_escape(value.trim())));
                 }
+            }
+        }
+        if !self.kafka_registry.trim().is_empty() {
+            options.push(format!("schema_registry={}", cassandra_escape(self.kafka_registry.trim())));
+            if !self.kafka_registry_user.trim().is_empty() {
+                options.push(format!("schema_registry_user={}", cassandra_escape(self.kafka_registry_user.trim())));
+            }
+            if !self.kafka_registry_password.is_empty() {
+                options.push(format!("schema_registry_password={}", cassandra_escape(&self.kafka_registry_password)));
             }
         }
         if self.kafka_show_internal {
@@ -1380,6 +1399,11 @@ impl ConnectionFormState {
             uri.push_str(&options.join("&"));
         }
         Ok(uri)
+    }
+
+    /// The schema registry is reached over HTTPS: the TLS files and the check of the certificate are its too.
+    pub(crate) fn kafka_registry_https(&self) -> bool {
+        self.kafka_registry.trim().get(..8).is_some_and(|scheme| scheme.eq_ignore_ascii_case("https://"))
     }
 
     /// Reads a `kafka://` URL into the fields. A list whose bootstrap servers name different ports has no field for them: the URL
@@ -1428,6 +1452,9 @@ impl ConnectionFormState {
         self.kafka_client_cert.clear();
         self.kafka_client_key.clear();
         self.kafka_show_internal = false;
+        self.kafka_registry.clear();
+        self.kafka_registry_user.clear();
+        self.kafka_registry_password.clear();
         self.cassandra_verify = CassandraVerify::default();
         self.cassandra_request_timeout.clear();
         self.connect_timeout.clear();
@@ -1446,6 +1473,9 @@ impl ConnectionFormState {
                 ("ca_cert", _) => self.ca_cert = value,
                 ("client_cert", _) => self.kafka_client_cert = value,
                 ("client_key", _) => self.kafka_client_key = value,
+                ("schema_registry", _) => self.kafka_registry = value,
+                ("schema_registry_user", _) => self.kafka_registry_user = value,
+                ("schema_registry_password", _) => self.kafka_registry_password = value,
                 ("show_internal", flag) => self.kafka_show_internal = matches!(flag.to_ascii_lowercase().as_str(), "true" | "1" | "yes" | "on"),
                 ("request_timeout", seconds) if seconds.parse::<u32>().is_ok() => self.cassandra_request_timeout = value,
                 ("connect_timeout", seconds) if seconds.parse::<u32>().is_ok() => self.connect_timeout = value,
@@ -1475,7 +1505,20 @@ impl ConnectionFormState {
         if self.kafka_sasl == KafkaSasl::None && (!self.username.trim().is_empty() || !self.password.is_empty()) {
             return Err(t!("connection_form.kafka_login_needs_sasl").into_owned());
         }
-        if !self.secure && [&self.ca_cert, &self.kafka_client_cert, &self.kafka_client_key].iter().any(|file| !file.trim().is_empty()) {
+        let registry = self.kafka_registry.trim();
+        if registry.is_empty() && (!self.kafka_registry_user.trim().is_empty() || !self.kafka_registry_password.is_empty()) {
+            return Err(t!("connection_form.kafka_registry_login_needs_address").into_owned());
+        }
+        let address = registry.split_once("://").filter(|(scheme, rest)| {
+            ["http", "https"].iter().any(|known| scheme.eq_ignore_ascii_case(known)) && !rest.trim_matches('/').is_empty() && !rest.contains(['@', '?', '#', ' '])
+        });
+        if !registry.is_empty() && address.is_none() {
+            return Err(t!("connection_form.kafka_registry_address").into_owned());
+        }
+        if self.kafka_registry_user.trim().is_empty() && !self.kafka_registry_password.is_empty() {
+            return Err(t!("connection_form.kafka_registry_password_needs_user").into_owned());
+        }
+        if !self.secure && !self.kafka_registry_https() && [&self.ca_cert, &self.kafka_client_cert, &self.kafka_client_key].iter().any(|file| !file.trim().is_empty()) {
             return Err(t!("connection_form.kafka_files_need_tls").into_owned());
         }
         if self.kafka_client_cert.trim().is_empty() != self.kafka_client_key.trim().is_empty() {
@@ -1739,6 +1782,12 @@ impl ConnectionFormState {
             return None;
         }
         connections::sentinel_password_option_of_uri(&self.effective_uri().ok()?)
+    }
+
+    /// Kafka: the password of the schema registry the form carries (typed in its field or in the URL params), kept like
+    /// [`Self::sentinel_password_from_uri`].
+    pub(crate) fn schema_registry_password_from_uri(&self) -> Option<String> {
+        (self.kind == ConnectionKind::Kafka).then(|| connections::schema_registry_password_option_of_uri(&self.effective_uri().ok()?)).flatten()
     }
 
     /// Whether the fields name somewhere to connect to: the host, and for DynamoDB (whose region a profile, the environment or
@@ -4166,6 +4215,36 @@ mod tests {
         assert_eq!((same.kafka_sasl, same.secure, same.cassandra_verify, same.kafka_show_internal), (KafkaSasl::Scram256, true, CassandraVerify::Ca, true));
         assert_eq!((same.ca_cert.as_str(), same.kafka_client_cert.as_str(), same.kafka_client_key.as_str(), same.cassandra_request_timeout.as_str()), ("/etc/ca.pem", "/c.pem", "/c.key", "20"));
         // What is refused.
+        // A schema registry: its password goes to the credential store, and over HTTPS it has the TLS files without TLS to the brokers.
+        let mut registry = ConnectionFormState::new(ConnectionKind::Kafka);
+        registry.host = "b1".into();
+        registry.kafka_registry = "https://reg.example.com:8081".into();
+        registry.kafka_registry_user = "key".into();
+        registry.kafka_registry_password = "s&c+r".into();
+        registry.ca_cert = "/ca.pem".into();
+        let saved = "kafka://b1:9092/?ca_cert=%2Fca.pem&schema_registry=https%3A%2F%2Freg.example.com%3A8081&schema_registry_user=key";
+        assert_eq!(registry.persisted_uri().unwrap(), saved);
+        assert_eq!(registry.generated_uri().unwrap(), format!("{saved}&schema_registry_password=s%26c%2Br"));
+        assert_eq!(registry.schema_registry_password_from_uri().as_deref(), Some("s&c+r"));
+        let mut read = ConnectionFormState::new(ConnectionKind::Kafka);
+        read.uri = registry.generated_uri().unwrap();
+        read.parse_uri_fields();
+        assert_eq!((read.kafka_registry.as_str(), read.kafka_registry_user.as_str(), read.kafka_registry_password.as_str()), ("https://reg.example.com:8081", "key", "s&c+r"));
+        assert_eq!(read.generated_uri().unwrap(), registry.generated_uri().unwrap());
+        registry.kafka_registry_user.clear();
+        assert_eq!(registry.validate().unwrap_err(), t!("connection_form.kafka_registry_password_needs_user"));
+        registry.kafka_registry_password.clear();
+        for address in ["reg:8081", "http://", "http://u:p@reg", "ftp://reg"] {
+            registry.kafka_registry = address.into();
+            assert_eq!(registry.validate().unwrap_err(), t!("connection_form.kafka_registry_address"), "{address}");
+        }
+        registry.kafka_registry = "http://reg:8081".into();
+        assert_eq!(registry.validate().unwrap_err(), t!("connection_form.kafka_files_need_tls"));
+        registry.kafka_registry.clear();
+        registry.ca_cert.clear();
+        registry.kafka_registry_user = "key".into();
+        assert_eq!(registry.validate().unwrap_err(), t!("connection_form.kafka_registry_login_needs_address"));
+
         let mut bad = ConnectionFormState::new(ConnectionKind::Kafka);
         bad.host = "b1".into();
         bad.kafka_sasl = KafkaSasl::Plain;

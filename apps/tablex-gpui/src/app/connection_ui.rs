@@ -235,6 +235,7 @@ pub(super) fn runtime_uri_for_form(
     let uri = password_uri_for_form(form, original_record, session)?;
     let uri = with_saved_wallet_password(uri, form, original_record, engine_connect::credentials::default_store);
     let uri = with_saved_sentinel_password(uri, form, original_record, engine_connect::credentials::default_store);
+    let uri = with_saved_registry_password(uri, form, original_record, engine_connect::credentials::default_store);
     Ok(with_form_session_token(uri, form, original_record, session, engine_connect::credentials::default_store))
 }
 
@@ -287,6 +288,27 @@ pub(super) fn with_saved_sentinel_password<S: CredentialStore>(
     };
     match crate::connections::saved_sentinel_password(&SavedConnection::from_record(record), &store()) {
         Ok(Some(sentinel)) => uri.with_sentinel_password(&sentinel),
+        _ => uri,
+    }
+}
+
+/// The same for the password of the schema registry of a Kafka connection.
+pub(super) fn with_saved_registry_password<S: CredentialStore>(
+    uri: RuntimeUri,
+    form: &ConnectionFormState,
+    original_record: Option<&engine_storage::connection::SavedConnectionRecord>,
+    store: impl FnOnce() -> S,
+) -> RuntimeUri {
+    let Some(record) = original_record.filter(|record| {
+        form.kind == ConnectionKind::Kafka
+            && form.schema_registry_password_from_uri().is_none()
+            && crate::connections::uri_has_schema_registry(&record.uri)
+            && form.persisted_uri().is_ok_and(|persisted| crate::connections::same_schema_registry(&record.uri, &persisted))
+    }) else {
+        return uri;
+    };
+    match crate::connections::saved_schema_registry_password(&SavedConnection::from_record(record), &store()) {
+        Ok(Some(password)) => uri.with_schema_registry_password(&password),
         _ => uri,
     }
 }
@@ -506,6 +528,21 @@ pub(super) fn save_connection_secrets(
             None if !crate::connections::uri_has_sentinels(&record.uri) => store
                 .delete(SecretKind::SentinelPassword, &record.id)
                 .map_err(|error| format!("Could not clear Sentinel password: {error}"))?,
+            None => {}
+        }
+    }
+    // The password of a Kafka connection's schema registry, the same way. One saved for another registry, or
+    // another user of it, is not sent to the new one.
+    if form.kind == ConnectionKind::Kafka {
+        let moved = original_record.is_some_and(|original| !crate::connections::same_schema_registry(&original.uri, &record.uri));
+        match form.schema_registry_password_from_uri() {
+            Some(password) if saving => store
+                .save(SecretKind::SchemaRegistryPassword, &record.id, &password)
+                .map_err(|error| format!("Could not save the schema registry's password: {error}"))?,
+            Some(_) => {}
+            None if moved || !crate::connections::uri_has_schema_registry(&record.uri) => store
+                .delete(SecretKind::SchemaRegistryPassword, &record.id)
+                .map_err(|error| format!("Could not clear the schema registry's password: {error}"))?,
             None => {}
         }
     }
@@ -2313,7 +2350,7 @@ impl AppRoot {
                         // What the sessions of its tabs connect with changed: they reconnect.
                         let reconnect = original_record.as_ref().and_then(|original| {
                             let saved = form.clone().to_record(current_time(), Some(original)).ok()?;
-                            let typed = !form.password.is_empty() || form.wallet_password_from_uri().is_some() || form.sentinel_password_from_uri().is_some() || form.session_token_from_uri().is_some() || !form.ssh_secrets.secrets(&form.ssh.clone().unwrap_or_default()).is_empty();
+                            let typed = !form.password.is_empty() || form.wallet_password_from_uri().is_some() || form.sentinel_password_from_uri().is_some() || form.schema_registry_password_from_uri().is_some() || form.session_token_from_uri().is_some() || !form.ssh_secrets.secrets(&form.ssh.clone().unwrap_or_default()).is_empty();
                             (typed
                                 || saved.uri != original.uri
                                 || saved.db_type != original.db_type

@@ -144,6 +144,18 @@ connection_form:
     en: "A CA certificate and a client certificate need TLS: turn on Use TLS, or clear the files"
     vi: "Chứng chỉ CA và chứng chỉ máy khách cần TLS: bật Dùng TLS, hoặc xóa các tệp"
     zh-CN: "CA 证书和客户端证书需要 TLS：请开启“使用 TLS”，或清除这些文件"
+  kafka_registry_address:
+    en: "The schema registry's address looks like https://registry:8081, with its user and password in their own fields"
+    vi: "Địa chỉ schema registry có dạng https://registry:8081, còn người dùng và mật khẩu nhập ở ô riêng"
+    zh-CN: "Schema registry 地址的格式为 https://registry:8081，用户名和密码请填在各自的字段中"
+  kafka_registry_login_needs_address:
+    en: "The registry user and password need the schema registry's address"
+    vi: "Người dùng và mật khẩu registry cần có địa chỉ schema registry"
+    zh-CN: "Registry 用户名和密码需要填写 schema registry 地址"
+  kafka_registry_password_needs_user:
+    en: "The registry password needs a registry user"
+    vi: "Mật khẩu registry cần có người dùng registry"
+    zh-CN: "Registry 密码需要填写 registry 用户名"
   kafka_client_files_together:
     en: "A client certificate and its key go together: give both files or neither"
     vi: "Chứng chỉ máy khách và khóa của nó đi cùng nhau: cung cấp cả hai tệp hoặc không tệp nào"

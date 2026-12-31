@@ -876,6 +876,30 @@ connection_dialog:
     en: Client key
     vi: Khóa máy khách
     zh-CN: 客户端密钥
+  kafka_registry:
+    en: Schema registry
+    vi: Schema registry
+    zh-CN: Schema registry
+  kafka_registry_placeholder:
+    en: "Optional; https://registry:8081"
+    vi: "Tuỳ chọn; https://registry:8081"
+    zh-CN: "可选；https://registry:8081"
+  kafka_registry_hint:
+    en: "Messages written with a schema of it (Avro, Protobuf, JSON Schema) are shown and filtered as JSON. Its certificate is checked as the brokers' is, with the same files."
+    vi: "Message ghi bằng schema của nó (Avro, Protobuf, JSON Schema) được hiển thị và lọc dưới dạng JSON. Chứng chỉ của nó được kiểm tra như của broker, với cùng các tệp."
+    zh-CN: "使用其中的 schema（Avro、Protobuf、JSON Schema）写入的消息以 JSON 显示和过滤。其证书的校验方式及文件与 broker 相同。"
+  kafka_registry_user:
+    en: Registry user
+    vi: Người dùng registry
+    zh-CN: Registry 用户名
+  kafka_registry_user_placeholder:
+    en: "Optional; a user name or an API key"
+    vi: "Tuỳ chọn; tên người dùng hoặc API key"
+    zh-CN: 可选；用户名或 API key
+  kafka_registry_password:
+    en: Registry password
+    vi: Mật khẩu registry
+    zh-CN: Registry 密码
   kafka_internal_topics:
     en: Internal topics
     vi: Topic nội bộ

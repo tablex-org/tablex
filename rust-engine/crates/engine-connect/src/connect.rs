@@ -340,6 +340,8 @@ pub struct SavedSecrets {
     wallet: Option<Secret>,
     /// Redis: the password of the Sentinels of a connection that names them.
     sentinel: Option<Secret>,
+    /// Kafka: the password of the connection's schema registry.
+    schema_registry: Option<Secret>,
     /// DynamoDB: the session token of temporary keys.
     session_token: Option<Secret>,
     ssh: SshSecrets,
@@ -347,10 +349,10 @@ pub struct SavedSecrets {
 
 impl SavedSecrets {
     /// The exact texts to scrub from error messages and audit lines: the database password in the
-    /// forms its runtime URI carries, the wallet and Sentinel passwords and the session token likewise, then every SSH password and key
+    /// forms its runtime URI carries, the wallet, Sentinel and schema registry passwords and the session token likewise, then every SSH password and key
     /// passphrase and the proxy password.
     pub fn mask_texts(&self) -> Vec<SecretText> {
-        let wallet = self.wallet.iter().chain(&self.sentinel).chain(&self.session_token).flat_map(|secret| {
+        let wallet = self.wallet.iter().chain(&self.sentinel).chain(&self.schema_registry).chain(&self.session_token).flat_map(|secret| {
             let text = secret.expose();
             let mut forms = Vec::new();
             if !text.is_empty() {
@@ -742,6 +744,9 @@ impl Connector {
         if let Some(sentinel) = &preread.sentinel {
             uri = crate::records::with_sentinel_password(&uri, sentinel.expose());
         }
+        if let Some(registry) = &preread.schema_registry {
+            uri = crate::records::with_schema_registry_password(&uri, registry.expose());
+        }
         if let Some(token) = &preread.session_token {
             uri = crate::records::with_session_token(&uri, token.expose());
         }
@@ -808,6 +813,14 @@ impl Connector {
                 &accounts,
             )?
             .filter(|secret| !secret.is_empty());
+        // Only a Kafka connection that names a schema registry has a password for it.
+        let schema_registry = self
+            .load_saved(
+                saved.kind == ConnectionKind::Kafka && crate::records::uri_has_schema_registry(&saved.uri),
+                SecretKind::SchemaRegistryPassword,
+                &accounts,
+            )?
+            .filter(|secret| !secret.is_empty());
         // Only a DynamoDB connection with temporary keys has a session token; one typed for this run wins.
         let session_token = match self.session_token(&saved) {
             Some(typed) => Some(typed),
@@ -819,7 +832,7 @@ impl Connector {
                 )?
                 .filter(|secret| !secret.is_empty()),
         };
-        Ok(SavedSecrets { database, wallet, sentinel, session_token, ssh })
+        Ok(SavedSecrets { database, wallet, sentinel, schema_registry, session_token, ssh })
     }
 
     /// The first spelling of the id the store has `kind` under; asks nothing when not `wanted`.
@@ -889,6 +902,7 @@ impl Connector {
         };
         let handle = load_driver(&self.store, kind.driver_id(), uri.expose())?;
         require_redis_topology(kind, uri.expose(), &handle)?;
+        require_schema_registry(kind, uri.expose(), &handle)?;
         let access = self.resolve_tunnel(TunnelInput { expected, ..tunnel }, prompts)?;
         let (session, live) =
             self.connect_session(&handle, kind, uri.expose(), access, expected, preset, prompts)?;
@@ -1131,6 +1145,18 @@ fn require_redis_topology(kind: ConnectionKind, uri: &str, handle: &DriverHandle
         "The installed Redis driver cannot connect to {}: update it in the Driver Manager (Updates), Redis driver 0.1.5 or later",
         if mode == "sentinel" { "Sentinels" } else { "a cluster" }
     )))
+}
+
+/// A Kafka connection that names a schema registry needs a driver that knows it (capability `connect.schema_registry`,
+/// Kafka driver 0.1.1): an older one refuses the option without saying what to do.
+fn require_schema_registry(kind: ConnectionKind, uri: &str, handle: &DriverHandle) -> Result<(), ConnectFailure> {
+    let needed = kind == ConnectionKind::Kafka && crate::records::uri_has_schema_registry(uri);
+    if !needed || handle.capabilities().has(engine_driver_api::Capability::ConnectSchemaRegistry) {
+        return Ok(());
+    }
+    Err(ConnectFailure::Message(
+        "The installed Kafka driver cannot use a schema registry: update it in the Driver Manager (Updates), Kafka driver 0.1.1 or later".into(),
+    ))
 }
 
 impl std::fmt::Debug for Connector {
@@ -2105,14 +2131,14 @@ mod tests {
         let mut ssh = SshSecrets::default();
         ssh.set(SecretHop::Jump(1), SecretNeed::Password, Secret::new("jump-needle"));
         ssh.set(SecretHop::Proxy, SecretNeed::Password, Secret::new("proxy-needle"));
-        let saved = SavedSecrets { database: None, wallet: None, sentinel: None, session_token: None, ssh };
+        let saved = SavedSecrets { database: None, wallet: None, sentinel: None, schema_registry: None, session_token: None, ssh };
         let masks = saved.mask_texts();
         assert_eq!(masks.len(), 2);
     }
 
     #[test]
     fn the_wallet_password_is_scrubbed_in_every_form_a_uri_or_a_message_carries_it() {
-        let saved = SavedSecrets { database: None, wallet: Some(Secret::new("w@l let")), sentinel: None, session_token: None, ssh: SshSecrets::default() };
+        let saved = SavedSecrets { database: None, wallet: Some(Secret::new("w@l let")), sentinel: None, schema_registry: None, session_token: None, ssh: SshSecrets::default() };
         // The forms a password has in a URI, then the form encoding of a wallet password, then the text itself.
         let forms = crate::records::encoded_password_forms("w@l let").len();
         assert_eq!(saved.mask_texts().len(), forms + 2);
