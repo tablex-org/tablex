@@ -1,0 +1,19 @@
+    Changes since drivers-v2026.12.31:
+    - New drivers:
+        - BigQuery 0.1.0: Added the Google BigQuery driver (for tablex 0.1.30); reading is tested on BigQuery itself, row edits only with an emulator so far
+    - AI Assistant / MCP (tablex-mcp 0.1.24):
+        - Added reading a big result page by page (row_offset)
+        - Added BigQuery connections; explain_query says how much a statement would read
+        - Updated zbus for RUSTSEC-2026-0752 (it talks to the Linux keyring)
+    - Databases:
+        - MySQL 0.1.8, MariaDB 0.1.8: Added reading row changes from the binary log
+        - MariaDB 0.1.8: Fixed a table shown without columns when another table's name differs only by upper and lower case
+        - Redis 0.1.6: Added reading and writing whole keys
+        - Kafka 0.1.1: Added the schema registry
+        - PostgreSQL 0.1.11, SQL Server 0.1.4, Firebird 0.1.4: Added inserts that give an identity column its value
+        - SQL Server 0.1.4: Fixed a rowversion column that was offered for editing
+        - Oracle 0.1.2, SQL Server 0.1.4: Added the keys of new rows after a save
+        - DynamoDB 0.1.1: Added removing attributes of an item in an update
+        - Elasticsearch 0.1.2: Fixed the keys reported after a save
+        - MongoDB 0.2.12: Added reading a page of any size when a result is scrolled
+        - Other drivers: Unchanged; install and update them in Driver Manager
