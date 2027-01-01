@@ -171,12 +171,8 @@ pub(in crate::app) fn cell_menu_icon(path: &'static str) -> Icon {
 
 /// First key of a Mongo sort document and whether it sorts descending.
 fn first_sort_key(sort: &str) -> Option<(String, bool)> {
-    if sort.is_empty() {
-        return None;
-    }
-    let document: serde_json::Map<String, serde_json::Value> = serde_json::from_str(sort).ok()?;
-    let (key, direction) = document.into_iter().next()?;
-    Some((key, direction.as_f64()? < 0.0))
+    // SORT takes the shell syntax (`{ age: -1 }`), not only JSON.
+    crate::mongo_query::sort_keys_in(sort)?.into_iter().next()
 }
 
 /// The sort a result already has, resolved once per frame for the header

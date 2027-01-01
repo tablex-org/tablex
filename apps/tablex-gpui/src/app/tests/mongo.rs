@@ -1465,6 +1465,7 @@ fn mongo_filter_popover_matches_compact_layout(cx: &mut TestAppContext) {
             .expect("root should contain AppRoot")
     });
     app.update(cx, |this, cx| {
+        this.mongo_ui.builder_advanced = true;
         let tab_id = this.workspace.open_query_tab("Mongo");
         this.workspace
             .active_tab_mut()
@@ -2476,9 +2477,9 @@ fn mongo_clear_filter_keeps_the_builder_open_on_a_fresh_rule(cx: &mut TestAppCon
         let mongo = &this.workspace.runtime(tab_id).expect("query runtime").mongo;
         assert!(mongo.filter_open);
         assert_eq!(mongo.filter, "{}");
-        assert_eq!(mongo.filter_rules.len(), 1, "one fresh rule");
-        assert_eq!(mongo.filter_rules[0].value, "");
+        assert!(mongo.filter_rules.is_empty(), "no rule is left");
     });
+    assert!(cx.debug_bounds("mongo-filter-none").is_some() && cx.debug_bounds("mongo-filter-rule-row").is_none());
 }
 
 /// Escape closes the filter builder (it used to stay open), so the next click on "Query" is not spent

@@ -254,6 +254,13 @@ fn header_sort_menu_writes_a_mongo_sort_document_and_the_button_follows_it(
         assert_eq!(this.workspace.runtime(tab_id).unwrap().mongo.sort, "");
     });
     assert_eq!(header_sort_state(visual, name), Some("none"));
+    // A sort typed as in the shell shows on the header too.
+    app.update(visual, |this, cx| {
+        this.workspace.runtime_mut(tab_id).unwrap().mongo.sort = "{ name: -1 }".into();
+        cx.notify();
+    });
+    settle(visual);
+    assert_eq!(header_sort_state(visual, name), Some("database-desc"));
 }
 
 #[gpui::test]

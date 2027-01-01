@@ -1,7 +1,7 @@
 use super::super::super::*;
 use super::super::column_pick::{new_column_pick, set_column_pick, ColumnChoice, ColumnPick, ColumnPickEvent};
 use super::builder::scoped_path;
-use crate::mongo_result::{MongoFilterMenu, MongoFilterMode, MongoFilterRule, MAX_GROUP_DEPTH};
+use crate::mongo_result::{MongoFilterMenu, MongoFilterMode, MongoFilterRule, MongoFilterValueType, MAX_GROUP_DEPTH};
 use gpui_component::checkbox::Checkbox;
 use gpui_component::combobox::Combobox;
 
@@ -432,7 +432,8 @@ impl AppRoot {
             .ghost()
             .h(px(28.0))
             .on_click(cx.listener(move |this, _, _, cx| this.add_mongo_filter_rule_in(tab_id, id, cx)));
-        let add_group = (depth < MAX_GROUP_DEPTH).then(|| {
+        let advanced = self.workspace.runtime(tab_id).is_some_and(|runtime| runtime.mongo.builder_advanced);
+        let add_group = (advanced && depth < MAX_GROUP_DEPTH).then(|| {
             Button::new(mongo_filter_element_id("mongo-filter-add-group", tab_id, id))
                 .debug_selector(move || format!("mongo-filter-add-group-{id}"))
                 .with_size(gpui_component::Size::XSmall)
@@ -456,17 +457,19 @@ impl AppRoot {
             .gap(px(4.0))
             .child(switch)
             .child(div().flex_1())
-            .child(add_rule)
+            .children((advanced || id != 0).then_some(add_rule))
             .children(add_group)
             .children(remove);
         let rows = self.render_mongo_rule_list(tab_id, children, scope, depth, window, cx);
+        // The short form has "Add rule" in the footer, and the all-of / any-of switch once there is something to join.
+        let header = (advanced || id != 0 || children.len() > 1).then_some(header);
         div()
             .debug_selector(move || format!("mongo-filter-group-{id}"))
             .flex()
             .flex_col()
             .gap(px(6.0))
             .when(id != 0, |group| group.pl(px(10.0)).border_l_2().border_color(theme::border()))
-            .child(header)
+            .children(header)
             .children(rows)
             .into_any_element()
     }
@@ -485,6 +488,7 @@ impl AppRoot {
     ) -> AnyElement {
         let rule_id = rule.id;
         let mode = rule.mode;
+        let advanced = self.workspace.runtime(tab_id).is_some_and(|runtime| runtime.mongo.builder_advanced);
         let modes = self.mongo_modes_for(tab_id, scope, &rule.field, mode);
         let field_pick = self.mongo_filter_field_pick(tab_id, rule_id, &rule.field, scope, window, cx);
         let value_editor = mode.needs_value().then(|| self.mongo_filter_rule_editor(tab_id, rule_id, rule.value.clone(), false, window, cx));
@@ -528,15 +532,20 @@ impl AppRoot {
                         cx,
                     ))),
             )
-            .child(if mode == MongoFilterMode::ElemMatch {
+            // The short form leaves the type out while it is read from the value.
+            .children(if !advanced && rule.value_type == MongoFilterValueType::default() {
+                None
+            } else if mode == MongoFilterMode::ElemMatch {
                 // An array match has no value: its rules are below. The space keeps the columns of the rows aligned.
-                div().w(px(88.0)).flex_shrink_0().into_any_element()
+                Some(div().w(px(88.0)).flex_shrink_0().into_any_element())
             } else {
-                div()
-                    .debug_selector(move || format!("mongo-filter-type-control-{rule_id}"))
-                    .flex_shrink_0()
-                    .child(self.render_mongo_filter_menu(tab_id, MongoFilterMenu::ValueType(rule_id), rule, Vec::new(), type_button, cx))
-                    .into_any_element()
+                Some(
+                    div()
+                        .debug_selector(move || format!("mongo-filter-type-control-{rule_id}"))
+                        .flex_shrink_0()
+                        .child(self.render_mongo_filter_menu(tab_id, MongoFilterMenu::ValueType(rule_id), rule, Vec::new(), type_button, cx))
+                        .into_any_element(),
+                )
             });
         if let Some(value_editor) = value_editor {
             let editor = value_editor.clone();
@@ -608,7 +617,7 @@ impl AppRoot {
                 .ghost()
                 .h(px(28.0))
                 .on_click(cx.listener(move |this, _, _, cx| this.add_mongo_filter_rule_in(tab_id, rule_id, cx)));
-            let add_group = (depth + 1 < MAX_GROUP_DEPTH).then(|| {
+            let add_group = (advanced && depth + 1 < MAX_GROUP_DEPTH).then(|| {
                 Button::new(mongo_filter_element_id("mongo-filter-add-group", tab_id, rule_id))
                     .debug_selector(move || format!("mongo-filter-add-group-{rule_id}"))
                     .with_size(gpui_component::Size::XSmall)
@@ -642,6 +651,7 @@ impl AppRoot {
             return div().into_any_element();
         };
         let hide = projection.hide;
+        let typed = self.workspace.runtime(tab_id).is_some_and(|runtime| runtime.mongo.keeps_typed_projection());
         let mode = self.mongo_choice_button(
             ("mongo-projection-mode", tab_id).into(),
             usize::from(hide),
@@ -703,13 +713,26 @@ impl AppRoot {
                             .on_click(cx.listener(move |this, _, _, cx| this.add_mongo_projection_field(tab_id, cx))),
                     ),
             )
+            .when(typed, |section| {
+                section.child(
+                    div()
+                        .debug_selector(|| "mongo-projection-typed".into())
+                        .text_size(px(11.0))
+                        .text_color(theme::text_muted())
+                        .child(t!("mongo_view.projection_typed")),
+                )
+            })
             .children(rows)
             .into_any_element()
     }
 
     /// The sort keys, in the order they sort by.
     fn render_mongo_sort(&mut self, tab_id: u64, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let keys = self.workspace.runtime(tab_id).map(|runtime| runtime.mongo.sort_keys.clone()).unwrap_or_default();
+        let (keys, typed) = self
+            .workspace
+            .runtime(tab_id)
+            .map(|runtime| (runtime.mongo.sort_keys.clone(), runtime.mongo.keeps_typed_sort()))
+            .unwrap_or_default();
         let mut rows = Vec::with_capacity(keys.len());
         for key in &keys {
             let id = key.id;
@@ -765,6 +788,15 @@ impl AppRoot {
                             .on_click(cx.listener(move |this, _, _, cx| this.add_mongo_sort_key(tab_id, cx))),
                     ),
             )
+            .when(typed, |section| {
+                section.child(
+                    div()
+                        .debug_selector(|| "mongo-sort-typed".into())
+                        .text_size(px(11.0))
+                        .text_color(theme::text_muted())
+                        .child(t!("mongo_view.sort_typed")),
+                )
+            })
             .children(rows)
             .into_any_element()
     }
@@ -867,15 +899,20 @@ impl AppRoot {
         let trigger_focus = focus.clone();
         let trigger = trigger.on_click(cx.listener(move |this, _, window, cx| {
             let field = this.grid(tab_id).column_name(0).unwrap_or("").to_string();
-            let mut opened = false;
+            let (mut opened, mut gone, advanced) = (false, Vec::new(), this.mongo_ui.builder_advanced);
             if let Some(runtime) = this.workspace.runtime_mut(tab_id) {
                 runtime.mongo.filter_open = !runtime.mongo.filter_open;
                 opened = runtime.mongo.filter_open;
                 if runtime.mongo.filter_open {
-                    runtime.mongo.ensure_filter_rule(field);
+                    // The sort and the fields the tab runs now, wherever they were set.
+                    gone = runtime.mongo.read_bars(&field);
+                    runtime.mongo.builder_advanced = advanced || runtime.mongo.needs_advanced_builder();
                 } else {
                     runtime.mongo.close_filter_menu();
                 }
+            }
+            for id in gone {
+                this.forget_mongo_builder_row(tab_id, id);
             }
             if opened {
                 window.focus(&trigger_focus, cx);
@@ -933,7 +970,7 @@ impl AppRoot {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let (rules, any, loading) = self
+        let (rules, any, loading, typed, advanced) = self
             .workspace
             .runtime(tab_id)
             .map(|runtime| {
@@ -941,14 +978,51 @@ impl AppRoot {
                     runtime.mongo.filter_rules.clone(),
                     runtime.mongo.filter_any,
                     matches!(runtime.mongo.schema, crate::mongo_query::MongoSchemaState::Loading),
+                    runtime.mongo.keeps_typed_filter(),
+                    runtime.mongo.builder_advanced,
                 )
             })
             .unwrap_or_default();
         let filter = self.render_mongo_group(tab_id, 0, any, &rules, "", 1, window, cx);
-        let projection = self.render_mongo_projection(tab_id, window, cx);
-        let sort = self.render_mongo_sort(tab_id, window, cx);
-        let window_row = self.render_mongo_window(tab_id, window, cx);
-        let preview = self.render_mongo_builder_preview(tab_id, cx);
+        let divider = || div().h(px(1.0)).w_full().bg(theme::border()).into_any_element();
+        let more: Vec<AnyElement> = if advanced {
+            let projection = self.render_mongo_projection(tab_id, window, cx);
+            let sort = self.render_mongo_sort(tab_id, window, cx);
+            let window_row = self.render_mongo_window(tab_id, window, cx);
+            let preview = self.render_mongo_builder_preview(tab_id, cx);
+            vec![divider(), projection, divider(), sort, divider(), window_row, divider(), preview]
+        } else {
+            Vec::new()
+        };
+        let add_rule = (!advanced).then(|| {
+            Button::new(("mongo-filter-add", tab_id))
+                .debug_selector(|| "mongo-filter-add".into())
+                .with_size(gpui_component::Size::XSmall)
+                .icon(Icon::new(IconName::Plus).size(px(14.0)))
+                .label(t!("grid.add_rule"))
+                .compact()
+                .ghost()
+                .h(px(28.0))
+                .on_click(cx.listener(move |this, _, _, cx| this.add_mongo_filter_rule_in(tab_id, 0, cx)))
+        });
+        let advanced_switch = Button::new(("mongo-filter-advanced", tab_id))
+            .debug_selector(|| "mongo-filter-advanced".into())
+            .with_size(gpui_component::Size::XSmall)
+            .icon(Icon::new(if advanced { IconName::ChevronDown } else { IconName::ChevronRight }).size(px(14.0)))
+            .label(t!("grid.advanced"))
+            .tooltip(t!("grid.advanced_tooltip"))
+            .compact()
+            .ghost()
+            .h(px(28.0))
+            .on_click(cx.listener(move |this, _, _, cx| {
+                // The next builder opens the same way, in any tab.
+                this.mongo_ui.builder_advanced = !advanced;
+                if let Some(runtime) = this.workspace.runtime_mut(tab_id) {
+                    runtime.mongo.builder_advanced = !advanced;
+                    runtime.mongo.close_filter_menu();
+                }
+                this.notify_tab(tab_id, cx);
+            }));
         let reset = Button::new(("mongo-filter-reset", tab_id))
             .with_size(gpui_component::Size::XSmall)
             .label(t!("grid.reset_rules"))
@@ -981,7 +1055,6 @@ impl AppRoot {
             .on_click(cx.listener(move |this, _, window, cx| {
                 this.apply_mongo_filter_rules(tab_id, window, cx);
             }));
-        let divider = || div().h(px(1.0)).w_full().bg(theme::border());
         // The panel keeps inside the window: the sections scroll, the header and the footer stay.
         let sections_height = (f32::from(window.viewport_size().height) - 190.0).clamp(160.0, 560.0);
         div()
@@ -1006,7 +1079,7 @@ impl AppRoot {
                     this.close_mongo_filter_builder(tab_id, window, cx);
                 }
             }))
-            .w(px(640.0))
+            .w(px(if advanced { 640.0 } else { 580.0 }))
             .p(px(12.0))
             .flex()
             .flex_col()
@@ -1023,7 +1096,7 @@ impl AppRoot {
                             .flex()
                             .items_center()
                             .gap(px(8.0))
-                            .child(div().text_size(px(12.0)).text_color(theme::text()).child(t!("mongo_view.builder_title")))
+                            .child(div().text_size(px(12.0)).text_color(theme::text()).child(if advanced { t!("mongo_view.builder_title") } else { t!("grid.filter") }))
                             .when(loading, |title| {
                                 title.child(
                                     div()
@@ -1034,7 +1107,19 @@ impl AppRoot {
                                 )
                             }),
                     )
-                    .child(clear),
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(4.0))
+                            .child(clear)
+                            .child(
+                                ui::close_button(("mongo-filter-close", tab_id), t!("grid.close_esc"))
+                                    .debug_selector(|| "mongo-filter-close".into())
+                                    .with_size(px(24.0))
+                                    .on_click(cx.listener(move |this, _, window, cx| this.close_mongo_filter_builder(tab_id, window, cx))),
+                            ),
+                    ),
             )
             // The sections reach into the panel's right padding: their scrollbar lies there, clear of the buttons that
             // end their rows.
@@ -1052,15 +1137,27 @@ impl AppRoot {
                         .flex_col()
                         .gap(px(10.0))
                         .pr(crate::ui::SCROLLBAR_GUTTER)
-                        .child(filter)
-                        .child(divider())
-                        .child(projection)
-                        .child(divider())
-                        .child(sort)
-                        .child(divider())
-                        .child(window_row)
-                        .child(divider())
-                        .child(preview),
+                        // Without a rule the short form's group draws nothing, and would still take a gap.
+                        .children((advanced || !rules.is_empty()).then_some(filter))
+                        .when(rules.is_empty() && !typed, |sections| {
+                            sections.child(
+                                div()
+                                    .debug_selector(|| "mongo-filter-none".into())
+                                    .text_size(px(11.0))
+                                    .text_color(theme::text_muted())
+                                    .child(t!("grid.no_filter_rules")),
+                            )
+                        })
+                        .when(typed, |sections| {
+                            sections.child(
+                                div()
+                                    .debug_selector(|| "mongo-filter-typed".into())
+                                    .text_size(px(11.0))
+                                    .text_color(theme::text_muted())
+                                    .child(t!("mongo_view.filter_typed")),
+                            )
+                        })
+                        .children(more),
                 ),
             )
             .when_some(error, |element, error| {
@@ -1072,8 +1169,10 @@ impl AppRoot {
                     .h(px(28.0))
                     .flex()
                     .items_center()
-                    .justify_end()
                     .gap(px(4.0))
+                    .children(add_rule)
+                    .child(advanced_switch)
+                    .child(div().flex_1())
                     .child(reset)
                     .child(apply),
             )

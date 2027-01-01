@@ -4,8 +4,8 @@ use engine_mongo_script::shell_value::{self, NumberTyping};
 use std::borrow::Cow;
 use std::collections::HashSet;
 use crate::mongo_query::{
-    projection_document_text, sort_document_text, MongoProjection, MongoProjectionField, MongoSchemaState, MongoSortKey,
-    MongoWindow, SavedMongoQuery,
+    document_text, projection_document, projection_document_text, projection_in, sort_document, sort_keys_in, MongoProjection,
+    MongoProjectionField, MongoSchemaState, MongoSortKey, MongoWindow, SavedMongoQuery,
 };
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
@@ -1316,6 +1316,14 @@ pub struct MongoResultState {
     /// The builder's sort, projection, skip and limit: what Apply writes into SORT, the projection and the run.
     pub sort_keys: Vec<MongoSortKey>,
     pub projection: MongoProjection,
+    /// The rule the builder opened with: while nothing is filled in it says nothing.
+    pub starter_rule: Option<MongoFilterRule>,
+    /// The FILTER text the rules were last read from or checked against, like the two below.
+    pub filter_read: Option<String>,
+    /// The SORT and projection texts the keys and the fields above stand for. Another text in the bar (typed there, a click on
+    /// a header, the Columns menu) is read again when the builder opens; one the builder has no controls for is not here.
+    pub sort_read: Option<String>,
+    pub project_read: Option<String>,
     pub skip_text: String,
     pub limit_text: String,
     /// The skip and limit the runs of the tab apply (the last Apply's).
@@ -1329,6 +1337,8 @@ pub struct MongoResultState {
     pub rules_applied: Option<(String, String)>,
     pub filter_error: Option<String>,
     pub filter_open: bool,
+    /// The builder shows its groups, fields, sort, window and query, not the rules only.
+    pub builder_advanced: bool,
     pub filter_menu: Option<MongoFilterMenu>,
     pub inspector: MongoInspectorState,
     /// The tab re-ran because the driver dropped its page; cleared once a
@@ -1461,7 +1471,104 @@ impl MongoResultState {
     pub fn ensure_filter_rule(&mut self, field: impl Into<String>) {
         if self.filter_rules.is_empty() {
             self.add_filter_rule(field);
+            self.starter_rule = self.filter_rules.first().cloned();
         }
+    }
+
+    /// Makes the builder show the FILTER, the SORT and the projection the tab runs, when they are not what it last showed. A draft that was
+    /// not applied stays while they are. Without a rule it starts with one on `first_field`. The ids of the rows that went (their
+    /// editors go with them).
+    pub fn read_bars(&mut self, first_field: &str) -> Vec<u64> {
+        let mut gone = Vec::new();
+        // Past every row there is, the ones about to go too: an id is not used twice.
+        let mut id = self.next_node_id();
+        let mut next = || {
+            id += 1;
+            id - 1
+        };
+        if self.filter_read.as_ref() != Some(&self.filter) {
+            // What the last Apply wrote is what the rules say, and rules of an earlier session that were not applied are a draft;
+            // any other text was typed and is read.
+            let draft = self.filter_read.is_none() && !self.filter_rules.is_empty();
+            if !draft && !self.rules_applied.as_ref().is_some_and(|(_, shown)| *shown == self.filter) {
+                self.filter_rules.iter().for_each(|rule| rule.collect_ids(&mut gone));
+                let read = crate::mongo_filter_read::filter_rules_in(&self.filter).filter(|(_, rules)| !rules.is_empty());
+                self.rules_applied = read.is_some().then(|| ("{}".to_owned(), self.filter.clone()));
+                (self.filter_any, self.filter_rules) = read.unwrap_or_default();
+                fn number(rules: &mut [MongoFilterRule], next: &mut dyn FnMut() -> u64) {
+                    for rule in rules {
+                        rule.id = next();
+                        number(&mut rule.children, next);
+                    }
+                }
+                number(&mut self.filter_rules, &mut next);
+            }
+            self.filter_read = Some(self.filter.clone());
+        }
+        if self.filter_rules.is_empty() {
+            let rule = MongoFilterRule { id: next(), ..MongoFilterRule::new(first_field) };
+            self.starter_rule = Some(rule.clone());
+            self.filter_rules.push(rule);
+        }
+        if self.sort_read.as_ref() != Some(&self.sort) {
+            let keys = sort_keys_in(&self.sort);
+            self.sort_read = keys.is_some().then(|| self.sort.clone());
+            gone.extend(self.sort_keys.iter().map(|key| key.id));
+            self.sort_keys = keys.unwrap_or_default().into_iter().map(|(field, descending)| MongoSortKey { id: next(), field, descending }).collect();
+        }
+        if self.project_read.as_ref() != Some(&self.project) {
+            let parts = projection_in(&self.project);
+            self.project_read = parts.is_some().then(|| self.project.clone());
+            gone.extend(self.projection.fields.iter().map(|field| field.id));
+            self.projection = parts.map_or_else(MongoProjection::default, |parts| MongoProjection {
+                hide: parts.hide,
+                fields: parts.fields.into_iter().map(|field| MongoProjectionField { id: next(), field }).collect(),
+                show_id: parts.show_id,
+            });
+        }
+        gone
+    }
+
+    /// The builder holds what its short form does not show: a group, the fields, the skip or the limit. (The bar shows the sort.)
+    pub fn needs_advanced_builder(&self) -> bool {
+        self.filter_rules.iter().any(|rule| rule.mode.is_group())
+            || !self.projection.fields.is_empty()
+            || !self.projection.show_id
+            || !self.skip_text.trim().is_empty()
+            || !self.limit_text.trim().is_empty()
+    }
+
+    /// FILTER holds a condition the rules do not show: they are added to it.
+    pub fn keeps_typed_filter(&self) -> bool {
+        !matches!(self.filter_base().trim(), "" | "{}")
+    }
+
+    /// SORT holds what the builder has no controls for: it stays until the builder has a key of its own.
+    pub fn keeps_typed_sort(&self) -> bool {
+        sort_document(&self.sort_keys).is_none() && self.sort_read.as_ref() != Some(&self.sort) && !self.sort.trim().is_empty()
+    }
+
+    /// The same of the projection.
+    pub fn keeps_typed_projection(&self) -> bool {
+        projection_document(&self.projection).is_none() && self.project_read.as_ref() != Some(&self.project) && !self.project.trim().is_empty()
+    }
+
+    /// The SORT text of the builder's keys; `None` when SORT stays as it is (it says the same, or the builder cannot show it).
+    fn built_sort(&self) -> Option<String> {
+        let keys = sort_document(&self.sort_keys);
+        let listed = keys.as_ref().map(|keys| sort_keys_in(&document_text(keys)).unwrap_or_default()).unwrap_or_default();
+        if self.keeps_typed_sort() || sort_keys_in(&self.sort).is_some_and(|typed| typed == listed) {
+            return None;
+        }
+        Some(keys.map(|keys| document_text(&keys)).unwrap_or_default())
+    }
+
+    /// The projection text of the builder's fields; `None` when the projection stays as it is.
+    fn built_projection(&self) -> Option<String> {
+        if self.keeps_typed_projection() || projection_in(&self.project).is_some_and(|typed| typed == self.projection.parts()) {
+            return None;
+        }
+        Some(projection_document_text(&self.projection).unwrap_or_default())
     }
 
     /// An id no rule, sort key or projection field of the builder has.
@@ -1582,14 +1689,22 @@ impl MongoResultState {
     }
 
     /// The query the builder describes: the filter (the FILTER text and the rules), the SORT and projection texts when the
-    /// builder has keys or fields (else the bars' own stay), and the skip and limit.
+    /// builder says another one than the bars (else theirs stay), and the skip and limit.
     pub fn build_query(&self) -> Result<MongoBuiltQuery, String> {
         Ok(MongoBuiltQuery {
-            filter: merge_mongo_filters(self.filter_base(), &self.filter_rules, self.filter_any)?,
-            sort: sort_document_text(&self.sort_keys),
-            project: projection_document_text(&self.projection),
+            filter: merge_mongo_filters(self.filter_base(), self.said_rules(), self.filter_any)?,
+            sort: self.built_sort(),
+            project: self.built_projection(),
             window: MongoWindow::parse(&self.skip_text, &self.limit_text)?,
         })
+    }
+
+    /// The rules, without the one the builder opened with while it is as it was.
+    fn said_rules(&self) -> &[MongoFilterRule] {
+        match self.filter_rules.as_slice() {
+            [only] if self.starter_rule.as_ref() == Some(only) && only.value.trim().is_empty() => &[],
+            rules => rules,
+        }
     }
 
     /// The `db.<collection>.find(…)` the builder describes, in the shell syntax; the message when it cannot be built.
@@ -1609,10 +1724,13 @@ impl MongoResultState {
     pub fn adopt_built_query(&mut self, built: &MongoBuiltQuery) {
         if let Some(sort) = &built.sort {
             self.sort.clone_from(sort);
+            self.sort_read = Some(sort.clone());
         }
         if let Some(project) = &built.project {
             self.project.clone_from(project);
-            let columns = self.projection_shown(&self.known_columns);
+            self.project_read = Some(project.clone());
+            let columns =
+                if project.is_empty() { self.known_columns.iter().cloned().collect() } else { self.projection_shown(&self.known_columns) };
             if !columns.is_empty() {
                 self.projection_columns = columns;
                 self.projection_draft_columns = self.projection_columns.clone();
@@ -1779,8 +1897,8 @@ pub fn mongo_query_preview(
     Some(query)
 }
 
-/// What the builder's drafts say a run is: the merged filter, the SORT and projection texts when the builder has them
-/// (else the bars' stay), and the skip and limit.
+/// What the builder's drafts say a run is: the merged filter, the SORT and projection texts when they change (blank: none;
+/// else the bars' stay), and the skip and limit.
 #[derive(Debug, Clone, PartialEq)]
 pub struct MongoBuiltQuery {
     pub filter: serde_json::Value,

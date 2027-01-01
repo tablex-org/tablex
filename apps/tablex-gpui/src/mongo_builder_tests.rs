@@ -318,6 +318,7 @@ fn the_preview_is_made_from_the_builder_model() {
     state.skip_text.clear();
     state.limit_text.clear();
     state.sort = r#"{"x":-1}"#.into();
+    state.project.clear();
     assert!(state.builder_preview("orders").expect("preview").ends_with(r#").sort({"x":-1})"#));
     // A skip that is not a number is said, not guessed.
     state.skip_text = "ten".into();
@@ -430,4 +431,181 @@ fn the_filter_badge_counts_the_rules_that_will_run() {
         MongoFilterRule { children: vec![rule("e", MongoFilterMode::Equals, "1")], ..rule("items", MongoFilterMode::ElemMatch, "") },
     ];
     assert_eq!(MongoFilterRule::count_active(&rules), 4);
+}
+
+#[test]
+fn the_builder_shows_the_sort_and_the_fields_the_bars_have() {
+    let keys = |state: &MongoResultState| state.sort_keys.iter().map(|key| (key.field.clone(), key.descending)).collect::<Vec<_>>();
+    let mut state = MongoResultState::new();
+    state.read_bars("_id");
+    assert_eq!(keys(&state), [("_id".to_string(), false)], "the sort of a new tab");
+    assert_eq!(state.build_query().unwrap().sort, None, "nothing changed: SORT stays as it is typed");
+    assert!(state.builder_preview("c").unwrap().ends_with(r#".sort({"_id":1})"#));
+
+    // A sort set outside is read at the next opening, in the shell syntax too, and its rows get ids of their own.
+    state.sort = "{ total: -1, 'customer.name': 1 }".into();
+    let gone = state.read_bars("_id");
+    assert_eq!(gone.len(), 1);
+    assert_eq!(keys(&state), [("total".to_string(), true), ("customer.name".to_string(), false)]);
+    assert!(state.sort_keys.iter().all(|key| !gone.contains(&key.id)));
+
+    // A draft stays while the bar is the same, and goes when the bar says something else.
+    state.add_sort_key("age");
+    assert!(state.read_bars("_id").is_empty());
+    assert_eq!(state.sort_keys.len(), 3);
+    assert_eq!(state.build_query().unwrap().sort.as_deref(), Some(r#"{ "total": -1, "customer.name": 1, "age": 1 }"#));
+    state.sort.clear();
+    state.read_bars("_id");
+    assert!(state.sort_keys.is_empty());
+
+    // Taking the last key out takes the sort out.
+    state.sort = r#"{"_id":1}"#.into();
+    state.read_bars("_id");
+    state.sort_keys.clear();
+    let built = state.build_query().unwrap();
+    assert_eq!(built.sort.as_deref(), Some(""));
+    assert!(!state.builder_preview("c").unwrap().contains("sort"));
+    state.adopt_built_query(&built);
+    assert_eq!(state.sort, "");
+    assert!(state.read_bars("_id").is_empty(), "the builder wrote it");
+
+    // What the builder has no control for stays, until the builder has a key.
+    for typed in [r#"{ score: { $meta: "textScore" } }"#, "{ a: 2 }", "{ a: "] {
+        state.sort = typed.into();
+        state.read_bars("_id");
+        assert!(state.keeps_typed_sort(), "{typed}");
+        assert_eq!(state.build_query().unwrap().sort, None, "{typed}");
+    }
+    state.add_sort_key("");
+    assert!(state.keeps_typed_sort(), "a row without a field is no sort yet");
+    let id = state.sort_keys[0].id;
+    state.set_node_field(id, "a");
+    assert_eq!(state.build_query().unwrap().sort.as_deref(), Some(r#"{ "a": 1 }"#));
+}
+
+#[test]
+fn the_builder_shows_the_projection_and_takes_it_out_again() {
+    let mut state = MongoResultState::new();
+    state.known_columns = ["_id", "name", "age"].map(String::from).to_vec();
+    let fields = |state: &MongoResultState| state.projection.fields.iter().map(|field| field.field.clone()).collect::<Vec<_>>();
+    for (typed, hide, listed, show_id) in [
+        // The Columns menu's own text.
+        (mongo_projection_json(&["name".into(), "age".into()]), false, vec!["name", "age"], false),
+        ("{ name: 1, _id: 1 }".to_string(), false, vec!["name"], true),
+        ("{ name: 0 }".to_string(), true, vec!["name"], true),
+        ("{ _id: false }".to_string(), false, vec![], false),
+    ] {
+        state.project = typed.clone();
+        state.read_bars("_id");
+        assert_eq!((state.projection.hide, fields(&state), state.projection.show_id), (hide, listed.into_iter().map(String::from).collect(), show_id), "{typed}");
+        assert_eq!(state.build_query().unwrap().project, None, "{typed}: it stays as it is");
+    }
+    state.project = "{ name: 1 }".into();
+    state.read_bars("_id");
+    state.projection.fields.clear();
+    let built = state.build_query().unwrap();
+    state.adopt_built_query(&built);
+    assert_eq!(state.project, "");
+    assert_eq!(state.projection_columns.len(), 3, "the Columns menu has every field again");
+    for typed in ["{ _id: 1 }", "{ a: 1, b: 0 }", "{ tags: { $slice: 2 } }"] {
+        state.project = typed.into();
+        state.read_bars("_id");
+        assert!(state.keeps_typed_projection(), "{typed}");
+        assert_eq!(state.build_query().unwrap().project, None, "{typed}");
+    }
+}
+
+#[test]
+fn a_filter_text_reads_back_as_the_rules_that_say_it() {
+    use crate::mongo_filter_read::filter_rules_in;
+    use MongoFilterMode::*;
+    use MongoFilterValueType as Kind;
+    // One rule each: its operator, its value type and the text in its box.
+    for (text, mode, kind, value) in [
+        ("{ name: 'Ada' }", Equals, Kind::Auto, "Ada"),
+        ("{ name: '5' }", Equals, Kind::String, "5"),
+        ("{ name: '' }", Equals, Kind::String, r#""""#),
+        ("{ on: true }", Equals, Kind::Auto, "true"),
+        ("{ n: 5 }", Equals, Kind::Auto, "5"),
+        ("{ n: { $eq: 5 } }", Equals, Kind::Auto, "5"),
+        ("{ n: { $gte: 1.5 } }", GreaterThanOrEqual, Kind::Auto, "1.5"),
+        ("{ a: null }", IsNull, Kind::Auto, ""),
+        ("{ a: { $ne: null } }", IsNotNull, Kind::Auto, ""),
+        ("{ a: { $exists: 0 } }", NotExists, Kind::Auto, ""),
+        ("{ tags: { $size: 3 } }", ArraySize, Kind::Auto, "3"),
+        ("{ s: { $in: ['a', 'b'] } }", In, Kind::Auto, "a, b"),
+        ("{ s: { $nin: ['a, b', '5'] } }", NotIn, Kind::Auto, r#""a, b", "5""#),
+        ("{ _id: ObjectId('66d4f84d0000000000000003') }", Equals, Kind::ObjectId, "66d4f84d0000000000000003"),
+        ("{ name: /^ad/i }", Regex, Kind::Auto, "^ad"),
+        ("{ name: { $regex: 'x', $options: 'i' } }", Regex, Kind::Auto, "x"),
+        ("{ name: { $not: /a\\.b/ } }", NotContains, Kind::String, "a.b"),
+    ] {
+        let (any, rules) = filter_rules_in(text).unwrap_or_else(|| panic!("{text}"));
+        assert_eq!((any, rules.len()), (false, 1), "{text}");
+        assert_eq!((rules[0].mode, rules[0].value_type, rules[0].value.as_str()), (mode, kind, value), "{text}");
+    }
+    assert_eq!(filter_rules_in("{}"), Some((false, vec![])));
+    assert_eq!(filter_rules_in(" "), Some((false, vec![])));
+
+    // Typed values keep their types, groups their shape.
+    for text in [
+        "{ n: NumberLong('5'), at: ISODate('2024-09-01T00:00:00Z'), d: NumberDecimal('1.25') }",
+        "{ total: { $gte: 60, $lt: 100 }, status: 'paid' }",
+        "{ cfg: { a: 1, b: [1, 'x'] } }",
+        "{ $and: [ { a: 1 }, { a: 2 } ] }",
+        "{ status: 'paid', $or: [ { c: 'US' }, { total: { $gt: 100 }, c: 'VN' } ] }",
+        "{ items: { $elemMatch: { sku: 'A-1', qty: { $gte: 3 } } } }",
+    ] {
+        let (any, rules) = filter_rules_in(text).unwrap_or_else(|| panic!("{text}"));
+        assert!(!any && !rules.is_empty(), "{text}");
+    }
+    let (any, rules) = filter_rules_in("{ $or: [ { a: 1 }, { b: 2, c: 3 } ] }").expect("an any-of");
+    assert!(any, "the root is the any-of");
+    assert_eq!((rules[0].mode, rules[1].mode, rules[1].children.len()), (Equals, AllOf, 2));
+
+    // Nothing is guessed: these stay as they are typed.
+    for text in [
+        "{ $expr: { $gt: ['$a', '$b'] } }",
+        "{ $nor: [ { a: 1 } ] }",
+        "{ name: /a/x }",
+        "{ n: { $mod: [4, 0] } }",
+        "{ n: { $type: 'string' } }",
+        "{ name: { $not: /^a/ } }",
+        "{ tags: { $elemMatch: { $gt: 1 } } }",
+        "{ name: ' padded ' , $where: '1' }",
+        "{ a: ",
+        "{ $or: [ { $and: [ { a: 1 }, { $or: [ { b: 1 }, { $and: [ { c: 1 }, { d: 1 } ] } ] } ] }, { e: 1 } ] }",
+    ] {
+        assert_eq!(filter_rules_in(text), None, "{text}");
+    }
+}
+
+#[test]
+fn the_builder_shows_a_typed_filter_and_applies_it_once() {
+    let mut state = MongoResultState::new();
+    state.read_bars("_id");
+    assert_eq!(state.filter_rules.len(), 1, "a first rule to fill in");
+    assert!(state.builder_preview("c").unwrap().starts_with("db.c.find({})"), "the empty first rule says nothing");
+
+    state.filter = "{ status: 'paid', total: { $gt: 5 } }".into();
+    state.read_bars("_id");
+    assert_eq!(state.filter_rules.iter().map(|rule| rule.field.as_str()).collect::<Vec<_>>(), ["status", "total"]);
+    assert!(!state.keeps_typed_filter());
+    let mut ids: Vec<u64> = state.filter_rules.iter().map(|rule| rule.id).chain(state.sort_keys.iter().map(|key| key.id)).collect();
+    ids.sort();
+    ids.dedup();
+    assert_eq!(ids.len(), 3, "every row has an id of its own");
+    assert!(state.builder_preview("c").unwrap().starts_with(r#"db.c.find({ "status": "paid", "total": { "$gt": 5 } })"#));
+    // Taking a rule out takes its condition out.
+    let id = state.filter_rules[0].id;
+    state.remove_filter_node(id);
+    assert!(state.builder_preview("c").unwrap().starts_with(r#"db.c.find({ "total": { "$gt": 5 } })"#));
+
+    // A condition the rules cannot show is kept, and rules are added to it.
+    state.filter = "{ $expr: { $gt: ['$a', 1] } }".into();
+    state.read_bars("b");
+    assert!(state.keeps_typed_filter());
+    state.filter_rules[0].value = "1".into();
+    let text = state.builder_preview("c").unwrap();
+    assert!(text.contains("$expr") && text.contains(r#""b": 1"#), "{text}");
 }

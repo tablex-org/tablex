@@ -268,6 +268,18 @@ mongo_view:
     en: "Add sort"
     vi: "Thêm sắp xếp"
     zh-CN: 添加排序
+  filter_typed:
+    en: "FILTER has a condition these rules cannot show. It stays, and the rules are added to it."
+    vi: "FILTER có điều kiện mà các dòng này không thể hiện được. Nó được giữ nguyên, các điều kiện ở đây thêm vào nó."
+    zh-CN: FILTER 中有这些规则无法显示的条件。它会保留，规则会附加在其后。
+  sort_typed:
+    en: "SORT stays as typed. Adding a sort here replaces it."
+    vi: "SORT giữ nguyên như đã gõ. Thêm sắp xếp ở đây sẽ thay nó."
+    zh-CN: SORT 保持输入的内容。在此添加排序会替换它。
+  projection_typed:
+    en: "The projection stays as it is. Adding a field here replaces it."
+    vi: "Phần chọn trường giữ nguyên như cũ. Thêm trường ở đây sẽ thay nó."
+    zh-CN: 投影保持不变。在此添加字段会替换它。
   remove_item:
     en: "Remove"
     vi: "Xoá"

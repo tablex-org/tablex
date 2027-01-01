@@ -109,6 +109,7 @@ mod mongo_admin;
 mod mongo_aggregate;
 #[cfg(test)]
 mod mongo_builder_tests;
+mod mongo_filter_read;
 mod mongo_query;
 mod mongo_result;
 #[cfg(feature = "ui")]
@@ -170,8 +171,8 @@ mod sql_ddl;
 #[cfg(feature = "ui")]
 mod sql_file;
 mod sql_filter;
-#[cfg(feature = "ui")]
 mod sql_filter_read;
+#[cfg(feature = "ui")]
 mod sql_format;
 mod sql_params;
 mod sql_script;

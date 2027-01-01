@@ -45,6 +45,16 @@ mod mongo_builder_ui {
     fn open_builder(visual: &mut gpui::VisualTestContext) {
         click_debug(visual, "mongo-filter-label");
         assert!(visual.debug_bounds("mongo-filter-panel").is_some(), "the funnel opens the builder");
+        if visual.debug_bounds("mongo-builder-preview").is_none() {
+            click_debug(visual, "mongo-filter-advanced");
+        }
+    }
+
+    /// Takes the sort the tab runs out of the builder.
+    fn remove_running_sort(app: &gpui::Entity<AppRoot>, visual: &mut gpui::VisualTestContext, tab_id: u64) {
+        let key = builder_state(app, visual, tab_id, |mongo| mongo.sort_keys[0].id);
+        click_selector(visual, &format!("mongo-sort-remove-{key}"));
+        assert!(builder_state(app, visual, tab_id, |mongo| mongo.sort_keys.is_empty()));
     }
 
     /// Picks `name` in the field picker of row `id`: opens the list, types, takes the first match.
@@ -198,6 +208,7 @@ mod mongo_builder_ui {
         click_debug(visual, "mongo-projection-id");
         assert!(!builder_state(&app, visual, tab_id, |mongo| mongo.projection.show_id), "the _id box is a toggle");
         // Sort: total, newest first; then customer.name.
+        remove_running_sort(&app, visual, tab_id);
         click_debug(visual, "mongo-sort-add");
         let key = builder_state(&app, visual, tab_id, |mongo| mongo.sort_keys[0].id);
         pick_field(visual, key, "total");
@@ -328,6 +339,126 @@ mod mongo_builder_ui {
         assert_eq!(builder_state(&app, visual, tab_id, |mongo| mongo.filter_rules.len()), rules - 1);
     }
 
+    /// What is typed in the FILTER or SORT box of the bar.
+    fn type_in_bar(app: &gpui::Entity<AppRoot>, visual: &mut gpui::VisualTestContext, tab_id: u64, sort: bool, text: &str) {
+        let editor = app.update_in(visual, |this, window, cx| if sort { this.mongo_sort_editor(tab_id, window, cx) } else { this.mongo_filter_editor(tab_id, window, cx) });
+        visual.update(|window, cx| editor.update(cx, |state, cx| {
+            state.focus(window, cx);
+            state.set_value("", window, cx);
+            state.replace(text.to_owned(), window, cx);
+        }));
+        settle(visual);
+    }
+
+    #[gpui::test]
+    fn the_builder_and_the_bar_show_one_filter_and_one_sort(cx: &mut TestAppContext) {
+        let (app, visual, tab_id) = builder_app(cx);
+        let bar = |app: &gpui::Entity<AppRoot>, visual: &mut gpui::VisualTestContext| {
+            app.read_with(visual, |this, cx| {
+                let text = |editor: Option<&gpui::Entity<EditorState>>| editor.map(|editor| editor.read(cx).value().to_string()).unwrap_or_default();
+                (text(this.mongo_ui.filter_editors.get(&tab_id)), text(this.mongo_ui.sort_editors.get(&tab_id)))
+            })
+        };
+        let preview = |app: &gpui::Entity<AppRoot>, visual: &mut gpui::VisualTestContext| {
+            app.read_with(visual, |this, _| this.mongo_builder_preview(tab_id)).expect("a preview")
+        };
+        // The sort a new tab has is a row of the builder.
+        open_builder(visual);
+        let key = builder_state(&app, visual, tab_id, |mongo| mongo.sort_keys[0].id);
+        assert!(bounds(visual, &format!("mongo-sort-row-{key}")).is_some(), "the running sort is shown");
+        assert!(preview(&app, visual).ends_with(r#".sort({"_id":1})"#));
+        // The cross closes it.
+        click_debug(visual, "mongo-filter-close");
+        assert!(visual.debug_bounds("mongo-filter-panel").is_none());
+
+        // Typed in the bar, seen in the builder.
+        type_in_bar(&app, visual, tab_id, true, "{ total: -1 }");
+        type_in_bar(&app, visual, tab_id, false, "{ status: 'paid' }");
+        open_builder(visual);
+        let (rule, key) = builder_state(&app, visual, tab_id, |mongo| {
+            assert_eq!((mongo.filter_rules.len(), mongo.filter_rules[0].field.as_str(), mongo.filter_rules[0].value.as_str()), (1, "status", "paid"));
+            assert_eq!((mongo.sort_keys.len(), mongo.sort_keys[0].field.as_str(), mongo.sort_keys[0].descending), (1, "total", true));
+            (mongo.filter_rules[0].id, mongo.sort_keys[0].id)
+        });
+        assert!(bounds(visual, &format!("mongo-filter-value-control-{rule}")).is_some());
+
+        // Turned round in the builder, seen in the bar.
+        choose_menu_item(visual, &format!("mongo-sort-direction-{key}"), 0);
+        click_debug(visual, "mongo-filter-apply");
+        assert_eq!(bar(&app, visual), (r#"{ "status": "paid" }"#.to_string(), r#"{ "total": 1 }"#.to_string()));
+
+        // Taken out in the builder, gone from the bar: the sort and the filter.
+        open_builder(visual);
+        let (rule, key) = builder_state(&app, visual, tab_id, |mongo| (mongo.filter_rules[0].id, mongo.sort_keys[0].id));
+        click_selector(visual, &format!("mongo-sort-remove-{key}"));
+        click_selector(visual, &format!("mongo-filter-remove-{rule}"));
+        assert!(preview(&app, visual).ends_with(".find({})"));
+        click_debug(visual, "mongo-filter-apply");
+        assert_eq!(bar(&app, visual), ("{}".to_string(), String::new()));
+        assert_eq!(builder_state(&app, visual, tab_id, |mongo| mongo.find_texts()).1, "");
+
+        // A sort from a column's menu.
+        visual.update(|window, _| window.activate_window());
+        settle(visual);
+        let name = column_named(&app, visual, "name");
+        open_header_sort_menu(visual, name);
+        pick_header_sort_entry(visual, 2);
+        open_builder(visual);
+        assert!(builder_state(&app, visual, tab_id, |mongo| mongo.sort_keys.len() == 1 && mongo.sort_keys[0].descending));
+        click_debug(visual, "mongo-filter-close");
+
+        // What the builder has no row for is said, and kept.
+        type_in_bar(&app, visual, tab_id, true, r#"{ score: { $meta: "textScore" } }"#);
+        type_in_bar(&app, visual, tab_id, false, "{ $expr: { $gt: ['$total', 5] } }");
+        open_builder(visual);
+        assert!(visual.debug_bounds("mongo-sort-typed").is_some() && visual.debug_bounds("mongo-filter-typed").is_some());
+        let text = preview(&app, visual);
+        assert!(text.contains("$expr") && text.contains("$meta"), "{text}");
+    }
+
+    #[gpui::test]
+    fn the_builder_opens_short_and_advanced_shows_the_rest(cx: &mut TestAppContext) {
+        let (app, visual, tab_id) = builder_app(cx);
+        let only_rules = |visual: &mut gpui::VisualTestContext| {
+            ["mongo-projection-add", "mongo-sort-add", "mongo-builder-skip", "mongo-builder-preview", "mongo-filter-add-group-0", "mongo-filter-group-switch-0"]
+                .iter()
+                .all(|selector| bounds(visual, selector).is_none())
+        };
+        click_debug(visual, "mongo-filter-label");
+        assert!(only_rules(visual));
+        assert!(visual.debug_bounds("mongo-filter-type-control-1").is_none(), "the type is read from the value");
+        // A filter of two rules, without the rest.
+        pick_field(visual, 1, "status");
+        type_into(visual, "mongo-filter-value-control-1", "paid");
+        click_debug(visual, "mongo-filter-add");
+        let second = builder_state(&app, visual, tab_id, |mongo| mongo.filter_rules[1].id);
+        assert!(visual.debug_bounds("mongo-filter-group-switch-0").is_some(), "two rules are joined somehow");
+        // A rule without a value is said at Apply.
+        click_debug(visual, "mongo-filter-apply");
+        assert!(visual.debug_bounds("mongo-builder-error").is_some());
+        pick_field(visual, second, "total");
+        type_into(visual, &format!("mongo-filter-value-control-{second}"), "5");
+        click_debug(visual, "mongo-filter-apply");
+        assert_eq!(builder_state(&app, visual, tab_id, |mongo| mongo.filter.clone()), r#"{ "status": "paid", "total": 5 }"#);
+        assert_eq!(builder_state(&app, visual, tab_id, |mongo| mongo.sort.clone()), r#"{"_id":1}"#, "the sort of the bar stays");
+
+        // The switch is remembered, both ways.
+        click_debug(visual, "mongo-filter-label");
+        click_debug(visual, "mongo-filter-advanced");
+        assert!(visual.debug_bounds("mongo-builder-preview").is_some() && visual.debug_bounds("mongo-filter-type-control-1").is_some());
+        click_debug(visual, "mongo-filter-close");
+        click_debug(visual, "mongo-filter-label");
+        assert!(visual.debug_bounds("mongo-builder-preview").is_some());
+        click_debug(visual, "mongo-filter-advanced");
+        assert!(visual.debug_bounds("mongo-builder-preview").is_none());
+        click_debug(visual, "mongo-filter-close");
+
+        // A query with what the short form lacks opens with all of it.
+        type_in_bar(&app, visual, tab_id, false, "{ $or: [ { status: 'paid', total: 1 }, { total: 2 } ] }");
+        click_debug(visual, "mongo-filter-label");
+        assert!(visual.debug_bounds("mongo-builder-preview").is_some());
+    }
+
     #[gpui::test]
     fn copy_puts_the_find_on_the_clipboard_and_open_in_script_opens_it_in_a_script_tab(cx: &mut TestAppContext) {
         let (app, visual, tab_id) = builder_app(cx);
@@ -361,6 +492,7 @@ mod mongo_builder_ui {
         open_builder(visual);
         pick_field(visual, 1, "status");
         type_into(visual, "mongo-filter-value-control-1", "paid");
+        remove_running_sort(&app, visual, tab_id);
         click_debug(visual, "mongo-sort-add");
         let key = builder_state(&app, visual, tab_id, |mongo| mongo.sort_keys[0].id);
         pick_field(visual, key, "total");

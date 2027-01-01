@@ -159,7 +159,82 @@ pub fn projection_document(projection: &MongoProjection) -> Option<Document> {
     (!document.is_empty()).then_some(document)
 }
 
+/// A find bar text as a document; blank is an empty one. `None` when it cannot be read.
+fn bar_document(text: &str) -> Option<Document> {
+    if text.trim().is_empty() {
+        return Some(Document::new());
+    }
+    shell_value::parse_document(text, shell_value::NumberTyping::Mongosh).ok()
+}
+
+/// A whole number of a sort or a projection, however it is typed (`1`, `1.0`, `Long(1)`, `true`).
+fn bar_number(value: &Bson) -> Option<i64> {
+    match value {
+        Bson::Int32(value) => Some(i64::from(*value)),
+        Bson::Int64(value) => Some(*value),
+        Bson::Double(value) if value.fract() == 0.0 => Some(*value as i64),
+        Bson::Boolean(value) => Some(i64::from(*value)),
+        _ => None,
+    }
+}
+
+/// The fields a SORT text sorts by and whether each is descending. `None` when it holds what the builder has no control for
+/// (a text score, a text that cannot be read).
+pub fn sort_keys_in(text: &str) -> Option<Vec<(String, bool)>> {
+    bar_document(text)?
+        .into_iter()
+        .map(|(field, value)| match value {
+            Bson::Boolean(_) => None,
+            value => match bar_number(&value)? {
+                1 => Some((field, false)),
+                -1 => Some((field, true)),
+                _ => None,
+            },
+        })
+        .collect()
+}
+
+/// What a projection says: its fields are hidden (else shown), the fields, and whether `_id` is part of the result.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MongoProjectionParts {
+    pub hide: bool,
+    pub fields: Vec<String>,
+    pub show_id: bool,
+}
+
+/// What a projection text says; `None` when the builder has no control for it (`$slice`, `_id` alone).
+pub fn projection_in(text: &str) -> Option<MongoProjectionParts> {
+    let (mut flags, mut fields, mut id) = (Vec::new(), Vec::new(), None);
+    for (field, value) in bar_document(text)? {
+        let shown = bar_number(&value)? != 0;
+        if field == "_id" {
+            id = Some(shown);
+        } else {
+            flags.push(shown);
+            fields.push(field);
+        }
+    }
+    let hide = flags.first() == Some(&false);
+    let mixed = flags.contains(&hide);
+    let only_id = fields.is_empty() && id == Some(true);
+    (!mixed && !only_id).then_some(MongoProjectionParts { hide, fields, show_id: id.unwrap_or(true) })
+}
+
+impl MongoProjection {
+    /// The same as [`projection_in`] of its text: the blank rows left out, and nothing hidden without a field.
+    pub fn parts(&self) -> MongoProjectionParts {
+        let mut fields: Vec<String> = Vec::new();
+        for field in self.fields.iter().map(|field| mongo_field_path(&field.field)) {
+            if !field.is_empty() && field != "_id" && !fields.contains(&field) {
+                fields.push(field);
+            }
+        }
+        MongoProjectionParts { hide: self.hide && !fields.is_empty(), fields, show_id: self.show_id }
+    }
+}
+
 /// [`sort_document`] in the shell syntax the find bar reads.
+#[cfg(test)]
 pub fn sort_document_text(keys: &[MongoSortKey]) -> Option<String> {
     sort_document(keys).map(|sort| document_text(&sort))
 }
