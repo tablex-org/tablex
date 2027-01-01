@@ -167,7 +167,7 @@ impl AppRoot {
 
     /// Why a bulk edit or a generated value cannot be staged on this result, if it cannot: a read-only connection, a
     /// Redis element list, a result with no single key to address its rows by.
-    pub(super) fn column_edit_blocker(&self, tab_id: u64) -> Option<String> {
+    pub(in crate::app) fn column_edit_blocker(&self, tab_id: u64) -> Option<String> {
         let tab = self.workspace.tab(tab_id)?;
         if let Some(message) = self.read_only_edit_message(tab_id) {
             return Some(message);
@@ -176,7 +176,7 @@ impl AppRoot {
             return Some(t!("grid.edit_unavailable_redis").into_owned());
         }
         if tab.query_mode.is_mongo_find() {
-            return None;
+            return self.mongo_collection_refusal(tab_id).map(|refusal| refusal.to_string());
         }
         if tab.query_mode.is_mongo() {
             return Some(t!("grid.edit_unavailable_read_only").into_owned());

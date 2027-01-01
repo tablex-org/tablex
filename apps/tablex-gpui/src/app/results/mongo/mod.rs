@@ -1,4 +1,5 @@
 use super::super::*;
+use crate::mongo_result::{MongoCollectionKind, MongoKindAsked};
 
 pub(in crate::app) mod builder;
 pub(in crate::app) mod controls;
@@ -83,6 +84,8 @@ pub(in crate::app) enum MongoEditRefusal {
     IdField,
     /// `$set` would read the name as a path or an operator.
     FieldName(String),
+    /// The server changes no single document of a time-series collection.
+    TimeSeries,
 }
 
 impl std::fmt::Display for MongoEditRefusal {
@@ -93,6 +96,7 @@ impl std::fmt::Display for MongoEditRefusal {
                  cannot be addressed to it. Include _id in the projection and run the query again.",
             ),
             Self::IdField => formatter.write_str("_id cannot be changed."),
+            Self::TimeSeries => formatter.write_str(&t!("grid.time_series_is_not_edited")),
             Self::FieldName(name) => write!(
                 formatter,
                 "\"{name}\" has a '.' in its name or starts with '$', which MongoDB reads as a \
@@ -111,6 +115,64 @@ pub(in crate::app) fn mongo_edit_refusal(
     field_name: &str,
 ) -> Option<MongoEditRefusal> {
     mongo_field_refusal(!row.mutation_identity.is_null(), field_name)
+}
+
+impl AppRoot {
+    /// What the server said the tab's collection is; an ordinary one until it answered.
+    pub(in crate::app) fn mongo_collection_kind(&self, tab_id: u64) -> MongoCollectionKind {
+        let (Some(tab), Some(runtime)) = (self.workspace.tab(tab_id), self.workspace.runtime(tab_id)) else {
+            return MongoCollectionKind::default();
+        };
+        runtime
+            .mongo
+            .kind_asked
+            .as_ref()
+            .filter(|asked| tab.query_mode.is_mongo_find() && asked.collection == tab.collection && asked.database == tab.database)
+            .map_or_else(MongoCollectionKind::default, |asked| asked.kind)
+    }
+
+    /// Why no cell of the tab can be changed, when its collection is one whose documents are only added and deleted.
+    pub(in crate::app) fn mongo_collection_refusal(&self, tab_id: u64) -> Option<MongoEditRefusal> {
+        (self.mongo_collection_kind(tab_id) == MongoCollectionKind::TimeSeries).then_some(MongoEditRefusal::TimeSeries)
+    }
+
+    /// [`mongo_edit_refusal`] for a cell of the tab: what the collection takes, then the row and the field.
+    pub(in crate::app) fn mongo_cell_refusal(&self, tab_id: u64, row: &engine_driver_api::RowFields, field_name: &str) -> Option<MongoEditRefusal> {
+        self.mongo_collection_refusal(tab_id).or_else(|| mongo_edit_refusal(row, field_name))
+    }
+
+    /// Asks the server once what the tab's collection is, so that what it refuses is not offered. Behind the page: nothing waits
+    /// for the answer, and without one (an older driver, a user who may not list) the collection stays an ordinary one.
+    pub(in crate::app) fn ask_mongo_collection_kind(&mut self, tab_id: u64, cx: &mut Context<Self>) {
+        let Some(tab) = self.workspace.tab(tab_id) else { return };
+        let (connection, database, collection) = (tab.connection_id.clone(), tab.database.clone(), tab.collection.clone());
+        let Some(runtime) = self.workspace.runtime(tab_id) else { return };
+        if runtime.mongo.kind_asked.as_ref().is_some_and(|asked| asked.collection == collection && asked.database == database) {
+            return;
+        }
+        let Ok(mut source) = self.data_dictionary_mongo_source(&connection, &database, None) else { return };
+        let asked = MongoKindAsked { database, collection, kind: MongoCollectionKind::default() };
+        if let Some(runtime) = self.workspace.runtime_mut(tab_id) {
+            runtime.mongo.kind_asked = Some(asked.clone());
+        }
+        let command = serde_json::json!({ "listCollections": 1, "filter": { "name": asked.collection }, "nameOnly": true, "authorizedCollections": true });
+        let work = cx.background_executor().spawn(smol::unblock(move || source.command(command)));
+        cx.spawn(async move |this, cx| {
+            let Ok(Some(reply)) = work.await else { return };
+            let kind = MongoCollectionKind::of_reply(&reply);
+            let _ = this.update(cx, |this, cx| {
+                // The tab may show another collection by now.
+                let Some(held) = this.workspace.runtime_mut(tab_id).and_then(|runtime| runtime.mongo.kind_asked.as_mut()) else { return };
+                if *held != asked || kind == held.kind {
+                    return;
+                }
+                held.kind = kind;
+                this.refresh_cell_detail(tab_id);
+                this.notify_tab(tab_id, cx);
+            });
+        })
+        .detach();
+    }
 }
 
 /// [`mongo_edit_refusal`] for a row known only by whether the driver gave it a

@@ -191,6 +191,9 @@ impl AppRoot {
         if let Some(message) = self.read_only_edit_message(tab_id) {
             return DocumentEditability::ReadOnly(Some(message));
         }
+        if let Some(refusal) = self.mongo_collection_refusal(tab_id) {
+            return DocumentEditability::ReadOnly(Some(refusal.to_string()));
+        }
         if matches!(
             runtime.mongo.commit_status,
             crate::mongo_result::MongoCommitStatus::Running

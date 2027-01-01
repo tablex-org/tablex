@@ -213,8 +213,10 @@ use results::editing::{stage_inline_sql_edit, try_stage_inline_sql_edit};
 use results::grid_column_type_color;
 #[cfg(test)]
 use results::mongo::mongo_duplicate_text;
+#[cfg(test)]
+use results::mongo::mongo_edit_refusal;
 use results::mongo::{
-    build_inline_mongo_update, mongo_columns_button_label, mongo_detail_value, mongo_edit_refusal,
+    build_inline_mongo_update, mongo_columns_button_label, mongo_detail_value,
     mongo_document_preview, mongo_filter_dropdown_button,
     mongo_filter_element_id, mongo_filter_mode_label, mongo_filter_type_label,
     mongo_json_display_value, mongo_query_payload,

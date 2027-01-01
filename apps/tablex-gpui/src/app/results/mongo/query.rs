@@ -366,6 +366,7 @@ impl AppRoot {
                     }
                 }
                 if applied && !more {
+                    this.ask_mongo_collection_kind(tab_id, cx);
                     this.select_mongo_document(tab_id, 0, cx);
                 }
                 // A find that lost its session reconnects; the tab runs again with the others a reconnect re-runs.

@@ -1278,7 +1278,7 @@ impl AppRoot {
         text: Option<&str>,
         cx: &mut Context<Self>,
     ) -> Result<usize, String> {
-        if let Some(message) = self.read_only_edit_message(tab_id) {
+        if let Some(message) = self.read_only_edit_message(tab_id).or_else(|| self.mongo_collection_refusal(tab_id).map(|refusal| refusal.to_string())) {
             return Err(message);
         }
         let runtime = self

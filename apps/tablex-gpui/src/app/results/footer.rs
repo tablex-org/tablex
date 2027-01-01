@@ -1145,7 +1145,7 @@ impl AppRoot {
         // the "..." menu, the controls of the rows, paging, Refresh and Limit first.
         // The groups of a Kafka topic's results that hold nothing are not drawn at all (nor the separators that would stand between them).
         let (has_history, has_commit, has_rows) = (
-            is_mongo && !shell_result,
+            is_mongo && !shell_result && !append_only,
             !shell_result && !is_redis && !append_only,
             !shell_result && (is_redis_key || (!is_redis && !append_only)),
         );

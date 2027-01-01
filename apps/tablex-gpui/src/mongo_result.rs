@@ -256,6 +256,37 @@ pub enum MongoCommitStatus {
     Partial { committed: usize, error: String },
 }
 
+/// What MongoDB lets be changed in a collection, which `listCollections` tells by its type.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum MongoCollectionKind {
+    /// An ordinary collection, or one the server did not say anything else of.
+    #[default]
+    Collection,
+    /// Documents are added and deleted; one document is never changed in place.
+    TimeSeries,
+    /// Only read.
+    View,
+}
+
+impl MongoCollectionKind {
+    /// The kind in the reply to `listCollections` of one collection.
+    pub fn of_reply(reply: &serde_json::Value) -> Self {
+        match reply["cursor"]["firstBatch"][0]["type"].as_str() {
+            Some("timeseries") => Self::TimeSeries,
+            Some("view") => Self::View,
+            _ => Self::Collection,
+        }
+    }
+}
+
+/// The collection a tab asked the kind of, and the answer once it came.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MongoKindAsked {
+    pub database: String,
+    pub collection: String,
+    pub kind: MongoCollectionKind,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct MongoDocumentKey {
     pub page_id: u64,
@@ -1347,6 +1378,8 @@ pub struct MongoResultState {
     pub stale_refresh: bool,
     pub mutations: MongoMutationHistory,
     pub commit_status: MongoCommitStatus,
+    /// Asked once per collection the tab shows, behind its first page.
+    pub kind_asked: Option<MongoKindAsked>,
     pub row_fields: RowFieldsCache,
 }
 

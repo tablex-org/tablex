@@ -46,13 +46,24 @@ impl AppRoot {
         self.notify_tab(tab_id, cx);
     }
 
+    /// Refuses changes in place of a collection that takes none, and says so; adding and deleting go on.
+    fn refuse_mongo_changes(&mut self, tab_id: u64, mutations: &[PendingMongoMutation], cx: &mut Context<Self>) -> bool {
+        let in_place = mutations.iter().any(|mutation| matches!(mutation, PendingMongoMutation::Update { .. } | PendingMongoMutation::Unset { .. }));
+        let Some(refusal) = self.mongo_collection_refusal(tab_id).filter(|_| in_place) else {
+            return false;
+        };
+        self.view_mut(tab_id).detail_ui.error = Some(refusal.to_string());
+        self.notify_tab(tab_id, cx);
+        true
+    }
+
     pub(in crate::app) fn stage_mongo_mutation(
         &mut self,
         tab_id: u64,
         mutation: PendingMongoMutation,
         cx: &mut Context<Self>,
     ) {
-        if self.refuse_read_only_edit(tab_id, cx) {
+        if self.refuse_read_only_edit(tab_id, cx) || self.refuse_mongo_changes(tab_id, std::slice::from_ref(&mutation), cx) {
             return;
         }
         if let Some(runtime) = self.workspace.runtime_mut(tab_id) {
@@ -71,7 +82,7 @@ impl AppRoot {
         mutations: Vec<PendingMongoMutation>,
         cx: &mut Context<Self>,
     ) {
-        if mutations.is_empty() || self.refuse_read_only_edit(tab_id, cx) {
+        if mutations.is_empty() || self.refuse_read_only_edit(tab_id, cx) || self.refuse_mongo_changes(tab_id, &mutations, cx) {
             return;
         }
         if let Some(runtime) = self.workspace.runtime_mut(tab_id) {

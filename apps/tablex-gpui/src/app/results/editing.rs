@@ -751,7 +751,7 @@ impl AppRoot {
                 return;
             };
             // Never silent: the user double-clicked expecting an editor.
-            if let Some(refusal) = mongo_edit_refusal(&row_fields, &column_name) {
+            if let Some(refusal) = self.mongo_cell_refusal(tab.id, &row_fields, &column_name) {
                 self.refuse_cell_edit(tab.id, position, refusal.to_string());
                 self.notify_tab(tab.id, cx);
                 return;

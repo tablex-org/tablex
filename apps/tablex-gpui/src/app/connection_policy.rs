@@ -279,6 +279,9 @@ impl AppRoot {
         if let Some(message) = self.workspace.tab(tab_id).and_then(|tab| self.read_only_project_message(&tab.connection_id, &tab.database)) {
             return Some(message);
         }
+        if self.mongo_collection_kind(tab_id) == crate::mongo_result::MongoCollectionKind::View {
+            return Some(t!("grid.mongo_view_is_only_read").into_owned());
+        }
         self.read_only_message(tab_id, tstatic!("app_text.editing_is"))
     }
 

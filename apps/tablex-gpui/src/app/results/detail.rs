@@ -851,7 +851,7 @@ impl AppRoot {
                 None
             };
             if let Some(row_fields) = inspected_row.or(fetched_row.as_deref()) {
-                let refusal = mongo_edit_refusal(row_fields, &column_name);
+                let refusal = self.mongo_cell_refusal(tab.id, row_fields, &column_name);
                 // A field a staged `$unset` removes is missing, whatever the page holds.
                 let unset = self.workspace.runtime(tab.id).is_some_and(|runtime| {
                     runtime.mongo.mutations.is_unset(position.row, &column_name)
@@ -1220,7 +1220,7 @@ impl AppRoot {
                 .iter()
                 .find(|field| field.name == detail.column_name)
                 .filter(|_| !unset);
-            let writable = mongo_edit_refusal(row_fields, &detail.column_name).is_none()
+            let writable = self.mongo_cell_refusal(tab.id, row_fields, &detail.column_name).is_none()
                 && field.is_none_or(|field| field.editable);
             return Some(if writable {
                 InlineEditPayload::Mongo {
@@ -1303,7 +1303,7 @@ impl AppRoot {
                 let refusal = self
                     .mongo_row_fields(tab.id, detail.position.row)
                     .ok()
-                    .and_then(|row| mongo_edit_refusal(&row, &detail.column_name));
+                    .and_then(|row| self.mongo_cell_refusal(tab.id, &row, &detail.column_name));
                 if let Some(refusal) = refusal {
                     self.refuse_cell_edit(tab_id, detail.position, refusal.to_string());
                     self.notify_tab(tab_id, cx);

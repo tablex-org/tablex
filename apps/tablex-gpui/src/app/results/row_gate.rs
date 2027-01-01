@@ -188,9 +188,10 @@ impl AppRoot {
         self.sql_copy_offered(tab_id) && self.tab_connection_kind(tab_id).is_none_or(kind_inserts_with_sql)
     }
 
-    /// The kind's answer; a tab of no saved connection (a scenario's) is not held back.
+    /// The kind's answer, and a MongoDB view's: it is only read. A tab of no saved connection (a scenario's) is not held back.
     pub(in crate::app) fn kind_changes_rows(&self, tab_id: u64) -> bool {
         self.tab_connection_kind(tab_id).is_none_or(|kind| kind_rows(kind).change)
+            && self.mongo_collection_kind(tab_id) != crate::mongo_result::MongoCollectionKind::View
     }
 
     /// Why the table's columns do not tell which of them a copy leaves to the server, if they do not.

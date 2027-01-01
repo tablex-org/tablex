@@ -2734,3 +2734,198 @@ fn the_filter_builders_field_picker_takes_a_typed_nested_path(cx: &mut TestAppCo
     settle(cx);
     assert!(cx.debug_bounds("mongo-filter-panel").is_none(), "the second closes the builder");
 }
+
+/// A server that says what kind the one collection asked for is, and counts how often it was asked.
+struct KindServer {
+    kind: &'static str,
+    asked: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+}
+
+impl crate::app::data_dictionary::job::MongoSource for KindServer {
+    fn collections(&mut self) -> Result<Vec<String>, String> {
+        Ok(Vec::new())
+    }
+
+    fn validator(&mut self, _: &str) -> Result<Option<String>, String> {
+        Ok(None)
+    }
+
+    fn sample(&mut self, _: &str, _: u32, _: &std::sync::atomic::AtomicBool) -> Result<crate::mongo_sample::Sample, String> {
+        Ok(Default::default())
+    }
+
+    fn indexes(&mut self, _: &str) -> Result<Vec<crate::mongo_admin::MongoIndexInfo>, String> {
+        Ok(Vec::new())
+    }
+
+    fn command(&mut self, command: serde_json::Value) -> Result<Option<serde_json::Value>, String> {
+        assert_eq!((command["listCollections"].as_i64(), command["nameOnly"].as_bool()), (Some(1), Some(true)), "{command}");
+        self.asked.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        if self.kind == "refused" {
+            return Err("not authorized".into());
+        }
+        Ok(Some(serde_json::json!({ "ok": 1, "cursor": { "firstBatch": [{ "name": command["filter"]["name"], "type": self.kind }] } })))
+    }
+}
+
+/// The fixture's collection after the server said it is a `kind`, asked twice as two runs of the tab do.
+fn mongo_kind_app<'a>(cx: &'a mut TestAppContext, kind: &'static str) -> (gpui::Entity<AppRoot>, &'a mut gpui::VisualTestContext, u64) {
+    let (app, visual) = context_test_app(cx, "mongo-grid", "populated");
+    visual.simulate_resize(gpui::size(gpui::px(1600.0), gpui::px(850.0)));
+    settle(visual);
+    let asked = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let count = asked.clone();
+    let tab_id = app.update(visual, |this, cx| {
+        this.data_dictionary_mongo_injected =
+            Some(std::sync::Arc::new(move || -> Box<dyn crate::app::data_dictionary::job::MongoSource> { Box::new(KindServer { kind, asked: count.clone() }) }));
+        let tab_id = this.active_id();
+        this.ask_mongo_collection_kind(tab_id, cx);
+        tab_id
+    });
+    let expected = match kind {
+        "timeseries" => crate::mongo_result::MongoCollectionKind::TimeSeries,
+        "view" => crate::mongo_result::MongoCollectionKind::View,
+        _ => crate::mongo_result::MongoCollectionKind::Collection,
+    };
+    wait_until(visual, "the server said what the collection is", |visual| {
+        asked.load(std::sync::atomic::Ordering::SeqCst) == 1 && app.read_with(visual, |this, _| this.mongo_collection_kind(tab_id) == expected)
+    });
+    app.update(visual, |this, cx| this.ask_mongo_collection_kind(tab_id, cx));
+    settle(visual);
+    assert_eq!(asked.load(std::sync::atomic::Ordering::SeqCst), 1, "asked once per collection");
+    (app, visual, tab_id)
+}
+
+fn double_click_mongo_cell(visual: &mut gpui::VisualTestContext) {
+    let cell = visual.debug_bounds("grid-body-cell-0-1").expect("BSON name cell");
+    // The first click of the two picks the cell.
+    visual.simulate_click(cell.center(), Default::default());
+    for down in [true, false] {
+        let (button, position, modifiers, click_count) = (MouseButton::Left, cell.center(), Default::default(), 2);
+        if down {
+            visual.simulate_event(gpui::MouseDownEvent { button, position, modifiers, click_count, first_mouse: false });
+        } else {
+            visual.simulate_event(gpui::MouseUpEvent { button, position, modifiers, click_count });
+        }
+    }
+    settle(visual);
+}
+
+fn staged_kinds(this: &AppRoot, tab_id: u64) -> Vec<String> {
+    this.workspace.runtime(tab_id).unwrap().mongo.mutations.active().iter().map(|mutation| mutation.request().kind.clone()).collect()
+}
+
+/// The server changes no single document of a time-series collection: no cell opens, and the reason shows at once, not at
+/// Commit. Adding and deleting go on.
+#[gpui::test]
+fn a_time_series_collection_takes_no_cell_edit_but_new_and_deleted_rows(cx: &mut TestAppContext) {
+    let (app, visual, tab_id) = mongo_kind_app(cx, "timeseries");
+    double_click_mongo_cell(visual);
+    app.update(visual, |this, cx| {
+        assert!(this.view(tab_id).grid_ui.inline_edit.is_none(), "no editor opens");
+        let said = this.detail_message(tab_id).expect("the reason");
+        assert!(said.contains("Time-series"), "{said}");
+        assert!(this.column_edit_blocker(tab_id).is_some_and(|reason| reason == said), "Set NULL, Bulk Edit and Generate Value say the same");
+
+        // A change that reaches the staging some other way stays out of it.
+        let tab = this.workspace.tab(tab_id).unwrap().clone();
+        let request = |kind: &str| engine_driver_api::MutationRequest {
+            operation_id: crate::mongo_result::STAGED_OPERATION_ID,
+            kind: kind.into(),
+            database: Some(tab.database.clone()),
+            object: Some(tab.collection.clone()),
+            identity: serde_json::json!({ "_id": 1 }),
+            payload: serde_json::json!({ "$set": { "name": "x" } }),
+        };
+        let edit = PendingMongoMutation::Update { request: request("update"), row: 0, field: "name".into(), value: "x".into(), display_text: "x".into() };
+        this.stage_mongo_mutation(tab_id, edit.clone(), cx);
+        this.stage_mongo_mutations(tab_id, vec![PendingMongoMutation::Delete { request: request("delete"), row: 1 }, edit], cx);
+        assert!(staged_kinds(this, tab_id).is_empty(), "nothing is staged, not half of a group");
+
+        this.stage_mongo_mutation(tab_id, super::results::mongo::mongo_insert_mutation(&tab, "{ name: 'added' }").unwrap(), cx);
+        this.stage_mongo_mutation(tab_id, PendingMongoMutation::Delete { request: request("delete"), row: 1 }, cx);
+        assert_eq!(staged_kinds(this, tab_id), ["insert", "delete"]);
+    });
+    settle(visual);
+    assert!(visual.debug_bounds("mongo-add-row").is_some(), "the row buttons stay");
+
+    // Another collection in the same tab is not held back by the answer.
+    app.update(visual, |this, _| {
+        this.workspace.tab_mut(tab_id).unwrap().collection = "another".into();
+        assert!(this.mongo_collection_refusal(tab_id).is_none());
+    });
+}
+
+/// A view is only read: no row or Commit buttons, and an edit says why.
+#[gpui::test]
+fn a_mongodb_view_is_only_read(cx: &mut TestAppContext) {
+    let (app, visual, tab_id) = mongo_kind_app(cx, "view");
+    assert!(visual.debug_bounds("mongo-add-row").is_none() && visual.debug_bounds("mongo-commit").is_none() && visual.debug_bounds("mongo-undo").is_none());
+    double_click_mongo_cell(visual);
+    app.update(visual, |this, cx| {
+        assert!(this.view(tab_id).grid_ui.inline_edit.is_none());
+        assert!(this.detail_message(tab_id).is_some_and(|said| said.contains("view")), "{:?}", this.detail_message(tab_id));
+        let tab = this.workspace.tab(tab_id).unwrap().clone();
+        this.stage_mongo_mutation(tab_id, super::results::mongo::mongo_insert_mutation(&tab, "{ name: 'added' }").unwrap(), cx);
+        assert!(staged_kinds(this, tab_id).is_empty());
+    });
+}
+
+/// An ordinary collection, and one the server would not say anything of, is edited as before.
+#[gpui::test]
+fn an_ordinary_or_unknown_mongodb_collection_is_edited_as_before(cx: &mut TestAppContext) {
+    for kind in ["collection", "refused"] {
+        let (app, visual, tab_id) = mongo_kind_app(cx, kind);
+        double_click_mongo_cell(visual);
+        app.read_with(visual, |this, _| assert!(this.view(tab_id).grid_ui.inline_edit.is_some(), "{kind}"));
+    }
+}
+
+/// The real server: what it says of a time-series collection and a view, which changes it takes, and the words of a refusal.
+#[gpui::test]
+#[ignore = "live: needs TABLEX_TEST_MONGO_URI / TABLEX_TEST_MONGO_DYLIB"]
+fn live_mongo_time_series_and_views_are_told_apart(cx: &mut TestAppContext) {
+    use serde_json::json;
+    let Some((app, visual, tab_id)) = live_mongo_tab(cx) else { return };
+    let database = format!("tablex_gpui_series_{}", std::process::id());
+    let session = app.read_with(visual, |this, _| this.driver_runtime.sessions[&this.workspace.tab(tab_id).unwrap().connection_id].clone());
+    let _cleanup = DropDatabase { session: session.clone(), database: database.clone() };
+    for command in [
+        json!({ "create": "series", "timeseries": { "timeField": "at" } }),
+        json!({ "insert": "series", "documents": [{ "_id": 1, "at": { "$date": { "$numberLong": "1706696430125" } }, "v": 1 }] }),
+        json!({ "create": "look", "viewOn": "series", "pipeline": [] }),
+    ] {
+        let runner = session.query_runner().unwrap();
+        let request = json!({ "operation_id": runner.operation_id().0, "database": database, "command": command, "read_only": false });
+        let reply: serde_json::Value = serde_json::from_str(&runner.mongo_command(&request.to_string()).unwrap()).unwrap();
+        assert_eq!(reply["ok"], true, "{reply}");
+    }
+    use crate::mongo_result::MongoCollectionKind as Kind;
+    for (collection, kind) in [("look", Kind::View), ("series", Kind::TimeSeries)] {
+        app.update(visual, |this, cx| {
+            let tab = this.workspace.tab_mut(tab_id).unwrap();
+            (tab.database, tab.collection) = (database.clone(), collection.into());
+            this.run_tab_query(tab_id, cx);
+        });
+        wait_until(visual, "what the collection is", |visual| app.read_with(visual, |this, _| this.mongo_collection_kind(tab_id) == kind));
+    }
+    // The change the grid no longer offers, sent all the same: the status row has the server's sentence and nothing else.
+    app.update(visual, |this, cx| {
+        let request = engine_driver_api::MutationRequest {
+            operation_id: crate::mongo_result::STAGED_OPERATION_ID,
+            kind: "update".into(),
+            database: Some(database.clone()),
+            object: Some("series".into()),
+            identity: json!({ "_id": { "$numberInt": "1" } }),
+            payload: json!({ "$set": { "v": 2 } }),
+        };
+        let mutations = &mut this.workspace.runtime_mut(tab_id).unwrap().mongo.mutations;
+        mutations.stage(PendingMongoMutation::Update { request, row: 0, field: "v".into(), value: json!(2), display_text: "2".into() });
+        this.commit_mongo_mutations(tab_id, cx);
+    });
+    wait_until(visual, "the refusal", |visual| app.read_with(visual, |this, _| !this.mongo_commit_running(tab_id)));
+    app.read_with(visual, |this, _| {
+        let crate::mongo_result::MongoCommitStatus::Partial { committed: 0, error } = &this.workspace.runtime(tab_id).unwrap().mongo.commit_status else { panic!("the server took it") };
+        assert!(error.contains("time-series") && !error.contains("WriteError") && !error.contains("RawDocumentBuf") && !error.contains("driver rejected"), "{error}");
+    });
+}
