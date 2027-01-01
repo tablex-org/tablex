@@ -138,7 +138,7 @@ fn a_virtual_key_that_matches_several_rows_rolls_the_whole_batch_back(cx: &mut T
     let log = rig.log();
     assert_eq!(log.len(), 1, "{log:?}");
     assert_eq!(log[0].0.as_deref(), Some(engine_driver_api::sql::codes::MUTATION_IDENTITY_NOT_UNIQUE));
-    assert!(rig.detail_error().is_some_and(|error| error.contains("identity_not_unique")), "{:?}", rig.detail_error());
+    assert!(rig.detail_error().is_some_and(|error| error.contains("the key matches 2 rows") && !error.contains("identity_not_unique")), "{:?}", rig.detail_error());
 }
 
 #[gpui::test]

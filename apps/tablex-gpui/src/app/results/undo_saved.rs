@@ -1051,7 +1051,7 @@ impl AppRoot {
                 // Refused as a whole: the page is what the server holds.
                 reload = unknown;
                 self.report_error(Area::Mutation, connection.as_deref(), &error);
-                let error = crate::sessions::redact_secrets(super::editing::rejection_message(&error));
+                let error = super::query_error::readable(&crate::sessions::redact_secrets(&error));
                 message = Some(t!("grid.undo_save_failed", error = error).into_owned());
             }
             Err(SqlApplyError::PartiallyApplied(partial)) => {
@@ -1097,7 +1097,7 @@ impl AppRoot {
                 if !error.is_cancelled() {
                     self.report_error(Area::Mutation, connection.as_deref(), &text);
                 }
-                crate::mongo_result::MongoCommitStatus::Partial { committed: done, error: crate::sessions::redact_secrets(&text) }
+                crate::mongo_result::MongoCommitStatus::Partial { committed: done, error: super::query_error::readable(&crate::sessions::redact_secrets(&text)) }
             }
         };
         if let Some(runtime) = self.workspace.runtime_mut(tab_id) {

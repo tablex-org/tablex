@@ -898,17 +898,25 @@ impl AppRoot {
         let Some(entry) = self.error_log.log.find(id).cloned() else {
             return;
         };
-        let mut body = entry.message.to_string();
+        let plain = crate::error_log::plain_message(&entry.message);
+        // What the driver printed around the server's words is one click away; Copy always takes the whole text.
+        let whole = matches!(plain, std::borrow::Cow::Owned(_)) || plain.len() != entry.message.len();
+        let mut body = plain.into_owned();
         if let Some(details) = &entry.details {
             body.push_str("\n\n");
             body.push_str(details);
         }
-        let text = cx.new(|cx| {
-            TextareaState::new(window, cx)
-                .auto_grow(4, 14)
-                .soft_wrap(true)
-                .default_value(body)
-        });
+        let mut area = |text: String| {
+            cx.new(|cx| {
+                TextareaState::new(window, cx)
+                    .auto_grow(4, 14)
+                    .soft_wrap(true)
+                    .default_value(text)
+            })
+        };
+        let text = area(body);
+        let whole = whole.then(|| area(entry.message.to_string()));
+        let unfolded = std::rc::Rc::new(std::cell::Cell::new(false));
         let copy_text = entry.to_text();
         window.open_dialog(cx, move |dialog, _, _| {
             let copy_text = copy_text.clone();
@@ -916,6 +924,25 @@ impl AppRoot {
                 .title(t!("error_log.details_title"))
                 .w(px(640.0))
                 .child(entry.details_body(&text))
+                .when_some(whole.clone(), |dialog, whole| {
+                    let open = unfolded.get();
+                    let unfolded = unfolded.clone();
+                    dialog
+                        .child(
+                            div().flex().child(
+                                Button::new("error-details-more")
+                                    .label(if open { t!("grid.hide_details") } else { t!("grid.show_details") })
+                                    .compact()
+                                    .ghost()
+                                    .debug_selector(|| "error-details-more".into())
+                                    .on_click(move |_, window, _| {
+                                        unfolded.set(!unfolded.get());
+                                        window.refresh();
+                                    }),
+                            ),
+                        )
+                        .when(open, |dialog| dialog.child(div().debug_selector(|| "error-details-whole".into()).child(Textarea::new(&whole).readonly(true))))
+                })
                 .footer(
                     gpui_component::dialog::DialogFooter::new()
                         .child(

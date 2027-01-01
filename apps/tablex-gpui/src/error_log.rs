@@ -58,6 +58,56 @@ impl<'a> DriverRejection<'a> {
     }
 }
 
+/// How the MongoDB client starts the text of a refused write; the server's words are in the value it prints after it.
+const MONGO_WRITE_FAILURES: [&str; 3] = [
+    "An error occurred when trying to execute a write operation: ",
+    "An error occurred when trying to execute an insert_many operation: ",
+    "An error occurred when executing Client::bulk_write: ",
+];
+
+/// A driver's message without what the MongoDB client prints around the server's own words
+/// (`Kind: <reason>, labels: {}, source: None, server response: Some(RawDocumentBuf { data: "a000…" })`), also behind words of
+/// the app (`Import into t failed: Kind: …`). Any other text is given back as it is.
+pub fn plain_message(text: &str) -> std::borrow::Cow<'_, str> {
+    use std::borrow::Cow;
+    let (before, kind) = match text.strip_prefix("Kind: ") {
+        Some(kind) => ("", kind),
+        None => match text.split_once(": Kind: ") {
+            Some((_, kind)) if kind.contains(", labels: {") => (&text[..text.len() - kind.len() - "Kind: ".len()], kind),
+            _ => return Cow::Borrowed(text),
+        },
+    };
+    let said = MONGO_WRITE_FAILURES
+        .iter()
+        .find_map(|start| kind.strip_prefix(start))
+        .and_then(|printed| printed.split_once("message: \"").and_then(|(_, rest)| unquoted(rest)));
+    let reason = said.map_or_else(|| Cow::Borrowed(kind.split(", labels: {").next().unwrap_or(kind).trim()), Cow::Owned);
+    if before.is_empty() { reason } else { Cow::Owned(format!("{before}{reason}")) }
+}
+
+/// The string `{:?}` printed, from behind its opening quote to the closing one; `None` when it has no end or says nothing.
+fn unquoted(printed: &str) -> Option<String> {
+    let mut text = String::new();
+    let mut chars = printed.chars();
+    loop {
+        match chars.next()? {
+            '"' => return Some(text).filter(|text| !text.trim().is_empty()),
+            '\\' => match chars.next()? {
+                'n' => text.push('\n'),
+                't' => text.push('\t'),
+                'r' => text.push('\r'),
+                '0' => text.push('\0'),
+                'u' => {
+                    let code: String = chars.by_ref().skip(1).take_while(|c| *c != '}').collect();
+                    text.push(u32::from_str_radix(&code, 16).ok().and_then(char::from_u32)?);
+                }
+                other => text.push(other),
+            },
+            other => text.push(other),
+        }
+    }
+}
+
 /// Whether a failed run's text says the database server itself ran out of memory: PostgreSQL's
 /// SQLSTATE 53200 or its `out of memory` with the `memory context` it failed in, MySQL and
 /// MariaDB's ER_OUT_OF_RESOURCES (1041, "Out of memory; check if mysqld ..."). Not a fault of
@@ -234,7 +284,7 @@ pub struct LogEntry {
     pub details: Option<String>,
     /// How many consecutive identical occurrences this row stands for.
     pub repeat: u32,
-    /// First line of `message` (the table cell).
+    /// First line of `message` in plain words (the table cell), see [`plain_message`].
     pub first_line: SharedString,
     /// `connection · Area`, or just `Area`.
     pub source: SharedString,
@@ -267,7 +317,7 @@ impl LogEntry {
             message
         };
         let source = source_label(stored.area, stored.connection_name.as_deref());
-        let first_line = message.lines().next().unwrap_or("").trim().to_string();
+        let first_line = plain_message(&message).lines().next().unwrap_or("").trim().to_string();
         let search_key = format!(
             "{message}\n{source}\n{}",
             stored.code.as_deref().unwrap_or("")
@@ -929,6 +979,36 @@ mod tests {
         let details = entry.details.as_deref().unwrap();
         assert!(!details.contains("pw@") && !details.contains("bob"));
         assert!(!entry.to_line().contains("hunter2"));
+    }
+
+    /// What the MongoDB client prints for a refused write.
+    const REFUSED_WRITE: &str = r#"Kind: An error occurred when trying to execute a write operation: WriteError(WriteError { code: 72, code_name: None, message: "Cannot perform a non-multi update on a time-series collection", details: None }), labels: {}, source: None, server response: Some(RawDocumentBuf { data: "a0000000106e00" })"#;
+
+    #[test]
+    fn a_mongodb_message_is_the_servers_own_words() {
+        const SAID: &str = "Cannot perform a non-multi update on a time-series collection";
+        assert_eq!(plain_message(REFUSED_WRITE), SAID);
+        assert_eq!(plain_message(&format!("Import into t failed: {REFUSED_WRITE}")), format!("Import into t failed: {SAID}"));
+        // Quotes, escapes and the words the fields are cut at are the server's too.
+        let many = r#"Kind: An error occurred when trying to execute an insert_many operation: InsertManyError { write_errors: Some([IndexedWriteError { index: 0, code: 11000, code_name: None, message: "dup key: { _id: \"a\\b\", labels: {} }\nnext \u{1b}", details: None }]), write_concern_error: None }, labels: {}"#;
+        assert_eq!(plain_message(many), "dup key: { _id: \"a\\b\", labels: {} }\nnext \u{1b}");
+        assert_eq!(plain_message("Kind: Command failed: Error code 11000 (DuplicateKey): dup, labels: {}, source: None"), "Command failed: Error code 11000 (DuplicateKey): dup");
+        // Cut short, or with nothing said: what is there, whole.
+        let cut = r#"Kind: An error occurred when trying to execute a write operation: WriteError(WriteError { code: 72, message: "Cannot"#;
+        assert_eq!(plain_message(cut), &cut["Kind: ".len()..]);
+        // Another engine's text is not touched.
+        for text in ["duplicate key value violates unique constraint \"t_pkey\"", "ERROR: Kind: is not a column", ""] {
+            assert!(matches!(plain_message(text), std::borrow::Cow::Borrowed(same) if same == text), "{text}");
+        }
+    }
+
+    #[test]
+    fn the_table_says_the_plain_words_and_keeps_the_whole_text() {
+        let mut log = ErrorLog::default();
+        log.record(Report::from_text(Severity::Error, Area::Mutation, &format!("driver rejected the request: mutation.failed: {REFUSED_WRITE}")), at(0));
+        let entry = log.latest_attention().unwrap();
+        assert_eq!(entry.first_line.as_ref(), "Cannot perform a non-multi update on a time-series collection");
+        assert!(entry.message.contains("RawDocumentBuf") && entry.to_text().contains("RawDocumentBuf"));
     }
 
     #[test]

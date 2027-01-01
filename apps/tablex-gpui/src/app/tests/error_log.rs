@@ -294,6 +294,37 @@ fn double_click_and_enter_open_event_details_with_code_and_retryable(cx: &mut Te
     assert!(visual.debug_bounds("error-details-code").is_none(), "no code, no code row");
 }
 
+/// The dialog says what the server said; what the driver printed around it is folded away, and Copy takes all of it.
+#[gpui::test]
+fn the_details_dialog_folds_away_what_the_driver_printed(cx: &mut TestAppContext) {
+    let (app, visual) = error_log_app(cx);
+    report(&app, visual, |this| {
+        this.report_error(Area::Mutation, None, "driver rejected the request: mutation.failed: duplicate key value");
+        this.report_error(Area::Mutation, None, r#"driver rejected the request: mutation.failed: Kind: An error occurred when trying to execute a write operation: WriteError(WriteError { code: 72, code_name: None, message: "Not on a time-series collection", details: None }), labels: {}, source: None, server response: Some(RawDocumentBuf { data: "a000" })"#);
+    });
+    open_log_pane(visual);
+    let row = visual.debug_bounds("error-row-0").expect("the newest row");
+    double_click(visual, row.center());
+    assert!(visual.debug_bounds("error-details-message").is_some());
+    assert!(visual.debug_bounds("error-details-whole").is_none(), "the driver's text starts folded");
+    click_debug_button(visual, "error-details-more");
+    settle(visual);
+    assert!(visual.debug_bounds("error-details-whole").is_some(), "Show details unfolds it");
+    click_debug_button(visual, "error-details-more");
+    settle(visual);
+    assert!(visual.debug_bounds("error-details-whole").is_none(), "Hide details folds it again");
+    let copied = click_copies(visual, "error-details-copy", "RawDocumentBuf");
+    assert!(copied.contains("Not on a time-series collection") && copied.contains("RawDocumentBuf"), "{copied}");
+    click_debug_button(visual, "error-details-close");
+    settle(visual);
+
+    // A plain message has nothing to unfold.
+    let row = visual.debug_bounds("error-row-1").expect("the older row");
+    double_click(visual, row.center());
+    assert!(visual.debug_bounds("error-details-message").is_some());
+    assert!(visual.debug_bounds("error-details-more").is_none());
+}
+
 #[gpui::test]
 fn arrow_keys_move_the_selection_and_escape_closes_the_pane(cx: &mut TestAppContext) {
     let (app, visual) = error_log_app(cx);

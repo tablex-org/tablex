@@ -2022,11 +2022,6 @@ impl SqlApplyError {
     }
 }
 
-/// The driver's own words of a refusal, without the code in front of them.
-pub(in crate::app) fn rejection_message(error: &str) -> &str {
-    driver_rejection(error).map_or(error, |(_, message)| message)
-}
-
 /// The outcome of a `mutation.partially_applied` answer: the batch's change
 /// indexes (updates first, one per row; then inserts and deletes in staging
 /// order) that were applied, failed and never attempted.
@@ -2113,7 +2108,9 @@ pub(in crate::app) fn apply_failure_message(error: &str) -> String {
         Some((codes::MUTATION_VALUE_NOT_EDITABLE, message)) => format!(
             "This column cannot be edited: {message}. Nothing was written; discard that change."
         ),
-        _ => crate::sessions::redact_secrets(error),
+        // The server may have written it: its own words, and the code that says so.
+        Some((code, _)) if crate::sessions::is_commit_unknown_code(code) => crate::sessions::redact_secrets(error),
+        _ => super::query_error::readable(&crate::sessions::redact_secrets(error)),
     }
 }
 
@@ -2506,5 +2503,7 @@ mod apply_failure_tests {
         assert!(apply_failure_message("driver rejected the request: mutation.invalid_value: not a number").starts_with("A value cannot be written"));
         let raw = "driver rejected the request: mutation.commit_unknown: the reply never came";
         assert_eq!(apply_failure_message(raw), raw);
+        // Any other failure is said in the server's words, without the wire prefix.
+        assert_eq!(apply_failure_message("driver rejected the request: mutation.failed: duplicate key value"), "duplicate key value");
     }
 }

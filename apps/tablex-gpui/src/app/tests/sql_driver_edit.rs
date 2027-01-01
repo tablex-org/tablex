@@ -506,7 +506,9 @@ fn a_failing_change_rolls_the_whole_batch_back_and_reaches_the_error_log(cx: &mu
     assert_eq!(log.len(), 1, "{log:?}");
     assert_eq!(log[0].0.as_deref(), Some("mutation.no_rows_affected"));
     assert_eq!(log[0].1, crate::error_log::Severity::Error);
-    assert!(rig.detail_error().is_some_and(|error| error.contains("mutation.no_rows_affected")));
+    // The status row has the driver's sentence; its code is for the log.
+    let said = rig.detail_error().expect("the status row says why");
+    assert!(said.contains("affected") && !said.contains("mutation.") && !said.contains("driver rejected"), "{said}");
     let tab = rig.tab;
     rig.app.read_with(rig.visual, |this, _| {
         assert!(!this.workspace.runtime(tab).unwrap().sql_apply_running);

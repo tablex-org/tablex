@@ -1069,7 +1069,7 @@ impl AppRoot {
                     let message = crate::sessions::redact_secrets(&error);
                     this.report_error(Area::Mutation, Some(&connection), &message);
                     this.note_navigator_connection_lost(&connection, &message);
-                    this.redis_notice(&connection, message, false, cx);
+                    this.redis_notice(&connection, results::query_error::readable(&message), false, cx);
                 }
             });
         })

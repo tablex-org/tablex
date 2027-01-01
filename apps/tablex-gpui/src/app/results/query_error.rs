@@ -18,15 +18,13 @@ pub(in crate::app) struct ErrorText {
     pub connection: bool,
 }
 
-/// The reason in a driver's text: without the wire prefix, and without the fields the MongoDB client prints
-/// around its own message (`Kind: <reason>, labels: {}, source: None, server response: None`).
-fn reason_of(text: &str) -> &str {
-    let text = crate::error_log::DriverRejection::parse(text)
-        .and_then(|rejection| rejection.message_if_leading)
-        .unwrap_or(text)
-        .trim();
-    let Some(kind) = text.strip_prefix("Kind: ") else { return text };
-    kind.split(", labels: {").next().unwrap_or(kind).trim()
+/// The reason in a driver's text: without the wire prefix, and in plain words.
+fn reason_of(text: &str) -> String {
+    use crate::error_log::{plain_message, DriverRejection};
+    match DriverRejection::parse(text) {
+        Some(DriverRejection { message_if_leading: Some(message), .. }) => plain_message(message.trim()).into_owned(),
+        _ => plain_message(text.trim()).into_owned(),
+    }
 }
 
 /// The hosts a MongoDB topology dump lists (`Servers: [ { Address: h:27017, ... }, ... ]`).
@@ -39,7 +37,7 @@ pub(in crate::app) fn readable(text: &str) -> String {
     let reason = reason_of(text);
     if !reason.to_ascii_lowercase().contains("server selection timeout") {
         if !crate::sessions::is_connection_lost_error(text) {
-            return reason.to_owned();
+            return reason;
         }
         // A library's words for a socket that went away tell the user nothing.
         return match crate::sessions::loss_of(text) {

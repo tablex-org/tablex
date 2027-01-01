@@ -299,7 +299,7 @@ impl AppRoot {
                     runtime.mongo.mutations.remove_committed_prefix(*committed);
                     runtime.mongo.commit_status = crate::mongo_result::MongoCommitStatus::Partial {
                         committed: *committed,
-                        error: crate::sessions::redact_secrets(&error_text),
+                        error: super::super::query_error::readable(&crate::sessions::redact_secrets(&error_text)),
                     };
                     refresh = *committed > 0;
                 }
