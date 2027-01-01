@@ -450,8 +450,9 @@ fn a_failed_reset_says_so_and_a_read_only_connection_cannot_reset_even_with_the_
     rig.click("redis-slowlog-confirm-run");
     rig.wait_slowlog_idle();
     let server = rig.server.clone();
-    wait_until(rig.visual, "the failure to show", |_| server.lock().unwrap().resets == 0);
-    settle(rig.visual);
+    let view = rig.slowlog();
+    wait_until(rig.visual, "the failure to show", |visual| view.read_with(visual, |view, cx| view.snapshot(cx).notice.is_some()));
+    assert_eq!(server.lock().unwrap().resets, 0);
     assert!(rig.sl().notice.is_some_and(|(text, failed)| failed && text.contains("NOPERM")), "{:?}", rig.sl().notice);
     rig.server.lock().unwrap().reset_error = None;
 

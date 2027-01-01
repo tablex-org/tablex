@@ -901,8 +901,9 @@ fn a_reopened_tab_starts_its_paging_again(cx: &mut TestAppContext) {
     rig.open(crate::app::nats::Target::Stream("orders".into()));
     rig.wait_rows(3);
     rig.click("nats-older");
+    let asked = rig.server.clone();
+    wait_until(rig.visual, "the older page", |_| asked.lock().unwrap().reads.iter().rfind(|read| read.0 == "nats.messages").is_some_and(|read| read.2.get("before_seq").is_some()));
     settle(rig.visual);
-    assert!(rig.reads("nats.messages").last().unwrap().2.get("before_seq").is_some(), "the tab is on an older page");
     rig.disconnect();
     let new = other_server();
     rig.reconnect(&new);
@@ -1184,7 +1185,10 @@ fn a_queue_group_is_joined_again_after_a_reconnect_or_a_retry_only_as_the_connec
     publish_types(&rig.app, rig.visual, false);
     give_profile(&rig.app, rig.visual, NC, typed(PRODUCTION));
     let server = rig.server.clone();
+    let closed = server.lock().unwrap().closed;
     rig.disconnect();
+    // A poll of the old session may still be on its way.
+    wait_until(rig.visual, "the old session to be let go", |_| server.lock().unwrap().closed > closed);
     server.lock().unwrap().subscribed.clear();
     rig.reconnect(&server);
     wait_until(rig.visual, "the plain subscription", |_| server.lock().unwrap().subscribed.contains("orders.*"));

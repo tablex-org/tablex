@@ -427,6 +427,9 @@ impl UpdateRig<'_> {
         for _ in 0..3 {
             settle(self.visual);
         }
+        // The notice slides in over the title bar: it is out of the way of its buttons only then.
+        self.visual.cx.executor().advance_clock(Duration::from_secs(2));
+        settle(self.visual);
     }
 
     fn shows(&mut self, selector: &'static str) -> bool {

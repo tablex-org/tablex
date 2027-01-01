@@ -1437,7 +1437,7 @@ fn disabling_a_driver_removes_it_at_once_and_enabling_restores_it(cx: &mut TestA
         rig.app.update(rig.visual, |this, cx| this.set_driver_disabled("sqlite".into(), disabled, cx));
         let app = rig.app.clone();
         wait_until(rig.visual, "the toggle", |visual| {
-            app.read_with(visual, |this, _| this.driver_ui.op_task.is_none())
+            app.read_with(visual, |this, _| this.driver_ui.op_task.is_none() && this.driver_ui.catalog_task.is_none())
         });
         settle(rig.visual);
     };

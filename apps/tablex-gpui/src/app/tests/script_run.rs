@@ -250,7 +250,10 @@ fn cancel_stops_the_running_statement_and_skips_the_rest(cx: &mut TestAppContext
     // Continue would carry on after an error: a cancel must not.
     rig.set_settings(|settings| settings.editor.on_script_error = crate::settings::OnScriptError::Continue);
     rig.run_script(&format!("SELECT 1 AS a;\n{LONG_QUERY};\nUPDATE items SET name = 'x' WHERE id > 0"));
-    settle(rig.visual);
+    let (app, tab) = (rig.app.clone(), rig.tab);
+    wait_until(rig.visual, "the first statement", |visual| {
+        app.read_with(visual, |this, _| this.workspace.runtime(tab).unwrap().script_run.as_ref().and_then(|script| script.current()).is_some_and(|(index, _)| index == 1))
+    });
     std::thread::sleep(std::time::Duration::from_millis(250));
     rig.wait_rendered("script-progress");
     assert!(matches!(rig.status(), crate::query::QueryStatus::Running { .. }));

@@ -25,7 +25,9 @@ fn the_cell_menu_is_arranged_in_its_dialog_kept_and_put_back(cx: &mut TestAppCon
     let db = SqliteDb::new(MR_ITEMS);
     let rig = mr_rig(cx, &db, "items");
     rig.visual.update(|_, cx| cx.set_reduce_motion(true));
-    let app = rig.app.clone();
+    let (app, tab) = (rig.app.clone(), rig.tab);
+    // The menu has an entry for foreign keys until the table's are known.
+    wait_until(rig.visual, "the keys of the table", |visual| app.read_with(visual, |this, _| this.workspace.runtime(tab).unwrap().columns_panel.props.data.is_some()));
     let before = {
         mr_right_click(rig.visual, 1, MR_NAME);
         super::menu_custom::LAST_ENTRIES.with(|last| last.borrow().clone())
@@ -57,7 +59,6 @@ fn the_cell_menu_is_arranged_in_its_dialog_kept_and_put_back(cx: &mut TestAppCon
     rig.visual.simulate_keystrokes("up up right enter");
     settle(rig.visual);
     assert!(!mr_shows(rig.visual, "menu-customize"), "the menu closed");
-    let tab = rig.tab;
     app.read_with(rig.visual, |this, _| assert_eq!(this.workspace.runtime(tab).unwrap().cell_detail.tab, crate::cell_detail::CellDetailTab::Column));
 
     // The menu of several rows follows the same choices.
@@ -151,7 +152,7 @@ fn documents_export_and_copy_as_an_insert_many(cx: &mut TestAppContext) {
     mr_click(visual, "grid-menu-set-null");
     mr_select_rows(&app, visual, 0, 1);
     app.update(visual, |this, cx| this.copy_insert_many(this.active_id(), cx));
-    settle(visual);
+    wait_until(visual, "the copy", |visual| !copy_menu_clipboard(visual).is_empty());
     let text = copy_menu_clipboard(visual);
     let lines: Vec<&str> = text.lines().collect();
     assert!(lines.len() == 4 && lines[0].starts_with("db.getCollection(\"") && lines[0].ends_with("\").insertMany(["), "{text}");
@@ -161,7 +162,7 @@ fn documents_export_and_copy_as_an_insert_many(cx: &mut TestAppContext) {
     // One column: that field only.
     mr_select(&app, visual, (0, name), (1, name));
     app.update(visual, |this, cx| this.copy_insert_many(this.active_id(), cx));
-    settle(visual);
+    wait_until(visual, "the copy of one column", |visual| copy_menu_clipboard(visual) != text);
     let text = copy_menu_clipboard(visual);
     assert!(text.contains("name") && !text.contains("_id") && !text.contains("Long("), "{text}");
 }

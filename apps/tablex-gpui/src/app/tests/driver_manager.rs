@@ -555,6 +555,7 @@ fn roll_back_makes_the_previous_version_current_and_loads_it(cx: &mut TestAppCon
     rig.pick_menu("sqlite", 3);
     rig.wait("the rollback", |this| {
         this.driver_ui.op_task.is_none()
+            && this.driver_ui.catalog_task.is_none()
             && this.driver_ui.records.get("sqlite").is_some_and(|record| record.version == "1.0.0")
     });
     assert_eq!(rig.stored_version().as_deref(), Some("1.0.0"));
@@ -1532,6 +1533,8 @@ impl DmRig<'_> {
 
     /// Re-reads the manifest (the "Check for updates" button).
     fn check_for_updates(&mut self) {
+        // It takes no click while the catalog is read again after an install.
+        self.wait("the earlier catalog read", |this| this.driver_ui.catalog_task.is_none());
         self.click("driver-check-updates");
         self.wait("the catalog", |this| this.driver_ui.catalog_task.is_none());
     }
@@ -2601,6 +2604,7 @@ fn update_all_covers_the_drivers_and_the_tools_the_tabs_and_the_banner_count(cx:
     rig.click("driver-update-all");
     rig.wait("both updates", |this| {
         this.driver_ui.queue.active_count() == 0
+            && this.driver_ui.catalog_task.is_none()
             && this.driver_ui.tools.job.is_none()
             && this.driver_ui.tools.update_queue.is_empty()
             && this.driver_ui.tools.item().is_some_and(|item| {
@@ -3306,8 +3310,7 @@ fn under_the_strict_policy_a_signed_manifest_installs_over_loopback_and_a_tamper
     // The manifest is changed after signing (a different hash): refused as a whole, the row stays.
     let manifest = std::fs::read_to_string(rig.root.join("manifest.json")).unwrap();
     std::fs::write(rig.root.join("manifest.json"), manifest.replace("0.1.0", "6.6.6")).unwrap();
-    rig.click("driver-check-updates");
-    rig.wait("the refusal", |this| this.driver_ui.catalog_task.is_none());
+    rig.check_for_updates();
     let error = rig.read(|this| this.driver_ui.catalog_error.clone()).expect("the tampered manifest is reported");
     assert!(error.contains("signature"), "{error}");
     assert_eq!(rig.tool_item(|item| item.installed.clone().unwrap().version), "0.1.0");

@@ -572,7 +572,9 @@ fn ssh_tunnel_test_tunnel_reports_success_failure_and_asks_before_trusting_a_new
     }
     assert!(opener.trusted.lock().unwrap().is_empty(), "asking does not trust");
     click(visual, "ssh-trust-accept".into());
-    wait_done(visual);
+    // The status is still the earlier failure until the key is stored.
+    wait_until(visual, "the test over the trusted host", |_| matches!(status(), TestStatus::Success { .. }));
+    settle(visual);
     assert!(matches!(status(), TestStatus::Success { .. }), "{:?}", status());
     let trusted = opener.trusted.lock().unwrap().clone();
     assert_eq!(trusted.len(), 1);
@@ -1117,6 +1119,8 @@ fn ssh_tunnel_a_stale_trust_dialog_trusts_only_the_key_it_shows(cx: &mut TestApp
     rig.app.update(rig.visual, |this, cx| this.disconnect_connection(&key, cx));
     settle(rig.visual);
     rig.click("ssh-trust-accept");
+    let opener = rig.opener.clone();
+    wait_until(rig.visual, "the key to be trusted", |_| !opener.trusted.lock().unwrap().is_empty());
     settle(rig.visual);
     let trusted = rig.opener.trusted.lock().unwrap().clone();
     assert_eq!(trusted.iter().map(|t| t.2.clone()).collect::<Vec<_>>(), std::slice::from_ref(&shown_key), "the key the dialog showed, nothing else");
@@ -1290,12 +1294,15 @@ fn ssh_tunnel_the_ssh_config_picker_loads_in_the_background_and_shows_a_load_err
     assert!(rendered(visual, "connection-config-ssh-config-failed".into()));
     assert!(matches!(&*note.borrow(), crate::connection_dialog::ConfigNote::LoadFailed(text) if text.contains("permission denied")));
     // A good read fills the picker; picking a host fills the fields.
+    let read = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let done = read.clone();
     visual.update(|window, cx| {
-        inputs.ssh.load_config(window, cx, || {
+        inputs.ssh.load_config(window, cx, move || {
+            done.store(true, std::sync::atomic::Ordering::Release);
             engine_net::SshConfig::parse("Host bastion\n  HostName bastion.example.com\n  User deploy\n")
         })
     });
-    wait_until(visual, "the config read", |_| true);
+    wait_until(visual, "the config read", |_| read.load(std::sync::atomic::Ordering::Acquire));
     std::thread::sleep(std::time::Duration::from_millis(100));
     settle(visual);
     click(visual, "ssh-enable-switch".into());

@@ -709,7 +709,9 @@ fn old_mac_line_breaks_a_decimal_comma_and_a_wrapped_json_array_are_handled_or_r
     assert_eq!(di_snapshot(&rig.app, rig.visual).rows, 2, "a lone carriage return ends a record");
     // A decimal comma: dots only group thousands, so 1.5 is not a number in this file.
     di_choose(&mut rig, "import-decimal", 1);
+    di_wait_sample(&mut rig);
     rig.click("import-next");
+    di_wait(&mut rig, "the notes", |snapshot| !snapshot.notes.is_empty());
     let snapshot = di_snapshot(&rig.app, rig.visual);
     assert!(snapshot.notes.iter().any(|note| note.contains("1 of 2 values is not a number") && note.contains("\"1.5\"")), "{:?}", snapshot.notes);
     rig.click("import-next");

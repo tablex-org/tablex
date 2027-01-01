@@ -983,10 +983,16 @@ fn deleting_rows_above_the_view_keeps_the_top_row_in_place(cx: &mut TestAppConte
         this.view(tab).grid_scroll.0.borrow().base_handle.set_offset(gpui::point(gpui::px(0.0), gpui::px(-(12.0 * row_height + 5.0))));
     });
     settle(rig.visual);
+    // Scrolling down loads the next rows, and no row is deleted while a query runs.
+    wait_until(rig.visual, "the next rows", |visual| app.read_with(visual, |this, _| this.workspace.runtime(tab).unwrap().query.can_run()));
     rig.delete_row(2);
     rig.delete_row(3);
     rig.apply();
     rig.wait_apply_finished();
+    // The page is read again after the save, and the view moves with it.
+    wait_until(rig.visual, "the view to move", |visual| {
+        app.read_with(visual, |this, _| (f32::from(this.view(tab).grid_scroll.0.borrow().base_handle.offset().y) + 12.0 * row_height + 5.0).abs() > 0.5)
+    });
     let offset = rig.scroll_offset();
     // Row 12 (id 13) was at the top; two rows above it are gone, so it is row 10 now, still 5 px in.
     let top = -f32::from(offset.y);

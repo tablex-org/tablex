@@ -146,6 +146,9 @@ fn without_recovery_the_tab_stays_manual_and_without_smart_commit_nothing_switch
     // The user returns it to auto-commit: the same session, autocommit on.
     rig.click("tx-mode-auto");
     assert_eq!((rig.mode(a), rig.own_sessions()), (CommitMode::Auto, 1));
+    // A run is refused while the session goes back to autocommit.
+    let app = rig.app.clone();
+    wait_until(rig.visual, "the session to be back in autocommit", |visual| app.read_with(visual, |this, _| !this.tab_busy(a)));
     // Recovery on its own does nothing: it needs smart commit.
     rig.set_connection_type(|ty| ty.smart_commit_recover = true);
     rig.run_on(a, "UPDATE items SET name = 'still' WHERE id = 1");

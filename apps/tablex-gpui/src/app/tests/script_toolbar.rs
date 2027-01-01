@@ -289,8 +289,8 @@ fn open_and_save_use_the_native_file_dialogs(cx: &mut TestAppContext) {
     });
     settle(visual);
     visual.cx.executor().advance_clock(Duration::from_millis(50));
+    wait_until(visual, "the file to open", |visual| script_text(&app, visual) == "db.fixture_collection_00.find({ active: true })\n");
     settle(visual);
-    assert_eq!(script_text(&app, visual), "db.fixture_collection_00.find({ active: true })\n");
     assert!(visual.debug_bounds("script-notice").is_some());
     // Cancelling the dialog changes nothing.
     click_debug_button(visual, "script-open");
@@ -305,19 +305,14 @@ fn open_and_save_use_the_native_file_dialogs(cx: &mut TestAppContext) {
     visual.simulate_new_path_selection(|_| Some(output.clone()));
     settle(visual);
     visual.cx.executor().advance_clock(Duration::from_millis(50));
-    settle(visual);
-    assert_eq!(
-        std::fs::read_to_string(&output).unwrap(),
-        "db.fixture_collection_00.find({ active: true })\n"
-    );
+    wait_until(visual, "the file to be written", |_| std::fs::read_to_string(&output).is_ok_and(|text| text == "db.fixture_collection_00.find({ active: true })\n"));
     // An unreadable file is reported, not swallowed.
     click_debug_button(visual, "script-open");
     let missing = dir.join("missing.js");
     visual.simulate_path_prompt_response(|_| Some(vec![missing.clone()]));
     settle(visual);
     visual.cx.executor().advance_clock(Duration::from_millis(50));
-    settle(visual);
-    assert!(app.read_with(visual, |this, _| {
+    wait_until(visual, "the failed read to be said", |visual| app.read_with(visual, |this, _| {
         let tab = this.workspace.active_tab().unwrap().id;
         this.script_toolbar.notice(tab).is_some_and(|notice| notice.starts_with("Could not read"))
     }));

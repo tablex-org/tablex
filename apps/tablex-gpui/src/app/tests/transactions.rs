@@ -804,7 +804,7 @@ fn a_transaction_with_changes_is_rolled_back_after_the_idle_limit_of_its_connect
         this.transactions.age(a, 1);
         this.roll_back_idle(cx);
     });
-    settle(rig.visual);
+    rig.wait_tx("the rollback", a, |tx| tx.statements == 0);
     assert_eq!(rig.pending(a), 0, "rolled back");
     assert_eq!(db.sql("SELECT count(*) FROM items WHERE name = 'idle'"), "0");
 
