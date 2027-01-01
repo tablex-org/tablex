@@ -171,6 +171,7 @@ mod sql_ddl;
 mod sql_file;
 mod sql_filter;
 #[cfg(feature = "ui")]
+mod sql_filter_read;
 mod sql_format;
 mod sql_params;
 mod sql_script;

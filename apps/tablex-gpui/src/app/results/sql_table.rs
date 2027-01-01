@@ -624,12 +624,6 @@ impl AppRoot {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if field == SqlField::Where {
-            // The builder no longer describes the WHERE text.
-            if let Some(tab) = self.workspace.tab_mut(tab_id) {
-                tab.table_filter.generated_where = None;
-            }
-        }
         self.write_sql_table_field(tab_id, field, "", window, cx);
         self.rerun_sql_table(tab_id, field, "", cx);
     }

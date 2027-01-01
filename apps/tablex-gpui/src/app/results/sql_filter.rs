@@ -135,6 +135,11 @@ fn mode_labels(modes: &[SqlFilterMode]) -> Vec<String> {
         .collect()
 }
 
+/// Whether the rules of `tab` are what its WHERE says: what the last Apply wrote, or what they were read from.
+fn sql_where_is_shown(tab: &Tab) -> bool {
+    tab.table_filter.generated_where.as_deref().unwrap_or("").trim() == tab.table_where.trim()
+}
+
 impl AppRoot {
     /// Columns offered by the builder: the current result's, else the catalog's.
     fn sql_filter_columns(&self, tab_id: u64) -> Vec<String> {
@@ -204,6 +209,7 @@ impl AppRoot {
         cx: &mut Context<Self>,
     ) {
         if open {
+            self.read_sql_where(tab_id);
             let first = self.sql_filter_columns(tab_id).into_iter().next();
             if let Some(tab) = self.workspace.tab_mut(tab_id) {
                 tab.table_filter.ensure_rule(first.unwrap_or_default());
@@ -214,6 +220,32 @@ impl AppRoot {
             runtime.sql_table.filter_error = None;
         }
         self.notify_tab(tab_id, cx);
+    }
+
+    /// Makes the rules say the WHERE of the bar, when it is not the text they last made or were read from: a draft that was not applied
+    /// stays while the bar does. Rules that are switched off stay too (they are not in the text). A WHERE that rules cannot say leaves them
+    /// as they are, and the popover says so.
+    fn read_sql_where(&mut self, tab_id: u64) {
+        let Some(tab) = self.workspace.tab(tab_id) else { return };
+        if sql_where_is_shown(tab) || self.dialect_unknown(&tab.connection_id) {
+            return;
+        }
+        let text = tab.table_where.clone();
+        let columns = self.sql_filter_columns(tab_id);
+        let read = crate::sql_filter_read::WhereReader {
+            flavor: super::super::completion::tab_flavor(self, tab),
+            dialect: self.sql_table_dialect(tab),
+            cast: self.sql_filter_cast(tab_id),
+            columns: &columns,
+            kind_of: &|column| self.sql_filter_column_kind(tab_id, column),
+        }
+        .rules_in(&text);
+        let Some(read) = read else { return };
+        if let Some(tab) = self.workspace.tab_mut(tab_id) {
+            tab.table_filter.show(read, text);
+        }
+        // The rows are made again with the new rules.
+        self.sql_table_ui.filter.remove_tab(tab_id);
     }
 
     pub(in crate::app) fn update_sql_filter_rule(
@@ -267,9 +299,7 @@ impl AppRoot {
 
     fn remove_sql_filter_rule(&mut self, tab_id: u64, rule_id: u64, cx: &mut Context<Self>) {
         if let Some(tab) = self.workspace.tab_mut(tab_id) {
-            if tab.table_filter.rules.len() > 1 {
-                tab.table_filter.remove_rule(rule_id);
-            }
+            tab.table_filter.remove_rule(rule_id);
         }
         self.sql_table_ui.filter.remove_rule(tab_id, rule_id);
         self.notify_tab(tab_id, cx);
@@ -344,6 +374,10 @@ impl AppRoot {
             }
             return self.notify_tab(tab_id, cx);
         }
+        if tab.table_filter.active_count() == 0 && !sql_where_is_shown(&tab) {
+            // The rules say nothing and the WHERE is not theirs: it stays.
+            return self.set_sql_filter_open(tab_id, false, cx);
+        }
         let dialect: SqlDialect = self.sql_table_dialect(&tab);
         // The engine's own cast of a non-text column to text, for "contains".
         let cast = self.sql_filter_cast(tab_id);
@@ -383,11 +417,9 @@ impl AppRoot {
         if self.block_sql_filter_for_staged_changes(tab_id, cx) {
             return;
         }
-        // The popover stays open on one fresh rule, ready for the next filter.
-        let first = self.sql_filter_columns(tab_id).into_iter().next();
+        // The popover stays open, with no rule left: a fresh one would look like a filter that is still there.
         if let Some(tab) = self.workspace.tab_mut(tab_id) {
             tab.table_filter.rules.clear();
-            tab.table_filter.ensure_rule(first.unwrap_or_default());
             tab.table_filter.generated_where = None;
         }
         self.sql_table_ui.filter.remove_tab(tab_id);
@@ -690,7 +722,6 @@ impl AppRoot {
             }));
         let remove = ui::close_button(id("sql-filter-remove"), t!("grid.remove_rule"))
             .debug_selector(selector("sql-filter-remove"))
-            .disabled(rule_count == 1)
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.remove_sql_filter_rule(tab_id, rule_id, cx);
             }));
@@ -842,11 +873,8 @@ impl AppRoot {
         for (index, (rule, editors)) in rules.iter().zip(&editors).enumerate() {
             list = list.child(self.render_sql_filter_rule(tab_id, index, rules.len(), rule, editors, cx));
         }
-        let manual_edit = tab
-            .table_filter
-            .generated_where
-            .as_ref()
-            .is_some_and(|generated| *generated != tab.table_where);
+        let manual_edit = !sql_where_is_shown(tab);
+        let no_rules = rules.is_empty();
 
         let clear = Button::new(("sql-filter-clear", tab_id))
             .debug_selector(|| "sql-filter-clear".into())
@@ -912,16 +940,41 @@ impl AppRoot {
                             .text_color(theme::text())
                             .child(t!("grid.filter")),
                     )
-                    .child(clear),
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(4.0))
+                            .child(clear)
+                            .child(
+                                ui::close_button(("sql-filter-close", tab_id), t!("grid.close_esc"))
+                                    .debug_selector(|| "sql-filter-close".into())
+                                    .with_size(px(24.0))
+                                    .on_click(cx.listener(move |this, _, _, cx| this.set_sql_filter_open(tab_id, false, cx))),
+                            ),
+                    ),
             )
             .child(list)
+            .when(no_rules, |this| {
+                this.child(
+                    div()
+                        .debug_selector(|| "sql-filter-none".into())
+                        .text_size(px(11.0))
+                        .text_color(theme::text_muted())
+                        .child(t!("grid.no_filter_rules")),
+                )
+            })
             .when(manual_edit, |this| {
                 this.child(
                     div()
                         .debug_selector(|| "sql-filter-notice".into())
                         .text_size(px(10.0))
-                        .text_color(theme::warning())
-                        .child(t!("grid.where_edited_manually_apply_filter_replaces_it_w")),
+                        .text_color(if tab.table_filter.active_count() > 0 { theme::warning() } else { theme::text_muted() })
+                        .child(if tab.table_filter.active_count() > 0 {
+                            t!("grid.where_edited_manually_apply_filter_replaces_it_w")
+                        } else {
+                            t!("grid.where_typed_stays")
+                        }),
                 )
             })
             .when_some(error, |this, error| {

@@ -231,8 +231,7 @@ fn clear_filter_drops_rules_and_where_and_reruns(cx: &mut TestAppContext) {
     click_selector(visual, "sql-filter-clear");
     app.read_with(visual, |this, cx| {
         let tab = this.workspace.active_tab().unwrap();
-        assert_eq!(tab.table_filter.rules.len(), 1, "one fresh rule is left");
-        assert_eq!(tab.table_filter.rules[0].value, "");
+        assert!(tab.table_filter.rules.is_empty(), "no rule is left");
         assert_eq!(tab.table_filter.generated_where, None);
         assert_eq!((tab.table_where.as_str(), tab.applied_where.as_str()), ("", ""));
         assert_eq!(
@@ -247,8 +246,11 @@ fn clear_filter_drops_rules_and_where_and_reruns(cx: &mut TestAppContext) {
     assert_eq!(grid_ids(&app, visual).len(), 200, "full first page again");
     assert!(visual.debug_bounds("sql-filter-panel").is_some(), "Clear Filter keeps the popover open");
     assert!(visual.debug_bounds("sql-filter-badge").is_none());
-    // The fresh rule has its editors, ready to type into.
+    assert!(visual.debug_bounds("sql-filter-none").is_some(), "and the popover says so");
+    // A rule added to it has its editors, ready to type into.
+    click_selector(visual, "sql-filter-add");
     assert_eq!(app.read_with(visual, |this, _| this.sql_table_ui.filter.row_count(tab_id)), 1);
+    assert!(visual.debug_bounds("sql-filter-none").is_none());
 }
 
 #[gpui::test]
@@ -323,14 +325,14 @@ fn manual_where_edit_shows_the_notice_and_apply_overwrites_it(cx: &mut TestAppCo
     let field = visual.debug_bounds("sql-where-field").unwrap();
     visual.simulate_click(field.center(), Default::default());
     visual.simulate_keystrokes("end");
-    visual.simulate_input(" OR id = 1");
+    visual.simulate_input(" OR abs(id) = 1");
     settle(visual);
     open_filter_popover(visual);
     assert!(visual.debug_bounds("sql-filter-notice").is_some(), "WHERE edited manually");
     app.read_with(visual, |this, _| {
         assert_eq!(
             this.workspace.active_tab().unwrap().table_where,
-            "\"status\" = 'pending' AND \"id\" > 100 OR id = 1"
+            "\"status\" = 'pending' AND \"id\" > 100 OR abs(id) = 1"
         );
         assert_eq!(this.workspace.active_tab().unwrap().applied_where, "\"status\" = 'pending' AND \"id\" > 100");
     });
@@ -343,6 +345,81 @@ fn manual_where_edit_shows_the_notice_and_apply_overwrites_it(cx: &mut TestAppCo
     open_filter_popover(visual);
     assert!(visual.debug_bounds("sql-filter-notice").is_none());
     let _ = tab_id;
+}
+
+/// What is typed in the WHERE box of the bar, run with Enter.
+fn type_where(visual: &mut gpui::VisualTestContext, text: &str) {
+    let field = visual.debug_bounds("sql-where-field").expect("the WHERE box");
+    visual.simulate_click(field.center(), Default::default());
+    visual.simulate_keystrokes(if cfg!(target_os = "macos") { "cmd-a" } else { "ctrl-a" });
+    visual.simulate_input(text);
+    visual.simulate_keystrokes("escape");
+    visual.simulate_keystrokes("enter");
+    settle(visual);
+}
+
+fn rules_in_short(app: &gpui::Entity<AppRoot>, visual: &mut gpui::VisualTestContext) -> Vec<String> {
+    filter_tab(app, visual).table_filter.rules.iter().map(|rule| format!("{} {} {}", rule.column, rule.mode.label(), rule.value)).collect()
+}
+
+#[gpui::test]
+fn the_filter_popover_and_the_where_box_show_one_filter(cx: &mut TestAppContext) {
+    cx.dispatcher.allow_parking();
+    let (app, visual, tab_id) = sql_table_app(cx);
+    // Typed in the bar, seen in the popover.
+    type_where(visual, "id > 100 and status = 'pending'");
+    open_filter_popover(visual);
+    assert_eq!(rules_in_short(&app, visual), ["id > 100", "status Equals pending"]);
+    assert!(visual.debug_bounds("sql-filter-notice").is_none(), "nothing is out of step");
+    let ids = app.read_with(visual, |this, cx| {
+        let rules = &this.workspace.tab(tab_id).unwrap().table_filter.rules;
+        let boxes: Vec<String> = rules.iter().map(|rule| this.sql_table_ui.filter.editors_for_test(tab_id, rule.id).unwrap().2.read(cx).value().to_string()).collect();
+        assert_eq!(boxes, ["100", "pending"], "the boxes hold the values");
+        rules.iter().map(|rule| rule.id).collect::<Vec<_>>()
+    });
+    // A rule taken out there, gone from the bar.
+    click_selector(visual, Box::leak(format!("sql-filter-remove-{}", ids[0]).into_boxed_str()));
+    click_selector(visual, "sql-filter-apply");
+    assert_eq!(filter_tab(&app, visual).table_where, "\"status\" = 'pending'");
+    // Applied as it is read, it is the same filter.
+    open_filter_popover(visual);
+    assert_eq!(rules_in_short(&app, visual), ["status Equals pending"]);
+    click_selector(visual, "sql-filter-close");
+    // The bar's cross takes the rules too.
+    click_selector(visual, "sql-where-clear");
+    open_filter_popover(visual);
+    assert_eq!(rules_in_short(&app, visual), ["id Equals "], "one blank rule to start from");
+    // The last rule can go.
+    let blank = filter_tab(&app, visual).table_filter.rules[0].id;
+    click_selector(visual, Box::leak(format!("sql-filter-remove-{blank}").into_boxed_str()));
+    assert!(rules_in_short(&app, visual).is_empty());
+    click_selector(visual, "sql-filter-close");
+
+    // What rules cannot say is said, and a popover with nothing in it leaves it.
+    type_where(visual, "NOT id > 1");
+    open_filter_popover(visual);
+    assert!(visual.debug_bounds("sql-filter-notice").is_some());
+    click_selector(visual, "sql-filter-apply");
+    let tab = filter_tab(&app, visual);
+    assert_eq!((tab.table_where.as_str(), tab.applied_where.as_str()), ("NOT id > 1", "NOT id > 1"));
+    // The query runs on a thread of its own.
+    wait_until(visual, "the one row", |visual| grid_ids(&app, visual) == [1]);
+}
+
+#[gpui::test]
+fn a_rule_that_is_switched_off_and_a_draft_stay_when_the_popover_opens_again(cx: &mut TestAppContext) {
+    cx.dispatcher.allow_parking();
+    let (app, visual, tab_id) = sql_table_app(cx);
+    build_two_rules(visual);
+    click_selector(visual, "sql-filter-close");
+    open_filter_popover(visual);
+    assert_eq!(rules_in_short(&app, visual).len(), 2, "a draft is kept");
+    app.update(visual, |this, cx| this.update_sql_filter_rule(tab_id, 1, |rule| rule.disabled = true, cx));
+    click_selector(visual, "sql-filter-apply");
+    type_where(visual, "id = 5");
+    open_filter_popover(visual);
+    assert_eq!(rules_in_short(&app, visual), ["id Equals 5", "status Equals pending"]);
+    assert!(filter_tab(&app, visual).table_filter.rules[1].disabled);
 }
 
 #[gpui::test]
@@ -700,4 +777,16 @@ fn the_column_picker_filters_what_is_typed_offers_a_typed_name_and_reopens_on_th
     assert_eq!(rows(visual), Some(columns.len()), "the typed name left with its rule");
     visual.simulate_keystrokes("escape");
     settle(visual);
+}
+
+#[gpui::test]
+fn the_filter_popover_has_a_close_button(cx: &mut TestAppContext) {
+    cx.dispatcher.allow_parking();
+    let (app, visual, _) = sql_table_app(cx);
+    open_filter_popover(visual);
+    type_into(visual, "sql-filter-value-1", "7");
+    click_selector(visual, "sql-filter-close");
+    assert!(visual.debug_bounds("sql-filter-panel").is_none());
+    // Closing keeps the rules, as a click outside does.
+    assert_eq!(filter_tab(&app, visual).table_filter.rules[0].value, "7");
 }

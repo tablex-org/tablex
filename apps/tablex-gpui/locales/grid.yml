@@ -612,6 +612,22 @@ grid:
     en: Filter
     vi: Bộ lọc
     zh-CN: 筛选
+  no_filter_rules:
+    en: No filter. Add a rule to filter the rows.
+    vi: Không có bộ lọc. Thêm điều kiện để lọc các dòng.
+    zh-CN: 没有筛选。添加规则以筛选行。
+  where_typed_stays:
+    en: WHERE has a condition these rules cannot show. It stays until rules are applied here.
+    vi: WHERE có điều kiện mà các dòng này không thể hiện được. Nó được giữ nguyên cho đến khi áp dụng điều kiện ở đây.
+    zh-CN: WHERE 中有这些规则无法显示的条件。在此应用规则之前，它会保留。
+  advanced:
+    en: Advanced
+    vi: Nâng cao
+    zh-CN: 高级
+  advanced_tooltip:
+    en: Groups, fields, sort, skip and limit, and the query itself
+    vi: Nhóm điều kiện, trường, sắp xếp, skip và limit, và câu truy vấn
+    zh-CN: 条件组、字段、排序、skip 与 limit，以及查询本身
   where_edited_manually_apply_filter_replaces_it_w:
     en: WHERE edited manually - Apply Filter replaces it with these rules.
     vi: WHERE đã được sửa tay - Áp dụng bộ lọc sẽ thay nó bằng các điều kiện này.

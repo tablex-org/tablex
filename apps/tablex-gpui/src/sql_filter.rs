@@ -393,8 +393,8 @@ impl SqlFilterRule {
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct SqlFilterState {
     pub rules: Vec<SqlFilterRule>,
-    /// The WHERE text the builder last wrote (`Apply`). `None` before the first
-    /// Apply and after the WHERE field was cleared; used to detect a manual edit.
+    /// The WHERE text the rules say: what the builder last wrote (`Apply`) or was last read from. `None`: an
+    /// empty one. Another text in the WHERE field was typed there.
     pub generated_where: Option<String>,
 }
 
@@ -436,6 +436,22 @@ impl SqlFilterState {
         if self.rules.is_empty() {
             self.add_rule(column);
         }
+    }
+
+    /// Takes `rules` (read from `text`) in place of those that are on; the ones switched off stay, after them.
+    pub fn show(&mut self, rules: Vec<SqlFilterRule>, text: String) {
+        let mut id = self.next_id();
+        self.rules.retain(|rule| rule.disabled);
+        let off = std::mem::take(&mut self.rules);
+        self.rules = rules
+            .into_iter()
+            .map(|rule| {
+                id += 1;
+                SqlFilterRule { id: id - 1, ..rule }
+            })
+            .chain(off)
+            .collect();
+        self.generated_where = (!text.trim().is_empty()).then_some(text);
     }
 
     pub fn rule_mut(&mut self, id: u64) -> Option<&mut SqlFilterRule> {
