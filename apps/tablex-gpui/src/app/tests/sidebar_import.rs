@@ -90,7 +90,7 @@ fn navicat_import_selects_confirms_and_saves_with_the_password_in_the_credential
     click_debug_button(visual, "import-row-2");
     assert!(!import_checked(&app, visual).contains(&"Notes".to_string()));
     click_debug_button(visual, "import-confirm");
-    import_wait(visual, |_| !store.records().is_empty());
+    import_wait(visual, |v| !store.records().is_empty() && import_notice(&app, v).is_some());
     import_wait(visual, |v| v.debug_bounds("import-selection-list").is_none());
 
     let records = store.records();
@@ -129,14 +129,14 @@ fn importing_the_same_file_again_skips_what_is_already_saved(cx: &mut TestAppCon
     import_selection_dialog(visual);
     click_debug_button(visual, "import-row-2");
     click_debug_button(visual, "import-confirm");
-    import_wait(visual, |_| store.records().len() == 7);
+    import_wait(visual, |v| store.records().len() == 7 && import_notice(&app, v).is_some());
     import_wait(visual, |v| v.debug_bounds("import-selection-list").is_none());
 
     // Everything again: only the connection left out the first time is new.
     import_pick(visual, "import-menu-navicat", vec![import_fixture("navicat.ncx")]);
     import_selection_dialog(visual);
     click_debug_button(visual, "import-confirm");
-    import_wait(visual, |_| store.records().len() == 8);
+    import_wait(visual, |v| store.records().len() == 8 && import_notice(&app, v).is_some());
     import_wait(visual, |v| v.debug_bounds("import-selection-list").is_none());
     assert_eq!(saved_count(&app, visual), before + 8, "no duplicates in the sidebar");
     let names: Vec<_> = store.records().into_iter().map(|r| r.name).collect();
@@ -286,7 +286,7 @@ fn dbeaver_import_reads_the_workspace_folder_and_decrypts_credentials(cx: &mut T
     assert_eq!(checked.len(), 8, "{checked:?}");
     assert!(checked.contains(&"Finance Oracle".to_string()));
     click_debug_button(visual, "import-confirm");
-    import_wait(visual, |_| !store.records().is_empty());
+    import_wait(visual, |v| !store.records().is_empty() && import_notice(&app, v).is_some());
     let records = store.records();
     let pg = records.iter().find(|r| r.name == "Local Postgres").unwrap();
     assert_eq!(pg.uri, "postgresql://postgres@localhost:5432/appdb");
@@ -310,7 +310,7 @@ fn datagrip_import_takes_the_files_and_says_passwords_are_not_imported(cx: &mut 
     import_selection_dialog(visual);
     assert_eq!(import_checked(&app, visual).len(), 8);
     click_debug_button(visual, "import-confirm");
-    import_wait(visual, |_| !store.records().is_empty());
+    import_wait(visual, |v| !store.records().is_empty() && import_notice(&app, v).is_some());
     let records = store.records();
     let pg = records.iter().find(|r| r.name == "prod-postgres").unwrap();
     assert_eq!(pg.uri, "postgresql://deploy@pg.example.com:5432/orders");
@@ -329,7 +329,7 @@ fn dbx_config_import_confirms_and_stores_passwords(cx: &mut TestAppContext) {
     // Redis, SQL Server and Oracle are importable.
     assert_eq!(import_checked(&app, visual).len(), 9);
     click_debug_button(visual, "import-confirm");
-    import_wait(visual, |_| !store.records().is_empty());
+    import_wait(visual, |v| !store.records().is_empty() && import_notice(&app, v).is_some());
     let records = store.records();
     assert_eq!(records.len(), 9);
     let pg = records.iter().find(|r| r.name == "Prod PG").unwrap();
@@ -362,7 +362,7 @@ fn encrypted_dbx_config_asks_for_the_passphrase(cx: &mut TestAppContext) {
     import_selection_dialog(visual);
     assert_eq!(import_checked(&app, visual).len(), 9);
     click_debug_button(visual, "import-confirm");
-    import_wait(visual, |_| !store.records().is_empty());
+    import_wait(visual, |v| !store.records().is_empty() && import_notice(&app, v).is_some());
     assert_eq!(store.records().len(), 9);
 }
 
