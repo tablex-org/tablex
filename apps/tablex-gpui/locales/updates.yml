@@ -164,3 +164,36 @@ updates:
     en: "GitHub answered %{p1}"
     vi: "GitHub phản hồi %{p1}"
     zh-CN: GitHub 返回 %{p1}
+  answer_too_long:
+    en: The answer is longer than expected.
+    vi: Câu trả lời dài hơn dự kiến.
+    zh-CN: 返回的内容超出预期长度。
+  changelog_hint:
+    en: What changed in each release.
+    vi: Những thay đổi trong từng bản phát hành.
+    zh-CN: 每个版本的更新内容。
+  view_on_github:
+    en: View on GitHub
+    vi: Xem trên GitHub
+    zh-CN: 在 GitHub 上查看
+  load_more:
+    en: Load More
+    vi: Tải thêm
+    zh-CN: 加载更多
+  new_badge:
+    en: New
+    vi: Mới
+    zh-CN: 新版本
+  installed_badge:
+    en: Installed
+    vi: Đang dùng
+    zh-CN: 已安装
+  published_on:
+    en: "Published on %{date}"
+    vi: "Phát hành ngày %{date}"
+    zh-CN: "发布于 %{date}"
+  # How a day is written (strftime), not a text.
+  day_format:
+    en: "%b %-d, %Y"
+    vi: "%d/%m/%Y"
+    zh-CN: "%Y年%-m月%-d日"

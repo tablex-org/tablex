@@ -22,8 +22,12 @@ pub(in crate::app) const RELEASE_LIST_URL: &str =
 /// Where Download goes when the answer carries no usable page address.
 pub(in crate::app) const RELEASES_PAGE: &str = "https://github.com/tablex-org/tablex/releases/latest";
 
-/// The list is up to 30 releases with their notes.
-const MAX_LIST_BYTES: u64 = 2 * 1024 * 1024;
+/// Where View on GitHub goes: every release, older ones than the list has too.
+pub(in crate::app) const RELEASE_LIST_PAGE: &str = "https://github.com/tablex-org/tablex/releases";
+
+/// The list is up to 30 releases with their notes and every file attached to them: a driver release alone
+/// is about 250 KiB of it, so it is megabytes once unpacked (and some hundred KiB on the wire).
+const MAX_LIST_BYTES: u64 = 32 * 1024 * 1024;
 
 /// The notes of one release are rendered as Markdown: past this they are cut.
 const MAX_NOTES_BYTES: usize = 64 * 1024;
@@ -165,7 +169,7 @@ impl Wire {
             return None;
         }
         let version = self.tag_name.strip_prefix('v').and_then(Version::parse)?;
-        let mut notes = self.body.unwrap_or_default();
+        let mut notes = list_of_changes(self.body.unwrap_or_default());
         if notes.len() > MAX_NOTES_BYTES {
             let mut end = MAX_NOTES_BYTES;
             while !notes.is_char_boundary(end) {
@@ -183,6 +187,23 @@ impl Wire {
             .map(str::to_owned);
         Some(Release { version, url: github_page(&self.html_url), notes: notes.into(), date })
     }
+}
+
+/// The release pages show the "Changes since" block as indented text, which Markdown reads as code: without
+/// the indent it is the nested list it is written as. Other notes are left as they are.
+fn list_of_changes(notes: String) -> String {
+    const INDENT: &str = "    ";
+    if !notes.lines().any(|line| line.starts_with("    Changes since ")) {
+        return notes;
+    }
+    let mut list = String::with_capacity(notes.len());
+    let mut inside = false;
+    for line in notes.lines() {
+        inside = line.starts_with("    Changes since ") || (inside && (line.trim().is_empty() || line.starts_with(INDENT)));
+        list.push_str(if inside { line.strip_prefix(INDENT).unwrap_or_default() } else { line });
+        list.push('\n');
+    }
+    list
 }
 
 /// An https page on github.com: the only kind of address that is opened because the network said so.
@@ -256,16 +277,30 @@ fn get(address: &str, max_bytes: u64) -> Result<String, String> {
     let response = client
         .get(address)
         .header("Accept", "application/vnd.github+json")
+        .header("Accept-Encoding", "gzip")
         .send()
         .map_err(describe)?;
     if !response.status().is_success() {
         return Err(t!("updates.github_answered", p1 = response.status()).into_owned());
     }
+    let gzip = response
+        .headers()
+        .get("content-encoding")
+        .is_some_and(|encoding| encoding.as_bytes().eq_ignore_ascii_case(b"gzip"));
+    if gzip {
+        read_answer(flate2::read::GzDecoder::new(response), max_bytes)
+    } else {
+        read_answer(response, max_bytes)
+    }
+}
+
+/// The whole answer, or an error when it is longer than `max_bytes`: never a part of it.
+fn read_answer(answer: impl std::io::Read, max_bytes: u64) -> Result<String, String> {
     let mut body = String::new();
-    response
-        .take(max_bytes)
-        .read_to_string(&mut body)
-        .map_err(|error| error.to_string())?;
+    answer.take(max_bytes + 1).read_to_string(&mut body).map_err(|error| error.to_string())?;
+    if body.len() as u64 > max_bytes {
+        return Err(t!("updates.answer_too_long").into_owned());
+    }
     Ok(body)
 }
 
@@ -566,6 +601,61 @@ mod tests {
         assert!(parse_list("not json").is_err());
         assert!(parse_list(r#"{"message":"rate limited"}"#).is_err());
         assert_eq!(parse_list("[]"), Ok(vec![]));
+    }
+
+    #[test]
+    fn an_answer_is_read_whole_or_refused_never_cut() {
+        use std::io::Write as _;
+        assert_eq!(read_answer(&b"12345"[..], 5).as_deref(), Ok("12345"));
+        assert!(read_answer(&b"123456"[..], 5).is_err());
+        let mut packed = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+        packed.write_all("release ".repeat(1000).as_bytes()).unwrap();
+        let packed = packed.finish().unwrap();
+        let unpack = |max| read_answer(flate2::read::GzDecoder::new(&packed[..]), max);
+        assert_eq!(unpack(8000).map(|body| body.len()), Ok(8000));
+        assert!(unpack(7999).is_err(), "the limit is on what is unpacked");
+    }
+
+    /// GitHub lists every file of a release: 15 driver releases of 140 files were more than the 2 MiB read before.
+    #[test]
+    fn the_list_has_room_for_driver_releases_with_hundreds_of_files() {
+        let files: Vec<_> = (0..300).map(|n| serde_json::json!({"name": format!("driver-{n}"), "uploader": "x".repeat(1700)})).collect();
+        let list: Vec<_> = (0..30)
+            .map(|n| {
+                let tag = if n % 2 == 0 { format!("v0.1.{n}") } else { format!("drivers-v2027.01.{n:02}") };
+                let mut release = listed(&tag, Some("notes"), None);
+                if n % 2 == 1 {
+                    release["assets"] = files.clone().into();
+                }
+                release
+            })
+            .collect();
+        let answer = serde_json::Value::Array(list).to_string();
+        assert!(answer.len() > 7 * 1024 * 1024, "{}", answer.len());
+        let body = read_answer(answer.as_bytes(), MAX_LIST_BYTES).unwrap();
+        assert_eq!(parse_list(&body).unwrap().len(), 15);
+    }
+
+    /// The real list, over the network.
+    #[test]
+    #[ignore = "asks GitHub"]
+    fn live_github_list_is_read_whole() {
+        let releases = HttpReleaseFetcher.fetch_list().and_then(|body| parse_list(&body)).unwrap();
+        assert!(releases.len() >= 10, "{}", releases.len());
+        assert!(!releases[0].notes.is_empty() && releases[0].date.is_some());
+        assert!(HttpReleaseFetcher.fetch().and_then(|body| parse_latest(&body)).unwrap().is_some());
+    }
+
+    #[test]
+    fn the_block_of_changes_is_a_list_not_code() {
+        let notes = "Intro\n\n    Changes since 0.1.29:\n    - Data grid:\n        - Added one\n\n        - Fixed two\n\nInstall:\n\n    brew install x\n";
+        assert_eq!(
+            list_of_changes(notes.into()),
+            "Intro\n\nChanges since 0.1.29:\n- Data grid:\n    - Added one\n\n    - Fixed two\n\nInstall:\n\n    brew install x\n"
+        );
+        for other in ["", "Notes of 0.1.6.", "    code\n\ntext"] {
+            assert_eq!(list_of_changes(other.into()), other);
+        }
     }
 
     #[test]
