@@ -1200,7 +1200,7 @@ fn a_finished_download_asks_for_a_restart_in_the_center_and_the_install_keeps_as
 }
 
 #[gpui::test]
-fn the_changelog_lists_app_releases_newest_first_and_folds_the_older_ones(cx: &mut TestAppContext) {
+fn the_changelog_lists_app_releases_newest_first_and_load_more_adds_the_older_ones(cx: &mut TestAppContext) {
     let releases = FakeReleases::tag("v0.1.7");
     releases.set_list(release_list());
     let mut rig = UpdateRig::new(cx, releases, "0.1.6");
@@ -1214,29 +1214,32 @@ fn the_changelog_lists_app_releases_newest_first_and_folds_the_older_ones(cx: &m
     assert_eq!(rig.changelog_versions(), Some(versions), "newest first, no driver release");
     let (first, second, fifth) = (rig.y_of("changelog-row-0.1.7"), rig.y_of("changelog-row-0.1.6"), rig.y_of("changelog-row-0.1.3"));
     assert!(first < second && second < fifth);
-    assert!(!rig.shows("changelog-row-0.1.2"), "older versions are folded");
-    assert!(rig.shows("changelog-older"));
-    // The newest is open.
-    assert!(rig.markdown_sources(&markdown).iter().any(|source| source == "Notes of 0.1.7."));
-    assert!(!rig.markdown_sources(&markdown).iter().any(|source| source == "Notes of 0.1.6."));
+    assert!(!rig.shows("changelog-row-0.1.2"), "five at first");
+    assert!(rig.markdown_sources(&markdown).iter().all(|source| !source.starts_with("Notes of")), "all closed at first");
 
-    // The newest release's address is not GitHub's: Open Release goes to the releases page, not there.
-    rig.click("update-open-release");
-    assert_eq!(*rig.opened.borrow(), ["https://github.com/tablex-org/tablex/releases/latest"]);
-
-    // A row opens on a click, and Open Release goes to the last one opened.
+    // A card opens on a click, one beside the other, and closes on the next.
     rig.click("changelog-row-0.1.6");
     assert!(rig.markdown_sources(&markdown).iter().any(|source| source == "Notes of 0.1.6."));
-    rig.click("update-open-release");
-    assert_eq!(rig.opened.borrow()[1], "https://github.com/tablex-org/tablex/releases/tag/v0.1.6");
+    rig.click("changelog-open-0.1.6");
+    assert_eq!(*rig.opened.borrow(), ["https://github.com/tablex-org/tablex/releases/tag/v0.1.6"]);
+    rig.click("changelog-row-0.1.6");
+    assert!(!rig.shows("changelog-open-0.1.6"), "closed again");
 
-    rig.click("changelog-older");
+    // The newest release's address is not GitHub's: its button goes to the releases page, not there.
+    rig.click("changelog-row-0.1.7");
+    assert!(rig.markdown_sources(&markdown).iter().any(|source| source == "Notes of 0.1.7."));
+    rig.click("changelog-open-0.1.7");
+    assert_eq!(rig.opened.borrow()[1], "https://github.com/tablex-org/tablex/releases/latest");
+    rig.click("changelog-row-0.1.7");
+
+    rig.click("changelog-more");
     assert!(rig.shows("changelog-row-0.1.2") && rig.shows("changelog-row-0.1.0"));
-    rig.click("changelog-older");
-    assert!(!rig.shows("changelog-row-0.1.2"), "folded again");
-    rig.click("changelog-older");
+    assert!(!rig.shows("changelog-more"), "nothing more to add");
+    assert_eq!(rig.releases.list_calls(), 1);
 
-    assert_eq!(rig.opened.borrow().len(), 2);
+    rig.click("changelog-github");
+    assert_eq!(rig.opened.borrow()[2], "https://github.com/tablex-org/tablex/releases");
+    assert_eq!(rig.opened.borrow().len(), 3);
     assert!(rig.opened.borrow().iter().all(|url| url.starts_with("https://github.com/")));
 }
 
@@ -1249,7 +1252,7 @@ fn the_changelog_shows_a_failure_and_retry_and_check_now_fetch_again(cx: &mut Te
     rig.open_changelog();
     assert!(rig.shows("changelog-error") && rig.shows("changelog-retry"));
     assert_eq!(rig.releases.list_calls(), 1);
-    assert!(rig.visual.debug_bounds("update-open-release").is_some());
+    assert!(rig.shows("changelog-github"), "the releases page is a way out of a failure");
 
     rig.click("changelog-retry");
     let app = rig.app.clone();

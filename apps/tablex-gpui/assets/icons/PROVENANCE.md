@@ -189,6 +189,9 @@ button of the title bar's theme picker) are copied verbatim from the pinned
 copied verbatim from the pinned `gpui-kit-assets 0.8.0` Lucide set, ISC licensed like
 the glyphs above.
 
+`tag.svg` and `external-link.svg` (the Update Center's Changelog tab) are copied verbatim
+from the pinned `gpui-kit-assets 1.2.0` Lucide set, ISC licensed like the glyphs above.
+
 ## SQL editor commit-mode glyphs
 
 `zap.svg` (Auto-commit) and `hand.svg` (Manual commit) on the SQL editor header's commit-mode

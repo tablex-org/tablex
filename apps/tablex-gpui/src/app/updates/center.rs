@@ -6,21 +6,21 @@
 use super::*;
 use crate::app::assistant::markup;
 use gpui::{AnyElement, SharedString};
-use gpui_component::accordion::Accordion;
 use gpui_component::collapsible::Collapsible;
 use gpui_component::dialog::{Dialog, DialogFooter};
 use gpui_component::tab::{Tab, TabBar};
+use gpui_component::tag::Tag;
 use gpui_component::{h_flex, v_flex};
 use std::collections::HashSet;
 
 /// A click on the title bar button checks again when the last check is older than this.
 const CHECK_AGAIN_AFTER: Duration = Duration::from_secs(5 * 60);
 
-/// The releases listed open to a click; the rest sit under "Older versions".
-const RECENT_RELEASES: usize = 5;
+/// How many releases the Changelog tab shows at first, and how many more each Load More adds.
+const RELEASES_STEP: usize = 5;
 
-/// The tallest the body of a tab grows before it scrolls.
-const BODY_MAX_HEIGHT: f32 = 380.0;
+/// The tallest the body of a tab grows before it scrolls (less in a low window).
+const BODY_MAX_HEIGHT: f32 = 440.0;
 
 /// What the last check found, as the tablex tab shows it.
 pub(in crate::app) enum Status {
@@ -54,9 +54,8 @@ pub(in crate::app) struct UpdateCenter {
     changelog_task: Option<gpui::Task<()>>,
     /// The versions whose notes are open.
     expanded: HashSet<String>,
-    older_open: bool,
-    /// The version Open Release opens on the Changelog tab (the last one opened; the newest at first).
-    selected: Option<String>,
+    /// How many releases are listed; Load More raises it.
+    listed: usize,
     extensions: gpui_component::text::MarkdownExtensions,
 }
 
@@ -70,8 +69,7 @@ impl UpdateCenter {
             changelog: Changelog::Idle,
             changelog_task: None,
             expanded: HashSet::new(),
-            older_open: false,
-            selected: None,
+            listed: RELEASES_STEP,
             extensions: markup::extensions(),
         }
     }
@@ -155,7 +153,10 @@ impl AppRoot {
             self.start_update_check(Mode::Manual, cx);
         }
         let root = cx.entity().downgrade();
-        window.open_dialog(cx, move |dialog, _, cx| render_dialog(dialog, &root, cx));
+        window.open_dialog(cx, move |dialog, window, cx| {
+            let max_height = px(BODY_MAX_HEIGHT).min(window.viewport_size().height * 0.6);
+            render_dialog(dialog, &root, max_height, cx)
+        });
         cx.notify();
     }
 
@@ -180,14 +181,7 @@ impl AppRoot {
                 let center = &mut this.update_ui.center;
                 center.changelog_task = None;
                 center.changelog = match result {
-                    Ok(releases) => {
-                        // The newest is open and is the one Open Release goes to.
-                        if let Some(newest) = releases.first().map(|release| release.version.to_string()) {
-                            center.expanded = HashSet::from([newest.clone()]);
-                            center.selected = Some(newest);
-                        }
-                        Changelog::Loaded(releases)
-                    }
+                    Ok(releases) => Changelog::Loaded(releases),
                     Err(error) => Changelog::Failed(error),
                 };
                 cx.notify();
@@ -195,35 +189,18 @@ impl AppRoot {
         }));
     }
 
-    /// The accordion of `group` reports which of its rows are open.
-    fn set_open_releases(&mut self, group: &[String], open: &[usize], cx: &mut Context<Self>) {
-        let center = &mut self.update_ui.center;
-        for (index, version) in group.iter().enumerate() {
-            if open.contains(&index) {
-                if center.expanded.insert(version.clone()) {
-                    center.selected = Some(version.clone());
-                }
-            } else {
-                center.expanded.remove(version);
-            }
+    /// Opens or closes the notes of `version` in the Changelog tab.
+    fn toggle_release_notes(&mut self, version: &str, cx: &mut Context<Self>) {
+        let expanded = &mut self.update_ui.center.expanded;
+        if !expanded.remove(version) {
+            expanded.insert(version.to_owned());
         }
         cx.notify();
     }
 
-    /// The page Open Release goes to; `None` while there is none to show.
-    fn shown_release_url(&self) -> Option<String> {
-        let center = &self.update_ui.center;
-        if center.tab == 1 {
-            let Changelog::Loaded(releases) = &center.changelog else {
-                return None;
-            };
-            let selected = center.selected.as_deref();
-            return releases
-                .iter()
-                .find(|release| Some(release.version.to_string().as_str()) == selected)
-                .map(|release| release.url.clone());
-        }
-        Some(match &center.status {
+    /// The page Open Release goes to.
+    fn shown_release_url(&self) -> String {
+        match &self.update_ui.center.status {
             Status::Available(offer) => offer.release.url.clone(),
             Status::Skipped(release) => release.url.clone(),
             // Up to date: the page of the running version.
@@ -231,12 +208,12 @@ impl AppRoot {
                 Some(version) => format!("https://github.com/tablex-org/tablex/releases/tag/v{version}"),
                 None => check::RELEASES_PAGE.to_owned(),
             },
-        })
+        }
     }
 
-    fn open_shown_release(&mut self, cx: &mut Context<Self>) {
-        if let Some(url) = self.shown_release_url().filter(|url| check::is_github_page(url)) {
-            (self.update_ui.opener)(&url, cx);
+    fn open_release_page(&mut self, url: &str, cx: &mut Context<Self>) {
+        if check::is_github_page(url) {
+            (self.update_ui.opener)(url, cx);
         }
     }
 
@@ -250,13 +227,13 @@ impl AppRoot {
     }
 }
 
-fn render_dialog(dialog: Dialog, root: &gpui::WeakEntity<AppRoot>, cx: &gpui::App) -> Dialog {
+fn render_dialog(dialog: Dialog, root: &gpui::WeakEntity<AppRoot>, max_height: gpui::Pixels, cx: &gpui::App) -> Dialog {
     let Some(entity) = root.upgrade() else {
         return dialog;
     };
     let this = entity.read(cx);
     let center = &this.update_ui.center;
-    let body = if center.tab == 0 { release_tab(this, root, cx) } else { changelog_tab(this, root, cx) };
+    let body = if center.tab == 0 { release_tab(this, root, max_height, cx) } else { changelog_tab(this, root, max_height, cx) };
     let tabs = {
         let root = root.clone();
         TabBar::new("update-tabs")
@@ -269,35 +246,22 @@ fn render_dialog(dialog: Dialog, root: &gpui::WeakEntity<AppRoot>, cx: &gpui::Ap
             .child(Tab::new().label("tablex").debug_selector(|| "update-tab-release".into()))
             .child(Tab::new().label(t!("updates.changelog")).debug_selector(|| "update-tab-changelog".into()))
     };
-    let footer = {
-        let (open_root, check_root) = (root.clone(), root.clone());
+    // The Changelog tab has its buttons above the list.
+    let footer = (center.tab == 0).then(|| {
         DialogFooter::new()
-            .child(
-                Button::new("update-open-release")
-                    .debug_selector(|| "update-open-release".into())
-                    .label(t!("updates.open_release"))
-                    .disabled(this.shown_release_url().is_none())
-                    .on_click(move |_, _, cx| {
-                        let _ = open_root.update(cx, |this, cx| this.open_shown_release(cx));
-                    }),
-            )
-            .child(
-                Button::new("update-check-now")
-                    .debug_selector(|| "update-check-now".into())
-                    .label(t!("updates.check_now"))
-                    .primary()
-                    .on_click(move |_, _, cx| {
-                        let _ = check_root.update(cx, |this, cx| this.check_now(cx));
-                    }),
-            )
-    };
+            .child(action("update-open-release", t!("updates.open_release"), root, |this, cx| {
+                let url = this.shown_release_url();
+                this.open_release_page(&url, cx);
+            }))
+            .child(action("update-check-now", t!("updates.check_now"), root, |this, cx| this.check_now(cx)).primary())
+    });
     let closed = root.clone();
     dialog
-        .w(px(560.0))
+        .w(px(640.0))
         .title(t!("updates.title"))
         .overlay_closable(true)
         .child(v_flex().gap_3().child(tabs).child(body))
-        .footer(footer)
+        .when_some(footer, |dialog, footer| dialog.footer(footer))
         .on_close(move |_, _, cx| {
             let _ = closed.update(cx, |this, cx| {
                 this.update_ui.center.open = false;
@@ -311,8 +275,8 @@ fn render_dialog(dialog: Dialog, root: &gpui::WeakEntity<AppRoot>, cx: &gpui::Ap
 }
 
 /// The scrolling frame of a tab's body.
-fn body(id: &'static str) -> gpui::Stateful<gpui::Div> {
-    v_flex().id(id).gap_2().max_h(px(BODY_MAX_HEIGHT)).overflow_y_scroll()
+fn body(id: &'static str, max_height: gpui::Pixels) -> gpui::Stateful<gpui::Div> {
+    v_flex().id(id).gap_2().max_h(max_height).overflow_y_scroll()
 }
 
 fn muted(text: impl Into<SharedString>, cx: &gpui::App) -> gpui::Div {
@@ -383,9 +347,9 @@ fn notes(
         .into_any_element()
 }
 
-fn release_tab(this: &AppRoot, root: &gpui::WeakEntity<AppRoot>, cx: &gpui::App) -> AnyElement {
+fn release_tab(this: &AppRoot, root: &gpui::WeakEntity<AppRoot>, max_height: gpui::Pixels, cx: &gpui::App) -> AnyElement {
     let ui = &this.update_ui;
-    let frame = body("update-body");
+    let frame = body("update-body", max_height);
     let line = this.update_status_line();
     if let Some(run) = &ui.install {
         use std::sync::atomic::Ordering;
@@ -491,102 +455,140 @@ fn release_tab(this: &AppRoot, root: &gpui::WeakEntity<AppRoot>, cx: &gpui::App)
     }
 }
 
-fn changelog_tab(this: &AppRoot, root: &gpui::WeakEntity<AppRoot>, cx: &gpui::App) -> AnyElement {
+fn changelog_tab(this: &AppRoot, root: &gpui::WeakEntity<AppRoot>, max_height: gpui::Pixels, cx: &gpui::App) -> AnyElement {
     let center = &this.update_ui.center;
-    let frame = body("changelog-body");
-    match &center.changelog {
+    let frame = body("changelog-body", max_height);
+    let list = match &center.changelog {
         Changelog::Idle | Changelog::Loading => {
-            frame.child(spinner(t!("updates.loading_releases").into_owned(), "changelog-loading", cx)).into_any_element()
+            frame.child(spinner(t!("updates.loading_releases").into_owned(), "changelog-loading", cx))
         }
         Changelog::Failed(reason) => frame
             .child(heading(t!("updates.releases_failed")))
             .child(muted(reason.clone(), cx).debug_selector(|| "changelog-error".into()))
-            .child(h_flex().child(action("changelog-retry", t!("updates.retry"), root, |this, cx| this.load_changelog(cx))))
-            .into_any_element(),
-        Changelog::Loaded(releases) if releases.is_empty() => {
-            frame.child(muted(t!("updates.no_releases"), cx)).into_any_element()
-        }
-        Changelog::Loaded(releases) => {
-            let (recent, older) = releases.split_at(releases.len().min(RECENT_RELEASES));
-            frame
-                .child(release_list("changelog-recent", recent, this, root, cx))
-                .when(!older.is_empty(), |this_| {
-                    let toggle = root.clone();
-                    this_.child(
-                        v_flex()
-                            .gap_2()
-                            .child(
-                                h_flex().child(
-                                    Button::new("changelog-older")
-                                        .debug_selector(|| "changelog-older".into())
-                                        .label(t!("app_dialogs.older_versions", p1 = older.len()).into_owned())
-                                        .icon(if center.older_open { IconName::ChevronDown } else { IconName::ChevronRight })
-                                        .ghost()
-                                        .on_click(move |_, _, cx| {
-                                            let _ = toggle.update(cx, |this, cx| {
-                                                this.update_ui.center.older_open = !this.update_ui.center.older_open;
-                                                cx.notify();
-                                            });
-                                        }),
-                                ),
-                            )
-                            .child(
-                                Collapsible::new()
-                                    .open(center.older_open)
-                                    .content(release_list("changelog-older-list", older, this, root, cx)),
-                            ),
-                    )
-                })
-                .into_any_element()
-        }
-    }
+            .child(h_flex().child(action("changelog-retry", t!("updates.retry"), root, |this, cx| this.load_changelog(cx)))),
+        Changelog::Loaded(releases) if releases.is_empty() => frame.child(muted(t!("updates.no_releases"), cx)),
+        Changelog::Loaded(releases) => frame
+            .children(releases.iter().take(center.listed).map(|release| release_card(release, this, root, cx)))
+            .when(releases.len() > center.listed, |frame| {
+                frame.child(
+                    action("changelog-more", t!("updates.load_more"), root, |this, cx| {
+                        this.update_ui.center.listed += RELEASES_STEP;
+                        cx.notify();
+                    })
+                    .w_full()
+                    .flex_shrink_0(),
+                )
+            }),
+    };
+    v_flex().gap_3().child(changelog_head(root, cx)).child(list).into_any_element()
 }
 
-/// An accordion of releases, each row a version and its date, opening to its notes.
-fn release_list(
-    id: &'static str,
-    releases: &[Release],
-    this: &AppRoot,
-    root: &gpui::WeakEntity<AppRoot>,
-    cx: &gpui::App,
-) -> Accordion {
+/// What the Changelog tab is, with its buttons on the right.
+fn changelog_head(root: &gpui::WeakEntity<AppRoot>, cx: &gpui::App) -> gpui::Div {
+    h_flex()
+        .gap_2()
+        .justify_between()
+        .child(muted(t!("updates.changelog_hint"), cx).flex_1().min_w_0())
+        .child(
+            action("update-check-now", t!("updates.check_now"), root, |this, cx| this.check_now(cx))
+                .icon(Icon::empty().path("icons/cloud-download.svg"))
+                .small(),
+        )
+        .child(
+            action("changelog-github", t!("updates.view_on_github"), root, |this, cx| {
+                this.open_release_page(check::RELEASE_LIST_PAGE, cx);
+            })
+            .icon(Icon::empty().path("icons/external-link.svg"))
+            .small(),
+        )
+}
+
+/// One release: its version, whether it is new or the running one, its day, and its notes once opened.
+fn release_card(release: &Release, this: &AppRoot, root: &gpui::WeakEntity<AppRoot>, cx: &gpui::App) -> AnyElement {
     let center = &this.update_ui.center;
-    let group: Vec<String> = releases.iter().map(|release| release.version.to_string()).collect();
-    // As tall as its rows: the body scrolls, the accordion does not clip.
-    let mut list = Accordion::new(id).multiple(true).h_auto().flex_shrink_0();
-    for (release, version) in releases.iter().zip(&group) {
-        let open = center.expanded.contains(version);
-        let current = *version == this.update_ui.current;
-        list = list.item(|item| {
-            item.open(open)
-                .title(
+    let version = release.version.to_string();
+    let open = center.expanded.contains(&version);
+    let current = version == this.update_ui.current;
+    let new = check::Version::parse(&this.update_ui.current).is_some_and(|current| release.version > current);
+    let theme = cx.theme();
+    let head = {
+        let (root, toggled) = (root.clone(), version.clone());
+        h_flex()
+            .id(SharedString::from(format!("changelog-row-{version}")))
+            .debug_selector({
+                let version = version.clone();
+                move || format!("changelog-row-{version}")
+            })
+            .px_3()
+            .py_2()
+            .gap_2()
+            .cursor_pointer()
+            .hover(|style| style.bg(theme.list_hover))
+            .child(
+                Tag::secondary().rounded_full().child(
                     h_flex()
-                        .debug_selector({
-                            let version = version.clone();
-                            move || format!("changelog-row-{version}")
-                        })
-                        .gap_2()
-                        .items_baseline()
-                        .child(div().font_weight(gpui::FontWeight::SEMIBOLD).child(t!("app_dialogs.tablex", version = version).into_owned()))
-                        .when_some(release.date.clone(), |this, date| this.child(muted(date, cx)))
-                        .when(current, |this| this.child(muted(t!("app_dialogs.installed"), cx))),
-                )
-                .when(open, |item| {
-                    item.child(div().w_full().child(notes(
-                        format!("changelog-notes-{version}"),
-                        release,
-                        root,
-                        &center.extensions,
-                        cx,
-                    )))
-                })
-        });
+                        .gap_1()
+                        .child(Icon::empty().path("icons/tag.svg").size(px(12.0)))
+                        .child(div().font_family(theme.mono_font_family.clone()).child(version.clone())),
+                ),
+            )
+            .when(new, |row| row.child(Tag::primary().small().rounded_full().child(t!("updates.new_badge"))))
+            .when(current, |row| row.child(Tag::secondary().outline().small().rounded_full().child(t!("updates.installed_badge"))))
+            .when_some(release.date.as_deref(), |row, day| {
+                row.child(muted(t!("updates.published_on", date = shown_day(day)).into_owned(), cx))
+            })
+            .child(div().flex_1())
+            .child(
+                Icon::new(if open { IconName::ChevronDown } else { IconName::ChevronRight })
+                    .size(px(14.0))
+                    .text_color(theme.muted_foreground),
+            )
+            .on_click(move |_, _, cx| {
+                let _ = root.update(cx, |this, cx| this.toggle_release_notes(&toggled, cx));
+            })
+    };
+    let card = Collapsible::new()
+        .flex_shrink_0()
+        .border_1()
+        .border_color(theme.border)
+        .rounded(theme.radius)
+        .overflow_hidden()
+        .open(open)
+        .child(head);
+    if !open {
+        return card.into_any_element();
     }
-    let root = root.clone();
-    list.on_toggle_click(move |open, _, cx| {
-        let (group, open) = (group.clone(), open.to_vec());
-        let _ = root.update(cx, |this, cx| this.set_open_releases(&group, &open, cx));
-    })
+    let (root_, url) = (root.clone(), release.url.clone());
+    card.content(
+        v_flex()
+            .px_3()
+            .py_2()
+            .gap_2()
+            .border_t_1()
+            .border_color(theme.border)
+            .child(div().w_full().child(notes(format!("changelog-notes-{version}"), release, root, &center.extensions, cx)))
+            .child(
+                h_flex().child(
+                    Button::new(SharedString::from(format!("changelog-open-{version}")))
+                        .debug_selector(move || format!("changelog-open-{version}"))
+                        .label(t!("updates.open_release"))
+                        .icon(Icon::empty().path("icons/external-link.svg"))
+                        .small()
+                        .on_click(move |_, _, cx| {
+                            let _ = root_.update(cx, |this, cx| this.open_release_page(&url, cx));
+                        }),
+                ),
+            ),
+    )
+    .into_any_element()
+}
+
+/// `YYYY-MM-DD` the way the language writes a day.
+fn shown_day(day: &str) -> String {
+    match chrono::NaiveDate::parse_from_str(day, "%Y-%m-%d") {
+        Ok(date) => date.format(&t!("updates.day_format")).to_string(),
+        Err(_) => day.to_owned(),
+    }
 }
 
 /// `--ui-scenario updates` / `updates-changelog`: the Update Center over canned releases (nothing

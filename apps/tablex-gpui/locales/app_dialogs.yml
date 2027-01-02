@@ -788,18 +788,6 @@ app_dialogs:
     en: "Close this script?"
     vi: "Đóng script này?"
     zh-CN: 关闭此脚本？
-  installed:
-    en: "(installed)"
-    vi: "(đã cài)"
-    zh-CN: (已安装)
-  tablex:
-    en: "tablex %{version}"
-    vi: "tablex %{version}"
-    zh-CN: tablex %{version}
-  older_versions:
-    en: "Older versions (%{p1})"
-    vi: "Các phiên bản cũ hơn (%{p1})"
-    zh-CN: 旧版本（%{p1}）
   type_the_name_of_a_table_view:
     en: "Type the name of a table, view, function or collection"
     vi: "Gõ tên một bảng, view, function hoặc collection"

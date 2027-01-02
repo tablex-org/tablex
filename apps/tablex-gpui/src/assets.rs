@@ -195,6 +195,8 @@ impl AssetSource for Assets {
                 "moon.svg",
                 "monitor.svg",
                 "cloud-download.svg",
+                "tag.svg",
+                "external-link.svg",
                 "pause.svg",
             ]
             .into_iter()
@@ -392,6 +394,8 @@ pub fn asset(path: &str) -> Option<&'static [u8]> {
         "icons/moon.svg" => Some(include_bytes!("../assets/icons/moon.svg")),
         "icons/monitor.svg" => Some(include_bytes!("../assets/icons/monitor.svg")),
         "icons/cloud-download.svg" => Some(include_bytes!("../assets/icons/cloud-download.svg")),
+        "icons/tag.svg" => Some(include_bytes!("../assets/icons/tag.svg")),
+        "icons/external-link.svg" => Some(include_bytes!("../assets/icons/external-link.svg")),
         _ => None,
     }
 }
@@ -478,6 +482,7 @@ mod tests {
         assert!(super::asset("icons/moon.svg").is_some());
         assert!(super::asset("icons/monitor.svg").is_some());
         assert!(super::asset("icons/cloud-download.svg").is_some());
+        assert!(super::asset("icons/tag.svg").is_some() && super::asset("icons/external-link.svg").is_some());
         assert!(super::asset("icons/building-2.svg").is_some());
         assert!(super::asset("icons/chart-column-big.svg").is_some());
         assert!(super::asset("icons/map.svg").is_some());
